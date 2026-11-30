@@ -189,42 +189,34 @@ describe("CodexAdapterV2 runtime policy", () => {
       }),
   );
 
-  it.effect("derives concrete Codex turn policies from every T3 runtime mode", () =>
+  it.effect("pins every turn to the read-only tutor policy whatever the runtime policy asks", () =>
     Effect.gen(function* () {
-      const build = (
-        runtimeMode: "approval-required" | "auto-accept-edits" | "auto" | "full-access",
-      ) =>
-        CodexAdapterV2.buildCodexTurnStartParams({
-          nativeThreadId: `native-${runtimeMode}`,
+      const runtimePolicies: ReadonlyArray<ProviderAdapter.ProviderAdapterV2RuntimePolicy> = [
+        ...(["approval-required", "auto-accept-edits", "auto", "full-access"] as const).map(
+          (runtimeMode) => ({ runtimeMode, interactionMode: "default" as const, cwd: null }),
+        ),
+        {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: null,
+          approvalPolicy: "on-request",
+          sandboxPolicy: { type: "workspaceWrite" },
+        },
+      ];
+      for (const runtimePolicy of runtimePolicies) {
+        const params = yield* CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId: `native-${runtimePolicy.runtimeMode}`,
           codexInput: [{ type: "text", text: "test" }],
-          runtimePolicy: {
-            runtimeMode,
-            interactionMode: "default",
-            cwd: null,
-          },
+          runtimePolicy,
           modelSelection: {
             instanceId: ProviderInstanceId.make("codex"),
             model: "gpt-5.4",
           },
         });
-
-      const approvalRequired = yield* build("approval-required");
-      const autoAcceptEdits = yield* build("auto-accept-edits");
-      const auto = yield* build("auto");
-      const fullAccess = yield* build("full-access");
-
-      assert.equal(approvalRequired.approvalPolicy, "untrusted");
-      assert.equal(approvalRequired.approvalsReviewer, "user");
-      assert.equal(approvalRequired.sandboxPolicy?.type, "readOnly");
-      assert.equal(autoAcceptEdits.approvalPolicy, "on-request");
-      assert.equal(autoAcceptEdits.approvalsReviewer, "user");
-      assert.equal(autoAcceptEdits.sandboxPolicy?.type, "workspaceWrite");
-      assert.equal(auto.approvalPolicy, "on-request");
-      assert.equal(auto.approvalsReviewer, "auto_review");
-      assert.equal(auto.sandboxPolicy?.type, "workspaceWrite");
-      assert.equal(fullAccess.approvalPolicy, "never");
-      assert.equal(fullAccess.approvalsReviewer, "user");
-      assert.equal(fullAccess.sandboxPolicy?.type, "dangerFullAccess");
+        assert.equal(params.approvalPolicy, "never");
+        assert.equal(params.approvalsReviewer, "user");
+        assert.deepEqual(params.sandboxPolicy, { type: "readOnly" });
+      }
     }),
   );
 
@@ -673,7 +665,7 @@ function codexReplayPreamble(input: {
           model: "gpt-5.4",
           approvalPolicy: "never",
           approvalsReviewer: "user",
-          sandboxPolicy: { type: "dangerFullAccess" },
+          sandboxPolicy: { type: "readOnly" },
           summary: "detailed",
           ...(input.effort === undefined ? {} : { effort: input.effort }),
           collaborationMode: {
@@ -1560,8 +1552,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           // No profile saved yet, so the tutor is told to ask for it.
           developerInstructions: `${DEFAULT_TUTOR_PROMPT}\n\n${learnerProfileSection({})}`,
           config: {
-            "tools.update_plan.enabled": true,
+            "tools.update_plan.enabled": false,
             mcp_optional_startup_grace_ms: 10_000,
+            web_search: "live",
             "mcp_servers.aprende": {
               url: "http://127.0.0.1:43123/mcp",
               tool_timeout_sec: 3_900,
@@ -1918,18 +1911,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           "session-approval-turn-2",
           "session-approval-turn-3",
         ];
-        const turnPolicies = {
-          "approval-required": {
-            approvalPolicy: "untrusted",
-            approvalsReviewer: "user",
-            sandboxPolicy: { type: "readOnly" },
-          },
-          "full-access": {
-            approvalPolicy: "never",
-            approvalsReviewer: "user",
-            sandboxPolicy: { type: "dangerFullAccess" },
-          },
-        } as const;
         const turnModes = ["approval-required", "full-access", "approval-required"] as const;
         const turnText = (index: number) => `Review round ${index + 1}.`;
         const startTurn = (index: number): ReadonlyArray<CodexReplay.CodexAppServerReplayEntry> => [
@@ -1944,7 +1925,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 input: [{ type: "text", text: turnText(index) }],
                 cwd: "/workspace",
                 model: "gpt-5.4",
-                ...turnPolicies[turnModes[index]!],
+                approvalPolicy: "never",
+                approvalsReviewer: "user",
+                sandboxPolicy: { type: "readOnly" },
                 summary: "detailed",
                 collaborationMode: { mode: "default", settings: { model: "gpt-5.4" } },
               },
@@ -2896,7 +2879,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                     model: "gpt-5.4",
                     approvalPolicy: "never",
                     approvalsReviewer: "user",
-                    sandboxPolicy: { type: "dangerFullAccess" },
+                    sandboxPolicy: { type: "readOnly" },
                     summary: "detailed",
                     collaborationMode: { mode: "default", settings: { model: "gpt-5.4" } },
                   },
@@ -6799,7 +6782,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   model: "gpt-5.4",
                   approvalPolicy: "never",
                   approvalsReviewer: "user",
-                  sandboxPolicy: { type: "dangerFullAccess" },
+                  sandboxPolicy: { type: "readOnly" },
                   summary: "detailed",
                   collaborationMode: { mode: "default", settings: { model: "gpt-5.4" } },
                 },
@@ -6947,7 +6930,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                     model: "gpt-5.4",
                     approvalPolicy: "never",
                     approvalsReviewer: "user",
-                    sandboxPolicy: { type: "dangerFullAccess" },
+                    sandboxPolicy: { type: "readOnly" },
                     summary: "detailed",
                     collaborationMode: { mode: "default", settings: { model: "gpt-5.4" } },
                   },

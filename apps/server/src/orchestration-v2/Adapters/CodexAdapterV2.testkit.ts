@@ -153,13 +153,41 @@ const decodeCodexAppServerReplayTranscript = Schema.decodeUnknownEffect(
   CodexReplay.CodexAppServerReplayTranscript,
 );
 
+const CODEX_THREAD_REQUESTS = new Set(["thread/start", "thread/resume", "thread/fork"]);
+
+/** Most transcripts were recorded before tutor sessions pinned Codex's thread config and turn policy. */
+function alignCodexTranscriptToTutorPolicy(
+  transcript: ProviderReplayTranscript,
+): ProviderReplayTranscript {
+  return {
+    ...transcript,
+    entries: transcript.entries.map((entry) => {
+      if (entry.type !== "expect_outbound") return entry;
+      const { frame } = entry;
+      if (!Predicate.isObject(frame) || !Predicate.isObject(frame.params)) return entry;
+      const { method, params } = frame;
+      if (method === "turn/start") {
+        const pinned = { ...params, ...CodexAdapterV2.CODEX_TUTOR_TURN_POLICY };
+        return { ...entry, frame: { ...frame, params: pinned } };
+      }
+      if (typeof method !== "string" || !CODEX_THREAD_REQUESTS.has(method)) return entry;
+      if (!Predicate.isObject(params.config)) return entry;
+      const pinned = {
+        ...params,
+        config: { ...params.config, ...CodexAdapterV2.CODEX_THREAD_CONFIG },
+      };
+      return { ...entry, frame: { ...frame, params: pinned } };
+    }),
+  };
+}
+
 export const CodexOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness<
   CodexReplay.CodexAppServerReplayTranscript,
   CodexOrchestratorReplayHarnessError
 > = {
   driver: CodexAdapterV2.CODEX_DRIVER_KIND,
   decodeTranscript: (transcript) =>
-    decodeCodexAppServerReplayTranscript(transcript).pipe(
+    decodeCodexAppServerReplayTranscript(alignCodexTranscriptToTutorPolicy(transcript)).pipe(
       Effect.mapError(
         (cause) =>
           new CodexReplayTranscriptDecodeError({

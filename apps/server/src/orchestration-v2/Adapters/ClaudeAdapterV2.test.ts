@@ -52,6 +52,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  TUTOR_MCP_TOOL_NAMES,
 } from "@aprende/contracts";
 import { mcpAppFromToolItem } from "@aprende/shared/toolOutput";
 import { assert, describe, it } from "@effect/vitest";
@@ -566,10 +567,8 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
   });
 
   it("matches the read-only allowlist to the advertised toolkit annotations", () => {
-    const readOnlyToolNames = [
-      ...Object.values(LearnToolkit.tools),
-      ...Object.values(HtmlToolkit.tools),
-    ]
+    const tutorTools = [...Object.values(LearnToolkit.tools), ...Object.values(HtmlToolkit.tools)];
+    const readOnlyToolNames = tutorTools
       .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
       .map((tool) => `mcp__aprende__${tool.name}`)
       .sort();
@@ -578,6 +577,23 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       [...ClaudeAdapterV2.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS].sort(),
       readOnlyToolNames,
     );
+
+    // Codex refuses any non-read-only MCP tool under its pinned never + readOnly tutor policy.
+    const byName = new Map<string, (typeof tutorTools)[number]>(
+      tutorTools.map((tool) => [tool.name, tool]),
+    );
+    for (const name of TUTOR_MCP_TOOL_NAMES) {
+      const tool = byName.get(name);
+      assert.exists(tool, `tutor MCP tool ${name} must exist in LearnToolkit or HtmlToolkit`);
+      assert.isTrue(
+        Context.get(tool.annotations, Tool.Readonly),
+        `tutor MCP tool ${name} must be annotated Readonly: true`,
+      );
+      assert.isFalse(
+        Context.get(tool.annotations, Tool.Destructive),
+        `tutor MCP tool ${name} must be annotated Destructive: false`,
+      );
+    }
   });
 });
 
