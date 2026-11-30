@@ -117,6 +117,11 @@ const PoseProblemTool = Tool.make("pose_problem", {
         description: "The id of an earlier problem this retests in a new form.",
       }),
     ),
+    planNodeId: Schema.optional(
+      Schema.String.annotate({
+        description: "Optional plan node id this problem practices.",
+      }),
+    ),
     workspace: Schema.optional(
       Schema.Struct({
         name: Schema.optional(

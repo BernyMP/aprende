@@ -235,6 +235,8 @@ export const LearningProblemView = Schema.Struct({
   parts: Schema.Array(Schema.String),
   targets: Schema.Array(LearningProblemTarget),
   retestOf: Schema.NullOr(Schema.String),
+  /** The plan node this problem practices. */
+  planNodeId: Schema.NullOr(Schema.String),
   status: LearningProblemStatus,
   /** The revealed hints, in order; every hint once concluded. */
   hints: Schema.Array(Schema.String),
@@ -247,6 +249,84 @@ export const LearningProblemView = Schema.Struct({
   workspace: Schema.NullOr(LearningProblemWorkspace),
 });
 export type LearningProblemView = typeof LearningProblemView.Type;
+
+/**
+ * How far a plan node holds. `started` has only predictions; `answered` passed an ungraded
+ * recall check; `verified` passed a graded check or a solved problem; `shaky` failed one, or
+ * the learner did not know, and needs repair.
+ */
+export const LearningPlanNodeMastery = Schema.Literals([
+  "ahead",
+  "started",
+  "answered",
+  "verified",
+  "shaky",
+]);
+export type LearningPlanNodeMastery = typeof LearningPlanNodeMastery.Type;
+
+type MasteryQuestion = Pick<
+  LearningQuestionView,
+  "purpose" | "format" | "planNodeId" | "status"
+> & {
+  readonly answer: Pick<LearningAnswer, "correct" | "dontKnow" | "answeredAt"> | null;
+};
+type MasteryProblem = Pick<LearningProblemView, "planNodeId" | "status"> & {
+  readonly conclusion: Pick<LearningProblemConclusion, "outcome" | "concludedAt"> | null;
+};
+
+/**
+ * Each plan node's mastery from its checks and problems, in the order they were answered. Only
+ * a graded pass clears a graded failure; nodes with nothing answered are absent, so `ahead`.
+ */
+export function planNodeMastery(
+  questions: ReadonlyArray<MasteryQuestion>,
+  problems: ReadonlyArray<MasteryProblem>,
+): ReadonlyMap<string, LearningPlanNodeMastery> {
+  type Result = "pass" | "fail" | "recall" | "recallUnknown";
+  const results = new Map<string, Array<{ readonly at: string; readonly result: Result }>>();
+  const predicted = new Set<string>();
+  const add = (nodeId: string, at: string, result: Result) =>
+    results.set(nodeId, [...(results.get(nodeId) ?? []), { at, result }]);
+  for (const question of questions) {
+    const { answer, planNodeId } = question;
+    if (planNodeId === null || question.status !== "answered" || answer === null) continue;
+    if (question.purpose === "predict") predicted.add(planNodeId);
+    if (question.purpose !== "check") continue;
+    if (question.format === "recall")
+      add(planNodeId, answer.answeredAt, answer.dontKnow ? "recallUnknown" : "recall");
+    else
+      add(
+        planNodeId,
+        answer.answeredAt,
+        !answer.dontKnow && answer.correct === true ? "pass" : "fail",
+      );
+  }
+  for (const problem of problems) {
+    const { conclusion, planNodeId } = problem;
+    if (planNodeId === null || problem.status !== "concluded" || conclusion === null) continue;
+    add(planNodeId, conclusion.concludedAt, conclusion.outcome === "solved" ? "pass" : "fail");
+  }
+
+  const mastery = new Map<string, LearningPlanNodeMastery>();
+  for (const nodeId of predicted) mastery.set(nodeId, "started");
+  for (const [nodeId, events] of results) {
+    let state: LearningPlanNodeMastery = "ahead";
+    let gradedFailed = false;
+    // A stable sort, so results answered at the same moment keep their order.
+    for (const { result } of events.toSorted((a, b) => a.at.localeCompare(b.at))) {
+      if (result === "pass") {
+        state = "verified";
+        gradedFailed = false;
+      } else if (result === "fail") {
+        state = "shaky";
+        gradedFailed = true;
+      } else if (result === "recallUnknown") state = "shaky";
+      else if (!gradedFailed && state !== "verified") state = "answered";
+    }
+    mastery.set(nodeId, state);
+  }
+  return mastery;
+}
 
 export const LEARNING_MAX_OUTLINE_TOPICS = 60;
 const TopicTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(200));

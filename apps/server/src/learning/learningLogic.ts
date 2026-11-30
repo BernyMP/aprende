@@ -82,15 +82,24 @@ export function questionDraftProblem(
   }
   if (graded && (draft.explanation ?? "").trim().length === 0)
     return "Graded questions need an explanation, shown after the learner answers.";
-  if (draft.planNodeId !== undefined && planNodeIds !== null && !planNodeIds.has(draft.planNodeId))
-    return `planNodeId "${draft.planNodeId}" is not a node of the current plan.`;
   if (draft.purpose === "predict" || draft.purpose === "check") {
     if (planNodeIds === null)
       return "Teach after planning: call finish_measuring, then set_plan, then ask predict and check questions on its nodes. Use measure questions until then.";
     if (draft.planNodeId === undefined)
       return "Predict and check questions need the planNodeId they teach.";
   }
-  return undefined;
+  return planNodeIdProblem(draft.planNodeId, planNodeIds);
+}
+
+function planNodeIdProblem(
+  planNodeId: string | undefined,
+  planNodeIds: ReadonlySet<string> | null,
+): string | undefined {
+  if (planNodeId === undefined) return undefined;
+  if (planNodeIds === null) return "planNodeId needs a plan from set_plan.";
+  return planNodeIds.has(planNodeId)
+    ? undefined
+    : `planNodeId "${planNodeId}" is not a node of the current plan.`;
 }
 
 export interface StrandDraft {
@@ -286,6 +295,7 @@ export interface ProblemDraft {
   readonly modelSolution: string;
   readonly hints: ReadonlyArray<string>;
   readonly retestOf?: string | undefined;
+  readonly planNodeId?: string | undefined;
   readonly workspace?: WorkspaceDraft | undefined;
 }
 
@@ -371,7 +381,10 @@ export function practiceFolderName(name: string, problemId: string): string {
 }
 
 /** The reason a problem cannot be shown, or undefined when it is valid. */
-export function problemDraftProblem(draft: ProblemDraft): string | undefined {
+export function problemDraftProblem(
+  draft: ProblemDraft,
+  planNodeIds: ReadonlySet<string> | null,
+): string | undefined {
   if (draft.statement.trim().length === 0) return "The problem statement is empty.";
   if (draft.targets.length === 0 || draft.targets.some((target) => target.trim().length === 0))
     return "Name at least one target: a proposition id from graph_search, or a short name.";
@@ -390,6 +403,8 @@ export function problemDraftProblem(draft: ProblemDraft): string | undefined {
     if (parts.some((part) => part.trim().length > LEARNING_MAX_PROBLEM_PART_CHARS))
       return `Keep each part to ${LEARNING_MAX_PROBLEM_PART_CHARS} characters: it names one answer. The shared setup belongs in the statement.`;
   }
+  const nodeProblem = planNodeIdProblem(draft.planNodeId, planNodeIds);
+  if (nodeProblem !== undefined) return nodeProblem;
   return draft.workspace === undefined ? undefined : workspaceDraftProblem(draft.workspace);
 }
 
@@ -438,6 +453,7 @@ export interface StoredProblem {
   readonly targets: ReadonlyArray<LearningProblemTarget>;
   readonly hintCount: number;
   readonly retestOf: string | null;
+  readonly planNodeId: string | null;
   readonly workspace: LearningProblemWorkspace | null;
 }
 

@@ -84,6 +84,12 @@ describe("questionDraftProblem", () => {
     ["refuses an unknown plan node", { ...base, planNodeId: "zz" }, plan, "not a node"],
     ["refuses teaching before a plan exists", { ...base, planNodeId: undefined }, null, "set_plan"],
     [
+      "refuses a plan node before a plan exists",
+      { ...base, purpose: "measure" as const },
+      null,
+      "planNodeId needs a plan",
+    ],
+    [
       "measures before a plan exists",
       { ...base, purpose: "measure" as const, planNodeId: undefined },
       null,
@@ -283,7 +289,18 @@ describe("problemDraftProblem", () => {
       "files",
     ],
   ] as const)("%s", (_name, draft, expected) => {
-    const problem = problemDraftProblem(draft);
+    const problem = problemDraftProblem(draft, null);
+    if (expected === undefined) expect(problem).toBeUndefined();
+    else expect(problem).toContain(expected);
+  });
+
+  it.each([
+    ["accepts a plan node", { ...base, planNodeId: "n1" }, new Set(["n1"]), undefined],
+    ["accepts no plan node once a plan exists", base, new Set(["n1"]), undefined],
+    ["refuses an unknown plan node", { ...base, planNodeId: "zz" }, new Set(["n1"]), "not a node"],
+    ["refuses a plan node before a plan exists", { ...base, planNodeId: "n1" }, null, "set_plan"],
+  ] as const)("%s", (_name, draft, nodes, expected) => {
+    const problem = problemDraftProblem(draft, nodes);
     if (expected === undefined) expect(problem).toBeUndefined();
     else expect(problem).toContain(expected);
   });
@@ -318,6 +335,7 @@ describe("formatSolutionMessage", () => {
     ],
     hintCount: 3,
     retestOf: "prob-0",
+    planNodeId: null,
     workspace: null,
   };
 

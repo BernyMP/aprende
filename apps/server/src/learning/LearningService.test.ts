@@ -476,6 +476,160 @@ it.effect("keeps one card open at a time and retests only problems of the same s
   }),
 );
 
+type Learning = LearningService.LearningService["Service"];
+
+/** Poses a problem, submits work and concludes it, a second apart so the order is clear. */
+const practise = Effect.fn(function* (
+  learning: Learning,
+  outcome: "solved" | "partial" | "missed",
+  planNodeId?: string,
+) {
+  yield* TestClock.adjust("1 second");
+  const { problemId } = yield* learning.poseProblem(threadId, {
+    ...problemDraft,
+    ...(planNodeId === undefined ? {} : { planNodeId }),
+  });
+  yield* learning.submitSolution({ threadId, problemId, text: "Work.", gaveUp: false });
+  yield* learning.concludeProblem(threadId, {
+    problemId,
+    outcome,
+    verdict: "Judged.",
+    retest: false,
+  });
+});
+
+/** Asks a question on a plan node and answers it, a second after whatever came before. */
+const answerOn = Effect.fn(function* (
+  learning: Learning,
+  planNodeId: string,
+  answer: "right" | "wrong" | "dontKnow" | "recall" | "recallDontKnow",
+  purpose: "predict" | "check" = "check",
+) {
+  yield* TestClock.adjust("1 second");
+  const recall = answer === "recall" || answer === "recallDontKnow";
+  const { questionId } = yield* learning.askQuestion(
+    threadId,
+    recall
+      ? {
+          purpose,
+          format: "recall",
+          question: "What does an edge mean?",
+          modelAnswer: "A must come before B.",
+          explanation: "Edges point from prerequisite to dependent.",
+          planNodeId,
+        }
+      : { ...measureQuestion, purpose, planNodeId },
+  );
+  const options = (yield* learning.getThreadState(threadId)).questions.at(-1)!.options;
+  const right = options.indexOf("A must come before B");
+  yield* learning.answer({
+    threadId,
+    questionId,
+    selectedOptions:
+      recall || answer === "dontKnow"
+        ? []
+        : [answer === "right" ? right : (right + 1) % options.length],
+    ...(answer === "recall" ? { text: "A comes first." } : {}),
+    dontKnow: answer === "dontKnow" || answer === "recallDontKnow",
+  });
+});
+
+it.effect("links a problem to a node of the plan and follows it as the current step", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const early = yield* learning
+        .poseProblem(threadId, { ...problemDraft, planNodeId: "a" })
+        .pipe(Effect.flip);
+      assert.include(early.message, "set_plan");
+      yield* learning.setPlan(threadId, {
+        nodes: [
+          { id: "a", title: "A" },
+          { id: "b", title: "B" },
+        ],
+        edges: [{ from: "a", to: "b" }],
+      });
+      const unknown = yield* learning
+        .poseProblem(threadId, { ...problemDraft, planNodeId: "zz" })
+        .pipe(Effect.flip);
+      assert.include(unknown.message, "not a node");
+
+      yield* answerOn(learning, "a", "right");
+      assert.equal((yield* learning.getThreadState(threadId)).currentNodeId, "a");
+      yield* practise(learning, "solved", "b");
+      const state = yield* learning.getThreadState(threadId);
+      assert.equal(state.problems.at(-1)?.planNodeId, "b");
+      assert.equal(state.currentNodeId, "b");
+
+      // A problem on no node leaves the learner where they were.
+      yield* practise(learning, "solved");
+      const after = yield* learning.getThreadState(threadId);
+      assert.isNull(after.problems.at(-1)?.planNodeId);
+      assert.equal(after.currentNodeId, "b");
+      yield* answerOn(learning, "a", "right");
+      assert.equal((yield* learning.getThreadState(threadId)).currentNodeId, "a");
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
+
+it.effect("marks a planned lesson learned only once every step is checked", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const projectId = ProjectId.make("project-learning");
+      const outline = yield* learning.editOutline({
+        projectId,
+        ops: [{ type: "add", title: "Plans" }],
+      });
+      yield* learning.setLessonTopic({ projectId, threadId, topicId: outline.topics[0]!.id });
+      yield* learning.setPlan(threadId, {
+        nodes: [
+          { id: "edges", title: "Edges" },
+          { id: "cycles", title: "Cycles" },
+          { id: "order", title: "Order" },
+          { id: "schedule", title: "Scheduling" },
+          { id: "sort", title: "Sorting" },
+        ],
+        edges: [],
+      });
+      const refusal = Effect.map(
+        learning.markTopicLearned(threadId).pipe(Effect.flip),
+        (error) => error.message,
+      );
+
+      const untouched = yield* refusal;
+      for (const title of ["Edges", "Cycles", "Order", "Scheduling", "Sorting"])
+        assert.include(untouched, title);
+
+      yield* answerOn(learning, "edges", "wrong", "predict");
+      yield* answerOn(learning, "cycles", "wrong");
+      yield* answerOn(learning, "order", "recallDontKnow");
+      yield* practise(learning, "missed", "schedule");
+      yield* answerOn(learning, "sort", "right");
+      // A prediction starts a step, and an ungraded recall does not clear a failed check.
+      yield* answerOn(learning, "edges", "dontKnow", "predict");
+      yield* answerOn(learning, "cycles", "recall");
+      const shaky = yield* refusal;
+      for (const title of ["Edges", "Cycles", "Order", "Scheduling"]) assert.include(shaky, title);
+      assert.notInclude(shaky, "Sorting");
+
+      yield* answerOn(learning, "edges", "right");
+      yield* practise(learning, "solved", "cycles");
+      yield* answerOn(learning, "order", "recall");
+      yield* practise(learning, "partial", "schedule");
+      const scheduling = yield* refusal;
+      assert.include(scheduling, "Scheduling");
+      assert.notInclude(scheduling, "Cycles");
+      yield* answerOn(learning, "schedule", "right");
+
+      yield* learning.markTopicLearned(threadId);
+      assert.equal((yield* learning.getThreadState(threadId)).topic?.status, "learned");
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
+
 it.effect("links propositions across sessions instead of duplicating them", () =>
   Effect.gen(function* () {
     const sent = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -1109,6 +1263,14 @@ it.effect("applies the tutor's outline changes only once the learner accepts the
       assert.equal(yield* lessonsOnEigen, 0);
       yield* moveTo(projectId);
 
+      // Without a plan, a lesson is learned once the learner solved a practice problem.
+      const uncheckedError = yield* learning.markTopicLearned(threadId).pipe(Effect.flip);
+      assert.include(uncheckedError.message, "solved practice problem");
+      yield* practise(learning, "partial");
+      yield* learning.poseProblem(threadId, problemDraft);
+      const stillUnchecked = yield* learning.markTopicLearned(threadId).pipe(Effect.flip);
+      assert.include(stillUnchecked.message, "solved practice problem");
+      yield* practise(learning, "solved");
       yield* learning.markTopicLearned(threadId);
       assert.equal((yield* learning.getThreadState(threadId)).topic?.status, "learned");
 

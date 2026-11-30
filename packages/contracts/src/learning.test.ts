@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isBlankStrandPhrase, learningStrandLevel } from "./learning.ts";
+import {
+  isBlankStrandPhrase,
+  learningStrandLevel,
+  planNodeMastery,
+  type LearningProblemOutcome,
+  type LearningProblemStatus,
+  type LearningQuestionFormat,
+  type LearningQuestionPurpose,
+  type LearningQuestionStatus,
+} from "./learning.ts";
 
 describe("isBlankStrandPhrase", () => {
   it.each([
@@ -25,5 +34,126 @@ describe("learningStrandLevel", () => {
     [{ solid: "Reading an interface", breaksAt: "Optional still has a type" }, "partial"],
   ] as const)("reads %j as %s", (strand, level) => {
     expect(learningStrandLevel({ name: "Strand", startFrom: "Anything", ...strand })).toBe(level);
+  });
+});
+
+describe("planNodeMastery", () => {
+  let clock = 0;
+  const at = () => `2026-11-01T00:00:${String(clock++).padStart(2, "0")}.000Z`;
+  const question = (
+    purpose: LearningQuestionPurpose,
+    format: LearningQuestionFormat,
+    answer: { readonly correct?: boolean | null; readonly dontKnow?: boolean } | null,
+    status: LearningQuestionStatus = answer === null ? "open" : "answered",
+    planNodeId: string | null = "n",
+  ) => ({
+    kind: "question" as const,
+    purpose,
+    format,
+    planNodeId,
+    status,
+    answer:
+      answer === null
+        ? null
+        : {
+            correct: answer.correct ?? (format === "choice" ? false : null),
+            dontKnow: answer.dontKnow ?? false,
+            answeredAt: at(),
+          },
+  });
+  const problem = (
+    outcome: LearningProblemOutcome | null,
+    status: LearningProblemStatus = outcome === null ? "open" : "concluded",
+    planNodeId: string | null = "n",
+  ) => ({
+    kind: "problem" as const,
+    planNodeId,
+    status,
+    conclusion: outcome === null ? null : { outcome, concludedAt: at() },
+  });
+  const predict = (correct: boolean | null, dontKnow = false) =>
+    question("predict", correct === null ? "recall" : "choice", { correct, dontKnow });
+  const choice = (correct: boolean, dontKnow = false) =>
+    question("check", "choice", { correct, dontKnow });
+  const recall = (dontKnow: boolean) => question("check", "recall", { dontKnow });
+
+  type Event = ReturnType<typeof question> | ReturnType<typeof problem>;
+  it.each<readonly [string, string, () => ReadonlyArray<Event>]>([
+    ["no activity", "ahead", () => []],
+    ["an open question", "ahead", () => [question("check", "choice", null)]],
+    ["a skipped question", "ahead", () => [question("check", "choice", null, "skipped")]],
+    ["an open problem", "ahead", () => [problem(null)]],
+    ["a submitted problem", "ahead", () => [problem(null, "submitted")]],
+    ["a skipped problem", "ahead", () => [problem(null, "skipped")]],
+    ["a right prediction", "started", () => [predict(true)]],
+    ["a wrong prediction", "started", () => [predict(false)]],
+    ["a prediction they did not know", "started", () => [predict(false, true)]],
+    ["a recall prediction", "started", () => [predict(null)]],
+    ["an answered recall check", "answered", () => [recall(false)]],
+    ["a recall check they did not know", "shaky", () => [recall(true)]],
+    ["a repaired recall check", "answered", () => [recall(true), recall(false)]],
+    ["a correct choice check", "verified", () => [choice(true)]],
+    ["a wrong choice check", "shaky", () => [choice(false)]],
+    ["a choice check they did not know", "shaky", () => [choice(false, true)]],
+    ["a wrong choice check, then a recall check", "shaky", () => [choice(false), recall(false)]],
+    ["a wrong choice check, then a right one", "verified", () => [choice(false), choice(true)]],
+    ["a right choice check, then a recall check", "verified", () => [choice(true), recall(false)]],
+    [
+      "a right choice check, then a recall they did not know",
+      "shaky",
+      () => [choice(true), recall(true)],
+    ],
+    ["a solved problem", "verified", () => [problem("solved")]],
+    ["a partial problem", "shaky", () => [problem("partial")]],
+    ["a missed problem", "shaky", () => [problem("missed")]],
+    ["a partial problem, then a recall check", "shaky", () => [problem("partial"), recall(false)]],
+    ["a missed problem, then a recall check", "shaky", () => [problem("missed"), recall(false)]],
+    [
+      "a partial problem, then a solved one",
+      "verified",
+      () => [problem("partial"), problem("solved")],
+    ],
+    [
+      "a missed problem, then a solved one",
+      "verified",
+      () => [problem("missed"), problem("solved")],
+    ],
+    [
+      "a right choice check, then a missed problem",
+      "shaky",
+      () => [choice(true), problem("missed")],
+    ],
+    ["a prediction, then a right check", "verified", () => [predict(false), choice(true)]],
+    ["a problem on no plan node", "ahead", () => [problem("missed", "concluded", null)]],
+  ])("%s is %s", (_name, expected, make) => {
+    clock = 0;
+    const events = make();
+    const mastery = planNodeMastery(
+      events.flatMap((event) => (event.kind === "question" ? [event] : [])),
+      events.flatMap((event) => (event.kind === "problem" ? [event] : [])),
+    );
+    expect(mastery.get("n") ?? "ahead").toBe(expected);
+  });
+
+  it("orders questions and problems by when they were answered", () => {
+    clock = 0;
+    const early = choice(true);
+    const missed = problem("missed");
+    const late = choice(true);
+    expect(planNodeMastery([early], [missed]).get("n")).toBe("shaky");
+    expect(planNodeMastery([late], [missed]).get("n")).toBe("verified");
+  });
+
+  it("keeps each plan node apart", () => {
+    clock = 0;
+    const mastery = planNodeMastery(
+      [question("check", "choice", { correct: true }, "answered", "a")],
+      [problem("missed", "concluded", "b")],
+    );
+    expect([mastery.get("a"), mastery.get("b"), mastery.get("c")]).toEqual([
+      "verified",
+      "shaky",
+      undefined,
+    ]);
   });
 });

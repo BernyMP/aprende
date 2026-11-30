@@ -13,7 +13,9 @@ A session starts with what you want to understand. Type your goal in the compose
    start.
 3. **Your path.** The tutor draws a map from what you already know to the goal. An arrow means one
    idea has to come before the next. The map changes when teaching shows it was wrong, and it
-   highlights the step you are on.
+   highlights the step you are on. A step shows as checked once you pass a check question or
+   solve a practice problem on it, and as needing repair when one goes wrong, until a later
+   check passes.
 4. **One step at a time.** Before each guess you get what you need to think it through: the picture
    and the terms, never the answer. You then guess what comes next, get the explanation, and check
    yourself with a question that applies it. Check questions stay folded until you choose
@@ -120,7 +122,8 @@ command palette, or `mod+alt+o` (customize `notebook.open`).
   another topic, or under none, use the topic button next to it there.
 - **I already know this** marks a topic known. The tutor still checks it when a lesson builds on
   it, so marking it does not skip what you need.
-- The tutor marks a topic learned once a lesson's checks pass. A notebook's first session ends
+- The tutor marks a topic learned once every step on the lesson's path is checked, or, in a
+  lesson without a path, once you solve a practice problem. A notebook's first session ends
   with a suggested outline, and later lessons may suggest changes, such as a missing topic. A
   suggestion shows as a card in the lesson and on the notebook; nothing changes until you choose
   **Accept**.

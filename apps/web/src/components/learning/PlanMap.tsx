@@ -1,30 +1,56 @@
-import type { LearningPlan } from "@aprende/contracts";
-import { CheckIcon, CircleCheckIcon, CircleDotIcon, FlagIcon } from "lucide-react";
+import type { LearningPlan, LearningPlanNodeMastery } from "@aprende/contracts";
+import {
+  CheckIcon,
+  CircleAlertIcon,
+  CircleCheckIcon,
+  CircleDotIcon,
+  FlagIcon,
+  type LucideIcon,
+} from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { edgePath, layoutPlan, type PlacedNode } from "./PlanMap.logic";
 
-type StepState = "done" | "current" | "todo";
-
-const STEP_CLASS: Record<StepState, string> = {
-  done: "border-success/40 bg-success/10 text-foreground",
-  current: "border-info bg-info/10 font-medium text-foreground ring-3 ring-info/15",
-  todo: "border-border bg-card text-card-foreground",
+const STEP_CLASS: Record<LearningPlanNodeMastery, string> = {
+  verified: "border-success/40 bg-success/10 text-foreground",
+  answered: "border-border bg-muted/50 text-foreground",
+  shaky: "border-warning/50 bg-warning/10 text-foreground",
+  started: "border-border bg-card text-card-foreground",
+  ahead: "border-border bg-card text-card-foreground",
 };
 
-const STEP_LABEL: Record<StepState, string> = {
-  done: "Done",
-  current: "You are here",
-  todo: "Ahead",
+const STEP_ICON: Record<LearningPlanNodeMastery, LucideIcon | null> = {
+  verified: CheckIcon,
+  answered: CheckIcon,
+  shaky: CircleAlertIcon,
+  started: CircleDotIcon,
+  ahead: null,
+};
+
+const ICON_CLASS: Record<LearningPlanNodeMastery, string> = {
+  verified: "text-success",
+  answered: "text-muted-foreground",
+  shaky: "text-warning",
+  started: "text-muted-foreground",
+  ahead: "text-muted-foreground",
+};
+
+const STEP_LABEL: Record<LearningPlanNodeMastery, string> = {
+  verified: "Verified",
+  answered: "Answered",
+  shaky: "Needs repair",
+  started: "Started",
+  ahead: "Ahead",
 };
 
 function Step(props: {
   readonly node: PlacedNode;
-  readonly state: StepState;
+  readonly mastery: LearningPlanNodeMastery;
+  readonly current: boolean;
   readonly compact: boolean;
 }) {
-  const { node, state, compact } = props;
+  const { node, mastery, current, compact } = props;
   const box = { left: node.x, top: node.y, width: node.width, height: node.height };
   if (node.start) {
     return (
@@ -37,34 +63,39 @@ function Step(props: {
       </li>
     );
   }
-  const Icon = node.goal ? FlagIcon : state === "done" ? CheckIcon : CircleDotIcon;
+  // A current step that holds or needs repair keeps that look; only an untested one turns blue.
+  const untested = mastery === "ahead" || mastery === "started";
+  const Icon = node.goal ? FlagIcon : (STEP_ICON[mastery] ?? (current ? CircleDotIcon : null));
+  const statusLabel = current
+    ? mastery === "ahead"
+      ? "You are here"
+      : `You are here, ${STEP_LABEL[mastery].toLowerCase()}`
+    : STEP_LABEL[mastery];
   const step = (
     <li
       style={box}
       className={cn(
         "absolute flex items-center justify-center rounded-xl border leading-snug",
         compact ? "gap-1.5 px-2 text-xs" : "gap-2 px-3 text-sm",
-        STEP_CLASS[state],
-        node.goal && state === "todo" && "border-dashed border-foreground/30",
+        STEP_CLASS[mastery],
+        current && "font-medium ring-3 ring-info/15",
+        current && untested && "border-info bg-info/10 text-foreground",
+        node.goal && mastery === "ahead" && !current && "border-dashed border-foreground/30",
       )}
     >
       <span className="sr-only">
-        {STEP_LABEL[state]}
+        {statusLabel}
         {node.goal ? ", your goal" : ""}:
       </span>
-      {node.goal || state !== "todo" ? (
+      {Icon === null ? null : (
         <Icon
           aria-hidden
           className={cn(
             "size-3.5 shrink-0",
-            state === "done"
-              ? "text-success"
-              : state === "current"
-                ? "text-info"
-                : "text-muted-foreground",
+            current && untested ? "text-info" : ICON_CLASS[mastery],
           )}
         />
-      ) : null}
+      )}
       <span
         className={cn(
           "min-w-0 text-balance text-center",
@@ -88,13 +119,12 @@ function Step(props: {
 export function PlanMap(props: {
   readonly plan: Pick<LearningPlan, "nodes" | "edges">;
   readonly currentNodeId: string | null;
-  readonly visitedNodeIds: ReadonlySet<string>;
+  readonly mastery: ReadonlyMap<string, LearningPlanNodeMastery>;
 }) {
   const layout = layoutPlan(props.plan);
-  const stateOf = (id: string): StepState =>
-    id === props.currentNodeId ? "current" : props.visitedNodeIds.has(id) ? "done" : "todo";
+  const masteryOf = (id: string) => props.mastery.get(id) ?? "ahead";
   const walked = (node: PlacedNode | undefined) =>
-    node !== undefined && (node.start || stateOf(node.id) === "done");
+    node !== undefined && (node.start || masteryOf(node.id) === "verified");
   const byId = new Map(layout.nodes.map((node) => [node.id, node]));
   return (
     <div className="overflow-x-auto py-1">
@@ -120,7 +150,13 @@ export function PlanMap(props: {
         </svg>
         <ul aria-label="Steps on your path">
           {layout.nodes.map((node) => (
-            <Step key={node.id} node={node} state={stateOf(node.id)} compact={layout.compact} />
+            <Step
+              key={node.id}
+              node={node}
+              mastery={masteryOf(node.id)}
+              current={node.id === props.currentNodeId}
+              compact={layout.compact}
+            />
           ))}
         </ul>
       </div>

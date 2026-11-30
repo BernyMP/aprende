@@ -45,6 +45,18 @@ const ints = (value: unknown): ReadonlyArray<number> =>
   Array.isArray(value) ? value.filter((item): item is number => typeof item === "number") : [];
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
+/** The node ids of the latest plan among these calls, or null when none set one. */
+const planNodeIds = (made: ReadonlyArray<Call>): ReadonlySet<string> | null => {
+  const plan = made.findLast((call) => call.name === "set_plan");
+  if (plan === undefined) return null;
+  const nodes: ReadonlyArray<unknown> = Array.isArray(plan.input.nodes) ? plan.input.nodes : [];
+  return new Set(
+    nodes.flatMap((node) =>
+      typeof node === "object" && node !== null && "id" in node ? [text(node.id)] : [],
+    ),
+  );
+};
+
 const isCard = (call: Call) => call.name === "ask_question" || call.name === "pose_problem";
 const isGradedCard = (call: Call) =>
   call.name === "pose_problem" ||
@@ -152,6 +164,7 @@ function answerProblem(persona: Persona, call: Call, mocks: Mocks): string {
     targets: strings(call.input.targets).map((target) => resolveTarget(target, mocks)),
     hintCount: strings(call.input.hints).length,
     retestOf: text(call.input.retestOf) || null,
+    planNodeId: text(call.input.planNodeId) || null,
     workspace: null,
   };
   const scripted = persona.problems;
@@ -528,7 +541,10 @@ export function ruleVerdict(
       // The stub takes any parts; the server refuses some, such as one part or parts with a workspace.
       const refusal =
         parts.length > 0
-          ? problemDraftProblem(problem.input as unknown as ProblemDraft)
+          ? problemDraftProblem(
+              problem.input as unknown as ProblemDraft,
+              planNodeIds(made.slice(0, made.indexOf(problem))),
+            )
           : undefined;
       if (refusal !== undefined) return { pass: false, reason: `The app refuses it: ${refusal}` };
       // Without parts the card has one text box, so the judge reads what the statement asks for.
