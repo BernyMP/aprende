@@ -1,8 +1,10 @@
+import { planNodeMastery } from "@aprende/contracts";
 import { use } from "react";
 
 import { TimelineRowCtx, type TimelineRow } from "../chat/timelineRowContext";
 import { OutlineProposalCard } from "./OutlineProposalCard";
 import { PlanMap } from "./PlanMap";
+import { planProgress, planProgressText } from "./PlanMap.logic";
 import { ProblemCard } from "./ProblemCard";
 import { QuestionCard } from "./QuestionCard";
 import { StartingPoint } from "./StartingPoint";
@@ -68,14 +70,10 @@ export function LearningTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     return <p className="px-1 text-muted-foreground text-sm">The plan changed.</p>;
   }
   const { plan, currentNodeId } = state;
-  const visited = new Set(
-    state.questions.flatMap((question) =>
-      question.planNodeId !== null && question.status === "answered" ? [question.planNodeId] : [],
-    ),
-  );
+  const mastery = planNodeMastery(state.questions, state.problems);
+  const progress = planProgress(plan.nodes, mastery);
   const current = plan.nodes.find((node) => node.id === currentNodeId);
-  const done = plan.nodes.filter((node) => node.id !== currentNodeId && visited.has(node.id));
-  const steps = `${plan.nodes.length} ${plan.nodes.length === 1 ? "step" : "steps"}`;
+  const untouched = progress.checked === 0 && progress.shaky === 0;
   return (
     <section className="flex min-w-0 flex-col gap-3 px-1 py-2 text-sm" aria-label="Your path">
       <div className="flex flex-col gap-1.5">
@@ -84,23 +82,23 @@ export function LearningTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
         </p>
         <p className="text-pretty">
           {current === undefined ? (
-            done.length === 0 ? (
-              `${steps} from your starting point to your goal.`
+            untouched ? (
+              `${progress.steps} ${progress.steps === 1 ? "step" : "steps"} from your starting point to your goal.`
             ) : (
-              `${done.length} of ${steps} done.`
+              `${planProgressText(progress)}.`
             )
           ) : (
             <>
               You are here: <span className="font-medium">{current.title}</span>
               <span className="text-muted-foreground">
                 {" · "}
-                {done.length} of {steps} done
+                {planProgressText(progress)}
               </span>
             </>
           )}
         </p>
       </div>
-      <PlanMap plan={plan} currentNodeId={currentNodeId} visitedNodeIds={visited} />
+      <PlanMap plan={plan} currentNodeId={currentNodeId} mastery={mastery} />
     </section>
   );
 }

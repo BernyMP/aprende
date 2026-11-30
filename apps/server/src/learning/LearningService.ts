@@ -15,6 +15,7 @@ import {
   LearningProblemTarget,
   LearningProblemWorkspace,
   MessageId,
+  planNodeMastery,
   type LearningAnswerInput,
   type LearningAnswerResult,
   type LearnerProfilePatch,
@@ -36,6 +37,7 @@ import {
   type LearningProblemView,
   type LearningPlanEdge,
   type LearningPlanNode,
+  type LearningPlanNodeMastery,
   type LearningProposition,
   type LearningQuestionView,
   type LearningRevealHintInput,
@@ -300,6 +302,7 @@ interface ProblemRow {
   readonly hints_json: string;
   readonly hints_used: number;
   readonly retest_of: string | null;
+  readonly plan_node_id: string | null;
   readonly status: string;
   readonly attempt_json: string | null;
   readonly conclusion_json: string | null;
@@ -396,6 +399,13 @@ const encodeConclusion = Schema.encodeSync(Schema.fromJsonString(LearningProblem
 const decodeWorkspace = Schema.decodeUnknownSync(Schema.fromJsonString(LearningProblemWorkspace));
 const encodeWorkspace = Schema.encodeSync(Schema.fromJsonString(LearningProblemWorkspace));
 
+/** Why a plan step keeps its lesson's topic from being marked learned. */
+const MASTERY_REASON: Record<Exclude<LearningPlanNodeMastery, "verified" | "answered">, string> = {
+  ahead: "is not checked yet",
+  started: "has a prediction but no check yet",
+  shaky: "failed a check or problem and needs repair",
+};
+
 const fail = (message: string, cause?: unknown) =>
   new LearningError(cause === undefined ? { message } : { message, cause });
 
@@ -446,6 +456,7 @@ const storedProblem = (row: ProblemRow): StoredProblem => ({
   targets: decodeTargets(row.targets_json),
   hintCount: decodeStrings(row.hints_json).length,
   retestOf: row.retest_of,
+  planNodeId: row.plan_node_id,
   workspace: row.workspace_json === null ? null : decodeWorkspace(row.workspace_json),
 });
 
@@ -462,6 +473,7 @@ const problemView = (row: ProblemRow): LearningProblemView => {
     parts: problem.parts,
     targets: problem.targets,
     retestOf: problem.retestOf,
+    planNodeId: problem.planNodeId,
     status: row.status as LearningProblemView["status"],
     hints: concluded ? hints : hints.slice(0, row.hints_used),
     hintCount: hints.length,
@@ -717,13 +729,17 @@ export const layer = Layer.effect(
             ? null
             : decodeAssessment(assessmentRows[0].assessment_json);
         const questions = rows.map(questionView);
+        const problems = problemRows.map(problemView);
         const currentNodeId =
-          questions.findLast((question) => question.planNodeId !== null)?.planNodeId ?? null;
+          [...questions, ...problems]
+            .filter((item) => item.planNodeId !== null)
+            .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
+            .at(-1)?.planNodeId ?? null;
         return {
           threadId,
           phase: plan !== null ? "teach" : assessment !== null ? "plan" : "measure",
           questions,
-          problems: problemRows.map(problemView),
+          problems,
           assessment,
           plan,
           currentNodeId,
@@ -1182,7 +1198,13 @@ export const layer = Layer.effect(
     const poseProblem: LearningService["Service"]["poseProblem"] = Effect.fn(
       "LearningService.poseProblem",
     )(function* (threadId, draft) {
-      const problem = problemDraftProblem(draft);
+      const plan = yield* readPlan(threadId).pipe(
+        Effect.mapError(dbError("Could not read the plan.")),
+      );
+      const problem = problemDraftProblem(
+        draft,
+        plan === null ? null : new Set(plan.nodes.map((node) => node.id)),
+      );
       if (problem !== undefined) return yield* fail(problem);
       const program = checkProgram(draft.workspace?.checkCommand ?? "");
       if (program !== undefined && (yield* runtimes.isMissing(program)))
@@ -1243,6 +1265,7 @@ export const layer = Layer.effect(
                 hints_json: encodeStrings(draft.hints.map((hint) => hint.trim())),
                 hints_used: 0,
                 retest_of: draft.retestOf ?? null,
+                plan_node_id: draft.planNodeId ?? null,
                 status: "open",
                 attempt_json: null,
                 conclusion_json: null,
@@ -1663,6 +1686,29 @@ export const layer = Layer.effect(
         return yield* fail(
           "This lesson is not linked to an outline topic. Suggest one with propose_outline if it needs one.",
         );
+      const { plan, questions, problems } = yield* getThreadState(threadId);
+      if (plan === null) {
+        if (
+          !problems.some(
+            (problem) => problem.status === "concluded" && problem.conclusion?.outcome === "solved",
+          )
+        )
+          return yield* fail(
+            "Check understanding before marking this topic learned: conclude at least one solved practice problem or finish a planned lesson first.",
+          );
+      } else {
+        const mastery = planNodeMastery(questions, problems);
+        const unfinished = plan.nodes.flatMap((node) => {
+          const state = mastery.get(node.id) ?? "ahead";
+          return state === "verified" || state === "answered"
+            ? []
+            : [`"${node.title}" (${node.id}) ${MASTERY_REASON[state]}`];
+        });
+        if (unfinished.length > 0)
+          return yield* fail(
+            `Not every step on the plan is checked yet. ${unfinished.join("; ")}. Check or practice those steps before marking this topic learned.`,
+          );
+      }
       yield* changeOutline(
         lesson.projectId,
         [{ type: "setStatus", topicId: lesson.topic.id, status: "learned" }],
