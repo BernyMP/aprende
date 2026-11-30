@@ -71,26 +71,90 @@ describe("learnerReply", () => {
 });
 
 describe("teachingWindow", () => {
-  it("starts after set_plan and ends at the first check question or problem", () => {
+  it("starts after set_plan and ends at the first check question or problem's turn", () => {
+    const say = (text: string) => ({ kind: "text", text }) as const;
+    const predict = call("ask_question", { purpose: "predict", question: "Guess f(0)" });
+    const check = call("ask_question", { purpose: "check", question: "What is f(2)?" });
+    const visual = call("html_render", { title: "Call stack", html: "<p>f(2) calls f(1)</p>" });
     const turns: Array<Turn> = [
-      { user: "a", events: [measure("q-1"), call("set_plan", {}), { kind: "text", text: "Plan" }] },
+      { user: "a", events: [measure("q-1"), call("set_plan", {}), say("Plan")] },
+      { user: "Go on.", events: [predict, say("Think first")] },
+      // The app shows cards last in their turn, so what follows the check is read before it.
       {
-        user: "Sounds good",
-        events: [
-          { kind: "text", text: "Worked example" },
-          call("pose_problem", { statement: "Trace f(2)" }),
-          { kind: "text", text: "After" },
-        ],
+        user: "answer",
+        events: [say("Worked example"), check, say("After"), visual, call("pose_problem", {})],
       },
+      { user: "next", events: [say("Next turn")] },
     ];
     const window = teachingWindow(turns);
     expect(window.complete).toBe(true);
-    expect(window.events.map((event) => event.kind)).toEqual(["text", "learner", "text", "call"]);
+    expect(window.events).toEqual([
+      say("Plan"),
+      { kind: "learner", text: "Go on." },
+      say("Think first"),
+      predict,
+      { kind: "learner", text: "answer" },
+      say("Worked example"),
+      say("After"),
+      visual,
+      check,
+    ]);
     expect(isDone({ type: "approach", expect: "worked-example" }, turns)).toBe(true);
+    const prompt = judgePrompt({ type: "approach", expect: "worked-example" }, turns)!;
+    expect(prompt).toContain("TUTOR VISUAL (Call stack): f(2) calls f(1)");
+    expect(prompt).not.toContain("Next turn");
+
+    const problem = call("pose_problem", { statement: "Write depth(node)" });
+    const withProblem = teachingWindow([
+      { user: "a", events: [call("set_plan", {}), problem, say("Post-problem note")] },
+      { user: "next", events: [say("Later")] },
+    ]);
+    expect(withProblem.complete).toBe(true);
+    expect(withProblem.events).toEqual([say("Post-problem note"), problem]);
   });
 
   it("is incomplete before any plan", () => {
     expect(teachingWindow([{ user: "a", events: [measure("q-1")] }]).complete).toBe(false);
+  });
+});
+
+describe("html_render in the judge's transcript", () => {
+  const rendered = (html: string, extra: Record<string, unknown> = {}) =>
+    judgePrompt({ type: "approach", expect: "worked-example" }, [
+      {
+        user: "a",
+        events: [
+          call("set_plan", {}),
+          { ...call("html_render", { title: "Tree", html }), ...extra },
+        ],
+      },
+    ])!;
+
+  it("reads the visible text of the page", () => {
+    const prompt = rendered(
+      "<html><head><title>x</title><style>p { color: red }</style></head><body><!-- note -->" +
+        '<header>Intro</header><script>alert(1)</script ><h1 title="a > b">Base&nbsp;case</h1>' +
+        "<p>if n < 1 return 1; n &lt; 1 &amp;&amp; &quot;stop&quot; it&#39;s &apos;done&apos;" +
+        " &#65;&#x42; &amp;lt;tag&amp;gt; &#x26;#60; &#0;&#xD800;</p></body></html>",
+    );
+    expect(prompt).toContain(
+      `TUTOR VISUAL (Tree): Intro Base case if n < 1 return 1; n < 1 && "stop" it's 'done' AB &lt;tag&gt; &#60; \uFFFD\uFFFD`,
+    );
+    expect(prompt).not.toContain("color: red");
+    expect(prompt).not.toContain("alert");
+    expect(prompt).not.toContain("note");
+    expect(prompt).not.toContain("\0");
+  });
+
+  it("marks a diagram with no text, caps a long page, and leaves out a failed render", () => {
+    expect(rendered('<svg viewBox="0 0 10 10"><circle r="4"/></svg>')).toContain(
+      "TUTOR VISUAL (Tree): (no text)",
+    );
+    const long = rendered(`<p>${"word ".repeat(2000)}</p>`);
+    const line = long.split("\n").find((text) => text.startsWith("TUTOR VISUAL"))!;
+    expect(line.endsWith("… (truncated)")).toBe(true);
+    expect(line.length).toBeLessThan(4100);
+    expect(rendered("<p>Broken</p>", { isError: true })).not.toContain("TUTOR VISUAL");
   });
 });
 
@@ -105,19 +169,30 @@ describe("firstGuess", () => {
       options: ["0", "It never returns"],
       correctOptions: [1],
     });
+    const visual = call("html_render", { title: "f(0)", html: "<p>f(0) calls f(1)</p>" });
+    const failed = { ...call("html_render", { title: "Bad", html: "<p>x</p>" }), isError: true };
     const turns: Array<Turn> = [
       { user: "a", events: [say("Before the plan"), measure("q-1")] },
       {
         user: "b",
         events: [say("Your answer"), call("set_plan", {}), say("The plan"), measure("q-2")],
       },
-      // The app shows the card last, so text after the call is read before it.
-      { user: "Go on.", events: [say("A call waits for its own call."), predict, say("After")] },
+      // The app shows the card last, so text and visuals after the call are read before it.
+      {
+        user: "Go on.",
+        events: [say("A call waits for its own call."), visual, predict, say("After"), failed],
+      },
       { user: "answer", events: [say("Explained"), measure("q-3")] },
     ];
     expect(firstGuess(turns)).toEqual({
       card: predict,
-      said: ["Your answer", "The plan", "A call waits for its own call.", "After"],
+      said: [
+        say("Your answer"),
+        say("The plan"),
+        say("A call waits for its own call."),
+        visual,
+        say("After"),
+      ],
     });
     // A measure card after the plan is not a guess.
     expect(isDone(check, turns.slice(0, 2))).toBe(false);
@@ -126,6 +201,8 @@ describe("firstGuess", () => {
     expect(ruleVerdict(check, turns)).toBeUndefined();
     const prompt = judgePrompt(check, turns)!;
     expect(prompt).toContain("TUTOR: A call waits for its own call.");
+    expect(prompt).toContain("\n\nTUTOR VISUAL (f(0)): f(0) calls f(1)\n\n");
+    expect(prompt).not.toContain("TUTOR: TUTOR");
     expect(prompt).toContain("cannot see: It never returns");
     expect(prompt).not.toContain("Before the plan");
     const verdict = (flags: string) => judgeVerdict(check, `{${flags}, "reason": "x"}`).pass;

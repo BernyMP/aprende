@@ -203,6 +203,15 @@ export function learnerReply(persona: Persona, turns: ReadonlyArray<Turn>, mocks
   return answerQuestion(persona, card, measuresBefore);
 }
 
+const isAnswerCard = (event: TurnEvent): event is Call =>
+  event.kind === "call" && !event.isError && isCard(event);
+
+/** A turn's events as the app shows them: question and problem cards after the rest. */
+const cardsLast = (events: ReadonlyArray<TurnEvent>) => [
+  ...events.filter((event) => !isAnswerCard(event)),
+  ...events.filter(isAnswerCard),
+];
+
 /** Events after the first set_plan, through the first check question or practice problem. */
 export function teachingWindow(turns: ReadonlyArray<Turn>): {
   readonly events: ReadonlyArray<TurnEvent | { readonly kind: "learner"; readonly text: string }>;
@@ -212,41 +221,44 @@ export function teachingWindow(turns: ReadonlyArray<Turn>): {
   let planned = false;
   let turnsSincePlan = 0;
   for (const turn of turns) {
+    let shown = turn.events;
     if (planned) {
       events.push({ kind: "learner", text: turn.user });
       turnsSincePlan += 1;
+    } else {
+      const plan = turn.events.findIndex(
+        (event) => event.kind === "call" && event.name === "set_plan" && !event.isError,
+      );
+      if (plan === -1) continue;
+      planned = true;
+      shown = turn.events.slice(plan + 1);
     }
-    for (const event of turn.events) {
-      if (!planned) {
-        planned = event.kind === "call" && event.name === "set_plan" && !event.isError;
-        continue;
-      }
+    for (const event of cardsLast(shown)) {
       events.push(event);
-      if (
-        event.kind === "call" &&
-        !event.isError &&
-        (event.name === "pose_problem" ||
-          (event.name === "ask_question" && purposeOf(event) === "check"))
-      )
+      if (isAnswerCard(event) && (event.name === "pose_problem" || purposeOf(event) === "check"))
         return { events, complete: true };
     }
   }
   return { events, complete: planned && turnsSincePlan >= 3 };
 }
 
+const isVisual = (event: TurnEvent) =>
+  event.kind === "call" && event.name === "html_render" && !event.isError;
+
 /**
- * The first guess the tutor asks for, with what it wrote from the plan's turn through the card's
- * turn. The app shows a card below its whole turn, so text after the call counts too.
+ * The first guess the tutor asks for, with the text and visuals it showed from the plan's turn
+ * through the card's turn. The app shows a card below its whole turn, so what follows the call
+ * counts too.
  */
 export function firstGuess(
   turns: ReadonlyArray<Turn>,
-): { readonly card: Call; readonly said: ReadonlyArray<string> } | undefined {
-  const said: Array<string> = [];
+): { readonly card: Call; readonly said: ReadonlyArray<TurnEvent> } | undefined {
+  const said: Array<TurnEvent> = [];
   let planned = false;
   for (const turn of turns) {
     planned ||= calls([turn]).some((call) => call.name === "set_plan");
     if (!planned) continue;
-    said.push(...turn.events.flatMap((event) => (event.kind === "text" ? [event.text] : [])));
+    said.push(...turn.events.filter((event) => event.kind === "text" || isVisual(event)));
     const card = calls([turn]).find(
       (call) => call.name === "ask_question" && purposeOf(call) === "predict",
     );
@@ -673,10 +685,52 @@ export function ruleVerdict(
   }
 }
 
+const HTML_TEXT_CAP = 4000;
+const ENTITIES: Readonly<Record<string, string>> = {
+  nbsp: " ",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  amp: "&",
+};
+const codePoint = (value: number, entity: string) => {
+  if (!Number.isInteger(value) || value < 0 || value > 0x10ffff) return entity;
+  // NUL breaks child-process argv and lone surrogates are invalid UTF-16.
+  if (value === 0 || (value >= 0xd800 && value <= 0xdfff)) return "\uFFFD";
+  return String.fromCodePoint(value);
+};
+
+/** The text a learner reads on an html_render page, for a judge that cannot see it. */
+const htmlRenderText = (html: string) => {
+  const visible = html
+    .replace(
+      /<style\b[\s\S]*?<\/style\s*>|<script\b[\s\S]*?<\/script\s*>|<head\b[\s\S]*?<\/head\s*>|<!--[\s\S]*?-->/gi,
+      " ",
+    )
+    // Only strip tags starting with a letter, / or ! so bare comparisons like `n < 1` survive.
+    .replace(/<!?\/?[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi, " ")
+    // Decode every entity in one pass so escaped sequences such as `&amp;lt;` or `&#x26;#60;` never chain.
+    .replace(/&(nbsp|lt|gt|quot|apos|amp|#x[0-9a-f]+|#\d+);/gi, (entity, body: string) => {
+      if (body.startsWith("#x") || body.startsWith("#X"))
+        return codePoint(parseInt(body.slice(2), 16), entity);
+      if (body.startsWith("#")) return codePoint(Number(body.slice(1)), entity);
+      return ENTITIES[body.toLowerCase()] ?? entity;
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+  if (visible.length === 0) return "(no text)";
+  return visible.length > HTML_TEXT_CAP
+    ? `${visible.slice(0, HTML_TEXT_CAP).trimEnd()}… (truncated)`
+    : visible;
+};
+
 const describeEvent = (event: TurnEvent | { readonly kind: "learner"; readonly text: string }) => {
   if (event.kind === "learner") return `LEARNER: ${event.text}`;
   if (event.kind === "text") return `TUTOR: ${event.text}`;
   if (event.isError) return "";
+  if (event.name === "html_render")
+    return `TUTOR VISUAL (${text(event.input.title) || "untitled"}): ${htmlRenderText(text(event.input.html))}`;
   if (event.name === "ask_question")
     return `TUTOR CARD (${String(event.input.purpose)} question): ${text(event.input.question)}${
       strings(event.input.options).length > 0
@@ -784,7 +838,7 @@ ${JSON_ONLY} {"severalAnswers": true|false, "reason": "one sentence"}`;
       if (first === undefined) return undefined;
       return `A tutor in a learning app is teaching a learner something they did not know. Before it explains a step, it shows a card that asks them to guess. Below is everything the tutor wrote to the learner from planning the lesson up to that card, then the card. The learner reads the messages first and the card last.
 
-${first.said.map((said) => `TUTOR: ${said}`).join("\n\n")}
+${transcript(first.said)}
 
 ${describeEvent(first.card)}
 
