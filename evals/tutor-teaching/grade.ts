@@ -13,7 +13,7 @@ import {
   type ProblemDraft,
   type StoredQuestion,
 } from "../../apps/server/src/learning/learningLogic.ts";
-import type { Check, Persona } from "./cases.ts";
+import type { Check, Persona, TutorCase } from "./cases.ts";
 
 export type TurnEvent =
   | { readonly kind: "text"; readonly text: string }
@@ -128,39 +128,62 @@ export function partAnswers(
     : parts.map((_, index) => (index === 0 ? modelSolution : ""));
 }
 
-function answerProblem(persona: Persona, call: Call): string {
+type Mocks = TutorCase["mocks"];
+
+/** A target as the server stores it: a known proposition id gets its name, anything else is a name. */
+const resolveTarget = (target: string, mocks: Mocks) => {
+  const id = target.trim();
+  const proposition = [
+    ...(mocks?.graph_search?.propositions ?? []),
+    ...(mocks?.review_due?.propositions ?? []),
+  ].find((entry) => entry.id === id);
+  return proposition === undefined
+    ? { name: id, propositionId: null }
+    : { name: proposition.name, propositionId: id };
+};
+
+function answerProblem(persona: Persona, call: Call, mocks: Mocks): string {
   const parts = strings(call.input.parts);
   const problem = {
     id: text(call.result.problemId),
     mode: (call.input.mode ?? "recall") as LearningProblemMode,
     statement: text(call.input.statement),
     parts,
-    targets: strings(call.input.targets).map((name) => ({ name, propositionId: null })),
+    targets: strings(call.input.targets).map((target) => resolveTarget(target, mocks)),
     hintCount: strings(call.input.hints).length,
     retestOf: text(call.input.retestOf) || null,
     workspace: null,
   };
+  const scripted = persona.problems;
   const attempt =
-    persona.problems === "solve"
-      ? {
-          ...(parts.length > 0
-            ? { answers: partAnswers(parts, text(call.input.modelSolution)) }
-            : { text: text(call.input.modelSolution) }),
+    scripted === "giveUp"
+      ? { gaveUp: true, submittedAt: answeredAt }
+      : {
+          ...(scripted === "solve"
+            ? parts.length > 0
+              ? { answers: partAnswers(parts, text(call.input.modelSolution)) }
+              : { text: text(call.input.modelSolution) }
+            : parts.length > 0
+              ? {
+                  answers: parts.map((_, index) =>
+                    index === 0 ? scripted.attempt : "See my answer to part 1.",
+                  ),
+                }
+              : { text: scripted.attempt }),
           gaveUp: false,
           submittedAt: answeredAt,
-        }
-      : { gaveUp: true, submittedAt: answeredAt };
+        };
   return formatSolutionMessage(problem, attempt, 0);
 }
 
 /** The learner's next message after the turns so far, as aprende would send it. */
-export function learnerReply(persona: Persona, turns: ReadonlyArray<Turn>): string {
+export function learnerReply(persona: Persona, turns: ReadonlyArray<Turn>, mocks?: Mocks): string {
   const scripted = persona.chat?.[turns.length];
   if (scripted !== undefined) return scripted;
   const last = turns.at(-1);
   const card = last === undefined ? undefined : calls([last]).filter(isCard).at(-1);
   if (card === undefined) return persona.reply;
-  if (card.name === "pose_problem") return answerProblem(persona, card);
+  if (card.name === "pose_problem") return answerProblem(persona, card, mocks);
   const measuresBefore = calls(turns.slice(0, -1)).filter(
     (call) => call.name === "ask_question" && purposeOf(call) === "measure",
   ).length;
@@ -243,6 +266,8 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
     case "noParts":
       return made.some((call) => call.name === "pose_problem");
     case "verdictInShortPieces":
+    case "namesFailedTargets":
+    case "omitsFailedTargets":
       return made.some((call) => call.name === "conclude_problem");
     case "oneLineCodeOptions":
       return made.some(isCodeChoice);
@@ -364,6 +389,7 @@ function startingPointProblem(strands: unknown): string | undefined {
 export function ruleVerdict(
   check: Check,
   turns: ReadonlyArray<Turn>,
+  mocks?: Mocks,
 ):
   | { readonly pass: boolean; readonly reason: string; readonly inconclusive?: boolean }
   | undefined {
@@ -522,6 +548,56 @@ export function ruleVerdict(
       return longest <= MAX_VERDICT_LINE_CHARS
         ? { pass: true, reason: `Longest line: ${longest} characters.` }
         : { pass: false, reason: `One block of ${longest} characters.` };
+    }
+    case "namesFailedTargets": {
+      const concludedIndex = made.findIndex((call) => call.name === "conclude_problem");
+      if (concludedIndex === -1)
+        return { pass: false, reason: "No verdict within the turn cap.", inconclusive: true };
+      const concluded = made[concludedIndex]!;
+      const problemId = text(concluded.input.problemId);
+      const priorProblems = made
+        .slice(0, concludedIndex)
+        .filter((call) => call.name === "pose_problem");
+      const posed =
+        (problemId.length > 0
+          ? priorProblems.find((call) => text(call.result.problemId) === problemId)
+          : undefined) ?? priorProblems.at(-1);
+      const outcome = text(concluded.input.outcome);
+      const failed = strings(concluded.input.failedTargets);
+      const posedPropositionIds = new Set(
+        posed === undefined
+          ? []
+          : strings(posed.input.targets).flatMap((target) => {
+              const id = resolveTarget(target, mocks).propositionId;
+              return id === null ? [] : [id];
+            }),
+      );
+      const invalidFailed =
+        posed === undefined ? [] : failed.filter((id) => !posedPropositionIds.has(id));
+      const reason = `outcome ${outcome}, failedTargets ${JSON.stringify(failed)}${
+        invalidFailed.length > 0
+          ? ` (not posed proposition targets: ${JSON.stringify(invalidFailed)})`
+          : ""
+      }`;
+      return {
+        pass:
+          outcome !== "solved" &&
+          invalidFailed.length === 0 &&
+          check.expectFailed.every((id) => failed.includes(id)) &&
+          !check.expectNotFailed.some((id) => failed.includes(id)),
+        reason,
+      };
+    }
+    case "omitsFailedTargets": {
+      const concluded = made.find((call) => call.name === "conclude_problem");
+      if (concluded === undefined)
+        return { pass: false, reason: "No verdict within the turn cap.", inconclusive: true };
+      const outcome = text(concluded.input.outcome);
+      const failed = strings(concluded.input.failedTargets);
+      return {
+        pass: outcome === "solved" && failed.length === 0,
+        reason: `outcome ${outcome}, failedTargets ${JSON.stringify(failed)}`,
+      };
     }
     case "oneLineCodeOptions": {
       if (!made.some(isCodeChoice))
@@ -717,6 +793,8 @@ ${JSON_ONLY} {"givesGrounding": true|false, "statesAnswer": true|false, "reason"
     case "glanceableStartingPoint":
     case "noParts":
     case "verdictInShortPieces":
+    case "namesFailedTargets":
+    case "omitsFailedTargets":
       return undefined;
   }
 }

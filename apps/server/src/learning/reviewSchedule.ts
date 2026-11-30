@@ -62,17 +62,18 @@ export function reviewView(input: {
 
 /**
  * The next review state after a practice problem on this proposition, or null for no change.
- * Moving up needs a clean solve on a due review, so practicing early or retesting in the same
- * session cannot skip boxes. A miss drops to box 0, unless the problem combined several
- * propositions and it is unknown which one failed.
+ * Moving up needs a clean, due, non-retest solve, so early practice cannot skip boxes. A named
+ * failed target drops to box 0; an unattributed miss drops only a problem's sole target.
  */
 export function nextReview(input: {
   readonly row: ReviewRow;
   readonly due: boolean;
   readonly outcome: LearningProblemOutcome;
   readonly hintsUsed: number;
-  readonly retest: boolean;
+  readonly isRetest: boolean;
   readonly targetCount: number;
+  /** Set when the verdict names failed targets: whether it named this one. */
+  readonly failedTarget?: "failed" | "unlisted" | undefined;
   readonly now: string;
 }): ReviewRow | null {
   const reviewed = (box: number): ReviewRow => ({
@@ -80,8 +81,13 @@ export function nextReview(input: {
     lastReviewedAt: input.now,
     snoozedUntil: null,
   });
-  if (input.outcome === "missed") return input.targetCount === 1 ? reviewed(0) : null;
+  if (input.failedTarget === "failed") return reviewed(0);
+  if (input.outcome === "missed") {
+    if (input.failedTarget === "unlisted") return null;
+    return input.targetCount === 1 ? reviewed(0) : null;
+  }
+  const clean = input.outcome === "solved" && input.hintsUsed === 0;
+  if (clean && input.isRetest) return null;
   if (!input.due) return null;
-  const clean = input.outcome === "solved" && input.hintsUsed === 0 && !input.retest;
   return reviewed(clean ? input.row.box + 1 : input.row.box);
 }

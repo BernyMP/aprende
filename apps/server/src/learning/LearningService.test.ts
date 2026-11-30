@@ -608,6 +608,120 @@ it.effect("schedules practiced propositions for spaced review from practice outc
   }),
 );
 
+it.effect("moves reviews only for retests and the targets a verdict names as failed", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const recorded = yield* learning.recordGraph(threadId, {
+        propositions: [
+          { key: "edge", name: "Edges", statement: "Edges point forward." },
+          { key: "order", name: "Order", statement: "Prerequisites come first." },
+        ],
+        chains: [],
+      });
+      const [edgeId, orderId] = recorded.propositions.map((entry) => entry.id) as [string, string];
+      const reviewOf = (id: string) =>
+        Effect.map(learning.getKnowledge(), (knowledge) => {
+          const review = knowledge.reviews.find((entry) => entry.propositionId === id)!;
+          return { box: review.box, due: review.due, lastReviewedAt: review.lastReviewedAt };
+        });
+      const pose = Effect.fn(function* (
+        targets: ReadonlyArray<string>,
+        retestOf?: string | undefined,
+      ) {
+        const { problemId } = yield* learning.poseProblem(threadId, {
+          ...problemDraft,
+          targets,
+          ...(retestOf === undefined ? {} : { retestOf }),
+        });
+        yield* learning.submitSolution({ threadId, problemId, text: "Work.", gaveUp: false });
+        return problemId;
+      });
+      const conclude = (
+        problemId: string,
+        outcome: "solved" | "partial" | "missed",
+        extra?: { readonly retest?: boolean; readonly failedTargets?: ReadonlyArray<string> },
+      ) =>
+        learning.concludeProblem(threadId, {
+          problemId,
+          outcome,
+          verdict: "Judged.",
+          retest: extra?.retest ?? false,
+          ...(extra?.failedTargets === undefined ? {} : { failedTargets: extra.failedTargets }),
+        });
+      const problemOf = (problemId: string) =>
+        Effect.map(learning.getThreadState(threadId), (state) =>
+          state.problems.find((problem) => problem.id === problemId)!,
+        );
+
+      yield* TestClock.adjust("1 day");
+      // A clean solve on a retest is the same session checking a repair, not a spaced review.
+      const original = yield* pose(["prerequisites first"]);
+      yield* conclude(original, "missed");
+      yield* conclude(yield* pose([edgeId], original), "solved");
+      assert.deepEqual(yield* reviewOf(edgeId), { box: 0, due: true, lastReviewedAt: null });
+
+      // retest marks a later problem; it does not stop a miss from dropping the box.
+      yield* conclude(yield* pose([orderId]), "solved");
+      assert.equal((yield* reviewOf(orderId)).box, 1);
+      yield* TestClock.adjust("2 days");
+      yield* conclude(yield* pose([orderId]), "missed", { retest: true });
+      assert.equal((yield* reviewOf(orderId)).box, 0);
+
+      // Raise edge to box 1, due, and order to box 2, not due.
+      yield* TestClock.adjust("1 day");
+      yield* conclude(yield* pose([edgeId]), "solved");
+      yield* conclude(yield* pose([orderId]), "solved");
+      yield* TestClock.adjust("2 days");
+      yield* conclude(yield* pose([orderId]), "solved");
+      const before = { edge: yield* reviewOf(edgeId), order: yield* reviewOf(orderId) };
+      assert.deepEqual([before.edge.box, before.edge.due], [1, true]);
+      assert.deepEqual([before.order.box, before.order.due], [2, false]);
+
+      yield* conclude(yield* pose([edgeId, orderId]), "missed", { failedTargets: [edgeId] });
+      assert.equal((yield* reviewOf(edgeId)).box, 0);
+      assert.deepEqual(yield* reviewOf(orderId), before.order);
+
+      yield* TestClock.adjust("1 day");
+      yield* conclude(yield* pose([edgeId]), "solved");
+      yield* TestClock.adjust("2 days");
+      // A partial answer drops the named target and holds a due one beside it.
+      yield* conclude(yield* pose([orderId, edgeId]), "partial", { failedTargets: [orderId] });
+      const partial = { edge: yield* reviewOf(edgeId), order: yield* reviewOf(orderId) };
+      assert.deepEqual([partial.order.box, partial.order.due], [0, false]);
+      assert.deepEqual([partial.edge.box, partial.edge.due], [1, false]);
+      assert.notEqual(partial.edge.lastReviewedAt, before.edge.lastReviewedAt);
+      // ...and leaves one alone that is not due.
+      yield* conclude(yield* pose([orderId, edgeId]), "partial", { failedTargets: [orderId] });
+      assert.deepEqual(yield* reviewOf(edgeId), partial.edge);
+
+      // A name-only target still counts, so an unattributed miss cannot be blamed on edge.
+      yield* TestClock.adjust("2 days");
+      const mixed = yield* reviewOf(edgeId);
+      assert.deepEqual([mixed.box, mixed.due], [1, true]);
+      yield* conclude(yield* pose([edgeId, "cycles"]), "missed");
+      assert.deepEqual(yield* reviewOf(edgeId), mixed);
+      yield* conclude(yield* pose([edgeId, "cycles"]), "missed", { failedTargets: [edgeId] });
+      assert.equal((yield* reviewOf(edgeId)).box, 0);
+
+      const judged = yield* pose([edgeId, orderId]);
+      for (const refused of [
+        conclude(judged, "solved", { failedTargets: [edgeId] }),
+        conclude(judged, "missed", { failedTargets: ["prop-unknown"] }),
+        conclude(judged, "missed", { failedTargets: [" "] }),
+      ]) {
+        assert.isTrue(Exit.isFailure(yield* refused.pipe(Effect.exit)));
+        const problem = yield* problemOf(judged);
+        assert.equal(problem.status, "submitted");
+        assert.isNull(problem.conclusion);
+      }
+      yield* conclude(judged, "missed", { failedTargets: [edgeId, ` ${edgeId} `, edgeId] });
+      assert.deepEqual((yield* problemOf(judged)).conclusion?.failedTargets, [edgeId]);
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
+
 it.effect("adds the learner profile to what the tutor runs on, never to the editable prompt", () =>
   Effect.gen(function* () {
     const sent = yield* Ref.make<ReadonlyArray<string>>([]);

@@ -397,9 +397,14 @@ export function problemDraftProblem(draft: ProblemDraft): string | undefined {
 export function conclusionProblem(input: {
   readonly outcome: LearningProblemOutcome;
   readonly missType?: LearningMissType | undefined;
+  readonly failedTargets?: ReadonlyArray<string> | undefined;
 }): string | undefined {
-  return input.outcome === "solved" && input.missType !== undefined
-    ? "missType is only for partial or missed problems."
+  if (input.failedTargets?.some((id) => id.trim().length === 0))
+    return "Name each failed target by its proposition id.";
+  if (input.outcome !== "solved") return undefined;
+  if (input.missType !== undefined) return "missType is only for partial or missed problems.";
+  return (input.failedTargets?.length ?? 0) > 0
+    ? "failedTargets is only for partial or missed problems."
     : undefined;
 }
 
@@ -477,9 +482,11 @@ export function formatSolutionMessage(
   if (problem.retestOf !== null) lines.push(`Retest of: ${problem.retestOf}`);
   const work = attempt.text?.trim();
   const { workspace } = problem;
+  let hasAttempt = !attempt.gaveUp;
   if (problem.parts.length > 0) {
     const answers = problem.parts.map((_, index) => attempt.answers?.[index]?.trim() ?? "");
     const answered = answers.some((answer) => answer.length > 0);
+    hasAttempt ||= answered;
     if (attempt.gaveUp)
       lines.push(
         answered ? "They gave up. Their answers so far:" : "They gave up without an attempt.",
@@ -493,6 +500,7 @@ export function formatSolutionMessage(
         ),
       );
   } else if (attempt.gaveUp) {
+    hasAttempt = Boolean(work) || workspace !== null;
     lines.push(
       work
         ? `They gave up. Their work so far: ${work}`
@@ -516,6 +524,15 @@ export function formatSolutionMessage(
       ? "Judge each part against your model solution, then call conclude_problem with a verdict that gives each part its own line."
       : "Judge it against your model solution, then call conclude_problem.",
   );
+  // Without it, a miss on several targets moves none of their reviews.
+  if (
+    hasAttempt &&
+    problem.targets.length > 1 &&
+    problem.targets.some((target) => target.propositionId !== null)
+  )
+    lines.push(
+      "If any target was wrong or missing, pass failedTargets with those proposition ids (omit targets they got right).",
+    );
   return lines.join("\n");
 }
 

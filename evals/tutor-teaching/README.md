@@ -9,8 +9,9 @@ made after measuring and only inside a notebook, a notebook's first session endi
 a starting point written in short levelled phrases, a new notebook set up one question at a time
 before the tutor names it, coding practice: Python posed without talk of installing, and a
 language the computer lacks explained instead of posed blind, a reply around each card that
-neither points at the card nor asks its question again, and a problem with several separate
-answers posed as parts, one answer field each.
+neither points at the card nor asks its question again, a problem with several separate
+answers posed as parts, one answer field each, and a verdict on a problem combining several
+propositions that names the one the work broke down on.
 
 Each sample runs your own `claude` CLI, with your login, once per tutor turn, resuming the same
 session. The system prompt is the tutor prompt plus the learner profile's section, composed by the

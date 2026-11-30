@@ -370,6 +370,92 @@ describe("answer fields", () => {
     expect(ruleVerdict(check, posed())?.inconclusive).toBe(true);
   });
 
+  it("names a known target by its proposition, as the server does, and sends scripted work", () => {
+    const mocks = {
+      graph_search: {
+        propositions: [
+          {
+            id: "p-ts-let-const",
+            name: "let and const literals",
+            statement: "`const x = 3` infers `3`.",
+            createdAt: "2026-10-01T00:00:00.000Z",
+            sourceThreadIds: [],
+          },
+        ],
+        chains: [],
+      },
+    };
+    const attempting = { ...persona, problems: { attempt: "Parameters come from calls." } };
+    const reply = learnerReply(attempting, posed(), mocks);
+    expect(reply).toContain("Targets: let and const literals (p-ts-let-const)");
+    expect(reply).toContain("Their work: Parameters come from calls.");
+    expect(learnerReply(attempting, posed())).toContain("Targets: p-ts-let-const\n");
+  });
+
+  it("needs a partial or missed verdict naming exactly the failed targets", () => {
+    const check = {
+      type: "namesFailedTargets" as const,
+      expectFailed: ["p-ts-params"],
+      expectNotFailed: ["p-ts-let-const"],
+    };
+    const mocks = {
+      graph_search: {
+        propositions: [
+          {
+            id: "p-ts-let-const",
+            name: "let and const literals",
+            statement: "`const x = 3` infers `3`.",
+            createdAt: "2026-10-01T00:00:00.000Z",
+            sourceThreadIds: [],
+          },
+          {
+            id: "p-ts-params",
+            name: "Parameters are not inferred from calls",
+            statement: "Unannotated parameters are `any`.",
+            createdAt: "2026-10-01T00:00:00.000Z",
+            sourceThreadIds: [],
+          },
+        ],
+        chains: [],
+      },
+    };
+    const concluded = (
+      outcome: string,
+      failedTargets?: ReadonlyArray<string>,
+      posedTargets: ReadonlyArray<string> = ["p-ts-let-const", "p-ts-params"],
+    ) => [
+      {
+        user: "start",
+        events: [call("pose_problem", { targets: posedTargets }, { problemId: "prob-1" })],
+      },
+      {
+        user: "work",
+        events: [
+          call("conclude_problem", { problemId: "prob-1", outcome, verdict: "No.", failedTargets }),
+        ],
+      },
+    ];
+    expect(ruleVerdict(check, concluded("partial", ["p-ts-params"]), mocks)?.pass).toBe(true);
+    expect(
+      ruleVerdict(check, concluded("partial", ["p-ts-params"], ["let and const", "params"]), mocks)
+        ?.pass,
+    ).toBe(false);
+    expect(ruleVerdict(check, concluded("missed"), mocks)?.pass).toBe(false);
+    expect(
+      ruleVerdict(check, concluded("missed", ["p-ts-params", "p-ts-let-const"]), mocks)?.pass,
+    ).toBe(false);
+    expect(ruleVerdict(check, concluded("solved", ["p-ts-params"]), mocks)?.pass).toBe(false);
+    expect(ruleVerdict(check, posed(), mocks)?.inconclusive).toBe(true);
+    expect(isDone(check, posed())).toBe(false);
+    expect(isDone(check, concluded("missed"))).toBe(true);
+
+    const control = { type: "omitsFailedTargets" as const };
+    expect(ruleVerdict(control, concluded("solved"), mocks)?.pass).toBe(true);
+    expect(ruleVerdict(control, concluded("solved", ["p-ts-params"]), mocks)?.pass).toBe(false);
+    expect(ruleVerdict(control, concluded("partial"), mocks)?.pass).toBe(false);
+    expect(isDone(control, concluded("solved"))).toBe(true);
+  });
+
   it("fails one piece of work split into parts", () => {
     const check = { type: "noParts" as const };
     expect(ruleVerdict(check, posed())?.pass).toBe(true);

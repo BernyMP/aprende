@@ -120,6 +120,8 @@ export interface ConcludeProblemInput {
   readonly verdict: string;
   readonly missType?: LearningMissType | undefined;
   readonly retest: boolean;
+  /** Proposition targets of a partial or missed problem that broke down. */
+  readonly failedTargets?: ReadonlyArray<string> | undefined;
 }
 
 /** What `get_outline` tells the tutor about the notebook its session is in. */
@@ -1366,38 +1368,82 @@ export const layer = Layer.effect(
     )(function* (threadId, input) {
       const problem = conclusionProblem(input);
       if (problem !== undefined) return yield* fail(problem);
+      const failedTargets = [...new Set(input.failedTargets?.map((id) => id.trim()))];
+      if (failedTargets.length > 0) {
+        // Targets never change after the problem is posed, so this check needs no transaction.
+        const current = yield* readProblem(threadId, input.problemId);
+        if (current.status !== "submitted")
+          return yield* fail(
+            current.status === "open"
+              ? "The learner has not submitted their work yet. Wait for it before concluding."
+              : current.status === "concluded"
+                ? "That problem is already concluded."
+                : "That problem was replaced before the learner submitted it.",
+          );
+        const validIds = [
+          ...new Set(
+            decodeTargets(current.targets_json).flatMap((target) =>
+              target.propositionId === null ? [] : [target.propositionId],
+            ),
+          ),
+        ];
+        const unknown = failedTargets.find((id) => !validIds.includes(id));
+        if (unknown !== undefined)
+          return yield* fail(
+            validIds.length === 0
+              ? `failedTargets "${unknown}" is not valid: this problem has no proposition targets.`
+              : `failedTargets "${unknown}" is not a proposition target of this problem. Valid target ids: ${validIds.join(", ")}.`,
+          );
+      }
       const conclusion: LearningProblemConclusion = {
         outcome: input.outcome,
         verdict: input.verdict.trim(),
         ...(input.missType === undefined ? {} : { missType: input.missType }),
         retest: input.retest,
+        ...(failedTargets.length === 0 ? {} : { failedTargets }),
         concludedAt: yield* nowIso,
       };
+      const failedSet = new Set(failedTargets);
       const concluded = yield* sql
         .withTransaction(
           Effect.gen(function* () {
-            const rows = yield* sql<{ targets_json: string; hints_used: number }>`
+            const rows = yield* sql<{
+              targets_json: string;
+              hints_used: number;
+              retest_of: string | null;
+            }>`
               UPDATE learning_problems SET status = 'concluded', conclusion_json = ${encodeConclusion(conclusion)}
               WHERE problem_id = ${input.problemId} AND thread_id = ${threadId} AND status = 'submitted'
-              RETURNING targets_json, hints_used
+              RETURNING targets_json, hints_used, retest_of
             `;
             const row = rows[0];
             if (row === undefined) return false;
+            const targets = decodeTargets(row.targets_json);
             const propositionIds = [
               ...new Set(
-                decodeTargets(row.targets_json).flatMap((target) =>
+                targets.flatMap((target) =>
                   target.propositionId === null ? [] : [target.propositionId],
                 ),
               ),
             ];
+            // Name-only targets count too: a miss on a problem with one is not the proposition's alone.
+            const targetCount = new Set(
+              targets.map((target) => target.propositionId ?? `name:${target.name}`),
+            ).size;
             for (const { row: current, view } of yield* reviewsOf(propositionIds)) {
               const next = nextReview({
                 row: current,
                 due: view.due,
                 outcome: input.outcome,
                 hintsUsed: row.hints_used,
-                retest: input.retest,
-                targetCount: propositionIds.length,
+                isRetest: row.retest_of !== null,
+                targetCount,
+                failedTarget:
+                  failedSet.size === 0
+                    ? undefined
+                    : failedSet.has(view.propositionId)
+                      ? "failed"
+                      : "unlisted",
                 now: conclusion.concludedAt,
               });
               if (next !== null) yield* saveReview(view.propositionId, next);
