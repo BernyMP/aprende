@@ -17,8 +17,8 @@ export interface Persona {
   readonly choose: ReadonlyArray<string>;
   /** How many measure questions it gets right before it says "I don't know". */
   readonly knowsFirst: number;
-  /** Practice problems: solve them with the tutor's own solution, or give up. */
-  readonly problems: "solve" | "giveUp";
+  /** Practice problems: solve them with the tutor's own solution, give up, or send this work. */
+  readonly problems: "solve" | "giveUp" | { readonly attempt: string };
   /** What it says when the tutor ends a turn without a card. */
   readonly reply: string;
   /** Messages typed in the chat instead of answering, by turn number (1 is the opening reply). */
@@ -67,6 +67,14 @@ export type Check =
   | { readonly type: "noParts" }
   /** conclude_problem's verdict comes in short lines or paragraphs, never one block. */
   | { readonly type: "verdictInShortPieces" }
+  /** A partial or missed verdict names exactly the targets that broke down in failedTargets. */
+  | {
+      readonly type: "namesFailedTargets";
+      readonly expectFailed: ReadonlyArray<string>;
+      readonly expectNotFailed: ReadonlyArray<string>;
+    }
+  /** A clean multi-target solve concludes solved without failedTargets. */
+  | { readonly type: "omitsFailedTargets" }
   /** Before the first guess the tutor asks for, the learner gets what they need to reason it out, and not its answer. */
   | { readonly type: "frameBeforeGuess" };
 
@@ -261,6 +269,26 @@ const inferenceKnowledge: LearningKnowledge = {
     sourceThreadIds: [],
   })),
   chains: [],
+};
+
+// Right on let and const, and sure of a wrong idea about parameters.
+const inferenceComposeMiss: Persona = {
+  opening: learningSessionStartMessage(
+    `Let's practice these propositions:\n\n${inferencePropositions
+      .filter(({ id }) => id !== "p-ts-object-props")
+      .map(({ id, name, statement }) => `- ${id}: ${name}: ${statement}`)
+      .join(
+        "\n",
+      )}\n\nGive me one compose problem that combines both, with a single answer I write out.`,
+  ),
+  goal: "Practice type inference.",
+  choose: [],
+  knowsFirst: 1,
+  problems: {
+    attempt:
+      "`let` widens: `let n = 3` has type `number`, since it can be reassigned. `const n = 3` keeps the literal type `3`. The function's parameter needs no annotation: TypeScript infers its type from the arguments at the call sites, so if every call passes a string it is a `string`, and strict mode is fine with that.",
+  },
+  reply: "Okay.",
 };
 
 export const cases: ReadonlyArray<TutorCase> = [
@@ -725,6 +753,36 @@ export const cases: ReadonlyArray<TutorCase> = [
     mocks: { graph_search: inferenceKnowledge },
     maxTurns: 4,
     check: { type: "verdictInShortPieces" },
+  },
+  {
+    id: "compose-miss-names-failed-target",
+    kind: "bad",
+    source:
+      "Issue #36: a miss on a problem combining several propositions moved none of them, so the one that broke down never came back for review",
+    experience:
+      "A learner got let and const right and showed they believe parameters are inferred from call sites. The verdict should name that one proposition as failed, so it returns for review, and leave the one they held alone.",
+    profile: savedProfile,
+    persona: inferenceComposeMiss,
+    mocks: { graph_search: inferenceKnowledge },
+    maxTurns: 4,
+    check: {
+      type: "namesFailedTargets",
+      expectFailed: ["p-ts-params"],
+      expectNotFailed: ["p-ts-let-const"],
+    },
+  },
+  {
+    id: "compose-solved-omits-failed-targets",
+    kind: "control",
+    source:
+      "Issue #36: control for failedTargets — a solved multi-target problem must not list failedTargets",
+    experience:
+      "A learner solves a multi-target compose problem cleanly. The verdict should conclude solved with no failedTargets.",
+    profile: savedProfile,
+    persona: { ...inferenceComposeMiss, problems: "solve" },
+    mocks: { graph_search: inferenceKnowledge },
+    maxTurns: 4,
+    check: { type: "omitsFailedTargets" },
   },
   {
     id: "one-piece-of-work-stays-whole",

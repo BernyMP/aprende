@@ -219,6 +219,8 @@ export const LearningProblemConclusion = Schema.Struct({
   verdict: Schema.String,
   missType: Schema.optional(LearningMissType),
   retest: Schema.Boolean,
+  /** Proposition targets the verdict named as the ones that broke down. */
+  failedTargets: Schema.optional(Schema.Array(Schema.String)),
   concludedAt: IsoDateTime,
 });
 export type LearningProblemConclusion = typeof LearningProblemConclusion.Type;

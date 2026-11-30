@@ -290,9 +290,9 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
       costUsd += result.costUsd;
       turns.push({ user: message, events: result.events });
       if (isDone(entry.check, turns)) break;
-      message = learnerReply(entry.persona, turns);
+      message = learnerReply(entry.persona, turns, entry.mocks);
     }
-    const rule = ruleVerdict(entry.check, turns);
+    const rule = ruleVerdict(entry.check, turns, entry.mocks);
     let verdict = rule;
     if (verdict === undefined) {
       const prompt = judgePrompt(entry.check, turns)!;

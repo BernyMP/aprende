@@ -338,6 +338,10 @@ describe("formatSolutionMessage", () => {
     expect(text).toContain("Retest of: prob-0");
     expect(text).toContain("Their work: The second one.");
     expect(text).toContain("Hints used: 2 of 3");
+    expect(text).toContain("pass failedTargets");
+    const single = { ...problem, targets: [{ name: "Edges", propositionId: "p-1" }] };
+    const work = { text: "One.", gaveUp: false, submittedAt: "2026-11-04T00:00:00.000Z" };
+    expect(formatSolutionMessage(single, work, 0)).not.toContain("failedTargets");
   });
 
   it("names the practice folder and carries the check's output in a fence it cannot close", () => {
@@ -373,6 +377,7 @@ describe("formatSolutionMessage", () => {
       0,
     );
     expect(text).toContain("They gave up without an attempt.");
+    expect(text).not.toContain("failedTargets");
   });
 
   it("pairs each part with its answer and marks the ones left blank", () => {

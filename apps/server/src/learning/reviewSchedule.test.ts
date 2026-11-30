@@ -81,7 +81,7 @@ describe("reviewView", () => {
 describe("nextReview", () => {
   const row = { box: 2, lastReviewedAt: "2026-11-01T12:00:00.000Z", snoozedUntil: null };
   const reviewed = (box: number) => ({ box, lastReviewedAt: now, snoozedUntil: null });
-  const base = { row, due: true, hintsUsed: 0, retest: false, targetCount: 1, now };
+  const base = { row, due: true, hintsUsed: 0, isRetest: false, targetCount: 1, now };
 
   it.each([
     { name: "a clean solve on a due review moves up", outcome: "solved", expected: reviewed(3) },
@@ -98,13 +98,27 @@ describe("nextReview", () => {
       expected: reviewed(2),
     },
     {
-      name: "a solve marked for retest stays in its box",
+      name: "a clean solve on a retest changes nothing, its snooze included",
       outcome: "solved",
-      retest: true,
+      isRetest: true,
+      row: { ...row, snoozedUntil: "2026-11-20T12:00:00.000Z" },
+      expected: null,
+    },
+    {
+      name: "a retest solved with hints stays in its box",
+      outcome: "solved",
+      isRetest: true,
+      hintsUsed: 1,
       expected: reviewed(2),
     },
     { name: "a partial answer stays in its box", outcome: "partial", expected: reviewed(2) },
     { name: "a miss drops to box 0", outcome: "missed", expected: reviewed(0) },
+    {
+      name: "a miss on a single-target retest drops to box 0",
+      outcome: "missed",
+      isRetest: true,
+      expected: reviewed(0),
+    },
     {
       name: "a miss drops to box 0 even before it was due",
       outcome: "missed",
@@ -115,6 +129,51 @@ describe("nextReview", () => {
       name: "a miss on a problem combining several propositions changes none of them",
       outcome: "missed",
       targetCount: 3,
+      expected: null,
+    },
+    {
+      name: "a miss on a named failed target drops it to box 0",
+      outcome: "missed",
+      targetCount: 3,
+      failedTarget: "failed",
+      expected: reviewed(0),
+    },
+    {
+      name: "a partial answer on a named failed target drops it to box 0, due or not",
+      outcome: "partial",
+      due: false,
+      isRetest: true,
+      targetCount: 3,
+      failedTarget: "failed",
+      expected: reviewed(0),
+    },
+    {
+      name: "a partial answer on a named failed target drops it to box 0 when due",
+      outcome: "partial",
+      targetCount: 3,
+      failedTarget: "failed",
+      expected: reviewed(0),
+    },
+    {
+      name: "a miss that names other targets leaves this one alone",
+      outcome: "missed",
+      targetCount: 3,
+      failedTarget: "unlisted",
+      expected: null,
+    },
+    {
+      name: "a partial answer that names other targets holds this one when due",
+      outcome: "partial",
+      targetCount: 3,
+      failedTarget: "unlisted",
+      expected: reviewed(2),
+    },
+    {
+      name: "a partial answer that names other targets leaves this one alone when not due",
+      outcome: "partial",
+      due: false,
+      targetCount: 3,
+      failedTarget: "unlisted",
       expected: null,
     },
   ] as const)("$name", ({ name: _, expected, ...input }) => {

@@ -170,6 +170,12 @@ const ConcludeProblemTool = Tool.make("conclude_problem", {
           "partial or missed only. slip: they know it but erred. gap: a missing piece. misconception: a wrong idea they hold.",
       }),
     ),
+    failedTargets: Schema.optional(
+      Schema.Array(Schema.String).annotate({
+        description:
+          "partial or missed multi-target problems only: proposition ids from this problem's targets the learner got wrong or could not do (omit targets they got right).",
+      }),
+    ),
     retest: Schema.Boolean.annotate({
       description: "true to pose it again in a new form before practice ends, after a miss.",
     }),
