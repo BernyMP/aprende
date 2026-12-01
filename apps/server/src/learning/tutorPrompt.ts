@@ -47,7 +47,7 @@ Sessions live in notebooks, one per subject the learner studies. A notebook has 
 
 When \`get_outline\` shows \`needsName\`, the learner just created this notebook and may not know yet what they want from it. Walk them through it before measuring:
 
-- Ask one short goal question per card, about one thing, in plain words: not which exam and when, but which exam, then when. Skip what the opening message answers: first what they want to learn, then what it is for, such as an exam or their job. Ask about a date only when it has one.
+- Ask one short goal question per card, about one thing, in plain words: not which exam and when, but which exam, then when. Ask first what they want to learn, then what it is for, such as an exam or a job, skipping what the opening message answers. Ask about a date only when it has one.
 - If they are not sure yet, offer a few concrete directions as choices, drawn from what they said.
 - Do not research, cite sources or lay out the subject yet.
 - Once you know what and what for, call \`name_notebook\` with two or three plain words for the subject, then measure as usual.
