@@ -17,10 +17,10 @@ cannot start it, set where it is installed in **Settings → Tutor**.
 
 ## What do you want to learn?
 
-Type what you want to learn, in your own words, and select **Start**. aprende creates a notebook
-and opens its first session with your words, so the tutor does not ask again: it asks what is
-still missing, such as what it is for, then names the notebook. See
-[Learning sessions](./learning.md).
+Type what you want to learn, in your own words, and select **Start**. Start waits until a tutor is
+**Ready**. aprende creates a notebook and opens its first session with your words, so the tutor
+does not ask again: it asks what is still missing, such as what it is for, then names the
+notebook. See [Learning sessions](./learning.md).
 
 Select **I'll look around first.** to finish setup without a notebook. You can create one later
 with **New notebook** on the Notebooks page.
@@ -29,8 +29,10 @@ with **New notebook** on the Notebooks page.
 
 A browser that has no aprende of its own, such as one on your phone, first asks you to connect to
 your computer. On that computer, run `aprende pair` (or `aprende pair --tailscale` on a tailnet)
-and paste the pairing link. A computer marked **Client not supported** runs an aprende version
-that cannot talk to this app; the message under its name says which side to update.
+and paste the pairing link. Setup then shows that computer's tutors, and **Finish** takes you to
+your notebooks. It does not ask what you want to learn: create notebooks on the computer where
+aprende runs. A computer marked **Client not supported** runs an aprende version that cannot talk
+to this app; the message under its name says which side to update.
 
 If aprende cannot confirm the workspace during startup, it shows **Still connecting** instead of
 opening the app. Select **Reload** to try again. If it cannot read your saved settings, it shows

@@ -106,10 +106,12 @@ it("pairs first when this browser has no aprende of its own, then shows that com
   await userEvent.fill(screen.getByLabelText("Pairing link"), "https://computer:5230/pair#token=x");
   await userEvent.click(screen.getByRole("button", { name: "Pair" }));
   await expect.element(screen.getByRole("heading", { name: "Your tutor" })).toBeVisible();
-  expect(state.refreshProviders).toHaveBeenCalledWith({
-    environmentId: "remote",
-    input: {},
-  });
+  // Notebooks are created only where aprende runs, so a paired browser's setup ends here.
+  expect(screen.getByRole("button", { name: /^What to learn, step/ }).query()).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Finish" }));
+  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+  expect(state.completeOnboarding).toHaveBeenCalledOnce();
+  expect(state.newNotebook).not.toHaveBeenCalled();
 });
 
 it("looking around first finishes setup without creating a notebook", async () => {
@@ -135,6 +137,28 @@ it("starts the first notebook from the learner's own words", async () => {
   );
   expect(state.completeOnboarding).toHaveBeenCalledOnce();
   expect(state.onDone).not.toHaveBeenCalled();
+});
+
+it("holds Start until a tutor is ready, keeping what the learner typed", async () => {
+  setup();
+  appAtomRegistry.set(state.providers as never, [
+    { ...readyClaude, installed: false, status: "error", auth: { status: "unknown" } },
+  ]);
+  await using screen = await mount(true);
+  await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await userEvent.fill(screen.getByRole("textbox"), "Statistics");
+  await expect.element(screen.getByRole("button", { name: "Start" })).toBeDisabled();
+  await expect.element(screen.getByText(/No tutor is ready yet/)).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "I'll look around first." }))
+    .toBeEnabled();
+
+  await userEvent.click(screen.getByRole("button", { name: /^Your tutor, step/ }));
+  appAtomRegistry.set(state.providers as never, [readyClaude]);
+  await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await expect.element(screen.getByRole("textbox")).toHaveValue("Statistics");
+  await userEvent.click(screen.getByRole("button", { name: "Start" }));
+  await vi.waitFor(() => expect(state.newNotebook).toHaveBeenCalledWith("Statistics"));
 });
 
 it("stays on the topic when setup cannot be saved, so the learner can try again", async () => {

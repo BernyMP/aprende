@@ -1,11 +1,12 @@
 import type { EnvironmentConnectionPresentation } from "@aprende/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ServerProvider } from "@aprende/contracts";
+import type { EnvironmentId, ServerConfig, ServerProvider } from "@aprende/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@aprende/client-runtime/state/runtime";
 import { isManagedDriverAllowed, ProviderDriverKind } from "@aprende/contracts";
+import { Atom } from "effect/reactivity";
 import { ArrowRightIcon, CheckIcon, ChevronRightIcon, LinkIcon, MonitorIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -48,7 +49,8 @@ const STEP_LABELS: Record<WelcomeStep, string> = {
 
 /**
  * First-run setup: pair this browser when it has no aprende of its own, show the tutor apps the
- * learner already has, then start their first notebook from what they want to learn.
+ * learner already has, then start their first notebook from what they want to learn. Notebooks are
+ * created only where aprende runs, so a paired browser's setup ends at the tutor step.
  */
 export function WelcomeWizard({
   localAvailable,
@@ -60,7 +62,7 @@ export function WelcomeWizard({
 }) {
   const steps: ReadonlyArray<WelcomeStep> = localAvailable
     ? ["tutor", "topic"]
-    : ["connect", "tutor", "topic"];
+    : ["connect", "tutor"];
   const [step, setStep] = useState<WelcomeStep>(steps[0]!);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const [pairedIds, setPairedIds] = useState<readonly EnvironmentId[]>([]);
@@ -69,7 +71,9 @@ export function WelcomeWizard({
       ? []
       : [primaryEnvironmentId]
     : pairedIds;
+  const tutorReady = useTutorReady(localAvailable ? primaryEnvironmentId : null);
   const newNotebook = useNewNotebook();
+  const [topic, setTopic] = useState("");
   const [starting, setStarting] = useState(false);
   const completionErrorToastIdRef = useRef<ReturnType<typeof toastManager.add> | null>(null);
 
@@ -157,9 +161,17 @@ export function WelcomeWizard({
               }}
             />
           ) : step === "tutor" ? (
-            <TutorStep environmentIds={tutorEnvironmentIds} onContinue={() => setStep("topic")} />
+            <TutorStep
+              environmentIds={tutorEnvironmentIds}
+              finishes={!localAvailable}
+              finishing={starting}
+              onContinue={localAvailable ? () => setStep("topic") : () => void finish()}
+            />
           ) : (
             <TopicStep
+              topic={topic}
+              onTopicChange={setTopic}
+              tutorReady={tutorReady}
               starting={starting}
               onStart={(topic) => void start(topic)}
               onLookAround={() => void finish()}
@@ -402,9 +414,13 @@ interface TutorSetup {
 
 function TutorStep({
   environmentIds,
+  finishes,
+  finishing,
   onContinue,
 }: {
   readonly environmentIds: readonly EnvironmentId[];
+  readonly finishes: boolean;
+  readonly finishing: boolean;
   readonly onContinue: () => void;
 }) {
   const { environments } = useEnvironments();
@@ -423,6 +439,7 @@ function TutorStep({
               <TutorList
                 key={environmentId}
                 environmentId={environmentId}
+                onThisComputer={!finishes}
                 machineLabel={
                   environmentIds.length > 1
                     ? (environments.find(
@@ -436,8 +453,8 @@ function TutorStep({
         </div>
       </ScrollArea>
       <div className="mt-6 flex justify-end">
-        <Button autoFocus onClick={onContinue}>
-          Continue
+        <Button autoFocus disabled={finishing} onClick={onContinue}>
+          {finishes ? "Finish" : "Continue"}
           <ArrowRightIcon className="size-3.5" />
         </Button>
       </div>
@@ -447,9 +464,11 @@ function TutorStep({
 
 function TutorList({
   environmentId,
+  onThisComputer,
   machineLabel,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly onThisComputer: boolean;
   readonly machineLabel: string | null;
 }) {
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
@@ -465,9 +484,7 @@ function TutorList({
   }, [environmentId, refreshProviders]);
 
   const byDriver = selectOnboardingProvidersByDriver(providers);
-  const tutors = TUTOR_DRIVERS.filter((driver) =>
-    isManagedDriverAllowed(serverConfig?.managedPolicy, ProviderDriverKind.make(driver)),
-  );
+  const tutors = allowedTutors(serverConfig);
   return (
     <section>
       {machineLabel === null ? null : <h2 className="mb-2 text-sm font-medium">{machineLabel}</h2>}
@@ -504,6 +521,7 @@ function TutorList({
       {setup !== null ? (
         <TutorSetupCommand
           setup={setup}
+          computer={onThisComputer ? "this computer" : (machineLabel ?? "that computer")}
           onCheckAgain={() => void refreshProviders({ environmentId, input: {} })}
           onClose={() => {
             setSetup(null);
@@ -512,6 +530,24 @@ function TutorList({
         />
       ) : null}
     </section>
+  );
+}
+
+const allowedTutors = (serverConfig: ServerConfig | null) =>
+  TUTOR_DRIVERS.filter((driver) =>
+    isManagedDriverAllowed(serverConfig?.managedPolicy, ProviderDriverKind.make(driver)),
+  );
+
+const NO_PROVIDERS = Atom.make<ReadonlyArray<ServerProvider> | null>(null);
+
+function useTutorReady(environmentId: EnvironmentId | null) {
+  const providers = useAtomValue(
+    environmentId === null ? NO_PROVIDERS : serverEnvironment.providersValueAtom(environmentId),
+  );
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const byDriver = selectOnboardingProvidersByDriver(providers);
+  return allowedTutors(serverConfig).some(
+    (driver) => getOnboardingProviderState(byDriver.get(driver)) === "ready",
   );
 }
 
@@ -536,7 +572,7 @@ function TutorRow({
     provider === undefined
       ? null
       : state === "install"
-        ? "Not installed on this computer."
+        ? "Not installed."
         : state === "signIn"
           ? "Not signed in."
           : state === "disabled"
@@ -586,10 +622,12 @@ function TutorRow({
 /** The install or sign-in command, for the learner to run in their own terminal. */
 function TutorSetupCommand({
   setup,
+  computer,
   onCheckAgain,
   onClose,
 }: {
   readonly setup: TutorSetup;
+  readonly computer: string;
   readonly onCheckAgain: () => void;
   readonly onClose: () => void;
 }) {
@@ -597,7 +635,7 @@ function TutorSetupCommand({
   return (
     <div className="mt-4 rounded-lg border border-border/70 bg-background px-3 py-2.5">
       <p className="text-xs text-muted-foreground">
-        Run this in a terminal on this computer, then check again.
+        Run this in a terminal on {computer}, then check again.
       </p>
       <code className="mt-2 block rounded bg-muted px-2 py-1.5 font-mono text-xs break-all">
         {setup.command}
@@ -618,16 +656,21 @@ function TutorSetupCommand({
 }
 
 function TopicStep({
+  topic,
+  onTopicChange,
+  tutorReady,
   starting,
   onStart,
   onLookAround,
 }: {
+  readonly topic: string;
+  readonly onTopicChange: (topic: string) => void;
+  readonly tutorReady: boolean;
   readonly starting: boolean;
   readonly onStart: (topic: string) => void;
   readonly onLookAround: () => void;
 }) {
-  const [topic, setTopic] = useState("");
-  const canStart = !starting && topic.trim() !== "";
+  const canStart = tutorReady && !starting && topic.trim() !== "";
   return (
     <form
       onSubmit={(event) => {
@@ -653,13 +696,18 @@ function TopicStep({
         readOnly={starting}
         placeholder="Organic chemistry for my course in January"
         value={topic}
-        onChange={(event) => setTopic(event.currentTarget.value)}
+        onChange={(event) => onTopicChange(event.currentTarget.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) {
             event.preventDefault();
           }
         }}
       />
+      {tutorReady ? null : (
+        <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+          No tutor is ready yet. Go back to Your tutor to set one up.
+        </p>
+      )}
       <div className="mt-6 flex flex-wrap items-center justify-end gap-3">
         <Button type="button" variant="ghost-muted" disabled={starting} onClick={onLookAround}>
           I'll look around first.
