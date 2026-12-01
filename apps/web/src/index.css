@@ -1017,7 +1017,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --primary: oklch(0.488 0.217 264);
   --primary-foreground: var(--color-white);
   /* The app icon's colours, the same in light and dark like the icon itself. */
-  --logo: #26673f;
+  --logo: #1d4a86;
   --logo-foreground: #fafaf8;
   --secondary: var(--color-zinc-50);
   --secondary-foreground: var(--color-zinc-800);

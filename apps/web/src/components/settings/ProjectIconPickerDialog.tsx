@@ -136,7 +136,7 @@ function ProjectIconPickerBody({
           <Toggle value="monogram">Monogram</Toggle>
         </ToggleGroup>
 
-        {mode !== "emoji" ? (
+        {mode === "lucide" ? (
           <div>
             <div className="mb-2 text-xs font-medium text-muted-foreground">Color</div>
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Icon color">
