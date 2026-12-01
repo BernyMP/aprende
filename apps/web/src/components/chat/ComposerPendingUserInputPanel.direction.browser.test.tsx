@@ -14,7 +14,7 @@ type Question = {
   options: { label: string; description: string }[];
 };
 
-const renderPanel = (questions: Question[], questionIndex = 0) =>
+const renderPanel = (questions: Question[], questionIndex = 0, onToggleOption = () => {}) =>
   render(
     <ComposerPendingUserInputPanel
       pendingUserInputs={[
@@ -35,7 +35,7 @@ const renderPanel = (questions: Question[], questionIndex = 0) =>
       respondingRequestIds={[]}
       answers={{}}
       questionIndex={questionIndex}
-      onToggleOption={() => {}}
+      onToggleOption={onToggleOption}
       onAdvance={() => {}}
       onDismiss={() => {}}
     />,
@@ -97,4 +97,23 @@ it("keeps one direction for the whole set when a single question is Hebrew", asy
   await expect
     .element(screen.getByText("גרסה 3 (חדשה!)", { exact: true }))
     .toHaveStyle({ direction: "rtl" });
+});
+
+it("leaves a number key to the control that already handled it", async () => {
+  const onToggleOption = vi.fn();
+  await using _screen = await renderPanel(
+    [{ header: "Plan", question: "Which way?", options: [{ label: "One", description: "" }] }],
+    0,
+    onToggleOption,
+  );
+  const press = (handled: boolean) => {
+    const event = new KeyboardEvent("keydown", { key: "1", bubbles: true, cancelable: true });
+    if (handled) event.preventDefault();
+    document.body.dispatchEvent(event);
+  };
+
+  press(true);
+  expect(onToggleOption).not.toHaveBeenCalled();
+  press(false);
+  expect(onToggleOption).toHaveBeenCalledTimes(1);
 });

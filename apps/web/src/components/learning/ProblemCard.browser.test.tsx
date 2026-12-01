@@ -49,12 +49,13 @@ const problem: LearningProblemView = {
 };
 
 // The card shows the answer grid when it is wide enough, and one item at a time when not.
-const renderCard = (width: number) => {
+// Each test has its own problem id: unsent picks outlive a render in the drafts store.
+const renderCard = (id: string, width: number) => {
   const container = document.createElement("div");
   container.style.width = `${width}px`;
   return render(
     <ProblemCard
-      problem={problem}
+      problem={{ ...problem, id }}
       threadRef={{ environmentId: EnvironmentId.make("environment"), threadId: problem.threadId }}
       markdownCwd={undefined}
       onNextProblem={undefined}
@@ -63,14 +64,14 @@ const renderCard = (width: number) => {
   );
 };
 
-const submitted = (picks: ReadonlyArray<number | null>) =>
+const submitted = (problemId: string, picks: ReadonlyArray<number | null>) =>
   expect.objectContaining({
-    input: { threadId: problem.threadId, problemId: problem.id, gaveUp: false, picks },
+    input: { threadId: problem.threadId, problemId, gaveUp: false, picks },
   });
 
 it("submits the grid only once every item has a pick or I don't know", async () => {
   const { command } = setup();
-  await using screen = await renderCard(720);
+  await using screen = await renderCard("grid-submit", 720);
   const submit = screen.getByRole("button", { name: "Submit" });
   const first = screen.getByRole("radiogroup", { name: "Azure PowerShell" });
   const second = screen.getByRole("radiogroup", { name: "An alert at 80% storage" });
@@ -91,58 +92,87 @@ it("submits the grid only once every item has a pick or I don't know", async () 
   await first.getByRole("radio", { name: "In the cloud" }).click();
   await userEvent.click(submit);
 
-  expect(command).toHaveBeenCalledWith(submitted([0, null]));
+  expect(command).toHaveBeenCalledWith(submitted("grid-submit", [0, null]));
 });
 
 it("picks in the grid from the keyboard", async () => {
   const { command } = setup();
-  await using screen = await renderCard(720);
+  await using screen = await renderCard("grid-keys", 720);
   const first = screen.getByRole("radiogroup", { name: "Azure PowerShell" });
   const second = screen.getByRole("radiogroup", { name: "An alert at 80% storage" });
 
   await userEvent.click(first.getByRole("radio", { name: "In the cloud" }));
-  // Arrows move across the lanes without picking; Space picks.
+  // Arrows move across the lanes without picking, with a visible focus ring; Space picks.
   await userEvent.keyboard("{ArrowRight}");
-  await expect.element(first.getByRole("radio", { name: "Of the cloud" })).toHaveFocus();
+  const of = first.getByRole("radio", { name: "Of the cloud" });
+  await expect.element(of).toHaveFocus();
+  expect(getComputedStyle(of.element()).boxShadow).not.toBe("none");
   await expect
     .element(first.getByRole("radio", { name: "In the cloud" }))
     .toHaveAttribute("aria-checked", "true");
   await userEvent.keyboard(" ");
-  await expect
-    .element(first.getByRole("radio", { name: "Of the cloud" }))
-    .toHaveAttribute("aria-checked", "true");
-  // Tab goes to the next row, where a number key picks a lane.
+  await expect.element(of).toHaveAttribute("aria-checked", "true");
+  // Tab goes to the next row, where a number key picks a lane and focus follows the pick.
   await userEvent.keyboard("{Tab}");
   await expect.element(second.getByRole("radio", { name: "In the cloud" })).toHaveFocus();
   await userEvent.keyboard("2");
   await expect
     .element(second.getByRole("radio", { name: "Of the cloud" }))
     .toHaveAttribute("aria-checked", "true");
+  await expect.element(second.getByRole("radio", { name: "Of the cloud" })).toHaveFocus();
   await userEvent.click(screen.getByRole("button", { name: "Submit" }));
 
-  expect(command).toHaveBeenCalledWith(submitted([1, 1]));
+  expect(command).toHaveBeenCalledWith(submitted("grid-keys", [1, 1]));
 });
 
 it("asks one item at a time on a narrow card, then reviews the picks", async () => {
   const { command } = setup();
-  await using screen = await renderCard(360);
+  await using screen = await renderCard("steps", 360);
   const submit = screen.getByRole("button", { name: "Submit" });
-  await expect.element(screen.getByRole("radiogroup", { name: "Azure PowerShell" })).toBeVisible();
+  const first = screen.getByRole("radiogroup", { name: "Azure PowerShell" });
+  const second = screen.getByRole("radiogroup", { name: "An alert at 80% storage" });
+  await expect.element(first).toBeVisible();
   await expect.element(submit).toBeDisabled();
 
-  // Two picks in one tick both land: the first moves on to the second item at once.
-  (screen.getByRole("radio", { name: "Of the cloud" }).element() as HTMLElement).click();
-  (screen.getByRole("button", { name: "I don't know" }).element() as HTMLElement).click();
+  // A pick moves on with focus on the next item's choices, where a number key picks: on a
+  // plain element, the chat's type-to-focus would take the digit.
+  await first.getByRole("radio", { name: "Of the cloud" }).click();
+  await expect.element(second.getByRole("radio", { name: "In the cloud" })).toHaveFocus();
+  await userEvent.keyboard("2");
   await expect.element(screen.getByRole("heading", { name: "Check your picks" })).toHaveFocus();
-  await expect.element(submit).toBeEnabled();
 
-  // Changing a pick from the review goes back to the review.
-  await screen.getByRole("button", { name: "Change item 1" }).click();
-  expect(document.activeElement?.textContent).toBe("Azure PowerShell");
-  await userEvent.keyboard("1");
+  // Changing a pick from the review goes back to the review; arrows reach I don't know.
+  await screen.getByRole("button", { name: "Change item 2" }).click();
+  await expect.element(second.getByRole("radio", { name: "Of the cloud" })).toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(second.getByRole("radio", { name: "I don't know" })).toHaveFocus();
+  await userEvent.keyboard(" ");
   await expect.element(screen.getByRole("heading", { name: "Check your picks" })).toHaveFocus();
-  await expect.element(screen.getByRole("button", { name: "Item 1, In the cloud" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Item 2, I don't know" })).toBeVisible();
+
+  // Two picks in one tick both land: the first moves on to the second item at once.
+  await screen.getByRole("button", { name: "Item 1, Of the cloud" }).click();
+  (first.getByRole("radio", { name: "In the cloud" }).element() as HTMLElement).click();
+  await expect.element(screen.getByRole("heading", { name: "Check your picks" })).toHaveFocus();
   await userEvent.click(submit);
 
-  expect(command).toHaveBeenCalledWith(submitted([0, null]));
+  expect(command).toHaveBeenCalledWith(submitted("steps", [0, null]));
+});
+
+it("keeps focus on the same item when the card crosses the grid's width", async () => {
+  setup();
+  await using screen = await renderCard("resize", 720);
+  const first = screen.getByRole("radiogroup", { name: "Azure PowerShell" });
+  const second = screen.getByRole("radiogroup", { name: "An alert at 80% storage" });
+  await first.getByRole("radio", { name: "Of the cloud" }).click();
+  await userEvent.keyboard("{Tab}");
+
+  // One at a time opens on the first open item, not on the first item.
+  screen.container.style.width = "360px";
+  await expect.element(screen.getByText("Item 2 of 2")).toBeVisible();
+  await expect.element(second.getByRole("radio", { name: "In the cloud" })).toHaveFocus();
+
+  screen.container.style.width = "720px";
+  await expect.element(second.getByRole("radio", { name: "In the cloud" })).toHaveFocus();
+  await expect.element(screen.getByText("Answer 1 more to submit")).toBeVisible();
 });

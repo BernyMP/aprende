@@ -522,24 +522,34 @@ function ConcludedProblem(props: {
     setAsked(true);
     await props.onNextProblem().catch(() => setAsked(false));
   };
-  const verdict = (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex items-center gap-2">
-        <Badge variant={outcome.variant}>{outcome.label}</Badge>
-        {conclusion.retest ? (
-          <span className="text-muted-foreground text-xs">You'll get another try later.</span>
-        ) : null}
-      </div>
-      <ChatMarkdown text={conclusion.verdict} cwd={props.markdownCwd} />
-    </div>
-  );
-  // A match's verdict is its score, so it heads the graded picks.
+  // A match's verdict is the app's score, short enough to sit beside the outcome and head the
+  // graded picks.
   const graded = problem.match !== null;
+  const retest = conclusion.retest ? (
+    <span className="text-muted-foreground text-xs">You'll get another try later.</span>
+  ) : null;
+  const badge = <Badge variant={outcome.variant}>{outcome.label}</Badge>;
   return (
     <div className="mt-3 flex flex-col gap-3 text-sm">
-      {graded ? verdict : null}
+      {graded ? (
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          {badge}
+          <span className="font-semibold">
+            <LabelMarkdown text={conclusion.verdict} />
+          </span>
+          {retest}
+        </div>
+      ) : null}
       <SubmittedWork problem={problem} />
-      {graded ? null : verdict}
+      {graded ? null : (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center gap-2">
+            {badge}
+            {retest}
+          </div>
+          <ChatMarkdown text={conclusion.verdict} cwd={props.markdownCwd} />
+        </div>
+      )}
       {problem.modelSolution !== null ? (
         <div>
           <p className="font-medium">A complete solution</p>

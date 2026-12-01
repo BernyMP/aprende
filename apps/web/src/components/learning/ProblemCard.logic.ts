@@ -30,15 +30,16 @@ export const firstMatchStep = (picks: ReadonlyArray<MatchPick | undefined>): Mat
   return { at: open === -1 ? "review" : open, backToReview: false };
 };
 
-/** The step after a pick on item `at`, given the picks with it made. */
+/**
+ * The step after a pick on item `at`, given the picks with it made: the next open item after it,
+ * wrapping round to one skipped earlier, or the review once nothing is open.
+ */
 export const matchStepAfterPick = (
   at: number,
   backToReview: boolean,
   picks: ReadonlyArray<MatchPick | undefined>,
 ): MatchStep => {
-  const open = firstUnanswered(picks);
-  if (open === -1 && (backToReview || at === picks.length - 1))
-    return { at: "review", backToReview: false };
-  if (backToReview) return { at: open, backToReview };
-  return { at: at + 1 < picks.length ? at + 1 : open, backToReview: false };
+  const later = picks.findIndex((pick, index) => index > at && pick === undefined);
+  const open = later === -1 ? firstUnanswered(picks) : later;
+  return open === -1 ? { at: "review", backToReview: false } : { at: open, backToReview };
 };

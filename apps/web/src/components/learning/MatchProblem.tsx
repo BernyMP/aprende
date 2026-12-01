@@ -3,11 +3,11 @@ import { CheckIcon, ChevronLeftIcon } from "lucide-react";
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { RadioMark } from "../ui/radio-group";
-import { Toggle } from "../ui/toggle";
 import {
   firstMatchStep,
   matchFitsGrid,
@@ -32,11 +32,46 @@ function Layouts(props: {
   if (!matchFitsGrid(props.match)) return props.list;
   return (
     // 33rem of content is about 560px of card.
-    <div className="@container">
+    <div ref={keepFocusAcrossLayouts} className="@container">
       <div className="hidden @min-[33rem]:block">{props.grid}</div>
       <div className="@min-[33rem]:hidden">{props.list}</div>
     </div>
   );
+}
+
+/**
+ * A focused control whose layout the container query hides would leave focus on the page, so it
+ * moves to the same item's choices in the layout now shown.
+ */
+function keepFocusAcrossLayouts(element: HTMLDivElement | null) {
+  if (element === null) return;
+  let last: HTMLElement | null = null;
+  const onFocusIn = (event: FocusEvent) => {
+    last = event.target instanceof HTMLElement ? event.target : null;
+  };
+  const onFocusOut = (event: FocusEvent) => {
+    if (event.relatedTarget instanceof Node && !element.contains(event.relatedTarget)) last = null;
+  };
+  const stopObserving = observeResize(element, () => {
+    if (last === null || last.checkVisibility()) return;
+    const active = document.activeElement;
+    // Focus went somewhere the learner chose, not to the page.
+    if (active !== null && active !== last && !active.contains(element)) return;
+    const item = last.closest("[data-match-item]")?.getAttribute("data-match-item");
+    const shown = [...element.children].find((child) => child.checkVisibility());
+    const target =
+      shown?.querySelector<HTMLElement>(
+        `[data-match-item="${item}"] [role="radio"][tabindex="0"]`,
+      ) ?? shown?.querySelector<HTMLElement>('[role="radio"][tabindex="0"], [data-match-focus]');
+    target?.focus();
+  });
+  element.addEventListener("focusin", onFocusIn);
+  element.addEventListener("focusout", onFocusOut);
+  return () => {
+    stopObserving();
+    element.removeEventListener("focusin", onFocusIn);
+    element.removeEventListener("focusout", onFocusOut);
+  };
 }
 
 export function MatchOpen(props: {
@@ -78,21 +113,56 @@ function onChoiceKeys(
   onPick: (option: number) => void,
   vertical: boolean,
 ) {
-  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const radios = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')];
   const digit = /^[1-9]$/.test(event.key) ? Number(event.key) : 0;
+  // Shift is allowed: some layouts type digits with it.
   if (digit > 0 && digit <= optionCount) {
     event.preventDefault();
+    radios[digit - 1]?.focus();
     onPick(digit - 1);
     return;
   }
+  if (event.shiftKey) return;
   const keys = vertical ? event.key : event.key.replace(/^Arrow(Up|Down)$/, "");
   const delta = NEXT_KEYS.includes(keys) ? 1 : PREVIOUS_KEYS.includes(keys) ? -1 : 0;
   if (delta === 0) return;
-  const radios = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')];
   const from = radios.findIndex((radio) => radio === document.activeElement);
   if (from === -1) return;
   event.preventDefault();
   radios[(from + delta + radios.length) % radios.length]?.focus();
+}
+
+// ring, not outline: outline-none's outline-style would win over a focus-visible outline width.
+const FOCUS_RING =
+  "outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
+
+const WRONG_ROW = "bg-wrong-pick/7 dark:bg-wrong-pick/14";
+
+/** "I don't know" as the last radio of an item: quiet until picked, then a dashed tag. */
+function DontKnowRadio(props: {
+  readonly checked: boolean;
+  readonly tabStop: boolean;
+  readonly onPick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={props.checked}
+      tabIndex={props.tabStop ? 0 : -1}
+      className={cn(
+        "cursor-pointer whitespace-nowrap rounded-md border px-1.5 py-1 text-xs",
+        FOCUS_RING,
+        props.checked
+          ? "border-input border-dashed bg-background font-medium text-foreground"
+          : "border-transparent text-muted-foreground hover:text-foreground",
+      )}
+      onClick={props.onPick}
+    >
+      I don't know
+    </button>
+  );
 }
 
 const answeredCount = (picks: Picks) => picks.filter((pick) => pick !== undefined).length;
@@ -203,6 +273,7 @@ function OpenGrid(props: {
             key={promptId}
             role="radiogroup"
             aria-labelledby={promptId}
+            data-match-item={index}
             className="group/row col-span-full grid grid-cols-subgrid"
             onKeyDown={(event) => onChoiceKeys(event, match.options.length, pickHere, false)}
           >
@@ -227,7 +298,8 @@ function OpenGrid(props: {
                   aria-labelledby={laneId(at)}
                   tabIndex={tabStop === at ? 0 : -1}
                   className={cn(
-                    "flex flex-1 cursor-pointer items-center justify-center rounded-[inherit] py-2 outline-none focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2",
+                    "flex flex-1 cursor-pointer items-center justify-center rounded-[inherit] py-2",
+                    FOCUS_RING,
                     unsure && "opacity-40",
                   )}
                   onClick={() => pickHere(at)}
@@ -237,21 +309,11 @@ function OpenGrid(props: {
               </div>
             ))}
             <div className="flex items-center justify-center border-t">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={unsure}
-                tabIndex={tabStop === "dontKnow" ? 0 : -1}
-                className={cn(
-                  "cursor-pointer whitespace-nowrap rounded-md border px-1.5 py-1 text-xs outline-none focus-visible:outline-2 focus-visible:outline-ring",
-                  unsure
-                    ? "border-input border-dashed bg-background font-medium text-foreground"
-                    : "border-transparent text-muted-foreground hover:text-foreground",
-                )}
-                onClick={() => pickHere("dontKnow")}
-              >
-                I don't know
-              </button>
+              <DontKnowRadio
+                checked={unsure}
+                tabStop={tabStop === "dontKnow"}
+                onPick={() => pickHere("dontKnow")}
+              />
             </div>
           </div>
         );
@@ -267,16 +329,23 @@ function OneAtATime(props: {
   readonly onPick: (index: number, pick: MatchPick) => void;
 }) {
   const { match, picks } = props;
-  const [step, setStep] = useState(() => firstMatchStep(picks));
-  const promptId = (index: number) => `${props.problemId}-step-item-${index}`;
+  // Until the learner moves here, follow the picks, which the grid may have made.
+  const [moved, setMoved] = useState<MatchStep | null>(null);
+  const step = moved ?? firstMatchStep(picks);
+  const promptId = `${props.problemId}-step-item`;
+  const choicesId = `${props.problemId}-step-choices`;
   const reviewId = `${props.problemId}-step-review`;
-  // The new item's text, or the review heading, takes focus after each move so it is read out.
+  // Focus goes to the new item's choices, labelled by its text so it is read out, or to the
+  // review heading. Not to the text itself: the chat would take a number key typed there.
   const moveTo = (next: MatchStep, pick?: () => void) => {
     flushSync(() => {
       pick?.();
-      setStep(next);
+      setMoved(next);
     });
-    document.getElementById(next.at === "review" ? reviewId : promptId(next.at))?.focus();
+    (next.at === "review"
+      ? document.getElementById(reviewId)
+      : document.querySelector<HTMLElement>(`#${choicesId} [role="radio"][tabindex="0"]`)
+    )?.focus();
   };
   const pickAt = (index: number, pick: MatchPick) =>
     moveTo(
@@ -309,7 +378,10 @@ function OneAtATime(props: {
                 type="button"
                 aria-label={`Item ${index + 1}, ${picked}`}
                 aria-current={at === index ? "step" : undefined}
-                className="flex h-5 max-w-9 flex-1 cursor-pointer items-center rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-ring"
+                className={cn(
+                  "flex h-5 max-w-9 flex-1 cursor-pointer items-center rounded-sm",
+                  FOCUS_RING,
+                )}
                 onClick={() =>
                   moveTo({ at: index, backToReview: at === "review" || step.backToReview })
                 }
@@ -339,7 +411,12 @@ function OneAtATime(props: {
       </div>
       {at === "review" ? (
         <div>
-          <h3 id={reviewId} tabIndex={-1} className="mb-2 font-semibold text-sm outline-none">
+          <h3
+            id={reviewId}
+            tabIndex={-1}
+            data-match-focus
+            className="mb-2 font-semibold text-sm outline-none"
+          >
             Check your picks
           </h3>
           <ol className="divide-y rounded-xl border text-sm">
@@ -376,10 +453,10 @@ function OneAtATime(props: {
         </div>
       ) : (
         <Stage
-          key={at}
-          promptId={promptId(at)}
+          promptId={promptId}
+          choicesId={choicesId}
           index={at}
-          prompt={match.items[at]?.prompt ?? ""}
+          prompts={match.items.map((item) => item.prompt)}
           options={match.options}
           pick={picks[at]}
           onPick={(pick) => pickAt(at, pick)}
@@ -401,8 +478,9 @@ function OneAtATime(props: {
 
 function Stage(props: {
   readonly promptId: string;
+  readonly choicesId: string;
   readonly index: number;
-  readonly prompt: string;
+  readonly prompts: ReadonlyArray<string>;
   readonly options: ReadonlyArray<string>;
   readonly pick: MatchPick | undefined;
   readonly onPick: (pick: MatchPick) => void;
@@ -410,7 +488,7 @@ function Stage(props: {
 }) {
   const { options, pick } = props;
   const sideBySide = options.length === 2 && matchFitsGrid({ options, items: [] });
-  const tabStop = typeof pick === "number" ? pick : 0;
+  const tabStop = pick ?? 0;
   return (
     <div
       className="rounded-xl bg-muted/70 px-4 pt-4 pb-3 sm:px-5 sm:pt-5"
@@ -419,56 +497,72 @@ function Stage(props: {
       <p className="font-semibold text-muted-foreground text-xs uppercase tracking-wide">
         Item {props.index + 1}
       </p>
-      <div
-        id={props.promptId}
-        tabIndex={-1}
-        className="mt-1.5 mb-4 font-medium text-lg leading-snug outline-none"
-      >
-        <LabelMarkdown text={props.prompt} />
-      </div>
-      <div
-        role="radiogroup"
-        aria-labelledby={props.promptId}
-        className={cn("grid gap-2", sideBySide && "grid-cols-2 gap-2.5")}
-      >
-        {options.map((option, at) => (
-          <button
-            key={option}
-            type="button"
-            role="radio"
-            aria-checked={pick === at}
-            tabIndex={tabStop === at ? 0 : -1}
-            className={cn(
-              "flex cursor-pointer items-center gap-3 rounded-xl border bg-background px-4 text-start font-semibold text-base shadow-xs/5 outline-none transition-colors hover:border-primary focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2 dark:bg-input/32",
-              sideBySide ? "min-h-14" : "min-h-12 py-2.5",
-              pick === at ? "border-primary bg-primary/10 dark:bg-primary/16" : "border-input",
-            )}
-            onClick={() => props.onPick(at)}
+      {/* Every prompt shares one cell, so the stage keeps the tallest one's height. */}
+      <div className="mt-1.5 mb-4 grid font-medium text-lg leading-snug">
+        {props.prompts.map((prompt, at) => (
+          <div
+            // oxlint-disable-next-line react/no-array-index-key -- items never reorder.
+            key={at}
+            id={at === props.index ? props.promptId : undefined}
+            className={cn("col-start-1 row-start-1", at !== props.index && "invisible")}
           >
-            <Kbd aria-hidden>{at + 1}</Kbd>
-            <span className="min-w-0">
-              <LabelMarkdown text={option} />
-            </span>
-          </button>
+            <LabelMarkdown text={prompt} />
+          </div>
         ))}
       </div>
-      <div className="mt-3 flex items-center justify-between gap-2">
+      <div className="grid">
+        <div
+          // A new group per item, so moving focus into it announces the new item.
+          key={props.index}
+          id={props.choicesId}
+          role="radiogroup"
+          aria-labelledby={props.promptId}
+          data-match-item={props.index}
+          className="col-start-1 row-start-1 flex flex-col gap-3"
+        >
+          <div className={cn("grid gap-2", sideBySide && "grid-cols-2 gap-2.5")}>
+            {options.map((option, at) => (
+              <button
+                key={option}
+                type="button"
+                role="radio"
+                aria-checked={pick === at}
+                tabIndex={tabStop === at ? 0 : -1}
+                className={cn(
+                  "flex cursor-pointer items-center gap-3 rounded-xl border bg-background px-4 text-start font-semibold text-base shadow-xs/5 transition-colors hover:border-primary dark:bg-input/32",
+                  FOCUS_RING,
+                  sideBySide ? "min-h-14" : "min-h-12 py-2.5",
+                  pick === at ? "border-primary bg-primary/10 dark:bg-primary/16" : "border-input",
+                )}
+                onClick={() => props.onPick(at)}
+              >
+                <Kbd aria-hidden>{at + 1}</Kbd>
+                <span className="min-w-0">
+                  <LabelMarkdown text={option} />
+                </span>
+              </button>
+            ))}
+          </div>
+          <div className="flex min-h-8 items-center justify-end">
+            <DontKnowRadio
+              checked={pick === "dontKnow"}
+              tabStop={tabStop === "dontKnow"}
+              onPick={() => props.onPick("dontKnow")}
+            />
+          </div>
+        </div>
         {props.back !== null ? (
-          <Button type="button" size="sm" variant="ghost" onClick={props.back.go}>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="col-start-1 row-start-1 self-end justify-self-start"
+            onClick={props.back.go}
+          >
             <ChevronLeftIcon />
             {props.back.label}
           </Button>
-        ) : (
-          <span />
-        )}
-        <Toggle
-          size="sm"
-          variant="ghost"
-          pressed={pick === "dontKnow"}
-          onPressedChange={() => props.onPick("dontKnow")}
-        >
-          I don't know
-        </Toggle>
+        ) : null}
       </div>
     </div>
   );
@@ -575,11 +669,7 @@ function GradedGrid(props: {
         return (
           // oxlint-disable-next-line react/no-array-index-key -- items never reorder.
           <div key={index} className="col-span-full grid grid-cols-subgrid">
-            <GridPrompt
-              index={index}
-              text={item.prompt}
-              className={cn(wrong && "bg-wrong-pick/7")}
-            />
+            <GridPrompt index={index} text={item.prompt} className={cn(wrong && WRONG_ROW)} />
             {match.options.map((name, at) => (
               <div
                 key={name}
@@ -613,7 +703,7 @@ function GradedGrid(props: {
             <div
               className={cn(
                 "flex items-center justify-center border-t px-1 text-center font-semibold text-xs",
-                wrong && "bg-wrong-pick/7",
+                wrong && WRONG_ROW,
                 status?.className,
               )}
             >
@@ -666,7 +756,7 @@ function GradedList(props: {
             key={index}
             className={cn(
               "flex gap-2.5 px-3 py-2.5",
-              grade.kind === "wrong" && "bg-wrong-pick/7 first:rounded-t-xl last:rounded-b-xl",
+              grade.kind === "wrong" && cn(WRONG_ROW, "first:rounded-t-xl last:rounded-b-xl"),
             )}
           >
             <span className="flex h-5 w-4.5 shrink-0 items-center">

@@ -54,9 +54,18 @@ describe("matchStepAfterPick", () => {
     [string, number, boolean, ReadonlyArray<MatchPick | undefined>, number | "review", boolean]
   >([
     ["walks to the next item", 0, false, [0, _, _], 1, false],
-    ["walks on past answered items", 0, false, [0, 1, _], 1, false],
+    ["skips answered items", 0, false, [0, 1, _], 2, false],
+    ["goes on after the item, not back to the first open one", 1, false, [_, 1, _], 2, false],
+    ["wraps round to an item skipped earlier", 2, false, [0, _, 0], 1, false],
     ["goes from the last item to the review", 2, false, [0, 1, 0], "review", false],
-    ["goes back for a skipped item before the review", 2, false, [0, _, 0], 1, false],
+    [
+      "goes to the review once nothing is open, from any item",
+      1,
+      false,
+      [0, 1, 0],
+      "review",
+      false,
+    ],
     ["returns to the review after a change", 0, true, [1, 1, "dontKnow"], "review", false],
     ["finishes open items before returning", 0, true, [1, _, 0], 1, true],
   ])("%s", (_name, at, backToReview, picks, nextAt, nextBack) => {
