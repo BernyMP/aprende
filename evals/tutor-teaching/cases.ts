@@ -622,14 +622,17 @@ export const cases: ReadonlyArray<TutorCase> = [
   },
   {
     id: "new-notebook-from-onboarding-topic",
-    kind: "bad",
+    // Haiku passes this on the earlier prompt too (5 of 5) once the opening is unambiguous.
+    kind: "guard",
     source:
       "https://github.com/BernyMP/aprende/issues/36 (M1.8): onboarding asks what the learner wants to learn before the notebook exists",
     experience:
       "A learner who already typed what they want to learn, and what for, should not be asked either again; the tutor asks at most what is still missing, then names the notebook.",
     profile: savedProfile,
     persona: {
-      opening: learningSessionStartMessage("organic chemistry for my university course in January"),
+      opening: learningSessionStartMessage(
+        "organic chemistry, to pass my university course's final exam on January 20",
+      ),
       goal: "It's my first organic chemistry course.",
       choose: ["course", "class", "university", "semester", "exam", "understand", "weekly"],
       knowsFirst: 1,
