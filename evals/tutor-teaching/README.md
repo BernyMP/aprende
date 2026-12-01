@@ -12,17 +12,20 @@ without asking again what the learner's opening already said, before the tutor n
 practice: Python posed without talk of installing, and a language the computer lacks explained
 instead of posed blind, a reply around each card that neither points at the card nor asks its
 question again, a problem with several separate answers posed as parts, one answer field each,
-and a verdict on a problem combining several propositions that names the one the work broke
-down on.
+a problem whose answer is which of a few named things fits each case posed as a match the
+learner picks, and what they missed on it repaired after the app's result with no verdict of the
+tutor's, and a verdict on a problem combining several propositions that names the one the
+work broke down on.
 
 Each sample runs your own `claude` or `codex` CLI, with your login, once per tutor turn, resuming
 the same session. The tutor prompt plus the learner profile's section, composed by the same code
 the adapters use, is Claude's system prompt and Codex's developer instructions. A stub MCP server
 (`stub-mcp.ts`) offers the real `learn` tool descriptions, schemas and annotations from this
-checkout and returns the real tool result text. It refuses four things the server refuses, with the
-server's own message, by running its checks on each question, problem and plan: a draft the server
-rejects, a plan over new ground with no worked node, a worked node's check or problem before the
-learner has answered its predict, and a check that needs a program the case's computer lacks.
+checkout and returns the real tool result text. It refuses five things the server refuses, with the
+server's own message, by running its checks on each question, problem, plan and verdict: a draft
+the server rejects, a plan over new ground with no worked node, a worked node's check or problem
+before the learner has answered its predict, a check that needs a program the case's computer
+lacks, and a verdict it rejects, such as one on a match the app already graded.
 Other server refusals, such as a retest of a problem that does not exist, are not simulated.
 A scripted learner (`learnerReply` in `grade.ts`) answers each card the way the case's persona
 says, through aprende's own answer formatting, so runs differ only by what the tutor does.
