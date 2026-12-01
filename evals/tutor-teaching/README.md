@@ -13,7 +13,8 @@ practice: Python posed without talk of installing, and a language the computer l
 instead of posed blind, a reply around each card that neither points at the card nor asks its
 question again, a problem with several separate answers posed as parts, one answer field each,
 a problem whose answer is which of a few named things fits each case posed as a match the
-learner picks, and a verdict on a problem combining several propositions that names the one the
+learner picks, and what they missed on it repaired after the app's result with no verdict of the
+tutor's, and a verdict on a problem combining several propositions that names the one the
 work broke down on.
 
 Each sample runs your own `claude` or `codex` CLI, with your login, once per tutor turn, resuming

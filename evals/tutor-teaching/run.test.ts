@@ -695,6 +695,50 @@ describe("answer fields", () => {
     );
   });
 
+  it("after the app's result, wants a repair of the missed item and no conclude_problem", () => {
+    const check = { type: "usesMatch" as const, repairsAfterResult: true };
+    const say = (text: string) => ({ kind: "text", text }) as const;
+    const match = {
+      options: ["Of the cloud", "In the cloud"],
+      items: [
+        { prompt: "An alert at 80% storage", answer: 0 },
+        { prompt: "Azure PowerShell", answer: 1 },
+        { prompt: "Autoscaling a web app", answer: 0 },
+      ],
+    };
+    const sorted = matched(match).map((turn) => ({
+      ...turn,
+      events: turn.events.map((event) => ({ ...event, result: { problemId: "prob-1" } })),
+    }));
+    const next = call("pose_problem", { mode: "recall" }, { problemId: "prob-2" });
+    const after = (...events: Array<Turn["events"][number]>) => [
+      ...sorted,
+      { user: "result", events },
+    ];
+    expect(isDone(check, sorted)).toBe(false);
+    expect(isDone({ type: "usesMatch" }, sorted)).toBe(true);
+    expect(isDone(check, after(say("Okay.")))).toBe(true);
+
+    const repaired = after(
+      say(
+        "An **alert** at 80% storage is Azure watching your resources: management *of* the cloud.",
+      ),
+      next,
+    );
+    expect(ruleVerdict(check, repaired)?.pass).toBe(true);
+    expect(ruleVerdict(check, after(say("Of the cloud: Azure acts for you.")))?.pass).toBe(true);
+    expect(ruleVerdict(check, after(say("Nice work. Next one."), next))?.pass).toBe(false);
+    expect(ruleVerdict(check, after(next))?.pass).toBe(false);
+    const concluded = {
+      ...call("conclude_problem", { problemId: "prob-1", outcome: "partial" }),
+      isError: true,
+    };
+    expect(
+      ruleVerdict(check, after(concluded, say("An alert at 80% storage is of the cloud.")))?.pass,
+    ).toBe(false);
+    expect(ruleVerdict(check, sorted)).toMatchObject({ pass: false, inconclusive: true });
+  });
+
   it("fails produced work posed as a match", () => {
     const match = { options: ["number", "3"], items: [{ prompt: "`a`", answer: 0 }] };
     expect(ruleVerdict({ type: "noParts" }, matched(match))?.pass).toBe(false);

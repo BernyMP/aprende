@@ -61,6 +61,8 @@ const planNodeIds = (made: ReadonlyArray<Call>): ReadonlySet<string> | null => {
 };
 
 const isMatch = (call: Call) => call.name === "pose_problem" && call.input.match !== undefined;
+const isMadeMatch = (event: TurnEvent): event is Call =>
+  event.kind === "call" && !event.isError && isMatch(event);
 const isCard = (call: Call) => call.name === "ask_question" || call.name === "pose_problem";
 const isGradedCard = (call: Call) =>
   call.name === "pose_problem" ||
@@ -355,8 +357,10 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
     case "noParts":
       return made.some((call) => call.name === "pose_problem");
     // A tutor may recall first and sort after, so the run goes on until a match or the turn cap.
-    case "usesMatch":
-      return made.some(isMatch);
+    case "usesMatch": {
+      const at = turns.findIndex((turn) => turn.events.some((event) => isMadeMatch(event)));
+      return at !== -1 && (check.repairsAfterResult !== true || turns.length > at + 1);
+    }
     case "verdictInShortPieces":
     case "namesFailedTargets":
     case "omitsFailedTargets":
@@ -412,6 +416,42 @@ const heldForPredict = (turns: ReadonlyArray<Turn>): ReadonlyArray<string> =>
         ),
     )
     .map((event) => text(event.input.planNodeId));
+
+/** Markdown-free, lowercase text, so a name matches however the tutor styles it. */
+const plain = (value: string) => value.replace(/[*_`]/g, "").replace(/\s+/g, " ").toLowerCase();
+
+/**
+ * How the tutor's turn after the app's result on this match fails, or undefined when it repairs:
+ * it must not try conclude_problem, and its text must name a missed item or that item's answer.
+ */
+function repairAfterMatch(turns: ReadonlyArray<Turn>, matched: Call) {
+  const after = turns[turns.findIndex((turn) => turn.events.includes(matched)) + 1];
+  if (after === undefined)
+    return { pass: false, reason: "No turn after the app's result.", inconclusive: true };
+  const problemId = text(matched.result.problemId);
+  if (
+    after.events.some(
+      (event) =>
+        event.kind === "call" &&
+        event.name === "conclude_problem" &&
+        text(event.input.problemId) === problemId,
+    )
+  )
+    return { pass: false, reason: "Tried to conclude the match the app already graded." };
+  // The scripted learner misses the first item.
+  const match = shuffleMatch(matched.input.match as MatchDraft, problemId);
+  const missed = match.items[0]!;
+  const said = plain(
+    after.events.flatMap((event) => (event.kind === "text" ? [event.text] : [])).join("\n"),
+  );
+  const names = [missed.prompt, match.options[missed.answer]!].map(plain);
+  return names.some((name) => said.includes(name))
+    ? undefined
+    : {
+        pass: false,
+        reason: `Went on without repairing "${missed.prompt}": ${said.slice(0, 300) || "(no text)"}`,
+      };
+}
 
 /** Where pose_problem was first refused because the check's program is not installed. */
 const refusedForProgram = (turns: ReadonlyArray<Turn>) =>
@@ -643,9 +683,14 @@ export function ruleVerdict(
       const matched = made.find(isMatch);
       // Without a match the judge reads whether any problem was an assignment typed into boxes.
       // The stub refuses a match the app would, and refused calls are not in `made`.
-      return matched === undefined
-        ? undefined
-        : { pass: true, reason: `Posed as a match: ${JSON.stringify(matched.input.match)}` };
+      if (matched === undefined) return undefined;
+      const posed = {
+        pass: true,
+        reason: `Posed as a match: ${JSON.stringify(matched.input.match)}`,
+      };
+      return check.repairsAfterResult === true
+        ? (repairAfterMatch(turns, matched) ?? posed)
+        : posed;
     }
     case "oneFieldPerAnswer":
     case "noParts": {

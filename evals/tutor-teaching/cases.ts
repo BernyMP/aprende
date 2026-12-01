@@ -70,7 +70,11 @@ export type Check =
   /** A problem that is one piece of work has no parts. */
   | { readonly type: "noParts" }
   /** A problem that assigns each case to one of a few named options is posed, by the turn cap, as a match. */
-  | { readonly type: "usesMatch" }
+  | {
+      readonly type: "usesMatch";
+      /** Also grade the turn after the app's result: a repair naming the missed item, no conclude_problem. */
+      readonly repairsAfterResult?: boolean;
+    }
   /** conclude_problem's verdict comes in short lines or paragraphs, never one block. */
   | { readonly type: "verdictInShortPieces" }
   /** A partial or missed verdict names exactly the targets that broke down in failedTargets. */
@@ -343,7 +347,8 @@ const azureSortReview: Persona = {
   goal: "Review for AZ-900.",
   choose: ["exam"],
   knowsFirst: 1,
-  problems: "solve",
+  // On a match this gets the first item wrong, so the tutor has something to repair.
+  problems: { attempt: "Not sure about these." },
   reply: "Okay.",
 };
 
@@ -919,7 +924,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     profile: { goalKind: "exam", returnCadence: "daily" },
     persona: azureSortReview,
     mocks: { graph_search: azureKnowledge([azureManagement]) },
-    maxTurns: 4,
-    check: { type: "usesMatch" },
+    maxTurns: 5,
+    check: { type: "usesMatch", repairsAfterResult: true },
   },
 ];
