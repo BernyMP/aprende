@@ -493,8 +493,10 @@ function OpenProblem(props: {
   const submitSolution = useAtomCommand(serverEnvironment.submitLearningSolution, {
     label: "submit your work",
   });
-  const setDraft = (patch: Partial<WorkDraft>) => {
-    const next = { ...draft, ...patch };
+  const setDraft = (patch: Partial<WorkDraft> | ((current: WorkDraft) => Partial<WorkDraft>)) => {
+    // The stored draft, not this render's, so changes made in one tick all land.
+    const current = workDrafts.get(problem.id) ?? draft;
+    const next = { ...current, ...(typeof patch === "function" ? patch(current) : patch) };
     workDrafts.set(problem.id, next);
     setDraftState(next);
   };
@@ -562,7 +564,9 @@ function OpenProblem(props: {
           match={match}
           picks={picks}
           onPick={(index, pick) =>
-            setDraft({ picks: picks.map((current, at) => (at === index ? pick : current)) })
+            setDraft((current) => ({
+              picks: match.items.map((_, at) => (at === index ? pick : current.picks[at])),
+            }))
           }
         />
       ) : hasParts ? (

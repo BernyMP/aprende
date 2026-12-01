@@ -62,8 +62,14 @@ it("submits a match only once every item has a pick or I don't know", async () =
 
   await first.getByRole("button", { name: "In the cloud" }).click();
   await expect.element(submit).toBeDisabled();
-  await second.getByRole("button", { name: "I don't know" }).click();
+  // Two picks in one tick both land.
+  first.getByRole("button", { name: "Of the cloud" }).element().click();
+  second.getByRole("button", { name: "I don't know" }).element().click();
+  await expect
+    .element(first.getByRole("button", { name: "Of the cloud" }))
+    .toHaveAttribute("aria-pressed", "true");
   await expect.element(submit).toBeEnabled();
+  await first.getByRole("button", { name: "In the cloud" }).click();
   await userEvent.click(submit);
 
   expect(command).toHaveBeenCalledWith(
