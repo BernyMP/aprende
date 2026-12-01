@@ -1,8 +1,8 @@
 # Permission modes
 
 Permission modes control when an agent needs your approval to act. aprende has no control for
-choosing one. New lessons start in **Full access** unless a managed policy or a default saved by an
-earlier version sets another mode, and existing lessons keep the mode they already had.
+choosing one. New lessons start in **Full access** unless a managed policy sets another mode, and
+existing lessons keep the mode they already had.
 
 | Mode                  | Behavior                                                                              |
 | --------------------- | ------------------------------------------------------------------------------------- |
