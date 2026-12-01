@@ -258,7 +258,7 @@ const SetPlanTool = Tool.make("set_plan", {
         ...LearningPlanNode.fields,
         approach: LearningPlanApproach.annotate({
           description:
-            "worked: new ground; a worked example and an answered predict come before any check or problem. problem: they hold the basics; open with a problem.",
+            "worked: they have nothing to attempt it with yet; a worked example and an answered predict come before any check or problem. problem: they can attempt it from what they hold, even when the idea is new; open with a problem.",
         }),
       }),
     ),

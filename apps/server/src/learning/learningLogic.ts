@@ -202,7 +202,7 @@ export function planApproachProblem(
   // A plan already revised to all problems keeps its freedom through its predicted nodes.
   const taught = workedBefore.length > 0 ? workedBefore : (previous?.nodes ?? []);
   if (taught.some((node) => predicted.has(node.id))) return undefined;
-  return `Measuring found new ground (${fresh.map((strand) => strand.name).join(", ")}). Mark the nodes that teach it worked.`;
+  return `Measuring found new ground (${fresh.map((strand) => strand.name).join(", ")}). Mark worked the nodes they have nothing to attempt with yet.`;
 }
 
 /**

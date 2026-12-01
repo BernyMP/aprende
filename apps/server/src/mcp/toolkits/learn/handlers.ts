@@ -17,7 +17,7 @@ export const LEARN_TOOL_MESSAGES = {
     "The learner sees your verdict and the model solution now. After a miss, repair before the next problem.",
   finish_measuring: "Recorded and shown to the learner. Plan next with set_plan.",
   finish_measuring_new:
-    "Recorded and shown to the learner. Plan next with set_plan, and mark the nodes that teach new ground worked.",
+    "Recorded and shown to the learner. Plan next with set_plan: mark worked the nodes they have nothing to attempt with yet, and problem the ones they can attempt from what they hold.",
   finish_measuring_needs_outline:
     "Recorded and shown to the learner. Their notebook outline is still empty, so do not plan here: call propose_outline now with 4 to 12 topics for the whole subject.",
   set_plan: "The learner sees this plan now.",
