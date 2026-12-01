@@ -262,13 +262,13 @@ describe("matching", () => {
     expect(graded.verdict).toBe("0 of 3 right.");
   });
 
-  it("fails a sole target for any wrong item, and no target an item does not name", () => {
+  it("fails only the targets that wrong items name", () => {
     const untargeted = {
       ...shown,
       items: shown.items.map((item) => ({ ...item, target: null })),
     };
     const wrong = picksFor(["Azure Arc", "Azure Arc", "Azure Arc"]);
-    expect(gradeMatch(untargeted, targets.slice(0, 1), wrong).failedTargets).toEqual(["p-arc"]);
+    expect(gradeMatch(untargeted, targets.slice(0, 1), wrong).failedTargets).toEqual([]);
     expect(gradeMatch(untargeted, targets, wrong).failedTargets).toEqual([]);
     const named = [{ name: "Azure Arc", propositionId: null }, targets[1]!];
     expect(gradeMatch(shown, named, picksFor([null, null, null])).failedTargets).toEqual(["p-avs"]);

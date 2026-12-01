@@ -621,8 +621,8 @@ export function gradeChoiceItems(
 }
 
 /**
- * The app's grade of a match. An item without a target practices the problem's sole target, if it
- * has one; the proposition targets of wrong items failed.
+ * The app's grade of a match. The proposition targets that wrong items name failed; an item with no
+ * target names none, so a miss on a sole target lapses through the outcome, as a tutor verdict does.
  */
 export function gradeMatch(
   match: StoredMatch,
@@ -642,15 +642,14 @@ export function gradeMatch(
     }),
     attempt.gaveUp,
   );
-  const propositionOf = (target: string | null) => {
-    if (target === null) return targets.length === 1 ? targets[0]!.propositionId : null;
-    return (
-      targets.find(
-        (entry) =>
-          entry.propositionId === target || (entry.propositionId === null && entry.name === target),
-      )?.propositionId ?? null
-    );
-  };
+  const propositionOf = (target: string | null) =>
+    target === null
+      ? null
+      : (targets.find(
+          (entry) =>
+            entry.propositionId === target ||
+            (entry.propositionId === null && entry.name === target),
+        )?.propositionId ?? null);
   const failedTargets =
     outcome === "solved"
       ? []

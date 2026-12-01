@@ -1099,10 +1099,7 @@ it.effect("schedules reviews from the app's grade of a match as from the tutor's
           )!;
           return review;
         });
-      const byTutor = Effect.fn(function* (
-        outcome: "solved" | "partial" | "missed",
-        failedTargets?: ReadonlyArray<string>,
-      ) {
+      const byTutor = Effect.fn(function* (outcome: "solved" | "partial" | "missed") {
         const { problemId } = yield* learning.poseProblem(threadId, {
           ...problemDraft,
           targets: [judgedId],
@@ -1113,10 +1110,9 @@ it.effect("schedules reviews from the app's grade of a match as from the tutor's
           outcome,
           verdict: "Judged.",
           retest: false,
-          ...(failedTargets === undefined ? {} : { failedTargets }),
         });
       });
-      // One target and no item targets: any wrong item fails it.
+      // One target and no item targets, like a sort that practises one proposition.
       const byApp = Effect.fn(function* (names: ReadonlyArray<string | null> | "giveUp") {
         const { problemId } = yield* learning.poseProblem(threadId, {
           ...matchDraft,
@@ -1139,11 +1135,11 @@ it.effect("schedules reviews from the app's grade of a match as from the tutor's
       assert.equal((yield* reviewOf(gradedId)).box, 1);
 
       yield* TestClock.adjust("2 days");
-      yield* byTutor("partial", [judgedId]);
+      yield* byTutor("partial");
       const partial = yield* byApp(["Azure Arc", "Azure Arc", "Azure Arc"]);
-      assert.deepEqual([partial.outcome, partial.failedTargets], ["partial", [gradedId]]);
+      assert.deepEqual([partial.outcome, partial.failedTargets], ["partial", undefined]);
       assert.deepEqual(yield* reviewOf(gradedId), yield* reviewOf(judgedId));
-      assert.equal((yield* reviewOf(gradedId)).box, 0);
+      assert.equal((yield* reviewOf(gradedId)).box, 1);
 
       yield* TestClock.adjust("1 day");
       yield* byTutor("solved");
