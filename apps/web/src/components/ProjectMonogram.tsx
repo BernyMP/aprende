@@ -1,16 +1,13 @@
-import type { ProjectIconColor } from "@aprende/contracts";
-import { projectIconColorClassName } from "../projectIconColors";
 import { cn } from "~/lib/utils";
 
 const monogramSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
+// Neutral ink, whatever color the project stores: the palette keeps one accent.
 export function ProjectMonogram({
   text,
-  color,
   className,
 }: {
   readonly text: string;
-  readonly color: ProjectIconColor;
   readonly className?: string | undefined;
 }) {
   // Wrap the tile to avoid menu/button SVG margin trimming.
@@ -21,10 +18,7 @@ export function ProjectMonogram({
     >
       <svg
         viewBox="0 0 16 16"
-        className={cn(
-          "size-full overflow-hidden rounded-[25%] font-mono select-none",
-          projectIconColorClassName(color),
-        )}
+        className="size-full overflow-hidden rounded-[25%] font-mono text-muted-foreground select-none"
         style={{
           backgroundColor: "color-mix(in srgb, currentColor 14%, transparent)",
         }}

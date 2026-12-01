@@ -39,13 +39,7 @@ export function ProjectFavicon(input: {
 }) {
   const { project } = input;
   if (project.projectIcon?.kind === "monogram") {
-    return (
-      <ProjectMonogram
-        text={project.projectIcon.text}
-        color={project.projectIcon.color}
-        className={input.className}
-      />
-    );
+    return <ProjectMonogram text={project.projectIcon.text} className={input.className} />;
   }
   if (project.projectIcon?.kind === "emoji") {
     return (
@@ -128,9 +122,7 @@ function ProjectFaviconFallback({
 }) {
   if (projectName && projectName.trim().length > 0) {
     const identity = deriveProjectIdentity(projectName);
-    return (
-      <ProjectMonogram text={identity.monogram} color={identity.color} className={className} />
-    );
+    return <ProjectMonogram text={identity.monogram} className={className} />;
   }
 
   if (emoji) {
