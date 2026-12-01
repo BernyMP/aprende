@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthSettingsWriteScope,
+  disallowedProviderMessage,
+  isManagedDriverAllowed,
   type EnvironmentId,
   type LearnerProfile,
   type LearnerProfilePatch,
@@ -17,6 +19,7 @@ import {
   useEnvironmentSettings,
   usePersistEnvironmentProviderInstanceMutation,
 } from "~/hooks/useSettings";
+import { useManagedPolicy } from "~/state/managedPolicy";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { formatProviderDriverKindLabel } from "../../providerModels";
 import { useEnvironmentProviders } from "../../state/environments";
@@ -25,10 +28,12 @@ import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { getProviderStatusMessage } from "../chat/ProviderStatusBanner";
+import { ManagedControl } from "../ManagedPolicy";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
@@ -308,15 +313,14 @@ function TutorAppSection(props: { readonly environmentId: EnvironmentId }) {
   const settings = useEnvironmentSettings(environmentId);
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const persist = usePersistEnvironmentProviderInstanceMutation(environmentId);
-  const tutors = providers.filter(
-    (provider) => provider.enabled && BINARY_PATH_DRIVERS.has(provider.driver),
-  );
+  const managedPolicy = useManagedPolicy(environmentId);
+  const tutors = providers.filter((provider) => BINARY_PATH_DRIVERS.has(provider.driver));
   if (tutors.length === 0) return null;
 
+  const instanceOf = (provider: ServerProvider) =>
+    settings.providerInstances?.[provider.instanceId] ?? { driver: provider.driver };
   const saveBinaryPath = async (provider: ServerProvider, binaryPath: string) => {
-    const instance = settings.providerInstances?.[provider.instanceId] ?? {
-      driver: provider.driver,
-    };
+    const instance = instanceOf(provider);
     const config =
       typeof instance.config === "object" && instance.config !== null
         ? (instance.config as Record<string, unknown>)
@@ -329,6 +333,16 @@ function TutorAppSection(props: { readonly environmentId: EnvironmentId }) {
     });
     if (result._tag === "Failure") {
       toastManager.add({ type: "error", title: "Could not save the binary path" });
+    }
+  };
+  const turnOn = async (provider: ServerProvider) => {
+    const result = await persist({
+      operation: "upsert",
+      instanceId: provider.instanceId,
+      instance: { ...instanceOf(provider), enabled: true },
+    });
+    if (result._tag === "Failure") {
+      toastManager.add({ type: "error", title: "Could not turn it on" });
     }
   };
 
@@ -348,22 +362,43 @@ function TutorAppSection(props: { readonly environmentId: EnvironmentId }) {
             key={provider.instanceId}
             title={name}
             description={
-              provider.status === "ready"
-                ? `Ready${provider.version ? `, version ${provider.version}` : ""}.`
-                : getProviderStatusMessage(provider)
+              !provider.enabled
+                ? "Off, so the tutor cannot use it."
+                : provider.status === "ready"
+                  ? `Ready${provider.version ? `, version ${provider.version}` : ""}.`
+                  : getProviderStatusMessage(provider)
             }
             control={
-              <DraftInput
-                size="sm"
-                className="w-full sm:w-56"
-                value={binaryPath}
-                onCommit={(next) => void saveBinaryPath(provider, next.trim())}
-                normalizeDraft={resolvePastedPath}
-                placeholder={provider.driver === "codex" ? "codex" : "claude"}
-                spellCheck={false}
-                disabled={!canWrite}
-                aria-label={`${name} binary path`}
-              />
+              !provider.enabled ? (
+                <ManagedControl
+                  reason={
+                    isManagedDriverAllowed(managedPolicy, provider.driver)
+                      ? undefined
+                      : disallowedProviderMessage(managedPolicy?.organization, name)
+                  }
+                >
+                  <Switch
+                    checked={false}
+                    disabled={!canWrite}
+                    onCheckedChange={(checked) => {
+                      if (checked) void turnOn(provider);
+                    }}
+                    aria-label={`Turn on ${name}`}
+                  />
+                </ManagedControl>
+              ) : (
+                <DraftInput
+                  size="sm"
+                  className="w-full sm:w-56"
+                  value={binaryPath}
+                  onCommit={(next) => void saveBinaryPath(provider, next.trim())}
+                  normalizeDraft={resolvePastedPath}
+                  placeholder={provider.driver === "codex" ? "codex" : "claude"}
+                  spellCheck={false}
+                  disabled={!canWrite}
+                  aria-label={`${name} binary path`}
+                />
+              )
             }
           />
         );
