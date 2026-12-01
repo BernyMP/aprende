@@ -532,13 +532,15 @@ function TutorList({
               ? null
               : setupState === "signIn"
                 ? "Still not signed in."
-                : "Still not found."
+                : setupState === "install"
+                  ? "Still not found."
+                  : null
           }
           onCheckAgain={async () => {
             const before = setupState;
             setCheckedFrom(null);
-            await refreshProviders({ environmentId, input: {} });
-            setCheckedFrom(before);
+            const result = await refreshProviders({ environmentId, input: {} });
+            if (result._tag !== "Failure") setCheckedFrom(before);
           }}
           onClose={() => {
             setSetup(null);
