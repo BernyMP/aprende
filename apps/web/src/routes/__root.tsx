@@ -178,7 +178,7 @@ function RootRouteBranch() {
         <ConfirmDialogHost />
         <CustomSnoozeDialogHost />
         {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
-        {primaryEnvironmentAuthenticated ? <EventRouter /> : null}
+        {primaryEnvironmentAuthenticated ? <WelcomeProjectExpander /> : null}
         {appShell}
       </FirstRunGate>
     </>
@@ -275,7 +275,7 @@ function errorReport(error: unknown, pathname: string): string {
 }
 
 // aprende always opens on the notebooks home, so the welcome's bootstrap thread is never opened.
-function EventRouter() {
+function WelcomeProjectExpander() {
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const serverConfig = useAtomValue(primaryServerConfigAtom);
   const serverWelcome = useAtomValue(primaryServerWelcomeAtom);

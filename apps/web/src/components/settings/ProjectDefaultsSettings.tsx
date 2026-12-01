@@ -18,7 +18,6 @@ import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { toastManager } from "../ui/toast";
-import type { ProjectSettingsCategory } from "./ProjectSettingsPanel";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -33,7 +32,7 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 
-export function ProjectDefaultsSettings({ category }: { category: ProjectSettingsCategory }) {
+export function ProjectDefaultsSettings() {
   const { scope, target, targets, connectedEnvironments } = useSettingsScope();
   const settings = useScopedSettings();
   const clientSettings = useClientSettings();
@@ -163,7 +162,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
 
   return (
     <SettingsSection id="project-defaults" title="New lessons">
-      {category === "project" || category === "general" ? modelRow : null}
+      {modelRow}
     </SettingsSection>
   );
 }

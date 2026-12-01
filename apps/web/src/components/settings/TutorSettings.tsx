@@ -90,7 +90,7 @@ export function TutorSettingsPanel() {
   );
   return (
     <SettingsPageContainer>
-      <ProjectDefaultsSettings category="general" />
+      <ProjectDefaultsSettings />
       {environmentId === null ? null : <TutorAppSection environmentId={environmentId} />}
       <LearnerProfileSection environmentId={environmentId} />
       <FoldedSettingsSection
