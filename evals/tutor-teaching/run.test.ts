@@ -727,6 +727,8 @@ describe("answer fields", () => {
     );
     expect(ruleVerdict(check, repaired)?.pass).toBe(true);
     expect(ruleVerdict(check, after(say("Of the cloud: Azure acts for you.")))?.pass).toBe(true);
+    const paraphrased = say("The one you missed: with an ALERT, Azure acts by itself.");
+    expect(ruleVerdict(check, after(paraphrased, next))?.pass).toBe(true);
     expect(ruleVerdict(check, after(say("Nice work. Next one."), next))?.pass).toBe(false);
     expect(ruleVerdict(check, after(next))?.pass).toBe(false);
     const concluded = {

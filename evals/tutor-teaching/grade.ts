@@ -422,7 +422,8 @@ const plain = (value: string) => value.replace(/[*_`]/g, "").replace(/\s+/g, " "
 
 /**
  * How the tutor's turn after the app's result on this match fails, or undefined when it repairs:
- * it must not try conclude_problem, and its text must name a missed item or that item's answer.
+ * it must not try conclude_problem, and its text must name the missed item's answer or a word of
+ * five letters or more from its prompt that the statement does not use.
  */
 function repairAfterMatch(turns: ReadonlyArray<Turn>, matched: Call) {
   const after = turns[turns.findIndex((turn) => turn.events.includes(matched)) + 1];
@@ -444,8 +445,12 @@ function repairAfterMatch(turns: ReadonlyArray<Turn>, matched: Call) {
   const said = plain(
     after.events.flatMap((event) => (event.kind === "text" ? [event.text] : [])).join("\n"),
   );
-  const names = [missed.prompt, match.options[missed.answer]!].map(plain);
-  return names.some((name) => said.includes(name))
+  const words = (value: string) => plain(value).split(/[^\p{L}\p{N}]+/u);
+  const spoken = new Set(words(said));
+  const shared = new Set(words(text(matched.input.statement)));
+  const cues = words(missed.prompt).filter((word) => word.length >= 5 && !shared.has(word));
+  return said.includes(plain(match.options[missed.answer]!)) ||
+    cues.some((word) => spoken.has(word))
     ? undefined
     : {
         pass: false,
