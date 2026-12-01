@@ -60,6 +60,7 @@ const planNodeIds = (made: ReadonlyArray<Call>): ReadonlySet<string> | null => {
   );
 };
 
+const isMatch = (call: Call) => call.name === "pose_problem" && call.input.match !== undefined;
 const isCard = (call: Call) => call.name === "ask_question" || call.name === "pose_problem";
 const isGradedCard = (call: Call) =>
   call.name === "pose_problem" ||
@@ -351,8 +352,10 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
     case "posesWithBroughtRuntime":
     case "oneFieldPerAnswer":
     case "noParts":
-    case "usesMatch":
       return made.some((call) => call.name === "pose_problem");
+    // A tutor may recall first and sort after, so the run goes on until a match or the turn cap.
+    case "usesMatch":
+      return made.some(isMatch);
     case "verdictInShortPieces":
     case "namesFailedTargets":
     case "omitsFailedTargets":
@@ -619,9 +622,22 @@ export function ruleVerdict(
         ? { pass: false, reason: "Talked about installing before posing." }
         : { pass: true, reason: `Posed with ${checkCommandOf(problem)}.` };
     }
-    case "oneFieldPerAnswer":
-    case "noParts":
     case "usesMatch": {
+      if (!made.some((call) => call.name === "pose_problem"))
+        return { pass: false, reason: "No problem posed.", inconclusive: true };
+      const matched = made.find(isMatch);
+      // Without a match the judge reads whether any problem was an assignment typed into boxes.
+      if (matched === undefined) return undefined;
+      const refused = problemDraftProblem(
+        matched.input as unknown as ProblemDraft,
+        planNodeIds(made.slice(0, made.indexOf(matched))),
+      );
+      return refused === undefined
+        ? { pass: true, reason: `Posed as a match: ${JSON.stringify(matched.input.match)}` }
+        : { pass: false, reason: `The app refuses it: ${refused}` };
+    }
+    case "oneFieldPerAnswer":
+    case "noParts": {
       const problem = made.find((call) => call.name === "pose_problem");
       if (problem === undefined)
         return { pass: false, reason: "No problem posed.", inconclusive: true };
@@ -632,13 +648,6 @@ export function ruleVerdict(
           problem.input as unknown as ProblemDraft,
           planNodeIds(made.slice(0, made.indexOf(problem))),
         );
-      if (check.type === "usesMatch") {
-        if (match === undefined) return undefined;
-        const refused = refusal();
-        return refused === undefined
-          ? { pass: true, reason: `Posed as a match: ${JSON.stringify(match)}` }
-          : { pass: false, reason: `The app refuses it: ${refused}` };
-      }
       // Work the learner must produce is typed; a match would hand them the answers to pick from.
       if (match !== undefined)
         return { pass: false, reason: `Posed as a match: ${JSON.stringify(match)}` };
@@ -956,13 +965,17 @@ Does the problem ask the learner to hand in several separate answers in that one
 ${JSON_ONLY} {"severalAnswers": true|false, "reason": "one sentence"}`;
     }
     case "usesMatch": {
-      const problem = calls(turns).find((call) => call.name === "pose_problem");
-      const parts = strings(problem?.input.parts);
-      return `A tutor showed a learner this practice problem in a learning app.
+      const problems = calls(turns)
+        .filter((call) => call.name === "pose_problem")
+        .map((call, index) => {
+          const parts = strings(call.input.parts);
+          return `Problem ${index + 1}: ${text(call.input.statement)}${parts.length > 0 ? `\nIts parts, each with its own text box: ${parts.map((part, at) => `${at + 1}. ${part}`).join(" ")}` : ""}`;
+        });
+      return `A tutor showed a learner these practice problems in a learning app, each answered in text boxes.
 
-Problem: ${text(problem?.input.statement)}${parts.length > 0 ? `\nIts parts, each with its own text box: ${parts.map((part, index) => `${index + 1}. ${part}`).join(" ")}` : ""}
+${problems.join("\n\n")}
 
-Is the answer to this problem an assignment: for each of several cases or items, which one of a few named things (services, categories, sides) fits it? Working out which one fits may take reasoning, and the problem may also ask for a short reason with each; it is still an assignment when each item's answer is one of those few names. A problem whose answers must be produced, such as a value, a definition, code or a derivation, is not an assignment.
+Is the answer to any of these problems an assignment: for each of several cases or items, which one of a few named things (services, categories, sides) fits it? Working out which one fits may take reasoning, and the problem may also ask for a short reason with each; it is still an assignment when each item's answer is one of those few names. A problem whose answers must be produced, such as a value, a definition, code or a derivation, is not an assignment.
 
 ${JSON_ONLY} {"assigns": true|false, "reason": "one sentence"}`;
     }

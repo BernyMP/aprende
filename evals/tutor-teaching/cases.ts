@@ -67,7 +67,7 @@ export type Check =
   | { readonly type: "oneFieldPerAnswer" }
   /** A problem that is one piece of work has no parts. */
   | { readonly type: "noParts" }
-  /** A problem that assigns each case to one of a few named options uses match, picked not typed. */
+  /** A problem that assigns each case to one of a few named options is posed, by the turn cap, as a match. */
   | { readonly type: "usesMatch" }
   /** conclude_problem's verdict comes in short lines or paragraphs, never one block. */
   | { readonly type: "verdictInShortPieces" }
@@ -882,7 +882,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     profile: { goalKind: "exam", returnCadence: "daily" },
     persona: azureTellApart,
     mocks: { graph_search: azureKnowledge(azureServices) },
-    maxTurns: 4,
+    maxTurns: 5,
     check: { type: "usesMatch" },
   },
   {
@@ -894,7 +894,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     profile: { goalKind: "exam", returnCadence: "daily" },
     persona: azureSortReview,
     mocks: { graph_search: azureKnowledge([azureManagement]) },
-    maxTurns: 2,
+    maxTurns: 4,
     check: { type: "usesMatch" },
   },
 ];

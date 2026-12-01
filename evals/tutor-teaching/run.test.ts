@@ -653,6 +653,11 @@ describe("answer fields", () => {
     // Two options for two cases pair one to one, so the last pick follows by elimination.
     expect(ruleVerdict(check, matched({ options: services.slice(0, 2), items }))?.pass).toBe(false);
     expect(ruleVerdict(check, posed())).toBeUndefined();
+    expect(isDone(check, posed())).toBe(false);
+    // A recall problem may come first; the match after it decides.
+    const recallThenMatch = [...posed(), ...matched({ options: services, items })];
+    expect(isDone(check, recallThenMatch)).toBe(true);
+    expect(ruleVerdict(check, recallThenMatch)?.pass).toBe(true);
     expect(judgePrompt(check, posed(["Type of `a`", "Type of `b`"]))).toContain("Type of `b`");
     expect(judgeVerdict(check, '{"assigns": true, "reason": "sorts"}')).toMatchObject({
       pass: false,

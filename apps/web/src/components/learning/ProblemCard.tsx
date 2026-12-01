@@ -172,7 +172,7 @@ function Parts(props: {
 
 // Few short options read best as buttons beside each item; more or longer ones fit a select.
 const MATCH_BUTTON_OPTIONS = 4;
-const MATCH_BUTTON_OPTION_CHARS = 32;
+const MATCH_BUTTON_CHARS = 90;
 const DONT_KNOW = "dontKnow";
 
 /** A match's items: a pick each while it is open, then each pick against the answer. */
@@ -187,7 +187,7 @@ function MatchItems(props: {
   const { match, onPick } = props;
   const buttons =
     match.options.length <= MATCH_BUTTON_OPTIONS &&
-    match.options.every((option) => option.length <= MATCH_BUTTON_OPTION_CHARS);
+    match.options.reduce((total, option) => total + option.length, 0) <= MATCH_BUTTON_CHARS;
   const toPick = (value: string | null | undefined): MatchPick | undefined =>
     value === DONT_KNOW ? "dontKnow" : value == null ? undefined : Number(value);
   return (
@@ -197,60 +197,64 @@ function MatchItems(props: {
         const pick = props.picks?.[index];
         const value = pick === undefined ? null : String(pick);
         return (
-          <li
-            key={labelId}
-            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-2"
-          >
+          <li key={labelId} className="flex flex-col gap-1.5 py-2">
             <div id={labelId} className="flex min-w-0 gap-2">
-              <span className="text-muted-foreground tabular-nums">{index + 1}.</span>
+              <span className="w-4 shrink-0 text-muted-foreground tabular-nums">{index + 1}.</span>
               <LabelMarkdown text={item.prompt} />
             </div>
-            {onPick === undefined ? (
-              props.submitted !== undefined ? (
-                <MatchResult
-                  match={match}
-                  answer={item.answer}
-                  correct={item.correct}
-                  pick={props.submitted.length === 0 ? undefined : (props.submitted[index] ?? null)}
-                />
-              ) : null
-            ) : buttons ? (
-              <ToggleGroup
-                aria-labelledby={labelId}
-                value={value === null ? [] : [value]}
-                onValueChange={(next) => onPick(index, toPick(next[0]))}
-              >
-                {match.options.map((option, at) => (
-                  <Toggle key={option} value={String(at)}>
-                    <LabelMarkdown text={option} />
-                  </Toggle>
-                ))}
-                <Toggle value={DONT_KNOW}>I don't know</Toggle>
-              </ToggleGroup>
-            ) : (
-              <div className="w-full sm:w-64">
-                <Select
-                  value={value}
-                  items={{
-                    ...Object.fromEntries(match.options.map((option, at) => [String(at), option])),
-                    [DONT_KNOW]: "I don't know",
-                  }}
-                  onValueChange={(next) => onPick(index, toPick(next))}
+            <div className="ps-6">
+              {onPick === undefined ? (
+                props.submitted !== undefined ? (
+                  <MatchResult
+                    match={match}
+                    answer={item.answer}
+                    correct={item.correct}
+                    pick={
+                      props.submitted.length === 0 ? undefined : (props.submitted[index] ?? null)
+                    }
+                  />
+                ) : null
+              ) : buttons ? (
+                <ToggleGroup
+                  aria-labelledby={labelId}
+                  className="flex-wrap"
+                  value={value === null ? [] : [value]}
+                  onValueChange={(next) => onPick(index, toPick(next[0]))}
                 >
-                  <SelectTrigger aria-labelledby={labelId} size="sm">
-                    <SelectValue placeholder="Pick one" />
-                  </SelectTrigger>
-                  <SelectPopup>
-                    {match.options.map((option, at) => (
-                      <SelectItem key={option} value={String(at)}>
-                        {option}
-                      </SelectItem>
-                    ))}
-                    <SelectItem value={DONT_KNOW}>I don't know</SelectItem>
-                  </SelectPopup>
-                </Select>
-              </div>
-            )}
+                  {match.options.map((option, at) => (
+                    <Toggle key={option} value={String(at)}>
+                      <LabelMarkdown text={option} />
+                    </Toggle>
+                  ))}
+                  <Toggle value={DONT_KNOW}>I don't know</Toggle>
+                </ToggleGroup>
+              ) : (
+                <div className="w-full sm:w-64">
+                  <Select
+                    value={value}
+                    items={{
+                      ...Object.fromEntries(
+                        match.options.map((option, at) => [String(at), option]),
+                      ),
+                      [DONT_KNOW]: "I don't know",
+                    }}
+                    onValueChange={(next) => onPick(index, toPick(next))}
+                  >
+                    <SelectTrigger aria-labelledby={labelId} size="sm">
+                      <SelectValue placeholder="Pick one" />
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {match.options.map((option, at) => (
+                        <SelectItem key={option} value={String(at)}>
+                          {option}
+                        </SelectItem>
+                      ))}
+                      <SelectItem value={DONT_KNOW}>I don't know</SelectItem>
+                    </SelectPopup>
+                  </Select>
+                </div>
+              )}
+            </div>
           </li>
         );
       })}
@@ -268,21 +272,23 @@ function MatchResult(props: {
 }) {
   const { match, answer, pick } = props;
   const right = (
-    <span className="inline-flex items-center gap-1 font-medium text-primary text-xs">
+    <span className="inline-flex shrink-0 items-center gap-1 font-medium text-primary text-xs">
       <CheckIcon aria-hidden className="size-3" />
       Correct
     </span>
   );
   return (
-    <div className="flex flex-col items-end gap-0.5">
+    <div className="flex flex-col gap-0.5">
       {pick === null ? (
         <span className="text-muted-foreground text-xs">You didn't know</span>
       ) : pick !== undefined ? (
-        <div className="flex items-center gap-2">
-          <LabelMarkdown text={match.options[pick] ?? ""} />
+        <div className="flex items-baseline gap-2">
+          <span className="min-w-0">
+            <LabelMarkdown text={match.options[pick] ?? ""} />
+          </span>
           <span
             className={cn(
-              "font-medium text-xs",
+              "shrink-0 font-medium text-xs",
               props.correct === false ? "text-wrong-pick" : "text-muted-foreground",
             )}
           >
@@ -292,8 +298,10 @@ function MatchResult(props: {
         </div>
       ) : null}
       {answer !== null && props.correct !== true ? (
-        <div className="flex items-center gap-2">
-          <LabelMarkdown text={match.options[answer] ?? ""} />
+        <div className="flex items-baseline gap-2">
+          <span className="min-w-0">
+            <LabelMarkdown text={match.options[answer] ?? ""} />
+          </span>
           {right}
         </div>
       ) : null}
