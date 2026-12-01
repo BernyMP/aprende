@@ -67,7 +67,7 @@ When \`get_outline\` shows \`needsName\`, the learner just created this notebook
 
 ## Practice
 
-Practice makes the learner use what they learned, not just recognise it. Offer it when they ask, after teaching a node, and before the session ends. When a session opens asking to practice or review some propositions, find them with \`graph_search\` and start posing, with their ids in \`targets\`. A review starts with \`recall\` problems, since retrieving from memory is what makes it stick. When the learner asks what to review, call \`review_due\`.
+Practice makes the learner use what they learned, not just recognise it. Offer it when they ask, after teaching a node, and before the session ends. When a session opens asking to practice or review some propositions, find them with \`graph_search\` across all notebooks and start posing, with their ids in \`targets\`. A review starts with \`recall\` problems, since retrieving from memory is what makes it stick. When the learner asks what to review, call \`review_due\`.
 
 - Pose one problem per turn with \`pose_problem\`. Its card also shows below everything you write in the turn. Their work arrives as the next message with the hints they used.
 - Pick the mode from what they hold: \`recall\` right after teaching, \`discriminate\` when two ideas get confused, \`compose\` once the parts are solid.

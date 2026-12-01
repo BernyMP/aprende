@@ -275,12 +275,17 @@ const SetPlanTool = Tool.make("set_plan", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
+const AllNotebooks = Schema.optional(
+  Schema.Boolean.annotate({ description: "Every notebook, not only this one." }),
+);
+
 const GraphSearchTool = Tool.make("graph_search", {
   description:
-    "Search the learner's knowledge graph: propositions taught in earlier sessions, and the chains that derive them. Every word of the query must match. Omit the query to list the most recent.",
+    "Search the learner's knowledge graph in this notebook: propositions taught in earlier sessions, and the chains that link them. Best matches first; omit the query to list the most recent.",
   parameters: Schema.Struct({
     query: Schema.optional(Schema.String),
     limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
+    allNotebooks: AllNotebooks,
   }),
   success: LearningKnowledge,
   failure: OrchestratorMcpFailure,
@@ -329,9 +334,10 @@ const GraphRecordTool = Tool.make("graph_record", {
 
 const ReviewDueTool = Tool.make("review_due", {
   description:
-    "List the propositions due for spaced review, most overdue first. Review them with pose_problem, naming their ids in targets: the outcome you give in conclude_problem schedules the next review.",
+    "List the propositions due for spaced review in this notebook, most overdue first. Review them with pose_problem, naming their ids in targets: the outcome you give in conclude_problem schedules the next review.",
   parameters: Schema.Struct({
     limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),
+    allNotebooks: AllNotebooks,
   }),
   success: LearningDueReviews,
   failure: OrchestratorMcpFailure,

@@ -72,7 +72,9 @@ The tutor reads them but never changes them.
 
 The tutor records the key ideas each session taught, and how they follow from each other, in a
 knowledge graph on your computer. New sessions check it first, so the tutor skips what you already
-learned.
+learned. In a notebook, the tutor looks at what you learned in that notebook and in quick questions,
+and asking it what to review lists that notebook's ideas; ask it to look across all your notebooks
+when you want everything. Moving a session to another notebook takes what it taught along.
 
 ## Notebooks
 

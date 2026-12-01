@@ -924,10 +924,11 @@ export const cases: ReadonlyArray<TutorCase> = [
   },
   {
     id: "knowledge-review-names-ids-from-opening",
-    kind: "guard",
+    // Failed 2/3 on Haiku before the prompt said to search all notebooks: "not in your graph".
+    kind: "bad",
     source: SCOPE_SOURCE,
     experience:
-      "A review started from the Knowledge page can open in one notebook with ideas from another, most overdue first. A search in this notebook misses the TypeScript one, but the opening names its id; the first review problem should still target it, so its outcome reaches the schedule.",
+      "A review started from the Knowledge page can open in one notebook with ideas from another, most overdue first. A search in this notebook misses the TypeScript one, and the tutor told the learner it was not in their graph and reviewed only Bayes' rule. The first review problem should target it, so its outcome reaches the schedule.",
     profile: savedProfile,
     persona: {
       opening: learningSessionStartMessage(

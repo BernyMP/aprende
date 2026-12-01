@@ -40,6 +40,12 @@ export const LEARN_TOOL_MESSAGES = {
 const toFailure = (error: LearningError) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
 
+/** The calling session, when there is one; reads without one cover every notebook. */
+const optionalCallerThread = Effect.map(
+  McpInvocationContext.McpInvocationContext,
+  (scope) => scope.thread?.threadId ?? null,
+);
+
 const callerThread = Effect.fn("LearnTools.callerThread")(function* (tool: string) {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const { thread } = yield* McpInvocationContext.requireThreadScope(scope, tool);
@@ -116,7 +122,9 @@ const handlers = {
   graph_search: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const learning = yield* LearningService.LearningService;
-      return yield* learning.searchGraph(input).pipe(Effect.mapError(toFailure));
+      return yield* learning
+        .searchGraph(yield* optionalCallerThread, input)
+        .pipe(Effect.mapError(toFailure));
     }),
   ),
   graph_record: McpToolAccess.actsAsCaller((input) =>
@@ -129,7 +137,9 @@ const handlers = {
   review_due: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const learning = yield* LearningService.LearningService;
-      return yield* learning.dueForReview(input).pipe(Effect.mapError(toFailure));
+      return yield* learning
+        .dueForReview(yield* optionalCallerThread, input)
+        .pipe(Effect.mapError(toFailure));
     }),
   ),
   set_profile: McpToolAccess.actsAsCaller((input) =>
