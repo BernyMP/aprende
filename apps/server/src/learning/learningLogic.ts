@@ -619,8 +619,9 @@ export function gradeMatch(
             entry.propositionId === target ||
             (entry.propositionId === null && entry.name === target),
         )?.propositionId ?? null);
+  // As in a tutor verdict, failed targets are named only when the problem has several.
   const failedTargets =
-    outcome === "solved"
+    outcome === "solved" || targets.length < 2
       ? []
       : [
           ...new Set(

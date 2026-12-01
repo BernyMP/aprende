@@ -271,6 +271,8 @@ describe("matching", () => {
     expect(gradeMatch(untargeted, targets, wrong).failedTargets).toEqual([]);
     const named = [{ name: "Azure Arc", propositionId: null }, targets[1]!];
     expect(gradeMatch(shown, named, picksFor([null, null, null])).failedTargets).toEqual(["p-avs"]);
+    // A sole target is never named, even by its items: its outcome alone schedules it.
+    expect(gradeMatch(shown, targets.slice(1), wrong).failedTargets).toEqual([]);
   });
 
   it("refuses the tutor's verdict on a problem the app graded", () => {
