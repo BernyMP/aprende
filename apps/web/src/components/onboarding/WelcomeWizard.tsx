@@ -1,24 +1,11 @@
 import type { EnvironmentConnectionPresentation } from "@aprende/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  AgentSessionProjectCandidate,
-  EnvironmentId,
-  ProjectId,
-  ScopedProjectRef,
-  ServerProvider,
-} from "@aprende/contracts";
-import { scopeProjectRef } from "@aprende/client-runtime/environment";
+import type { EnvironmentId, ServerProvider } from "@aprende/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@aprende/client-runtime/state/runtime";
-import {
-  AgentSessionSource,
-  CommandId,
-  AuthOrchestrationOperateScope,
-  isManagedDriverAllowed,
-  ProviderDriverKind,
-} from "@aprende/contracts";
+import { isManagedDriverAllowed, ProviderDriverKind } from "@aprende/contracts";
 import { ArrowRightIcon, CheckIcon, ChevronRightIcon, LinkIcon, MonitorIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -26,177 +13,116 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import {
-  groupOnboardingProjects,
-  partitionOnboardingProjects,
-  onboardingProjectKey,
-  resolveOnboardingLandingProject,
-  resolveOnboardingProjectId,
-  type OnboardingProjectGroup,
-  splitOnboardingProjectPath,
-} from "../../onboarding/projectImport.logic";
-import {
   getOnboardingProviderState,
   resolveOnboardingProviderInstallCommand,
   resolveOnboardingProviderLoginCommand,
   selectOnboardingProvidersByDriver,
 } from "../../onboarding/providerReadiness.logic";
-import { newProjectId } from "../../lib/utils";
-import { agentSessionImport } from "../../state/agentSessions";
-import { readProjects, waitForProject } from "../../state/entities";
-import { useEnvironments, usePrimaryEnvironment } from "../../state/environments";
+import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { resolveOnboardingSetup } from "../../onboarding/targetEnvironment.logic";
-import { useProjectScans } from "../../onboarding/useProjectScans";
-import { projectEnvironment } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
-import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { connectPairing } from "../../connection/onboarding";
-import { getProviderSummary } from "../settings/providerStatus";
-import { providerClients } from "../settings/providerDriverMeta";
+import { getProviderStatusMessage } from "../chat/ProviderStatusBanner";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { useNewNotebook } from "../learning/useNewNotebook";
 import { AppLogo } from "../AppMark";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { CommandBlock } from "../CommandBlock";
-import { Checkbox } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
-import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { ScrollArea } from "../ui/scroll-area";
-import { Spinner } from "../ui/spinner";
 import { WizardPanel, WizardSteps, WizardPopup, WizardHeader } from "../ui/wizard";
 import { Dialog } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
 import { cn } from "../../lib/utils";
-import { formatRelativeTime } from "../../timestampFormat";
 
-type WizardStep = "connection" | "agents" | "import";
-const NO_ENVIRONMENTS: readonly EnvironmentId[] = [];
+type WelcomeStep = "connect" | "tutor" | "topic";
 
-const ONBOARDING_STAGES = ["Connect", "Agents", "Projects"] as const;
-const SCAN_LIMIT_MESSAGE = "Scan limit reached. Some projects or conversations may be missing.";
+const STEP_LABELS: Record<WelcomeStep, string> = {
+  connect: "Connect",
+  tutor: "Your tutor",
+  topic: "What to learn",
+};
 
+/**
+ * First-run setup: pair this browser when it has no aprende of its own, show the tutor apps the
+ * learner already has, then start their first notebook from what they want to learn.
+ */
 export function WelcomeWizard({
   localAvailable,
   onDone,
-  resumeEnvironmentId,
 }: {
   readonly localAvailable: boolean;
-  readonly resumeEnvironmentId?: EnvironmentId | undefined;
-  readonly onDone: (projectRef?: ScopedProjectRef) => void | Promise<void>;
+  /** Setup is finished without a notebook; the learner lands on the notebooks home. */
+  readonly onDone: () => void | Promise<void>;
 }) {
-  const [step, setStep] = useState<WizardStep>(resumeEnvironmentId ? "agents" : "connection");
-  const { environments } = useEnvironments();
-  const [selection, setSelection] = useState<ReadonlySet<EnvironmentId> | null>(null);
-  // Share the registry for the wizard's lifetime so unchecked computers are not auto-selected again.
-  const [autoSelectedComputers] = useState(() => new Set<EnvironmentId>());
-  const [setupIds, setSetupIds] = useState<readonly EnvironmentId[]>(
-    resumeEnvironmentId ? [resumeEnvironmentId] : [],
-  );
-  const [importSelection, setImportSelection] = useState<ImportSelection | null>(null);
-  const [isImporting, setIsImporting] = useState(false);
-  const finishingPromiseRef = useRef<Promise<boolean> | null>(null);
+  const steps: ReadonlyArray<WelcomeStep> = localAvailable
+    ? ["tutor", "topic"]
+    : ["connect", "tutor", "topic"];
+  const [step, setStep] = useState<WelcomeStep>(steps[0]!);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const [pairedIds, setPairedIds] = useState<readonly EnvironmentId[]>([]);
+  const tutorEnvironmentIds = localAvailable
+    ? primaryEnvironmentId === null
+      ? []
+      : [primaryEnvironmentId]
+    : pairedIds;
+  const newNotebook = useNewNotebook();
+  const [starting, setStarting] = useState(false);
   const completionErrorToastIdRef = useRef<ReturnType<typeof toastManager.add> | null>(null);
-  const primaryEnvironment = usePrimaryEnvironment();
-  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- marks newly listed computers in the shared auto-select registry once and selects the enabled ones
-  useEffect(() => {
-    const newComputers = environments.filter(
-      (environment) => !autoSelectedComputers.has(environment.environmentId),
-    );
-    if (newComputers.length === 0) return;
-    for (const environment of newComputers) {
-      autoSelectedComputers.add(environment.environmentId);
+
+  const markComplete = async () => {
+    try {
+      await completeOnboarding();
+    } catch {
+      const errorToast = {
+        type: "error",
+        title: "Could not finish setup",
+        description: "Your settings could not be saved. Try again.",
+      } as const;
+      if (completionErrorToastIdRef.current === null) {
+        completionErrorToastIdRef.current = toastManager.add(errorToast);
+      } else {
+        toastManager.update(completionErrorToastIdRef.current, errorToast);
+      }
+      return false;
     }
-    const enabledComputers = newComputers.filter((environment) => environment.entry.enabled);
-    if (enabledComputers.length === 0) return;
-    // oxlint-disable-next-line react/set-state-in-effect -- The registry marks each computer once, and only after commit; render must not mutate it.
-    setSelection(
-      (current) =>
-        new Set([
-          ...(current ?? []),
-          ...enabledComputers.map((environment) => environment.environmentId),
-        ]),
-    );
-  }, [autoSelectedComputers, environments]);
-  const selectedIds =
-    selection ?? new Set(primaryEnvironment ? [primaryEnvironment.environmentId] : []);
-  const scans = useProjectScans(step === "import" ? setupIds : NO_ENVIRONMENTS);
-  const isLoadingProjects =
-    step === "import" &&
-    scans.every((scan) => scan.data === null) &&
-    scans.some((scan) => scan.isPending);
-  const startSetup = (ids: readonly EnvironmentId[]) => {
-    if (ids.length === 0) return;
-    setSetupIds(ids);
-    setStep("agents");
-  };
-  const stageIndex = step === "agents" ? 1 : step === "import" ? 2 : 0;
-  const finish = (
-    projectRef?: ScopedProjectRef,
-    importWarning?: string,
-    importedThreadCount = 0,
-  ) => {
-    if (finishingPromiseRef.current !== null) return finishingPromiseRef.current;
     if (completionErrorToastIdRef.current !== null) {
       toastManager.close(completionErrorToastIdRef.current);
       completionErrorToastIdRef.current = null;
     }
-
-    const completion = completeOnboarding()
-      .then(async () => {
-        if (completionErrorToastIdRef.current !== null) {
-          toastManager.close(completionErrorToastIdRef.current);
-          completionErrorToastIdRef.current = null;
-        }
-        await onDone(projectRef);
-        if (importWarning) {
-          toastManager.add({
-            type: "warning",
-            title: "Some history was not imported",
-            description: importWarning,
-            timeout: 0,
-          });
-        } else if (importedThreadCount > 0) {
-          toastManager.add({
-            type: "success",
-            title: `Imported ${importedThreadCount} ${importedThreadCount === 1 ? "thread" : "threads"}`,
-          });
-        }
-        return true;
-      })
-      .catch(() => {
-        const errorToast = {
-          type: "error",
-          title: "Could not finish setup",
-          description: "Your settings could not be saved. Try again.",
-        } as const;
-        if (completionErrorToastIdRef.current === null) {
-          completionErrorToastIdRef.current = toastManager.add(errorToast);
-        } else {
-          toastManager.update(completionErrorToastIdRef.current, errorToast);
-        }
-        return false;
-      })
-      .finally(() => {
-        if (finishingPromiseRef.current === completion) {
-          finishingPromiseRef.current = null;
-        }
-      });
-    finishingPromiseRef.current = completion;
-    return completion;
+    return true;
   };
 
+  const finish = async () => {
+    if (starting) return;
+    setStarting(true);
+    const completed = await markComplete();
+    setStarting(false);
+    if (completed) await onDone();
+  };
+
+  // Opening the session navigates away from setup; on failure the learner stays here to retry.
+  const start = async (topic: string) => {
+    if (starting) return;
+    setStarting(true);
+    if (await markComplete()) await newNotebook(topic);
+    setStarting(false);
+  };
+
+  const stageIndex = steps.indexOf(step);
   return (
     <Dialog
       open
       disablePointerDismissal
       onOpenChange={(_, event) => {
         event.cancel();
-        if (event.reason === "close-press" && !isImporting) void finish();
+        if (event.reason === "close-press") void finish();
       }}
     >
       <WizardPopup
-        size="wide"
         bottomStickOnMobile={false}
         initialFocus={() => document.getElementById("onboarding-pairing-url") ?? true}
       >
@@ -212,39 +138,31 @@ export function WelcomeWizard({
           }
         >
           <WizardSteps
-            steps={ONBOARDING_STAGES}
+            steps={steps.map((entry) => STEP_LABELS[entry])}
             currentStep={stageIndex}
-            isStepDisabled={(index) => isImporting || index >= stageIndex}
+            isStepDisabled={(index) => starting || index >= stageIndex}
             onStepChange={(index) => {
-              if (isImporting || index > stageIndex) return;
-              setStep(index === 0 ? "connection" : "agents");
+              if (starting || index > stageIndex) return;
+              setStep(steps[index]!);
             }}
           />
         </WizardHeader>
 
-        <WizardPanel holdHeight={isLoadingProjects}>
-          {step === "connection" ? (
-            <ConnectionStep
-              expandPairingInitially={!localAvailable}
-              selectedIds={selectedIds}
-              onSelectionChange={setSelection}
-              onContinue={() =>
-                startSetup(resolveOnboardingSetup(environments, selectedIds).environmentIds)
-              }
-              onPaired={(environmentId) => {
-                setSelection(new Set([...selectedIds, environmentId]));
+        <WizardPanel>
+          {step === "connect" ? (
+            <ConnectStep
+              onContinue={(environmentIds) => {
+                setPairedIds(environmentIds);
+                setStep("tutor");
               }}
             />
-          ) : step === "agents" ? (
-            <AgentsStep environmentIds={setupIds} onContinue={() => setStep("import")} />
+          ) : step === "tutor" ? (
+            <TutorStep environmentIds={tutorEnvironmentIds} onContinue={() => setStep("topic")} />
           ) : (
-            <ImportStep
-              scans={scans}
-              importSelection={importSelection}
-              onImportSelectionChange={setImportSelection}
-              isImporting={isImporting}
-              setIsImporting={setIsImporting}
-              onDone={finish}
+            <TopicStep
+              starting={starting}
+              onStart={(topic) => void start(topic)}
+              onLookAround={() => void finish()}
             />
           )}
         </WizardPanel>
@@ -253,128 +171,82 @@ export function WelcomeWizard({
   );
 }
 
-function ConnectionStep({
-  expandPairingInitially,
-  selectedIds,
-  onSelectionChange,
+/** Only for a browser with no aprende of its own: it pairs with the learner's computer. */
+function ConnectStep({
   onContinue,
-  onPaired,
 }: {
-  readonly expandPairingInitially: boolean;
-  readonly selectedIds: ReadonlySet<EnvironmentId>;
-  readonly onSelectionChange: (ids: ReadonlySet<EnvironmentId>) => void;
-  readonly onContinue: () => void;
-  readonly onPaired: (environmentId: EnvironmentId) => void;
+  readonly onContinue: (environmentIds: readonly EnvironmentId[]) => void;
 }) {
   const { environments } = useEnvironments();
-  const [pairingOpen, setPairingOpen] = useState(expandPairingInitially);
+  const [pairingOpen, setPairingOpen] = useState(environments.length === 0);
   const [isPairing, setIsPairing] = useState(false);
-  const { ready, skippedIds } = resolveOnboardingSetup(environments, selectedIds);
+  const { ready, environmentIds, skippedIds } = resolveOnboardingSetup(
+    environments,
+    new Set(environments.map((environment) => environment.environmentId)),
+  );
   const skippedLabels = environments
     .filter((environment) => skippedIds.includes(environment.environmentId))
     .map((environment) => environment.label);
-  const continueRef = useRef<HTMLButtonElement>(null);
-  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- moves DOM focus to the Continue button once setup is ready and nothing else holds focus
-  useEffect(() => {
-    if (
-      ready &&
-      (document.activeElement === document.body ||
-        document.activeElement?.getAttribute("role") === "dialog")
-    ) {
-      continueRef.current?.focus();
-    }
-  }, [ready]);
   return (
     <>
       <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-        Connect your computers
+        Connect to your computer
       </h1>
       <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">
-        Choose one or more computers. We’ll set up agents and projects on each.
+        Your tutor and your notebooks live on the computer where aprende runs.
       </p>
       {environments.length > 0 ? (
-        <fieldset className="mt-5 space-y-2">
-          <legend className="sr-only">Computers to set up</legend>
+        <ul className="mt-5 space-y-2">
           {environments.map((environment) => (
-            <label
+            <li
               key={environment.environmentId}
-              className="flex cursor-pointer items-center gap-3 rounded-lg border border-border bg-background px-3 py-3"
+              className="flex items-center gap-3 rounded-lg border border-border bg-background px-3 py-3"
             >
-              <Checkbox
-                checked={selectedIds.has(environment.environmentId)}
-                onCheckedChange={(checked) => {
-                  const next = new Set(selectedIds);
-                  if (checked) next.add(environment.environmentId);
-                  else next.delete(environment.environmentId);
-                  onSelectionChange(next);
-                }}
-              />
               <MonitorIcon className="size-4 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1">
-                <span className="flex items-baseline justify-between gap-3">
-                  <span className="min-w-0 text-sm font-medium break-words">
-                    {environment.label}
-                  </span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {!environment.entry.enabled && environment.connection.phase !== "unsupported"
-                      ? "Off"
-                      : connectionLabel(environment.connection.phase)}
-                  </span>
-                </span>
-                {environment.displayUrl ? (
-                  <span className="mt-0.5 block text-xs break-all text-muted-foreground">
-                    {environment.displayUrl}
-                  </span>
-                ) : null}
-                {environment.connection.phase === "unsupported" && environment.connection.error ? (
-                  <span className="mt-0.5 block text-xs text-muted-foreground">
-                    {environment.connection.error}
-                  </span>
-                ) : null}
+              <span className="min-w-0 flex-1 text-sm font-medium break-words">
+                {environment.label}
               </span>
-            </label>
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {!environment.entry.enabled && environment.connection.phase !== "unsupported"
+                  ? "Off"
+                  : CONNECTION_LABELS[environment.connection.phase]}
+              </span>
+            </li>
           ))}
-        </fieldset>
+        </ul>
       ) : null}
-      <div className="mt-4 space-y-2">
-        <div className="rounded-lg border border-border bg-background">
-          <Collapsible open={pairingOpen} onOpenChange={setPairingOpen}>
-            <CollapsibleTrigger
-              disabled={isPairing}
-              render={
-                <Button
-                  variant="ghost"
-                  size="sm-multiline"
-                  className="min-h-14 w-full justify-start"
-                />
-              }
-            >
-              <LinkIcon className="size-4 text-muted-foreground" />
-              <span className="flex-1 text-left">Add a computer</span>
-              <ChevronRightIcon
-                className={cn("size-4 text-muted-foreground", pairingOpen && "rotate-90")}
+      <div className="mt-4 rounded-lg border border-border bg-background">
+        <Collapsible open={pairingOpen} onOpenChange={setPairingOpen}>
+          <CollapsibleTrigger
+            disabled={isPairing}
+            render={
+              <Button
+                variant="ghost"
+                size="sm-multiline"
+                className="min-h-14 w-full justify-start"
               />
-            </CollapsibleTrigger>
-            <CollapsiblePanel>
-              <div className="px-3 pb-3">
-                <PairingForm
-                  isPairing={isPairing}
-                  setIsPairing={setIsPairing}
-                  onPaired={(environmentId) => {
-                    setPairingOpen(false);
-                    onPaired(environmentId);
-                    requestAnimationFrame(() => continueRef.current?.focus());
-                  }}
-                />
-              </div>
-            </CollapsiblePanel>
-          </Collapsible>
-        </div>
+            }
+          >
+            <LinkIcon className="size-4 text-muted-foreground" />
+            <span className="flex-1 text-left">Add a computer</span>
+            <ChevronRightIcon
+              className={cn("size-4 text-muted-foreground", pairingOpen && "rotate-90")}
+            />
+          </CollapsibleTrigger>
+          <CollapsiblePanel>
+            <div className="px-3 pb-3">
+              <PairingForm
+                isPairing={isPairing}
+                setIsPairing={setIsPairing}
+                onPaired={(environmentId) => onContinue([environmentId])}
+              />
+            </div>
+          </CollapsiblePanel>
+        </Collapsible>
       </div>
       {skippedLabels.length > 0 ? (
         <p className="mt-4 text-xs text-muted-foreground">
-          Not connected, so setup skips {skippedLabels.join(", ")}. You can set{" "}
-          {skippedLabels.length === 1 ? "it" : "them"} up later from Settings.
+          Not connected: {skippedLabels.join(", ")}.
         </p>
       ) : null}
       <div className="mt-6 flex flex-col-reverse gap-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
@@ -392,10 +264,8 @@ function ConnectionStep({
         </p>
         <Button
           className="shrink-0 self-end"
-          ref={continueRef}
-          autoFocus={!expandPairingInitially}
           disabled={!ready || isPairing}
-          onClick={onContinue}
+          onClick={() => onContinue(environmentIds)}
         >
           Continue
           <ArrowRightIcon className="size-3.5" />
@@ -414,10 +284,6 @@ const CONNECTION_LABELS: Record<EnvironmentConnectionPresentation["phase"], stri
   offline: "Offline",
   available: "Not connected",
 };
-
-function connectionLabel(phase: EnvironmentConnectionPresentation["phase"]): string {
-  return CONNECTION_LABELS[phase];
-}
 
 function PairingForm({
   isPairing,
@@ -458,88 +324,83 @@ function PairingForm({
   };
 
   return (
-    <>
-      <form
-        className="space-y-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void submit();
-        }}
-      >
-        <div>
-          <label className="block text-sm text-muted-foreground" htmlFor="onboarding-pairing-url">
-            Pairing link
-          </label>
-          <Input
-            id="onboarding-pairing-url"
-            autoFocus
-            aria-invalid={errorMessage.length > 0}
-            aria-describedby={errorMessage ? "onboarding-pairing-error" : undefined}
-            className="mt-2"
-            size="lg"
-            autoCapitalize="none"
-            autoComplete="off"
-            autoCorrect="off"
-            spellCheck={false}
-            nativeInput
-            readOnly={isPairing}
-            placeholder="https://your-server:5230/pair#token=…"
-            value={pairingUrl}
-            onChange={(event) => setPairingUrl(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (
-                event.key === "Enter" &&
-                (event.nativeEvent.isComposing || event.keyCode === 229)
-              ) {
-                event.preventDefault();
-              }
-            }}
-          />
+    <form
+      className="space-y-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      <div>
+        <label className="block text-sm text-muted-foreground" htmlFor="onboarding-pairing-url">
+          Pairing link
+        </label>
+        <Input
+          id="onboarding-pairing-url"
+          autoFocus
+          aria-invalid={errorMessage.length > 0}
+          aria-describedby={errorMessage ? "onboarding-pairing-error" : undefined}
+          className="mt-2"
+          size="lg"
+          autoCapitalize="none"
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+          nativeInput
+          readOnly={isPairing}
+          placeholder="https://your-computer:5230/pair#token=…"
+          value={pairingUrl}
+          onChange={(event) => setPairingUrl(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) {
+              event.preventDefault();
+            }
+          }}
+        />
+      </div>
+      {errorMessage ? (
+        <Alert id="onboarding-pairing-error" variant="error">
+          <AlertDescription>{errorMessage}</AlertDescription>
+        </Alert>
+      ) : null}
+      <Collapsible>
+        <div className="flex items-center justify-between gap-3">
+          <CollapsibleTrigger
+            type="button"
+            className="group flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+          >
+            <ChevronRightIcon className="size-3.5 group-data-panel-open:rotate-90" />
+            Need a pairing link?
+          </CollapsibleTrigger>
+          <Button type="submit" disabled={isPairing || pairingUrl.trim().length === 0}>
+            {isPairing ? "Pairing..." : "Pair"}
+          </Button>
         </div>
-        {errorMessage ? (
-          <Alert id="onboarding-pairing-error" variant="error">
-            <AlertDescription>{errorMessage}</AlertDescription>
-          </Alert>
-        ) : null}
-        <Collapsible>
-          <div className="flex items-center justify-between gap-3">
-            <CollapsibleTrigger
-              type="button"
-              className="group flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-            >
-              <ChevronRightIcon className="size-3.5 group-data-panel-open:rotate-90" />
-              Need a pairing link?
-            </CollapsibleTrigger>
-            <Button type="submit" disabled={isPairing || pairingUrl.trim().length === 0}>
-              {isPairing ? "Pairing..." : "Pair"}
-            </Button>
-          </div>
-          <CollapsiblePanel>
-            <p className="pt-3 text-sm text-muted-foreground">
-              On the computer with your code, start aprende or run{" "}
-              <code className="font-mono">npx aprende serve</code>, then run:
-            </p>
-            <CommandBlock command="npx aprende pair" className="mt-2" />
-            <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-              On a tailnet, run <code className="font-mono">npx aprende pair --tailscale</code>{" "}
-              instead.
-            </p>
-          </CollapsiblePanel>
-        </Collapsible>
-      </form>
-    </>
+        <CollapsiblePanel>
+          <p className="pt-3 text-sm text-muted-foreground">
+            On the computer where you learn, start aprende or run{" "}
+            <code className="font-mono">npx aprende serve</code>, then run:
+          </p>
+          <CommandBlock command="npx aprende pair" className="mt-2" />
+          <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+            On a tailnet, run <code className="font-mono">npx aprende pair --tailscale</code>{" "}
+            instead.
+          </p>
+        </CollapsiblePanel>
+      </Collapsible>
+    </form>
   );
 }
 
-const PRIMARY_AGENT_DRIVERS = ["codex", "claudeAgent"] as const;
-type OnboardingAgentDriver = (typeof PRIMARY_AGENT_DRIVERS)[number];
+const TUTOR_DRIVERS = ["claudeAgent", "codex"] as const;
+type TutorDriver = (typeof TUTOR_DRIVERS)[number];
 
-interface AgentSetupSession {
-  readonly driver: OnboardingAgentDriver;
+interface TutorSetup {
+  readonly driver: TutorDriver;
   readonly command: string;
 }
 
-function AgentsStep({
+function TutorStep({
   environmentIds,
   onContinue,
 }: {
@@ -548,22 +409,30 @@ function AgentsStep({
 }) {
   const { environments } = useEnvironments();
   return (
-    <StepShell
-      title="Connect your agents"
-      description="Choose an agent to start coding. You can add more later."
-    >
+    <>
+      <h1 className="text-2xl font-semibold tracking-tight text-foreground">Your tutor</h1>
+      <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">
+        The tutor runs in Claude Code or Codex on your computer, signed in with your own account.
+      </p>
       <ScrollArea scrollFade className="mt-5 h-auto max-h-[min(32rem,55dvh)]">
         <div className="space-y-5 pr-3">
-          {environmentIds.map((environmentId) => (
-            <ConnectedAgentsStep
-              key={environmentId}
-              environmentId={environmentId}
-              machineLabel={
-                environments.find((environment) => environment.environmentId === environmentId)
-                  ?.label ?? "Computer"
-              }
-            />
-          ))}
+          {environmentIds.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Looking for your tutor apps…</p>
+          ) : (
+            environmentIds.map((environmentId) => (
+              <TutorList
+                key={environmentId}
+                environmentId={environmentId}
+                machineLabel={
+                  environmentIds.length > 1
+                    ? (environments.find(
+                        (environment) => environment.environmentId === environmentId,
+                      )?.label ?? "Computer")
+                    : null
+                }
+              />
+            ))
+          )}
         </div>
       </ScrollArea>
       <div className="mt-6 flex justify-end">
@@ -572,76 +441,72 @@ function AgentsStep({
           <ArrowRightIcon className="size-3.5" />
         </Button>
       </div>
-    </StepShell>
+    </>
   );
 }
 
-function ConnectedAgentsStep({
+function TutorList({
   environmentId,
   machineLabel,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly machineLabel: string;
+  readonly machineLabel: string | null;
 }) {
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const [setupSession, setSetupSession] = useState<AgentSetupSession | null>(null);
+  const [setup, setSetup] = useState<TutorSetup | null>(null);
 
-  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- asks the environment to refresh its provider list when the environment changes
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- asks the environment to check its tutor apps again when setup shows them
   useEffect(() => {
     void refreshProviders({ environmentId, input: {} });
   }, [environmentId, refreshProviders]);
 
   const byDriver = selectOnboardingProvidersByDriver(providers);
-  const managedPolicy = serverConfig?.managedPolicy;
-  const primaryAgents = PRIMARY_AGENT_DRIVERS.filter((driver) =>
-    isManagedDriverAllowed(managedPolicy, ProviderDriverKind.make(driver)),
-  ).flatMap((driver) => {
-    const instances =
-      driver === "codex" ? providers?.filter((provider) => provider.driver === driver) : undefined;
-    return instances?.length
-      ? instances.map((provider) => ({ driver, provider, instanceId: provider.instanceId }))
-      : [{ driver, provider: byDriver.get(driver), instanceId: byDriver.get(driver)?.instanceId }];
-  });
+  const tutors = TUTOR_DRIVERS.filter((driver) =>
+    isManagedDriverAllowed(serverConfig?.managedPolicy, ProviderDriverKind.make(driver)),
+  );
   return (
     <section>
-      <h2 className="mb-2 text-sm font-medium">{machineLabel}</h2>
+      {machineLabel === null ? null : <h2 className="mb-2 text-sm font-medium">{machineLabel}</h2>}
       <div className="space-y-1.5">
-        {primaryAgents.map(({ driver, provider, instanceId }) => (
-          <AgentCard
-            key={instanceId ?? driver}
-            driver={driver}
-            provider={provider}
-            setupOpen={setupSession?.driver === driver}
-            setupAvailable={serverConfig !== null}
-            onShowSetup={() => {
-              if (provider === undefined || serverConfig === null) return;
-              setSetupSession({
-                driver,
-                command: provider.installed
-                  ? resolveOnboardingProviderLoginCommand(
-                      provider,
-                      serverConfig.settings,
-                      serverConfig.environment.platform.os,
-                    )
-                  : resolveOnboardingProviderInstallCommand(
-                      driver,
-                      serverConfig.environment.platform.os,
-                    ),
-              });
-            }}
-          />
-        ))}
+        {tutors.map((driver) => {
+          const provider = byDriver.get(driver);
+          return (
+            <TutorRow
+              key={driver}
+              driver={driver}
+              provider={provider}
+              setupOpen={setup?.driver === driver}
+              setupAvailable={serverConfig !== null}
+              onShowSetup={() => {
+                if (provider === undefined || serverConfig === null) return;
+                setSetup({
+                  driver,
+                  command: provider.installed
+                    ? resolveOnboardingProviderLoginCommand(
+                        provider,
+                        serverConfig.settings,
+                        serverConfig.environment.platform.os,
+                      )
+                    : resolveOnboardingProviderInstallCommand(
+                        driver,
+                        serverConfig.environment.platform.os,
+                      ),
+                });
+              }}
+            />
+          );
+        })}
       </div>
-      {setupSession !== null ? (
-        <AgentSetupCommand
-          session={setupSession}
+      {setup !== null ? (
+        <TutorSetupCommand
+          setup={setup}
           onCheckAgain={() => void refreshProviders({ environmentId, input: {} })}
           onClose={() => {
-            setSetupSession(null);
+            setSetup(null);
             void refreshProviders({ environmentId, input: {} });
           }}
         />
@@ -650,73 +515,81 @@ function ConnectedAgentsStep({
   );
 }
 
-function AgentCard({
+const TUTOR_NAMES: Record<TutorDriver, string> = { claudeAgent: "Claude Code", codex: "Codex" };
+
+function TutorRow({
   driver,
   provider,
   setupOpen,
   setupAvailable,
   onShowSetup,
 }: {
-  readonly driver: OnboardingAgentDriver;
+  readonly driver: TutorDriver;
   readonly provider: ServerProvider | undefined;
   readonly setupOpen: boolean;
   readonly setupAvailable: boolean;
   readonly onShowSetup: () => void;
 }) {
-  const meta = providerClients.get(ProviderDriverKind.make(driver));
-  const displayName =
-    provider?.displayName || (driver === "claudeAgent" ? "Claude Code" : (meta?.label ?? driver));
-  const summary = getProviderSummary(provider);
-  const providerState = getOnboardingProviderState(provider);
+  const name = TUTOR_NAMES[driver];
+  const state = getOnboardingProviderState(provider);
+  const problem =
+    provider === undefined
+      ? null
+      : state === "install"
+        ? "Not installed on this computer."
+        : state === "signIn"
+          ? "Not signed in."
+          : state === "disabled"
+            ? "Turned off."
+            : state === "attention"
+              ? `${getProviderStatusMessage(provider)} Check it in Settings, under Tutor.`
+              : null;
 
   return (
     <div className="flex items-center gap-3 rounded-lg border border-border bg-background px-4 py-4">
       <ProviderInstanceIcon
         driverKind={ProviderDriverKind.make(driver)}
-        displayName={displayName}
+        displayName={name}
         iconClassName="size-5"
       />
       <div className="min-w-0 flex-1">
-        <span className="block text-sm font-medium text-foreground">{displayName}</span>
-        <p className="mt-0.5 text-xs leading-relaxed break-words whitespace-pre-wrap text-muted-foreground">
-          {providerState === "ready" ? "Ready to code." : summary.headline}
-          {providerState !== "ready" && summary.detail ? ` · ${summary.detail}` : ""}
-        </p>
+        <span className="block text-sm font-medium text-foreground">{name}</span>
+        {problem === null ? null : (
+          <p className="mt-0.5 text-xs leading-relaxed break-words text-muted-foreground">
+            {problem}
+          </p>
+        )}
       </div>
       <div className="shrink-0">
-        {providerState === "ready" ? (
+        {state === "ready" ? (
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success-foreground">
             <CheckIcon className="size-3.5" />
             Ready
           </span>
-        ) : providerState === "checking" ? (
-          <span className="text-xs text-muted-foreground">Checking...</span>
-        ) : providerState === "disabled" ? (
-          <span className="text-xs text-muted-foreground">Disabled</span>
-        ) : providerState === "attention" ? (
-          <span className="text-xs text-muted-foreground">{summary.headline}</span>
-        ) : (
+        ) : state === "checking" ? (
+          <span className="text-xs text-muted-foreground">Checking…</span>
+        ) : state === "install" || state === "signIn" ? (
           <Button
             size="xs"
             variant="ghost"
             onClick={onShowSetup}
             disabled={setupOpen || !setupAvailable}
           >
-            {providerState === "signIn" ? "Sign in" : "Install"}
+            {state === "signIn" ? "Sign in" : "Install"}
           </Button>
-        )}
+        ) : null}
       </div>
     </div>
   );
 }
 
 /** The install or sign-in command, for the learner to run in their own terminal. */
-function AgentSetupCommand({
-  session,
+function TutorSetupCommand({
+  setup,
   onCheckAgain,
   onClose,
 }: {
-  readonly session: AgentSetupSession;
+  readonly setup: TutorSetup;
   readonly onCheckAgain: () => void;
   readonly onClose: () => void;
 }) {
@@ -727,10 +600,10 @@ function AgentSetupCommand({
         Run this in a terminal on this computer, then check again.
       </p>
       <code className="mt-2 block rounded bg-muted px-2 py-1.5 font-mono text-xs break-all">
-        {session.command}
+        {setup.command}
       </code>
       <div className="mt-2 flex justify-end gap-1">
-        <Button size="xs" variant="ghost" onClick={() => copyToClipboard(session.command)}>
+        <Button size="xs" variant="ghost" onClick={() => copyToClipboard(setup.command)}>
           {isCopied ? "Copied" : "Copy"}
         </Button>
         <Button size="xs" variant="ghost" onClick={onCheckAgain}>
@@ -744,625 +617,58 @@ function AgentSetupCommand({
   );
 }
 
-const IMPORT_PERMISSION_MESSAGE = "This connection cannot import projects or thread history.";
-
-interface ImportSelection {
-  // Computers whose projects were listed when the selection changed; later ones get the defaults.
-  readonly environmentIds: ReadonlySet<EnvironmentId>;
-  readonly keys: ReadonlySet<string>;
-}
-
-function ImportStep({
-  scans,
-  importSelection,
-  onImportSelectionChange,
-  isImporting,
-  setIsImporting,
-  onDone,
+function TopicStep({
+  starting,
+  onStart,
+  onLookAround,
 }: {
-  readonly scans: ReturnType<typeof useProjectScans>;
-  readonly importSelection: ImportSelection | null;
-  readonly onImportSelectionChange: (next: ImportSelection) => void;
-  readonly isImporting: boolean;
-  readonly setIsImporting: (value: boolean) => void;
-  readonly onDone: (
-    projectRef?: ScopedProjectRef,
-    importWarning?: string,
-    importedThreadCount?: number,
-  ) => Promise<boolean>;
+  readonly starting: boolean;
+  readonly onStart: (topic: string) => void;
+  readonly onLookAround: () => void;
 }) {
-  const { environments } = useEnvironments();
-  const writableEnvironments = useEnvironmentsWithScope(scans, AuthOrchestrationOperateScope);
-  const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
-  const importThreads = useAtomCommand(agentSessionImport, { reportFailure: false });
-  const importWarningRef = useRef("");
-  const importedThreadCountRef = useRef(0);
-  const importedProjectsRef = useRef(new Map<string, ScopedProjectRef>());
-  const projectsWithImportedHistoryRef = useRef(new Map<string, ScopedProjectRef>());
-  const lastImportSelectionRef = useRef<ReadonlyArray<string>>([]);
-  const projectAttemptsRef = useRef(
-    new Map<string, { readonly projectId: ProjectId; readonly commandId: CommandId }>(),
-  );
-  const importGenerationRef = useRef(0);
-
-  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- bumps the import generation on mount and unmount so in-flight imports drop stale results
-  useEffect(() => {
-    importGenerationRef.current += 1;
-    return () => {
-      importGenerationRef.current += 1;
-    };
-  }, []);
-
-  const { available: candidates, recent } = partitionOnboardingProjects(
-    scans.flatMap((scan) =>
-      (scan.data?.candidates ?? []).map((candidate) => ({
-        ...candidate,
-        environmentId: scan.environmentId,
-        key: onboardingProjectKey(scan.environmentId, candidate.path),
-      })),
-    ),
-  );
-  const recentKeys = new Set(recent.map((candidate) => candidate.key));
-  const selected = candidates.filter((candidate) =>
-    importSelection?.environmentIds.has(candidate.environmentId)
-      ? importSelection.keys.has(candidate.key)
-      : recentKeys.has(candidate.key),
-  );
-  const selectedKeys = new Set(selected.map((candidate) => candidate.key));
-  const setSelectedKeys = (keys: ReadonlySet<string>) =>
-    onImportSelectionChange({
-      environmentIds: new Set(
-        scans.flatMap((scan) => (scan.data === null ? [] : [scan.environmentId])),
-      ),
-      keys,
-    });
-
-  const canImport = selected.every((candidate) =>
-    writableEnvironments.has(candidate.environmentId),
-  );
-  const [importError, setImportError] = useState("");
-  const visibleImportError = !canImport
-    ? IMPORT_PERMISSION_MESSAGE
-    : importError === IMPORT_PERMISSION_MESSAGE
-      ? ""
-      : importError;
-
-  const finishAfterImport = () => {
-    const projectRef = resolveOnboardingLandingProject(
-      lastImportSelectionRef.current,
-      projectsWithImportedHistoryRef.current,
-      importedProjectsRef.current,
-    );
-    if (projectRef === undefined) {
-      void onDone(undefined, importWarningRef.current, importedThreadCountRef.current);
-      return;
-    }
-    setIsImporting(true);
-    const importGeneration = importGenerationRef.current;
-    // waitForProject gives up after its timeout, so a project that never reaches the client
-    // still finishes setup, just without landing in it.
-    void waitForProject(projectRef)
-      .then(
-        () => projectRef,
-        () => undefined,
-      )
-      .then(async (landing) => {
-        if (importGeneration !== importGenerationRef.current) return;
-        const completed = await onDone(
-          landing,
-          importWarningRef.current,
-          importedThreadCountRef.current,
-        );
-        if (!completed) setIsImporting(false);
-      });
-  };
-
-  const runImport = async (selection: typeof candidates) => {
-    if (isImporting) return;
-    const hasAccess = () =>
-      selection.every((candidate) =>
-        readEnvironmentScope(candidate.environmentId, AuthOrchestrationOperateScope),
-      );
-    const stopForDeniedAccess = () => {
-      setIsImporting(false);
-      setImportError(IMPORT_PERMISSION_MESSAGE);
-    };
-    if (!hasAccess()) {
-      stopForDeniedAccess();
-      return;
-    }
-    if (selection.length === 0) {
-      void onDone();
-      return;
-    }
-    setIsImporting(true);
-    importWarningRef.current = "";
-    importedThreadCountRef.current = 0;
-    lastImportSelectionRef.current = selection.map((candidate) => candidate.key);
-    const importGeneration = importGenerationRef.current;
-    const importedProjects = importedProjectsRef.current;
-    const projectAttempts = projectAttemptsRef.current;
-    let importedProjectsCount =
-      importedProjects.size > 0
-        ? selection.filter((candidate) => importedProjects.has(candidate.key)).length
-        : 0;
-    let importedThreadCount = 0;
-    let skippedThreadCount = 0;
-    const refreshEnvironments = new Set<EnvironmentId>();
-    for (const candidate of selection) {
-      const { environmentId } = candidate;
-      if (
-        importGeneration !== importGenerationRef.current ||
-        importedProjects !== importedProjectsRef.current
-      ) {
-        return;
-      }
-      if (!hasAccess()) {
-        stopForDeniedAccess();
-        return;
-      }
-      if (importedProjects.has(candidate.key)) continue;
-      let projectId = resolveOnboardingProjectId(readProjects(), environmentId, candidate);
-      if (projectId === null) {
-        let attempt = projectAttempts.get(candidate.key);
-        if (attempt === undefined) {
-          const nextProjectId = newProjectId();
-          attempt = {
-            projectId: nextProjectId,
-            commandId: CommandId.make(`onboarding:project:create:${nextProjectId}`),
-          };
-          projectAttempts.set(candidate.key, attempt);
-        }
-        projectId = attempt.projectId;
-        const result = await createProject({
-          environmentId,
-          input: {
-            projectId,
-            commandId: attempt.commandId,
-            title: candidate.title,
-            workspaceRoot: candidate.path,
-            createWorkspaceRootIfMissing: false,
-            defaultModelSelection: null,
-          },
-        });
-        if (
-          importGeneration !== importGenerationRef.current ||
-          importedProjects !== importedProjectsRef.current
-        ) {
-          return;
-        }
-        if (result._tag !== "Success") {
-          if (!isAtomCommandInterrupted(result)) {
-            projectAttempts.delete(candidate.key);
-            refreshEnvironments.add(environmentId);
+  const [topic, setTopic] = useState("");
+  const canStart = !starting && topic.trim() !== "";
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (canStart) onStart(topic);
+      }}
+    >
+      <h1
+        id="onboarding-topic-title"
+        className="text-2xl font-semibold tracking-tight text-foreground"
+      >
+        What do you want to learn?
+      </h1>
+      <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">
+        Say it in your own words. Your tutor starts from there.
+      </p>
+      <Input
+        aria-labelledby="onboarding-topic-title"
+        className="mt-5"
+        size="lg"
+        autoFocus
+        nativeInput
+        readOnly={starting}
+        placeholder="Organic chemistry for my course in January"
+        value={topic}
+        onChange={(event) => setTopic(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) {
+            event.preventDefault();
           }
-          continue;
-        }
-      }
-
-      if (!hasAccess()) {
-        stopForDeniedAccess();
-        return;
-      }
-      const threadImportResult = await importThreads({
-        environmentId,
-        input: { projectId, expectedWorkspaceRoot: candidate.path },
-      });
-      if (
-        importGeneration !== importGenerationRef.current ||
-        importedProjects !== importedProjectsRef.current
-      ) {
-        return;
-      }
-      if (threadImportResult._tag === "Success") {
-        importedThreadCount += threadImportResult.value.importedCount;
-        skippedThreadCount += threadImportResult.value.skippedCount;
-        if (threadImportResult.value.importedCount > 0) {
-          projectsWithImportedHistoryRef.current.set(
-            candidate.key,
-            scopeProjectRef(environmentId, projectId),
-          );
-        }
-        if (threadImportResult.value.skippedCount === 0) {
-          importedProjectsCount += 1;
-          importedProjects.set(candidate.key, scopeProjectRef(environmentId, projectId));
-        }
-      } else if (!isAtomCommandInterrupted(threadImportResult)) {
-        projectAttempts.delete(candidate.key);
-        refreshEnvironments.add(environmentId);
-      }
-    }
-    for (const scan of scans) {
-      if (refreshEnvironments.has(scan.environmentId)) scan.refresh();
-    }
-    setIsImporting(false);
-    importedThreadCountRef.current = importedThreadCount;
-    if (importedProjectsCount < selection.length) {
-      if (importedThreadCount > 0 && skippedThreadCount > 0) {
-        importWarningRef.current = `Imported ${importedThreadCount} ${importedThreadCount === 1 ? "thread" : "threads"}. ${skippedThreadCount} ${skippedThreadCount === 1 ? "thread" : "threads"} could not be imported.`;
-      } else if (skippedThreadCount > 0) {
-        importWarningRef.current = `${skippedThreadCount} ${skippedThreadCount === 1 ? "thread could" : "threads could"} not be imported.`;
-      } else if (importedThreadCount > 0) {
-        importWarningRef.current = `Imported ${importedThreadCount} ${importedThreadCount === 1 ? "thread" : "threads"}. Some thread history could not be imported.`;
-      } else {
-        importWarningRef.current = "Could not import thread history.";
-      }
-    }
-    finishAfterImport();
-  };
-
-  if (scans.every((scan) => scan.data === null) && scans.some((scan) => scan.isPending)) {
-    return (
-      <div className="flex h-full min-h-40 flex-col">
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Your projects</h1>
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 py-6">
-          <Spinner size="lg" tone="muted" />
-          <p className="text-center text-sm text-muted-foreground">
-            Looking for projects from Claude Code and Codex…
-          </p>
-        </div>
-        <div className="flex justify-end">
-          <Button variant="ghost-muted" onClick={() => void onDone()}>
-            Do not import projects
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <StepShell
-      title="Import your projects"
-      description="Import projects and conversations from Claude Code and Codex on your selected computers."
-    >
-      {candidates.length > 0 ? (
-        <div className="mt-5 flex items-center justify-between gap-3 text-xs text-muted-foreground">
-          <span role="status">
-            {selected.length} of {candidates.length} selected
-          </span>
-          <div className="flex items-center gap-1">
-            <Button
-              variant="ghost"
-              size="xs"
-              disabled={isImporting || selected.length === candidates.length}
-              onClick={() => setSelectedKeys(new Set(candidates.map((item) => item.key)))}
-            >
-              Select all
-            </Button>
-            <Button
-              variant="ghost"
-              size="xs"
-              disabled={isImporting || selected.length === 0}
-              onClick={() => setSelectedKeys(new Set())}
-            >
-              Select none
-            </Button>
-          </div>
-        </div>
-      ) : null}
-      <ScrollArea scrollFade className="mt-2 h-auto max-h-80">
-        <div className="space-y-5 pr-3">
-          {scans.map((scan) => {
-            const scanCandidates = candidates.filter(
-              (candidate) => candidate.environmentId === scan.environmentId,
-            );
-            const label =
-              environments.find((environment) => environment.environmentId === scan.environmentId)
-                ?.label ?? "Computer";
-            return (
-              <fieldset
-                key={scan.environmentId}
-                className="min-w-0 space-y-0.5"
-                disabled={isImporting}
-              >
-                {scans.length > 1 ? (
-                  <legend className="mb-2 text-sm font-medium">{label}</legend>
-                ) : null}
-                {scan.isPending && scan.data === null ? (
-                  <div className="flex items-center gap-2 py-3 text-sm text-muted-foreground">
-                    <Spinner size="md" />
-                    Looking for projects…
-                  </div>
-                ) : scan.error !== null ? (
-                  <div
-                    role="alert"
-                    className="flex items-center justify-between gap-3 text-sm text-muted-foreground"
-                  >
-                    <span>Could not check projects. {scan.error}</span>
-                    <Button variant="ghost" size="sm" onClick={scan.refresh}>
-                      Retry
-                    </Button>
-                  </div>
-                ) : scanCandidates.length === 0 ? (
-                  <p className="py-2 text-sm text-muted-foreground">
-                    No existing Claude Code or Codex projects found.
-                  </p>
-                ) : null}
-                {scan.data?.truncated ? (
-                  <p className="text-xs text-muted-foreground" role="status">
-                    {SCAN_LIMIT_MESSAGE}
-                  </p>
-                ) : null}
-                <ImportCandidateList
-                  candidates={scanCandidates}
-                  selectedKeys={selectedKeys}
-                  onSelectionChange={setSelectedKeys}
-                />
-              </fieldset>
-            );
-          })}
-        </div>
-      </ScrollArea>
-      {visibleImportError ? (
-        <p className="mt-3 text-sm text-destructive">{visibleImportError}</p>
-      ) : null}
+        }}
+      />
       <div className="mt-6 flex flex-wrap items-center justify-end gap-3">
-        <Button variant="ghost-muted" disabled={isImporting} onClick={finishAfterImport}>
-          Do not import projects
+        <Button type="button" variant="ghost-muted" disabled={starting} onClick={onLookAround}>
+          I'll look around first.
         </Button>
-        <Button
-          autoFocus
-          disabled={!canImport || isImporting || selected.length === 0}
-          onClick={() => void runImport(selected)}
-        >
-          {isImporting
-            ? "Importing…"
-            : `Import ${selected.length} ${selected.length === 1 ? "project" : "projects"}`}
+        <Button type="submit" disabled={!canStart}>
+          {starting ? "Starting…" : "Start"}
+          <ArrowRightIcon className="size-3.5" />
         </Button>
       </div>
-    </StepShell>
-  );
-}
-
-type ImportCandidate = AgentSessionProjectCandidate & {
-  readonly environmentId: EnvironmentId;
-  readonly key: string;
-};
-
-function ImportCandidateList({
-  candidates,
-  selectedKeys,
-  onSelectionChange,
-}: {
-  readonly candidates: ReadonlyArray<ImportCandidate>;
-  readonly selectedKeys: ReadonlySet<string>;
-  readonly onSelectionChange: (next: ReadonlySet<string>) => void;
-}) {
-  const { repositories, other } = groupOnboardingProjects(candidates);
-  const setKeys = (keys: ReadonlyArray<string>, checked: boolean) => {
-    const next = new Set(selectedKeys);
-    for (const key of keys) {
-      if (checked) next.add(key);
-      else next.delete(key);
-    }
-    onSelectionChange(next);
-  };
-  const otherSelected = other.filter((candidate) => selectedKeys.has(candidate.key)).length;
-
-  return (
-    <>
-      {repositories.map((group) => (
-        <ImportRepositoryGroup
-          key={group.key}
-          group={group}
-          selectedKeys={selectedKeys}
-          onToggle={setKeys}
-        />
-      ))}
-      {other.length > 0 ? (
-        <Collapsible>
-          <div className="flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-muted/40">
-            <Checkbox
-              checked={otherSelected === other.length}
-              indeterminate={otherSelected > 0 && otherSelected < other.length}
-              onCheckedChange={(checked) =>
-                setKeys(
-                  other.map((candidate) => candidate.key),
-                  checked === true,
-                )
-              }
-            />
-            <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-1.5 text-left">
-              <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90" />
-              <span className="truncate text-sm text-muted-foreground">Other folders</span>
-              <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
-                {other.length} {other.length === 1 ? "folder" : "folders"}
-              </span>
-            </CollapsibleTrigger>
-          </div>
-          <CollapsiblePanel>
-            {other.map((candidate) => (
-              <ImportCandidateRow
-                key={candidate.key}
-                candidate={candidate}
-                path={candidate.path}
-                nested
-                checked={selectedKeys.has(candidate.key)}
-                onCheckedChange={(checked) => setKeys([candidate.key], checked)}
-              />
-            ))}
-          </CollapsiblePanel>
-        </Collapsible>
-      ) : null}
-    </>
-  );
-}
-
-function ImportRepositoryGroup({
-  group,
-  selectedKeys,
-  onToggle,
-}: {
-  readonly group: OnboardingProjectGroup<ImportCandidate>;
-  readonly selectedKeys: ReadonlySet<string>;
-  readonly onToggle: (keys: ReadonlyArray<string>, checked: boolean) => void;
-}) {
-  const keys = group.candidates.map((candidate) => candidate.key);
-  const selectedCount = keys.filter((key) => selectedKeys.has(key)).length;
-  const single = group.candidates.length === 1;
-  const only = group.candidates[0];
-  if (single && only !== undefined) {
-    return (
-      <ImportCandidateRow
-        candidate={only}
-        label={group.label}
-        path={only.path}
-        checked={selectedKeys.has(only.key)}
-        onCheckedChange={(checked) => onToggle([only.key], checked)}
-      />
-    );
-  }
-  return (
-    <Collapsible defaultOpen>
-      <div className="flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-muted/40">
-        <Checkbox
-          checked={selectedCount === keys.length}
-          indeterminate={selectedCount > 0 && selectedCount < keys.length}
-          onCheckedChange={(checked) => onToggle(keys, checked === true)}
-        />
-        <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-1.5 text-left">
-          <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90" />
-          <span className="truncate text-sm font-medium">{group.label}</span>
-          <ImportRowMeta
-            sources={[...new Set(group.candidates.flatMap((c) => c.sources))]}
-            threadCount={group.threadCount}
-            lastActiveAt={group.lastActiveAt}
-          />
-        </CollapsibleTrigger>
-      </div>
-      <CollapsiblePanel>
-        {group.candidates.map((candidate) => (
-          <ImportCandidateRow
-            key={candidate.key}
-            candidate={candidate}
-            path={candidate.path}
-            nested
-            checked={selectedKeys.has(candidate.key)}
-            onCheckedChange={(checked) => onToggle([candidate.key], checked)}
-          />
-        ))}
-      </CollapsiblePanel>
-    </Collapsible>
-  );
-}
-
-function ProjectPathText({
-  path,
-  className,
-}: {
-  readonly path: string;
-  readonly className?: string;
-}) {
-  const { name, parent } = splitOnboardingProjectPath(path);
-  return (
-    <span className={cn("flex min-w-0 items-baseline font-mono", className)}>
-      {parent.length > 0 ? <span className="truncate">{parent}</span> : null}
-      <span className="max-w-full shrink-0 truncate">{name}</span>
-    </span>
-  );
-}
-
-function ImportCandidateRow({
-  candidate,
-  label,
-  path,
-  nested = false,
-  checked,
-  onCheckedChange,
-}: {
-  readonly candidate: ImportCandidate;
-  readonly label?: string;
-  readonly path?: string;
-  readonly nested?: boolean;
-  readonly checked: boolean;
-  readonly onCheckedChange: (checked: boolean) => void;
-}) {
-  return (
-    <label
-      className={cn(
-        "flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-muted/40 has-disabled:cursor-default",
-        nested && "pl-8",
-      )}
-    >
-      <Checkbox checked={checked} onCheckedChange={(value) => onCheckedChange(value === true)} />
-      <Tooltip>
-        <TooltipTrigger
-          render={<span className="flex min-w-0 flex-1 items-baseline gap-2 truncate" />}
-        >
-          {label !== undefined ? (
-            <span className="truncate text-sm font-medium">{label}</span>
-          ) : null}
-          {path !== undefined ? (
-            <ProjectPathText
-              path={path}
-              className={label === undefined ? "text-xs" : "text-2xs text-muted-foreground"}
-            />
-          ) : null}
-        </TooltipTrigger>
-        <TooltipPopup variant="code">{candidate.path}</TooltipPopup>
-      </Tooltip>
-      <ImportRowMeta
-        sources={nested ? null : candidate.sources}
-        threadCount={candidate.threadCount}
-        lastActiveAt={candidate.lastActiveAt}
-      />
-    </label>
-  );
-}
-
-const IMPORT_SOURCE_NAMES: Record<AgentSessionSource, string> = {
-  claudeAgent: "Claude Code",
-  codex: "Codex",
-};
-
-function ImportRowMeta({
-  sources,
-  threadCount,
-  lastActiveAt,
-}: {
-  readonly sources: ReadonlyArray<AgentSessionSource> | null;
-  readonly threadCount: number;
-  readonly lastActiveAt: string | null;
-}) {
-  const relative = lastActiveAt === null ? null : formatRelativeTime(lastActiveAt);
-  const age = relative === null ? "" : relative.suffix === null ? "now" : relative.value;
-  return (
-    <span className="ml-auto grid shrink-0 grid-cols-[1rem_1rem_1rem_2.5rem_2.25rem] items-center gap-x-1 text-xs text-muted-foreground tabular-nums">
-      {AgentSessionSource.literals.map((source) => (
-        <span key={source} className="flex size-4 items-center justify-center">
-          {sources?.includes(source) ? (
-            <span role="img" aria-label={IMPORT_SOURCE_NAMES[source]}>
-              <ProviderInstanceIcon
-                driverKind={ProviderDriverKind.make(source)}
-                displayName={IMPORT_SOURCE_NAMES[source]}
-                iconClassName="size-3"
-              />
-            </span>
-          ) : null}
-        </span>
-      ))}
-      <span className="text-right">{threadCount}</span>
-      <span className="text-right whitespace-nowrap">{age}</span>
-    </span>
-  );
-}
-
-function StepShell({
-  title,
-  description,
-  children,
-}: {
-  readonly title: string;
-  readonly description?: string;
-  readonly children?: React.ReactNode;
-}) {
-  return (
-    <>
-      <h1 className="text-2xl font-semibold tracking-tight text-foreground">{title}</h1>
-      {description ? (
-        <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">{description}</p>
-      ) : null}
-      {children}
-    </>
+    </form>
   );
 }

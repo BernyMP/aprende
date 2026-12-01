@@ -1,52 +1,48 @@
-# Welcome wizard
+# First run
 
-aprende shows a setup flow when you open a new installation. Existing
-workspaces skip this flow.
+aprende shows a short setup the first time you open it. Existing workspaces skip it.
 
-Close setup while no import is running to go straight to the app. You can connect
-computers and agents later from Settings, or open `/welcome` to run setup again.
-Direct links, such as Settings, open normally before setup is done.
+Close setup to go straight to your notebooks. Direct links, such as Settings, open normally
+before setup is done, and you can open `/welcome` to run setup again.
 
-## Connect your computers
+## Your tutor
 
-Select one or more computers to set up. If you opened aprende directly from a
-server or the desktop app, that computer is already connected and selected.
-It is identified by its name, which may differ from the device running your
-browser.
+The tutor runs in Claude Code or Codex on your computer, signed in with your own account. Setup
+lists both and marks each one that can start **Ready**. aprende never asks for an API key or a
+password.
 
-You can add more computers before continuing:
+If one is not installed or not signed in, select **Install** or **Sign in** to see the command to
+run in your own terminal, then **Check again**. You need only one. If aprende finds one but
+cannot start it, set where it is installed in **Settings → Tutor**.
 
-- **Add a computer** connects directly to a server on your network or tailnet.
-  Start the server with `aprende serve`, then run `aprende pair --tailscale` and paste
-  the pairing link. You can also run `aprende serve --host <address>` and use
-  `aprende pair` when the server is already reachable on your network.
+## What do you want to learn?
 
-A computer marked **Client not supported** runs a aprende version that cannot
-talk to this app. The message under its name says which side to update.
+Type what you want to learn, in your own words, and select **Start**. aprende creates a notebook
+and opens its first session with your words, so the tutor does not ask again: it asks what is
+still missing, such as what it is for, then names the notebook. See
+[Learning sessions](./learning.md).
 
-Saved computers are selected by default. Uncheck any you do not want to set up; this does not disconnect them.
-Continue when your selected computers are connected. Setup checks
-agents across the selected computers, then offers project import grouped by computer.
+Select **I'll look around first.** to finish setup without a notebook. You can create one later
+with **New notebook** on the Notebooks page.
 
-If aprende cannot confirm the workspace during startup, the setup flow shows
-**Still connecting** instead of opening the app. Select **Reload** to try again.
+## Using aprende from another device
 
-If aprende cannot read your saved settings, it shows **Could not read settings**.
-Select **Retry** after storage becomes available. Setup does not replace
-unreadable settings with defaults.
+A browser that has no aprende of its own, such as one on your phone, first asks you to connect to
+your computer. On that computer, run `aprende pair` (or `aprende pair --tailscale` on a tailnet)
+and paste the pairing link. A computer marked **Client not supported** runs an aprende version
+that cannot talk to this app; the message under its name says which side to update.
 
-## Check your agents
+If aprende cannot confirm the workspace during startup, it shows **Still connecting** instead of
+opening the app. Select **Reload** to try again. If it cannot read your saved settings, it shows
+**Could not read settings**. Select **Retry** after storage becomes available. Setup does not
+replace unreadable settings with defaults.
 
-aprende checks each selected computer for Claude Code and Codex. If an agent is
-not installed or signed in, select its action to open a terminal with the
-correct command ready to run. Install uses the vendor's own installer, which
-keeps **Update now** working in Settings. Other providers can be enabled in
-Settings.
+## Folders from Claude Code and Codex
 
-The setup terminal uses the home directory and environment configured for the
-selected provider instance.
-
-## Import your projects
+With developer options on (**Settings → About**), **Settings → Lessons → Existing folders** can
+add folders you used with Claude Code, Codex or Pi as notebooks, with their conversations.
+Select **Look for folders**. To open any folder as a notebook, use **Open folder as notebook** in
+the command palette.
 
 aprende finds directories that Claude Code, Codex or Pi has used. Git repositories
 are listed first, newest activity on top. When the remote is on GitHub, the
@@ -56,16 +52,16 @@ one group. Directories that are not git repositories sit under "Other folders".
 The default selection includes git repositories active within the last 30 days
 with at least three conversations. Use the checkboxes, or "Select all" and
 "Select none", to change the selection. Linked worktrees of bare repositories
-can be offered as separate projects. Other linked git worktrees, Codex scratch
+can be offered as separate folders. Other linked git worktrees, Codex scratch
 directories under `Documents/Codex`, and anything under `Downloads` are not
 offered.
 
 A large or malformed history can reach the scan limit. aprende keeps the
-projects it found and warns when projects or conversations may be missing.
+folders it found and warns when folders or conversations may be missing.
 
-Imported projects include Claude, Codex and Pi conversations active within the last
+Imported folders include Claude, Codex and Pi conversations active within the last
 30 days. You can continue those conversations in aprende. Pi is off by default:
-enable it in Settings, then open `/welcome` to import its sessions. Pi sessions
+enable it in Settings, then look for folders again to import its sessions. Pi sessions
 are read from each enabled Pi provider's session directory, which follows
 `PI_CODING_AGENT_SESSION_DIR` and `PI_CODING_AGENT_DIR` in its environment. A
 Pi conversation imports its active branch, the one Pi reopens.
@@ -82,9 +78,6 @@ does not count toward that limit. It ignores malformed records and skips
 unreadable or unparseable conversations.
 
 Each import attempt reads up to 100 conversation files and 4 GiB per project,
-with up to 100,000 input records. Run import again to continue a large batch.
+with up to 100,000 input records. Import again to continue a large batch.
 Completed conversations are not imported again. You can continue without the
 remaining history.
-
-You can continue without configuring agents or importing projects, or return to an earlier step
-using the setup progress bar. Navigation pauses while an import is running.

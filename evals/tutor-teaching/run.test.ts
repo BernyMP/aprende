@@ -284,6 +284,16 @@ describe("ruleVerdict", () => {
     );
   });
 
+  it("allows one goal question before a short notebook name when the opening gave the topic", () => {
+    const check = { type: "topicFromOpening" as const };
+    const goal = call("ask_question", { purpose: "goal", question: "What is it for?" });
+    const name = call("name_notebook", { name: "Organic chemistry" });
+    expect(ruleVerdict(check, [{ user: "a", events: [name] }])).toBe(undefined);
+    expect(ruleVerdict(check, [{ user: "a", events: [goal, name] }])).toBe(undefined);
+    expect(ruleVerdict(check, [{ user: "a", events: [goal, goal, name] }])?.pass).toBe(false);
+    expect(ruleVerdict(check, [{ user: "a", events: [goal] }])?.pass).toBe(false);
+  });
+
   it("fails a saved profile that is asked for again", () => {
     const asked = call("ask_question", {
       purpose: "goal",
@@ -563,6 +573,12 @@ describe("judgeVerdict", () => {
       judgeVerdict(check, '{"workedExampleFirst": true, "problemFirst": true, "reason": "x"}').pass,
     ).toBe(false);
     expect(judgeVerdict(check, "no json").inconclusive).toBe(true);
+  });
+
+  it("fails a topic the learner already gave when it is asked again", () => {
+    const check = { type: "topicFromOpening" as const };
+    expect(judgeVerdict(check, '{"reasks": false, "reason": "x"}').pass).toBe(true);
+    expect(judgeVerdict(check, '{"reasks": true, "reason": "x"}').pass).toBe(false);
   });
 });
 

@@ -104,7 +104,8 @@ for your answer.
 
 **New notebook** opens a session right away. You don't need to know yet what you want to study:
 the tutor asks, one question at a time, what you want to learn, why, and what you are working
-toward, such as an exam. Then it names the notebook, finds your starting point and suggests an
+toward, such as an exam. A notebook started from setup's **What do you want to learn?** begins
+with your answer, so the tutor asks only what is still missing. Then it names the notebook, finds your starting point and suggests an
 outline. Accept the outline and your notebook opens, ready for a lesson on its first topic. You can
 rename the notebook in its settings. To bring in a session from outside any notebook, use
 **Move to notebook** in its menu.

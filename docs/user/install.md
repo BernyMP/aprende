@@ -53,4 +53,5 @@ For provider-specific setup and accounts, see [Codex](./providers-codex.md) and
 
 ## Next steps
 
+- [First run](./welcome-wizard.md): the short setup the first time you open aprende.
 - [Learning sessions](./learning.md): start learning something.

@@ -6,7 +6,9 @@ import { ThreadId } from "@aprende/contracts";
 import {
   describeOutlineOp,
   listedQuickQuestions,
+  NEW_NOTEBOOK_MESSAGE,
   neighborPlacement,
+  newNotebookOpening,
   nextTopic,
   notebookLessons,
   notebookNextStep,
@@ -179,5 +181,15 @@ describe("notebookLessons", () => {
     );
     expect(lessons.map((entry) => entry.id)).toEqual(["bb", "a"]);
     expect([...startedTopicIds]).toEqual(["t-1"]);
+  });
+});
+
+describe("newNotebookOpening", () => {
+  it("opens with the learner's own words, exactly, and asks for a plain notebook without them", () => {
+    const typed = "  Organic chemistry, for my\nexam in May  ";
+    expect(newNotebookOpening(typed)).toBe(typed);
+    for (const blank of [undefined, "", "  \n "]) {
+      expect(newNotebookOpening(blank)).toBe(NEW_NOTEBOOK_MESSAGE);
+    }
   });
 });

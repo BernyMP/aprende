@@ -369,7 +369,7 @@ const GetOutlineTool = Tool.make("get_outline", {
     pendingProposal: Schema.Boolean,
     needsName: Schema.Boolean.annotate({
       description:
-        "true for a notebook the learner just created: find out what they want, then name it with name_notebook.",
+        "true for a notebook the learner just created: find out what is still missing, then name it with name_notebook.",
     }),
     needsOutline: Schema.Boolean.annotate({
       description:

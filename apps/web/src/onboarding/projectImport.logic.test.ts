@@ -4,8 +4,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   groupOnboardingProjects,
   partitionOnboardingProjects,
-  onboardingProjectKey,
-  resolveOnboardingLandingProject,
   resolveOnboardingProjectId,
 } from "./projectImport.logic";
 
@@ -194,54 +192,7 @@ describe("resolveOnboardingProjectId", () => {
   });
 });
 
-describe("resolveOnboardingLandingProject", () => {
-  it("prefers a partial first import that added history", () => {
-    expect(
-      resolveOnboardingLandingProject(
-        ["/projects/partial", "/projects/complete"],
-        new Map([["/projects/partial", "partial"]]),
-        new Map([["/projects/complete", "complete"]]),
-      ),
-    ).toBe("partial");
-  });
-
-  it("uses a completed zero-history project when no import added history", () => {
-    expect(
-      resolveOnboardingLandingProject(
-        ["/projects/empty", "/projects/failed"],
-        new Map(),
-        new Map([["/projects/empty", "empty"]]),
-      ),
-    ).toBe("empty");
-  });
-
-  it("ignores cached successes outside the current retry selection", () => {
-    expect(
-      resolveOnboardingLandingProject(
-        ["/projects/current"],
-        new Map([["/projects/previous", "previous"]]),
-        new Map([
-          ["/projects/previous", "previous"],
-          ["/projects/current", "current"],
-        ]),
-      ),
-    ).toBe("current");
-  });
-});
-
 describe("projects on multiple computers", () => {
-  it("keeps identical paths independent when selecting a landing project after partial imports", () => {
-    const first = onboardingProjectKey(EnvironmentId.make("first"), "/code/app");
-    const second = onboardingProjectKey(EnvironmentId.make("second"), "/code/app");
-    const completed = new Map([[first, "first-project"]]);
-    expect(completed.has(second)).toBe(false);
-    expect(resolveOnboardingLandingProject([second], completed, completed)).toBeUndefined();
-    completed.set(second, "second-project");
-    expect(resolveOnboardingLandingProject([second, first], completed, completed)).toBe(
-      "second-project",
-    );
-  });
-
   // regression: #10465 multi-computer onboarding mixed up which computer a project came from
   it("preserves computer identity when choosing recent projects", () => {
     const first = { ...candidate("/code/app"), environmentId: "first" };
