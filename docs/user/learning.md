@@ -18,8 +18,7 @@ A session starts with what you want to understand. Type your goal in the compose
    check passes.
 4. **One step at a time.** Before each guess you get what you need to think it through: the picture
    and the terms, never the answer. You then guess what comes next, get the explanation, and check
-   yourself with a question that applies it. Check questions stay folded until you choose
-   **Check your understanding**, so you can finish reading first. Where you are new to the subject,
+   yourself with a question that applies it. Where you are new to the subject,
    the explanation is a fully worked example, and each next example hands more to you. Where you
    already know the ground, steps start with a problem for you to try.
 
