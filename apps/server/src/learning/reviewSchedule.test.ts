@@ -1,16 +1,41 @@
+import type { LearnerReturnCadence } from "@aprende/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { NEW_REVIEW, nextReview, reviewView } from "./reviewSchedule.ts";
+import { initialState, intervalDays, nextState } from "./fsrs.ts";
+import {
+  migrateLeitner,
+  NEW_REVIEW,
+  nextReview,
+  type ReviewRow,
+  reviewView,
+} from "./reviewSchedule.ts";
 
 const now = "2026-11-06T12:00:00.000Z";
+const DAY_MS = 24 * 60 * 60 * 1000;
+const utc = DateTime.zoneMakeOffset(0);
+
+const view = (input: {
+  readonly createdAt: string;
+  readonly row: ReviewRow;
+  readonly cadence?: LearnerReturnCadence | undefined;
+  readonly zone?: DateTime.TimeZone | undefined;
+  readonly at?: string;
+}) =>
+  reviewView({
+    propositionId: "p-1",
+    createdAt: input.createdAt,
+    row: input.row,
+    cadence: input.cadence,
+    nowMs: Date.parse(input.at ?? now),
+    zone: input.zone ?? utc,
+  });
 
 describe("reviewView", () => {
   it.each([
     {
-      name: "a new proposition is due one base interval after it was taught",
+      name: "a new proposition is due one first interval after it was taught",
       createdAt: "2026-11-05T12:00:00.000Z",
-      row: NEW_REVIEW,
       cadence: undefined,
       dueAt: "2026-11-06T00:00:00.000Z",
       due: true,
@@ -18,7 +43,6 @@ describe("reviewView", () => {
     {
       name: "it is due all day, even before the hour it was taught",
       createdAt: "2026-11-05T21:00:00.000Z",
-      row: NEW_REVIEW,
       cadence: undefined,
       dueAt: "2026-11-06T00:00:00.000Z",
       due: true,
@@ -26,134 +50,194 @@ describe("reviewView", () => {
     {
       name: "the day is the learner's own",
       createdAt: "2026-11-05T03:00:00.000Z",
-      row: NEW_REVIEW,
       cadence: undefined,
       zone: DateTime.zoneMakeOffset(-8 * 60 * 60 * 1000),
       dueAt: "2026-11-05T08:00:00.000Z",
       due: true,
     },
     {
-      name: "a weekly learner waits a week before the first review",
+      name: "a few-times-a-week learner waits two days",
       createdAt: "2026-11-05T12:00:00.000Z",
-      row: NEW_REVIEW,
-      cadence: "weekly" as const,
-      dueAt: "2026-11-12T00:00:00.000Z",
-      due: false,
-    },
-    {
-      name: "each box doubles the wait from the last review",
-      createdAt: "2026-01-01T00:00:00.000Z",
-      row: { box: 3, lastReviewedAt: "2026-11-01T12:00:00.000Z", snoozedUntil: null },
       cadence: "fewTimesAWeek" as const,
-      dueAt: "2026-11-17T00:00:00.000Z",
+      dueAt: "2026-11-07T00:00:00.000Z",
       due: false,
     },
     {
-      name: "the wait is capped at 180 days",
-      createdAt: "2026-01-01T00:00:00.000Z",
-      row: { box: 12, lastReviewedAt: "2026-11-01T12:00:00.000Z", snoozedUntil: null },
+      name: "a weekly learner waits five days",
+      createdAt: "2026-11-05T12:00:00.000Z",
       cadence: "weekly" as const,
-      dueAt: "2027-04-30T00:00:00.000Z",
+      dueAt: "2026-11-10T00:00:00.000Z",
       due: false,
     },
     {
-      name: "a snooze pushes a due proposition out",
-      createdAt: "2026-10-01T00:00:00.000Z",
-      row: { box: 0, lastReviewedAt: null, snoozedUntil: "2026-11-13T12:00:00.000Z" },
-      cadence: undefined,
+      name: "an occasional learner waits ten days",
+      createdAt: "2026-11-05T12:00:00.000Z",
+      cadence: "occasionally" as const,
+      dueAt: "2026-11-15T00:00:00.000Z",
+      due: false,
+    },
+  ])("$name", ({ createdAt, cadence, dueAt, due, ...rest }) => {
+    const zone = "zone" in rest ? rest.zone : undefined;
+    expect(view({ createdAt, row: NEW_REVIEW, cadence, zone })).toMatchObject({ dueAt, due });
+  });
+
+  it("a snooze pushes a due proposition out and leaves it never reviewed", () => {
+    const snoozed = { ...NEW_REVIEW, snoozedUntil: "2026-11-13T12:00:00.000Z" };
+    expect(migrateLeitner(snoozed, undefined)).toBeNull();
+    expect(view({ createdAt: "2026-10-01T00:00:00.000Z", row: snoozed })).toMatchObject({
       dueAt: "2026-11-13T00:00:00.000Z",
       due: false,
-    },
-  ])("$name", ({ createdAt, row, cadence, dueAt, due, ...rest }) => {
-    const zone = "zone" in rest ? rest.zone : DateTime.zoneMakeOffset(0);
-    const view = reviewView({
-      propositionId: "p-1",
-      createdAt,
-      row,
-      cadence,
-      nowMs: Date.parse(now),
-      zone,
+      lastReviewedAt: null,
     });
-    expect({ dueAt: view.dueAt, due: view.due }).toEqual({ dueAt, due });
+  });
+
+  it("waits for recall to fall to the cadence's retention, at least a day", () => {
+    const reviewed = {
+      ...NEW_REVIEW,
+      ...nextState(initialState("good"), 3, "good"),
+      reps: 2,
+      lastReviewedAt: "2026-11-01T12:00:00.000Z",
+    };
+    const days = (cadence: LearnerReturnCadence) =>
+      (Date.parse(view({ createdAt: now, row: reviewed, cadence }).dueAt) -
+        Date.parse("2026-11-01T00:00:00.000Z")) /
+      DAY_MS;
+    // Stability 13.83 days: lower retention waits longer.
+    expect([days("daily"), days("fewTimesAWeek"), days("weekly"), days("occasionally")]).toEqual([
+      14, 18, 26, 46,
+    ]);
+    const lapsed = { ...reviewed, ...initialState("again") };
+    expect(view({ createdAt: now, row: lapsed }).dueAt).toBe("2026-11-02T00:00:00.000Z");
+  });
+
+  it("the first graded review waits at least the first interval", () => {
+    const first = { ...NEW_REVIEW, ...initialState("good"), reps: 1, lastReviewedAt: now };
+    // Stability 2.31 days would come back in under 8 days at 80% recall.
+    expect(intervalDays(first.stability, 0.8)).toBeLessThan(8);
+    expect(view({ createdAt: now, row: first, cadence: "occasionally" }).dueAt).toBe(
+      "2026-11-16T00:00:00.000Z",
+    );
+  });
+
+  it("estimates recall, lowest for the most faded", () => {
+    const at = (days: number) =>
+      view({
+        createdAt: "2026-11-01T12:00:00.000Z",
+        row: NEW_REVIEW,
+        at: DateTime.formatIso(
+          DateTime.makeUnsafe(Date.parse("2026-11-01T12:00:00.000Z") + days * DAY_MS),
+        ),
+      }).retrievability;
+    expect(at(0)).toBe(1);
+    expect(at(1)).toBeCloseTo(0.9, 9);
+    expect(at(5)).toBeLessThan(at(2));
+  });
+});
+
+describe("migrateLeitner", () => {
+  const leitnerDays: Record<LearnerReturnCadence, number> = {
+    daily: 1,
+    fewTimesAWeek: 2,
+    weekly: 7,
+    occasionally: 14,
+  };
+  const lastReviewedAt = "2026-11-01T12:00:00.000Z";
+
+  it.each(
+    (["daily", "fewTimesAWeek", "weekly", "occasionally"] as const).flatMap((cadence) =>
+      Array.from({ length: 13 }, (_, box) => ({ cadence, box })),
+    ),
+  )("keeps a $cadence box $box review's due date", ({ cadence, box }) => {
+    const leitner = { ...NEW_REVIEW, box, lastReviewedAt };
+    const migrated = migrateLeitner(leitner, cadence)!;
+    const days = Math.min(leitnerDays[cadence] * 2 ** box, 180);
+    const leitnerDueAt = DateTime.formatIso(
+      DateTime.startOf(DateTime.makeUnsafe(Date.parse(lastReviewedAt) + days * DAY_MS), "day"),
+    );
+    expect(view({ createdAt: "2026-01-01T00:00:00.000Z", row: migrated, cadence }).dueAt).toBe(
+      leitnerDueAt,
+    );
+    expect(migrated).toMatchObject({ box, reps: box, lastReviewedAt, lapses: 0 });
+    expect(migrated.difficulty === null).toBe(box === 0);
+  });
+
+  it("leaves migrated rows and never-reviewed rows alone", () => {
+    const migrated = migrateLeitner({ ...NEW_REVIEW, box: 2, lastReviewedAt }, undefined)!;
+    expect(migrateLeitner(migrated, "weekly")).toBeNull();
+    expect(migrateLeitner(NEW_REVIEW, undefined)).toBeNull();
   });
 });
 
 describe("nextReview", () => {
-  const row = { box: 2, lastReviewedAt: "2026-11-01T12:00:00.000Z", snoozedUntil: null };
-  const reviewed = (box: number) => ({ box, lastReviewedAt: now, snoozedUntil: null });
-  const base = { row, due: true, hintsUsed: 0, isRetest: false, targetCount: 1, now };
+  const lastReviewedAt = "2026-11-01T12:00:00.000Z";
+  const memory = nextState(initialState("good"), 2, "good");
+  const row: ReviewRow = { ...NEW_REVIEW, box: 2, ...memory, reps: 2, lastReviewedAt };
+  const createdAt = "2026-10-01T00:00:00.000Z";
+  const base = {
+    row,
+    createdAt,
+    due: true,
+    hintsUsed: 0,
+    isRetest: false,
+    recognition: false,
+    targetCount: 1,
+    cadence: undefined,
+    now,
+  };
+  const elapsed = (Date.parse(now) - Date.parse(lastReviewedAt)) / DAY_MS;
+  const again = {
+    ...row,
+    ...nextState(memory, elapsed, "again"),
+    box: 0,
+    reps: 3,
+    lapses: 1,
+    lastReviewedAt: now,
+    lastLapseAt: now,
+  };
+  const good = {
+    ...row,
+    ...nextState(memory, elapsed, "good"),
+    box: 3,
+    reps: 3,
+    lastReviewedAt: now,
+  };
+  const hold = { ...row, lastReviewedAt: now };
 
+  // One row of the Shared Review Outcome Table (issue #36) per group, top to bottom.
   it.each([
-    { name: "a clean solve on a due review moves up", outcome: "solved", expected: reviewed(3) },
+    // 1. A miss on the sole target, or a named failed target: Again, due or not, retest or not.
+    { name: "a miss lapses", outcome: "missed", expected: again },
+    { name: "a miss lapses before it is due", outcome: "missed", due: false, expected: again },
+    { name: "a miss on a retest lapses", outcome: "missed", isRetest: true, expected: again },
     {
-      name: "a solve before it was due changes nothing",
-      outcome: "solved",
-      due: false,
-      expected: null,
-    },
-    {
-      name: "a solve with hints stays in its box",
-      outcome: "solved",
-      hintsUsed: 1,
-      expected: reviewed(2),
-    },
-    {
-      name: "a clean solve on a retest changes nothing, its snooze included",
-      outcome: "solved",
-      isRetest: true,
-      row: { ...row, snoozedUntil: "2026-11-20T12:00:00.000Z" },
-      expected: null,
-    },
-    {
-      name: "a retest solved with hints stays in its box",
-      outcome: "solved",
-      isRetest: true,
-      hintsUsed: 1,
-      expected: reviewed(2),
-    },
-    { name: "a partial answer stays in its box", outcome: "partial", expected: reviewed(2) },
-    { name: "a miss drops to box 0", outcome: "missed", expected: reviewed(0) },
-    {
-      name: "a miss on a single-target retest drops to box 0",
-      outcome: "missed",
-      isRetest: true,
-      expected: reviewed(0),
-    },
-    {
-      name: "a miss drops to box 0 even before it was due",
-      outcome: "missed",
-      due: false,
-      expected: reviewed(0),
-    },
-    {
-      name: "a miss on a problem combining several propositions changes none of them",
-      outcome: "missed",
-      targetCount: 3,
-      expected: null,
-    },
-    {
-      name: "a miss on a named failed target drops it to box 0",
-      outcome: "missed",
-      targetCount: 3,
-      failedTarget: "failed",
-      expected: reviewed(0),
-    },
-    {
-      name: "a partial answer on a named failed target drops it to box 0, due or not",
+      name: "a named failed target lapses on a partial answer, due or not",
       outcome: "partial",
       due: false,
-      isRetest: true,
       targetCount: 3,
       failedTarget: "failed",
-      expected: reviewed(0),
+      expected: again,
     },
     {
-      name: "a partial answer on a named failed target drops it to box 0 when due",
-      outcome: "partial",
+      name: "a named failed target of a match lapses",
+      outcome: "missed",
       targetCount: 3,
+      recognition: true,
       failedTarget: "failed",
-      expected: reviewed(0),
+      expected: again,
     },
+    {
+      name: "a second lapse within 12 hours changes nothing",
+      outcome: "missed",
+      row: { ...row, lastLapseAt: "2026-11-06T00:30:00.000Z" },
+      expected: null,
+    },
+    {
+      name: "a lapse 12 hours after the last one counts",
+      outcome: "missed",
+      row: { ...row, lastLapseAt: "2026-11-06T00:00:00.000Z" },
+      expected: { ...again, lastLapseAt: now },
+    },
+    // 2. An unlisted target on a miss that names failed targets.
     {
       name: "a miss that names other targets leaves this one alone",
       outcome: "missed",
@@ -161,22 +245,137 @@ describe("nextReview", () => {
       failedTarget: "unlisted",
       expected: null,
     },
+    // 3. A miss on several targets that names none.
+    {
+      name: "an unattributed miss on several targets changes none of them",
+      outcome: "missed",
+      targetCount: 3,
+      expected: null,
+    },
+    // 4. Partial, or solved with hints: Hold if due.
+    { name: "a partial answer holds a due review", outcome: "partial", expected: hold },
+    {
+      name: "a solve with hints holds a due review",
+      outcome: "solved",
+      hintsUsed: 1,
+      expected: hold,
+    },
     {
       name: "a partial answer that names other targets holds this one when due",
       outcome: "partial",
       targetCount: 3,
       failedTarget: "unlisted",
-      expected: reviewed(2),
+      expected: hold,
     },
     {
-      name: "a partial answer that names other targets leaves this one alone when not due",
+      name: "a retest solved with hints holds a due review",
+      outcome: "solved",
+      hintsUsed: 1,
+      isRetest: true,
+      expected: hold,
+    },
+    {
+      name: "a partial answer before it is due changes nothing",
       outcome: "partial",
       due: false,
-      targetCount: 3,
-      failedTarget: "unlisted",
+      expected: null,
+    },
+    // 5. A clean solve picked from options: Hold if due, never Good.
+    {
+      name: "a solved match holds a due review",
+      outcome: "solved",
+      recognition: true,
+      expected: hold,
+    },
+    {
+      name: "a solved match before it is due changes nothing",
+      outcome: "solved",
+      recognition: true,
+      due: false,
+      expected: null,
+    },
+    // 6. A clean solve that produced the answer: Good once 12 hours have passed.
+    { name: "a clean solve is Good", outcome: "solved", expected: good },
+    {
+      name: "a clean solve before it is due is Good too",
+      outcome: "solved",
+      due: false,
+      expected: good,
+    },
+    {
+      name: "a clean solve within 12 hours of the last review changes nothing",
+      outcome: "solved",
+      row: { ...row, lastReviewedAt: "2026-11-06T00:30:00.000Z" },
+      expected: null,
+    },
+    // 7. A clean solve on a retest.
+    {
+      name: "a clean solve on a retest changes nothing, its snooze included",
+      outcome: "solved",
+      isRetest: true,
+      row: { ...row, snoozedUntil: "2026-11-20T12:00:00.000Z" },
       expected: null,
     },
   ] as const)("$name", ({ name: _, expected, ...input }) => {
-    expect(nextReview({ ...base, ...input })).toEqual(expected);
+    const next = nextReview({ ...base, ...input });
+    if (expected === null) return expect(next).toBeNull();
+    expect(next).toEqual({
+      ...expected,
+      stability: expect.closeTo(expected.stability!, 9),
+      difficulty: expect.closeTo(expected.difficulty!, 9),
+    });
+  });
+
+  describe("a never-reviewed proposition", () => {
+    const fresh = { ...base, row: NEW_REVIEW, createdAt: "2026-11-05T12:00:00.000Z" };
+
+    it("starts from FSRS's first state for the grade", () => {
+      expect(nextReview({ ...fresh, outcome: "solved" })).toEqual({
+        ...NEW_REVIEW,
+        ...initialState("good"),
+        box: 1,
+        reps: 1,
+        lastReviewedAt: now,
+      });
+      expect(nextReview({ ...fresh, outcome: "missed" })).toEqual({
+        ...NEW_REVIEW,
+        ...initialState("again"),
+        reps: 1,
+        lapses: 1,
+        lastReviewedAt: now,
+        lastLapseAt: now,
+      });
+    });
+
+    it("counts a clean solve only 12 hours after it was taught", () => {
+      expect(
+        nextReview({ ...fresh, createdAt: "2026-11-06T01:00:00.000Z", outcome: "solved" }),
+      ).toBeNull();
+    });
+
+    it("holds by restarting its first interval, ungraded", () => {
+      const held = nextReview({ ...fresh, outcome: "partial", cadence: "weekly" })!;
+      expect(held).toMatchObject({ reps: 0, difficulty: null, lastReviewedAt: now });
+      expect(view({ createdAt: fresh.createdAt, row: held, cadence: "weekly" }).dueAt).toBe(
+        "2026-11-11T00:00:00.000Z",
+      );
+      // Its first graded review still starts from the grade's first state.
+      expect(
+        nextReview({
+          ...fresh,
+          row: held,
+          outcome: "solved",
+          now: "2026-11-11T12:00:00.000Z",
+        }),
+      ).toMatchObject({ ...initialState("good"), reps: 1 });
+    });
+  });
+
+  it("migrates a Leitner row before moving it", () => {
+    const leitner = { ...NEW_REVIEW, box: 3, lastReviewedAt };
+    expect(nextReview({ ...base, row: leitner, outcome: "partial" })).toEqual({
+      ...migrateLeitner(leitner, undefined),
+      lastReviewedAt: now,
+    });
   });
 });

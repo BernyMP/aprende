@@ -11,6 +11,7 @@ import {
   learningSolutionMessageProblemId,
 } from "@aprende/contracts";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -1067,6 +1068,26 @@ it.effect("keeps search and review to the lesson's notebook, and loses nothing o
   }),
 );
 
+interface StoredReview {
+  readonly box: number;
+  readonly stability: number | null;
+  readonly difficulty: number | null;
+  readonly reps: number;
+  readonly lapses: number;
+  readonly last_reviewed_at: string | null;
+  readonly last_lapse_at: string | null;
+  readonly snoozed_until: string | null;
+}
+
+const storedReview = Effect.fn(function* (propositionId: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<StoredReview>`
+    SELECT box, stability, difficulty, reps, lapses, last_reviewed_at, last_lapse_at, snoozed_until
+    FROM learning_reviews WHERE proposition_id = ${propositionId}
+  `;
+  return rows[0] ?? null;
+});
+
 it.effect("schedules practiced propositions for spaced review from practice outcomes", () =>
   Effect.gen(function* () {
     const sent = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -1079,15 +1100,10 @@ it.effect("schedules practiced propositions for spaced review from practice outc
         ],
         chains: [],
       });
-      const [edgeId, orderId] = recorded.propositions.map((entry) => entry.id);
+      const [edgeId, orderId] = recorded.propositions.map((entry) => entry.id) as [string, string];
       const dueIds = Effect.map(learning.dueForReview(threadId, {}), (due) =>
         due.propositions.map((entry) => entry.id),
       );
-      const boxOf = (id: string) =>
-        Effect.map(
-          learning.getKnowledge(),
-          (knowledge) => knowledge.reviews.find((review) => review.propositionId === id)!.box,
-        );
       const practice = Effect.fn(function* (
         targets: ReadonlyArray<string>,
         outcome: "solved" | "missed",
@@ -1106,20 +1122,28 @@ it.effect("schedules practiced propositions for spaced review from practice outc
       yield* TestClock.adjust("1 day");
       assert.sameMembers(yield* dueIds, [edgeId, orderId]);
 
-      yield* practice([edgeId!], "solved");
-      assert.equal(yield* boxOf(edgeId!), 1);
+      yield* practice([edgeId], "solved");
+      assert.deepInclude(yield* storedReview(edgeId), { box: 1, reps: 1, stability: 2.3065 });
       assert.deepEqual(yield* dueIds, [orderId]);
-      yield* practice([edgeId!], "missed");
-      assert.equal(yield* boxOf(edgeId!), 0);
+      yield* practice([edgeId], "missed");
+      assert.deepInclude(yield* storedReview(edgeId), { box: 0, reps: 2, lapses: 1 });
 
-      yield* learning.snoozeReview({ propositionIds: [orderId!], days: 7 });
+      yield* learning.snoozeReview({ propositionIds: [orderId], days: 7 });
       assert.deepEqual(yield* dueIds, []);
-      yield* learning.snoozeReview({ propositionIds: [orderId!], days: null });
+      // A snooze leaves a never-reviewed proposition without memory state.
+      assert.deepInclude(yield* storedReview(orderId), {
+        stability: null,
+        reps: 0,
+        last_reviewed_at: null,
+      });
+      yield* learning.snoozeReview({ propositionIds: [orderId], days: null });
       assert.deepEqual(yield* dueIds, [orderId]);
 
-      // A weekly learner's first review waits a week, applied to what is already scheduled.
+      // A weekly learner's first review waits five days, applied to what is already scheduled.
       yield* learning.updateProfile({ returnCadence: "weekly" });
       assert.deepEqual(yield* dueIds, []);
+      yield* TestClock.adjust("4 days");
+      assert.sameMembers(yield* dueIds, [edgeId, orderId]);
     }).pipe(Effect.provide(makeLayer(sent)));
   }),
 );
@@ -1137,11 +1161,11 @@ it.effect("moves reviews only for retests and the targets a verdict names as fai
         chains: [],
       });
       const [edgeId, orderId] = recorded.propositions.map((entry) => entry.id) as [string, string];
-      const reviewOf = (id: string) =>
-        Effect.map(learning.getKnowledge(), (knowledge) => {
-          const review = knowledge.reviews.find((entry) => entry.propositionId === id)!;
-          return { box: review.box, due: review.due, lastReviewedAt: review.lastReviewedAt };
-        });
+      const dueOf = (id: string) =>
+        Effect.map(
+          learning.getKnowledge(),
+          (knowledge) => knowledge.reviews.find((entry) => entry.propositionId === id)!.due,
+        );
       const pose = Effect.fn(function* (
         targets: ReadonlyArray<string>,
         retestOf?: string | undefined,
@@ -1176,50 +1200,46 @@ it.effect("moves reviews only for retests and the targets a verdict names as fai
       const original = yield* pose(["prerequisites first"]);
       yield* conclude(original, "missed");
       yield* conclude(yield* pose([edgeId], original), "solved");
-      assert.deepEqual(yield* reviewOf(edgeId), { box: 0, due: true, lastReviewedAt: null });
+      assert.isNull(yield* storedReview(edgeId));
 
-      // retest marks a later problem; it does not stop a miss from dropping the box.
+      // retest marks a later problem; it does not stop a miss from lapsing.
       yield* conclude(yield* pose([orderId]), "solved");
-      assert.equal((yield* reviewOf(orderId)).box, 1);
       yield* TestClock.adjust("2 days");
       yield* conclude(yield* pose([orderId]), "missed", { retest: true });
-      assert.equal((yield* reviewOf(orderId)).box, 0);
+      assert.deepInclude(yield* storedReview(orderId), { reps: 2, lapses: 1 });
+      // A second miss within 12 hours is the same lapse.
+      yield* TestClock.adjust("11 hours");
+      const lapsed = yield* storedReview(orderId);
+      yield* conclude(yield* pose([orderId]), "missed");
+      assert.deepEqual(yield* storedReview(orderId), lapsed);
 
-      // Raise edge to box 1, due, and order to box 2, not due.
-      yield* TestClock.adjust("1 day");
+      // A miss naming edge lapses it and leaves order beside it alone.
       yield* conclude(yield* pose([edgeId]), "solved");
-      yield* conclude(yield* pose([orderId]), "solved");
-      yield* TestClock.adjust("2 days");
-      yield* conclude(yield* pose([orderId]), "solved");
-      const before = { edge: yield* reviewOf(edgeId), order: yield* reviewOf(orderId) };
-      assert.deepEqual([before.edge.box, before.edge.due], [1, true]);
-      assert.deepEqual([before.order.box, before.order.due], [2, false]);
-
+      const order = yield* storedReview(orderId);
+      yield* TestClock.adjust("1 day");
       yield* conclude(yield* pose([edgeId, orderId]), "missed", { failedTargets: [edgeId] });
-      assert.equal((yield* reviewOf(edgeId)).box, 0);
-      assert.deepEqual(yield* reviewOf(orderId), before.order);
+      assert.deepInclude(yield* storedReview(edgeId), { box: 0, lapses: 1 });
+      assert.deepEqual(yield* storedReview(orderId), order);
 
-      yield* TestClock.adjust("1 day");
-      yield* conclude(yield* pose([edgeId]), "solved");
+      // A partial answer lapses the named target and holds a due one beside it.
       yield* TestClock.adjust("2 days");
-      // A partial answer drops the named target and holds a due one beside it.
+      assert.isTrue(yield* dueOf(edgeId));
+      const edge = yield* storedReview(edgeId);
       yield* conclude(yield* pose([orderId, edgeId]), "partial", { failedTargets: [orderId] });
-      const partial = { edge: yield* reviewOf(edgeId), order: yield* reviewOf(orderId) };
-      assert.deepEqual([partial.order.box, partial.order.due], [0, false]);
-      assert.deepEqual([partial.edge.box, partial.edge.due], [1, false]);
-      assert.notEqual(partial.edge.lastReviewedAt, before.edge.lastReviewedAt);
+      assert.deepInclude(yield* storedReview(orderId), { lapses: 2 });
+      const held = yield* storedReview(edgeId);
+      assert.deepEqual(held, { ...edge!, last_reviewed_at: held!.last_reviewed_at });
+      assert.notEqual(held!.last_reviewed_at, edge!.last_reviewed_at);
+      assert.isFalse(yield* dueOf(edgeId));
       // ...and leaves one alone that is not due.
       yield* conclude(yield* pose([orderId, edgeId]), "partial", { failedTargets: [orderId] });
-      assert.deepEqual(yield* reviewOf(edgeId), partial.edge);
+      assert.deepEqual(yield* storedReview(edgeId), held);
 
       // A name-only target still counts, so an unattributed miss cannot be blamed on edge.
-      yield* TestClock.adjust("2 days");
-      const mixed = yield* reviewOf(edgeId);
-      assert.deepEqual([mixed.box, mixed.due], [1, true]);
       yield* conclude(yield* pose([edgeId, "cycles"]), "missed");
-      assert.deepEqual(yield* reviewOf(edgeId), mixed);
+      assert.deepEqual(yield* storedReview(edgeId), held);
       yield* conclude(yield* pose([edgeId, "cycles"]), "missed", { failedTargets: [edgeId] });
-      assert.equal((yield* reviewOf(edgeId)).box, 0);
+      assert.deepInclude(yield* storedReview(edgeId), { lapses: 2 });
 
       const judged = yield* pose([edgeId, orderId]);
       for (const refused of [
@@ -1238,7 +1258,7 @@ it.effect("moves reviews only for retests and the targets a verdict names as fai
   }),
 );
 
-it.effect("schedules reviews from the app's grade of a match as from the tutor's verdict", () =>
+it.effect("holds a review on a solved match where a typed solve would lengthen it", () =>
   Effect.gen(function* () {
     const sent = yield* Ref.make<ReadonlyArray<string>>([]);
     yield* Effect.gen(function* () {
@@ -1254,13 +1274,6 @@ it.effect("schedules reviews from the app's grade of a match as from the tutor's
         string,
         string,
       ];
-      const reviewOf = (id: string) =>
-        Effect.map(learning.getKnowledge(), (knowledge) => {
-          const { propositionId: _, ...review } = knowledge.reviews.find(
-            (entry) => entry.propositionId === id,
-          )!;
-          return review;
-        });
       const byTutor = Effect.fn(function* (outcome: "solved" | "partial" | "missed") {
         const { problemId } = yield* learning.poseProblem(threadId, {
           ...problemDraft,
@@ -1289,28 +1302,123 @@ it.effect("schedules reviews from the app's grade of a match as from the tutor's
         return problem.conclusion!;
       });
       const right = ["Azure Arc", "Azure VMware Solution", "Azure Arc"];
+      // Weekly, so the first review falls due between four and five days in, in any time zone.
+      yield* learning.updateProfile({ returnCadence: "weekly" });
 
-      yield* TestClock.adjust("1 day");
+      // A solved match before it is due changes nothing.
+      yield* TestClock.adjust("13 hours");
+      assert.equal((yield* byApp(right)).outcome, "solved");
+      assert.isNull(yield* storedReview(gradedId));
+
+      yield* TestClock.adjust("107 hours");
       yield* byTutor("solved");
       assert.equal((yield* byApp(right)).outcome, "solved");
-      assert.deepEqual(yield* reviewOf(gradedId), yield* reviewOf(judgedId));
-      assert.equal((yield* reviewOf(gradedId)).box, 1);
+      assert.deepInclude(yield* storedReview(judgedId), { reps: 1, stability: 2.3065 });
+      assert.deepInclude(yield* storedReview(gradedId), {
+        reps: 0,
+        difficulty: null,
+        box: 0,
+        last_reviewed_at: DateTime.formatIso(yield* DateTime.now),
+      });
 
-      yield* TestClock.adjust("2 days");
-      yield* byTutor("partial");
-      const partial = yield* byApp(["Azure Arc", "Azure Arc", "Azure Arc"]);
-      assert.deepEqual([partial.outcome, partial.failedTargets], ["partial", undefined]);
-      assert.deepEqual(yield* reviewOf(gradedId), yield* reviewOf(judgedId));
-      assert.equal((yield* reviewOf(gradedId)).box, 1);
-
-      yield* TestClock.adjust("1 day");
-      yield* byTutor("solved");
-      yield* byApp(right);
+      // A miss lapses either way.
       yield* TestClock.adjust("2 days");
       yield* byTutor("missed");
       assert.equal((yield* byApp("giveUp")).outcome, "missed");
-      assert.deepEqual(yield* reviewOf(gradedId), yield* reviewOf(judgedId));
-      assert.equal((yield* reviewOf(gradedId)).box, 0);
+      assert.deepInclude(yield* storedReview(gradedId), { lapses: 1, reps: 1 });
+      assert.deepInclude(yield* storedReview(judgedId), { lapses: 1, reps: 2 });
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
+
+it.effect("moves Leitner reviews to FSRS on first read, keeping their due dates", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const sql = yield* SqlClient.SqlClient;
+      const recorded = yield* learning.recordGraph(threadId, {
+        propositions: [0, 1, 2, 3].map((box) => ({
+          key: `box-${box}`,
+          name: `Box ${box}`,
+          statement: `Reviewed into box ${box}.`,
+        })),
+        chains: [],
+      });
+      const ids = recorded.propositions.map((entry) => entry.id);
+      yield* learning.updateProfile({ returnCadence: "fewTimesAWeek" });
+      yield* TestClock.adjust("1 day");
+      const reviewedAt = DateTime.formatIso(yield* DateTime.now);
+      // As an older build left them: three reviewed, one snoozed but never reviewed.
+      for (const [box, id] of ids.entries())
+        yield* sql`
+          INSERT INTO learning_reviews (proposition_id, box, last_reviewed_at, snoozed_until)
+          VALUES (${id}, ${box}, ${box === 3 ? null : reviewedAt}, ${box === 3 ? "2027-01-01T00:00:00.000Z" : null})
+        `;
+
+      const reviews = (yield* learning.getKnowledge()).reviews;
+      // Leitner for a few times a week waited 2, 4 and 8 days, to the start of the learner's day.
+      const leitnerDue = (days: number) =>
+        DateTime.formatIso(
+          DateTime.startOf(
+            DateTime.makeZonedUnsafe(Date.parse(reviewedAt) + days * 86_400_000, {
+              timeZone: DateTime.zoneMakeLocal(),
+            }),
+            "day",
+          ).pipe(DateTime.toUtc),
+        );
+      assert.deepEqual(
+        ids.slice(0, 3).map((id) => reviews.find((review) => review.propositionId === id)!.dueAt),
+        [2, 4, 8].map(leitnerDue),
+      );
+      for (const [box, id] of ids.slice(0, 3).entries())
+        assert.deepInclude(yield* storedReview(id), {
+          box,
+          reps: box,
+          last_reviewed_at: reviewedAt,
+        });
+      for (const id of ids.slice(0, 3)) assert.isNotNull((yield* storedReview(id))!.stability);
+      assert.deepInclude(yield* storedReview(ids[3]!), { stability: null, last_reviewed_at: null });
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
+
+it.effect("lists due reviews the least retained first", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const sql = yield* SqlClient.SqlClient;
+      const recorded = yield* learning.recordGraph(threadId, {
+        propositions: [
+          { key: "steady", name: "Steady", statement: "Long known, long overdue." },
+          { key: "shaky", name: "Shaky", statement: "Barely known, just overdue." },
+        ],
+        chains: [],
+      });
+      const [steadyId, shakyId] = recorded.propositions.map((entry) => entry.id) as [
+        string,
+        string,
+      ];
+      yield* TestClock.adjust("60 days");
+      const daysAgo = (days: number) =>
+        Effect.map(DateTime.now, (now) => DateTime.formatIso(DateTime.subtract(now, { days })));
+      for (const [id, stability, last] of [
+        [steadyId, 30, yield* daysAgo(40)],
+        [shakyId, 1, yield* daysAgo(3)],
+      ] as const)
+        yield* sql`
+          INSERT INTO learning_reviews (proposition_id, box, stability, difficulty, reps, last_reviewed_at)
+          VALUES (${id}, 3, ${stability}, 5, 3, ${last})
+        `;
+
+      const due = yield* learning.dueForReview(threadId, {});
+      // Steady fell due ten days ago, shaky two; shaky is the more likely forgotten.
+      assert.deepEqual(
+        due.propositions.map((entry) => entry.id),
+        [shakyId, steadyId],
+      );
+      assert.isTrue(due.propositions[1]!.dueAt < due.propositions[0]!.dueAt);
     }).pipe(Effect.provide(makeLayer(sent)));
   }),
 );

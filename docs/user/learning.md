@@ -156,11 +156,15 @@ an idea back from memory just as it starts to fade is what makes it last.
 Each idea shows when its next review is. **Due for review** lists the ones due now; open it from
 **Knowledge**, from the command palette (**Review what's due**), or press `mod+alt+r` (customize
 `knowledge.review` in [**Settings → Keybindings**](#developer-options)). **Review** starts a
-session on the most overdue ideas, up to 10, where the tutor asks you to recall them.
+session on the ideas you are most likely to forget, up to 10, where the tutor asks you to recall
+them.
 
-How a review goes sets the next one. Solving a problem without hints sends the idea twice as far
-out; needing hints keeps the same gap; a miss starts it over at the shortest gap. Practicing an idea before it is due does not count toward its schedule. The first gap
-follows how often you study (see [About you](#about-you)).
+How a problem goes sets the next review. Recalling an idea without hints, in your own words or
+work, spaces it further out, the more so the longer you held on to it; this counts even before it
+is due, once 12 hours have passed since you last practiced it. Needing hints, a partial answer, or
+picking the answers in a matching problem keeps the same gap when the idea is due. A miss brings it
+back sooner, once in any 12 hours. How often you study sets the first gap and how much of an idea
+you should still remember when it comes back (see [About you](#about-you)).
 
 **Snooze a week** puts off a due idea; **Unsnooze** brings it back.
 

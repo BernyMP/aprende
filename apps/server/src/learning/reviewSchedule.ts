@@ -5,8 +5,30 @@ import type {
 } from "@aprende/contracts";
 import * as DateTime from "effect/DateTime";
 
-// Leitner boxes: each box doubles the wait, starting from how often the learner comes back.
-const BASE_DAYS: Record<LearnerReturnCadence, number> = {
+import {
+  type Grade,
+  initialState,
+  intervalDays,
+  nextState,
+  retrievability,
+  stabilityForInterval,
+} from "./fsrs.ts";
+
+// How often the learner comes back sets how much they should still recall when an idea falls due,
+// and the first wait. A learner who has not said keeps Leitner's default, daily.
+const CADENCE: Record<
+  LearnerReturnCadence,
+  { readonly retention: number; readonly firstDays: number }
+> = {
+  daily: { retention: 0.9, firstDays: 1 },
+  fewTimesAWeek: { retention: 0.88, firstDays: 2 },
+  weekly: { retention: 0.85, firstDays: 5 },
+  occasionally: { retention: 0.8, firstDays: 10 },
+};
+const cadenceOf = (cadence: LearnerReturnCadence | undefined) => CADENCE[cadence ?? "daily"];
+
+// Leitner's first wait before FSRS; each box doubled it.
+const LEITNER_BASE_DAYS: Record<LearnerReturnCadence, number> = {
   daily: 1,
   fewTimesAWeek: 2,
   weekly: 7,
@@ -14,18 +36,71 @@ const BASE_DAYS: Record<LearnerReturnCadence, number> = {
 };
 const MAX_INTERVAL_DAYS = 180;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const SPACED_MS = 12 * 60 * 60 * 1000;
 
-const intervalDays = (box: number, cadence: LearnerReturnCadence | undefined) =>
-  Math.min(BASE_DAYS[cadence ?? "daily"] * 2 ** box, MAX_INTERVAL_DAYS);
-
+/**
+ * `stability` is null until the first review. `difficulty` is null until the first graded one
+ * (Again or Good), and `reps` counts those. `box` is Leitner's, still written for older builds.
+ */
 export interface ReviewRow {
   readonly box: number;
+  readonly stability: number | null;
+  readonly difficulty: number | null;
+  readonly reps: number;
+  readonly lapses: number;
   readonly lastReviewedAt: string | null;
+  readonly lastLapseAt: string | null;
   readonly snoozedUntil: string | null;
 }
 
-/** A proposition with no row has never been reviewed: box 0, counted from when it was taught. */
-export const NEW_REVIEW: ReviewRow = { box: 0, lastReviewedAt: null, snoozedUntil: null };
+/** A proposition with no row has never been reviewed. */
+export const NEW_REVIEW: ReviewRow = {
+  box: 0,
+  stability: null,
+  difficulty: null,
+  reps: 0,
+  lapses: 0,
+  lastReviewedAt: null,
+  lastLapseAt: null,
+  snoozedUntil: null,
+};
+
+/**
+ * The FSRS state for a row last reviewed under Leitner, with the stability whose interval is the
+ * box's wait, so its due date stays where it was. Null when the row needs none, including one
+ * never reviewed (snoozed or not), which stays without state.
+ */
+export function migrateLeitner(
+  row: ReviewRow,
+  cadence: LearnerReturnCadence | undefined,
+): ReviewRow | null {
+  if (row.stability !== null || row.lastReviewedAt === null) return null;
+  const days = Math.min(LEITNER_BASE_DAYS[cadence ?? "daily"] * 2 ** row.box, MAX_INTERVAL_DAYS);
+  // Box 0 means it lapsed or never moved up, so its next graded review starts it over.
+  return {
+    ...row,
+    stability: stabilityForInterval(days, cadenceOf(cadence).retention),
+    difficulty: row.box === 0 ? null : initialState("good").difficulty,
+    reps: row.box,
+  };
+}
+
+/** When the wait started, the stability it decays with, and its length in days. */
+function scheduleOf(row: ReviewRow, createdAt: string, cadence: LearnerReturnCadence | undefined) {
+  const { retention, firstDays } = cadenceOf(cadence);
+  if (row.stability === null || row.lastReviewedAt === null)
+    return {
+      from: Date.parse(createdAt),
+      stability: stabilityForInterval(firstDays, retention),
+      days: firstDays,
+    };
+  const floor = row.reps <= 1 ? firstDays : 1;
+  return {
+    from: Date.parse(row.lastReviewedAt),
+    stability: row.stability,
+    days: Math.min(Math.max(intervalDays(row.stability, retention), floor), MAX_INTERVAL_DAYS),
+  };
+}
 
 /**
  * Computed on read, so a new return cadence applies to every proposition at once. Reviews fall
@@ -39,22 +114,23 @@ export function reviewView(input: {
   readonly nowMs: number;
   readonly zone: DateTime.TimeZone;
 }): LearningReview {
-  const { row } = input;
-  const from = Date.parse(row.lastReviewedAt ?? input.createdAt);
-  const scheduled = from + intervalDays(row.box, input.cadence) * DAY_MS;
+  const row = migrateLeitner(input.row, input.cadence) ?? input.row;
+  const { from, stability, days } = scheduleOf(row, input.createdAt, input.cadence);
   const snoozed =
     row.snoozedUntil === null ? Number.NEGATIVE_INFINITY : Date.parse(row.snoozedUntil);
   const dueAt = DateTime.toEpochMillis(
     DateTime.startOf(
-      DateTime.makeZonedUnsafe(Math.max(scheduled, snoozed), { timeZone: input.zone }),
+      DateTime.makeZonedUnsafe(Math.max(from + Math.round(days * DAY_MS), snoozed), {
+        timeZone: input.zone,
+      }),
       "day",
     ),
   );
   return {
     propositionId: input.propositionId,
-    box: row.box,
     dueAt: DateTime.formatIso(DateTime.makeUnsafe(dueAt)),
     due: dueAt <= input.nowMs,
+    retrievability: retrievability((input.nowMs - from) / DAY_MS, stability),
     lastReviewedAt: row.lastReviewedAt,
     snoozedUntil: row.snoozedUntil,
   };
@@ -62,32 +138,60 @@ export function reviewView(input: {
 
 /**
  * The next review state after a practice problem on this proposition, or null for no change.
- * Moving up needs a clean, due, non-retest solve, so early practice cannot skip boxes. A named
- * failed target drops to box 0; an unattributed miss drops only a problem's sole target.
+ * A named failed target, or the sole target of a miss, lapses (Again) at most once in 12 hours;
+ * a clean solve that produced the answer is Good once 12 hours have passed since the last review;
+ * a partial, hinted or picked solve holds a due review; a retest's clean solve changes nothing.
  */
 export function nextReview(input: {
   readonly row: ReviewRow;
+  readonly createdAt: string;
   readonly due: boolean;
   readonly outcome: LearningProblemOutcome;
   readonly hintsUsed: number;
   readonly isRetest: boolean;
+  /** Picked from given options, like a match: recognising, not retrieving. */
+  readonly recognition: boolean;
   readonly targetCount: number;
   /** Set when the verdict names failed targets: whether it named this one. */
   readonly failedTarget?: "failed" | "unlisted" | undefined;
+  readonly cadence: LearnerReturnCadence | undefined;
   readonly now: string;
 }): ReviewRow | null {
-  const reviewed = (box: number): ReviewRow => ({
-    box,
+  const row = migrateLeitner(input.row, input.cadence) ?? input.row;
+  const nowMs = Date.parse(input.now);
+  const reviewed = (changes: Partial<ReviewRow>): ReviewRow => ({
+    ...row,
+    ...changes,
     lastReviewedAt: input.now,
     snoozedUntil: null,
   });
-  if (input.failedTarget === "failed") return reviewed(0);
-  if (input.outcome === "missed") {
-    if (input.failedTarget === "unlisted") return null;
-    return input.targetCount === 1 ? reviewed(0) : null;
+  const graded = (grade: Grade) => {
+    const memory =
+      row.reps === 0 || row.stability === null || row.difficulty === null
+        ? initialState(grade)
+        : nextState(
+            { stability: row.stability, difficulty: row.difficulty },
+            (nowMs - Date.parse(row.lastReviewedAt ?? input.createdAt)) / DAY_MS,
+            grade,
+          );
+    return reviewed({ ...memory, reps: row.reps + 1 });
+  };
+
+  const lapsed =
+    input.failedTarget === "failed" ||
+    (input.outcome === "missed" && input.failedTarget === undefined && input.targetCount === 1);
+  if (lapsed) {
+    if (row.lastLapseAt !== null && nowMs - Date.parse(row.lastLapseAt) < SPACED_MS) return null;
+    return { ...graded("again"), box: 0, lapses: row.lapses + 1, lastLapseAt: input.now };
   }
+  if (input.outcome === "missed") return null;
   const clean = input.outcome === "solved" && input.hintsUsed === 0;
   if (clean && input.isRetest) return null;
+  if (clean && !input.recognition) {
+    const since = Date.parse(row.lastReviewedAt ?? input.createdAt);
+    return nowMs - since < SPACED_MS ? null : { ...graded("good"), box: row.box + 1 };
+  }
   if (!input.due) return null;
-  return reviewed(clean ? input.row.box + 1 : input.row.box);
+  const { retention, firstDays } = cadenceOf(input.cadence);
+  return reviewed({ stability: row.stability ?? stabilityForInterval(firstDays, retention) });
 }

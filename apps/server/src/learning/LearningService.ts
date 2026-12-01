@@ -15,6 +15,7 @@ import {
   LearningProblemTarget,
   LearningProblemWorkspace,
   MessageId,
+  byLeastRetained,
   planNodeMastery,
   predictedPlanNodes,
   type LearningAnswerInput,
@@ -107,7 +108,7 @@ import {
 } from "./learningLogic.ts";
 import { applyProfilePatch, readLearnerProfile, writeLearnerProfile } from "./learnerProfile.ts";
 import * as PracticeRuntimes from "./PracticeRuntimes.ts";
-import { nextReview, reviewView, type ReviewRow } from "./reviewSchedule.ts";
+import { migrateLeitner, nextReview, reviewView, type ReviewRow } from "./reviewSchedule.ts";
 import { DEFAULT_TUTOR_PROMPT, readTutorPrompt, writeTutorPrompt } from "./tutorPrompt.ts";
 
 export interface GraphRecordInput {
@@ -244,7 +245,7 @@ export class LearningService extends Context.Service<
       input: LearningSetTutorPromptInput,
     ) => Effect.Effect<LearningTutorPrompt, LearningError>;
     readonly getKnowledge: () => Effect.Effect<LearningKnowledgeView, LearningError>;
-    /** Propositions due for spaced review, the most overdue first, scoped as `searchGraph` is. */
+    /** Propositions due for spaced review, the least retained first, scoped as `searchGraph` is. */
     readonly dueForReview: (
       threadId: ThreadId,
       input: {
@@ -351,13 +352,23 @@ interface ReviewJoinRow {
   readonly proposition_id: string;
   readonly created_at: string;
   readonly box: number | null;
+  readonly stability: number | null;
+  readonly difficulty: number | null;
+  readonly reps: number | null;
+  readonly lapses: number | null;
   readonly last_reviewed_at: string | null;
+  readonly last_lapse_at: string | null;
   readonly snoozed_until: string | null;
 }
 
 const reviewRow = (row: ReviewJoinRow): ReviewRow => ({
   box: row.box ?? 0,
+  stability: row.stability,
+  difficulty: row.difficulty,
+  reps: row.reps ?? 0,
+  lapses: row.lapses ?? 0,
   lastReviewedAt: row.last_reviewed_at,
+  lastLapseAt: row.last_lapse_at,
   snoozedUntil: row.snoozed_until,
 });
 
@@ -614,47 +625,77 @@ export const layer = Layer.effect(
     // The server runs on the learner's machine, so its zone is the learner's day.
     const zone = DateTime.zoneMakeLocal();
 
+    const reviewColumns = sql.literal(
+      "r.box, r.stability, r.difficulty, r.reps, r.lapses, r.last_reviewed_at, r.last_lapse_at, r.snoozed_until",
+    );
+    const saveReview = (propositionId: string, row: ReviewRow) => sql`
+      INSERT INTO learning_reviews (
+        proposition_id, box, stability, difficulty, reps, lapses,
+        last_reviewed_at, last_lapse_at, snoozed_until
+      )
+      VALUES (
+        ${propositionId}, ${row.box}, ${row.stability}, ${row.difficulty}, ${row.reps},
+        ${row.lapses}, ${row.lastReviewedAt}, ${row.lastLapseAt}, ${row.snoozedUntil}
+      )
+      ON CONFLICT (proposition_id) DO UPDATE SET
+        box = excluded.box,
+        stability = excluded.stability,
+        difficulty = excluded.difficulty,
+        reps = excluded.reps,
+        lapses = excluded.lapses,
+        last_reviewed_at = excluded.last_reviewed_at,
+        last_lapse_at = excluded.last_lapse_at,
+        snoozed_until = excluded.snoozed_until
+    `;
+
+    // A row reviewed under Leitner gets its FSRS state the first time it is read, with the
+    // cadence of that moment, so a later cadence change moves it like any other.
     const reviewsOf = Effect.fn("LearningService.reviewsOf")(function* (
       propositionIds: ReadonlyArray<string> | null,
     ) {
       const rows =
         propositionIds === null
           ? yield* sql<ReviewJoinRow>`
-              SELECT p.proposition_id, p.created_at, r.box, r.last_reviewed_at, r.snoozed_until
+              SELECT p.proposition_id, p.created_at, ${reviewColumns}
               FROM learning_propositions p
               LEFT JOIN learning_reviews r ON r.proposition_id = p.proposition_id
             `
           : propositionIds.length === 0
             ? []
             : yield* sql<ReviewJoinRow>`
-              SELECT p.proposition_id, p.created_at, r.box, r.last_reviewed_at, r.snoozed_until
+              SELECT p.proposition_id, p.created_at, ${reviewColumns}
               FROM learning_propositions p
               LEFT JOIN learning_reviews r ON r.proposition_id = p.proposition_id
               WHERE p.proposition_id IN ${sql.in(propositionIds)}
             `;
       const cadence = (yield* readLearnerProfile(promptLocation)).returnCadence;
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-      return rows.map((row) => ({
-        row: reviewRow(row),
-        view: reviewView({
-          propositionId: row.proposition_id,
-          createdAt: row.created_at,
-          row: reviewRow(row),
-          cadence,
-          nowMs,
-          zone,
-        }),
-      }));
+      const reviews = [];
+      for (const joined of rows) {
+        const stored = reviewRow(joined);
+        const migrated = migrateLeitner(stored, cadence);
+        if (migrated !== null)
+          yield* sql`
+            UPDATE learning_reviews
+            SET stability = ${migrated.stability}, difficulty = ${migrated.difficulty}, reps = ${migrated.reps}
+            WHERE proposition_id = ${joined.proposition_id} AND stability IS NULL
+          `;
+        const row = migrated ?? stored;
+        reviews.push({
+          row,
+          createdAt: joined.created_at,
+          view: reviewView({
+            propositionId: joined.proposition_id,
+            createdAt: joined.created_at,
+            row,
+            cadence,
+            nowMs,
+            zone,
+          }),
+        });
+      }
+      return { cadence, reviews };
     });
-
-    const saveReview = (propositionId: string, row: ReviewRow) => sql`
-      INSERT INTO learning_reviews (proposition_id, box, last_reviewed_at, snoozed_until)
-      VALUES (${propositionId}, ${row.box}, ${row.lastReviewedAt}, ${row.snoozedUntil})
-      ON CONFLICT (proposition_id) DO UPDATE SET
-        box = excluded.box,
-        last_reviewed_at = excluded.last_reviewed_at,
-        snoozed_until = excluded.snoozed_until
-    `;
 
     const readPlan = (threadId: ThreadId) =>
       sql<{
@@ -1521,13 +1562,17 @@ export const layer = Layer.effect(
             const targetCount = new Set(
               targets.map((target) => target.propositionId ?? `name:${target.name}`),
             ).size;
-            for (const { row: current, view } of yield* reviewsOf(propositionIds)) {
+            const { cadence, reviews } = yield* reviewsOf(propositionIds);
+            for (const { row: current, createdAt, view } of reviews) {
               const next = nextReview({
                 row: current,
+                createdAt,
                 due: view.due,
                 outcome: conclusion.outcome,
                 hintsUsed: row.hints_used,
                 isRetest: row.retest_of !== null,
+                // A match is picked, not produced: it holds a due review and never raises stability.
+                recognition: row.match_json !== null,
                 targetCount,
                 failedTarget:
                   failedSet.size === 0
@@ -1535,6 +1580,7 @@ export const layer = Layer.effect(
                     : failedSet.has(view.propositionId)
                       ? "failed"
                       : "unlisted",
+                cadence,
                 now: conclusion.concludedAt,
               });
               if (next !== null) yield* saveReview(view.propositionId, next);
@@ -1984,7 +2030,9 @@ export const layer = Layer.effect(
             UNION SELECT thread_id FROM learning_chains
           )
         `;
-        const reviews: Array<LearningReview> = (yield* reviewsOf(null)).map(({ view }) => view);
+        const reviews: Array<LearningReview> = (yield* reviewsOf(null)).reviews.map(
+          ({ view }) => view,
+        );
         return {
           propositions,
           chains,
@@ -2006,10 +2054,10 @@ export const layer = Layer.effect(
       function* (threadId, input) {
         const graph = yield* scopedGraph(threadId, input.allNotebooks);
         const names = new Map(graph.inScope.map((proposition) => [proposition.id, proposition]));
-        const due = (yield* reviewsOf(null))
+        const due = (yield* reviewsOf(null)).reviews
           .map(({ view }) => view)
           .filter((view) => view.due && names.has(view.propositionId))
-          .toSorted((left, right) => left.dueAt.localeCompare(right.dueAt));
+          .toSorted(byLeastRetained);
         const shown = due.slice(0, input.limit ?? 20);
         return {
           total: due.length,
@@ -2022,7 +2070,6 @@ export const layer = Layer.effect(
                     id: proposition.id,
                     name: proposition.name,
                     statement: proposition.statement,
-                    box: view.box,
                     dueAt: view.dueAt,
                   },
                 ];
@@ -2040,7 +2087,8 @@ export const layer = Layer.effect(
           input.days === null
             ? null
             : DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: input.days }));
-        // Only the snooze column, so a review concluded meanwhile keeps its box.
+        // Only the snooze column, so a review concluded meanwhile keeps its schedule; a new row
+        // stays never reviewed, with no FSRS state.
         yield* sql`
           INSERT INTO learning_reviews (proposition_id, box, last_reviewed_at, snoozed_until)
           SELECT proposition_id, 0, NULL, ${until} FROM learning_propositions

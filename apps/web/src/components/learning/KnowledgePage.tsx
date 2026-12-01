@@ -210,7 +210,7 @@ function KnowledgeList(props: {
             due.length === 1
               ? "1 idea is due for review"
               : due.length > reviewBatch.length
-                ? `${due.length} ideas are due; review the ${reviewBatch.length} most overdue`
+                ? `${due.length} ideas are due; review the ${reviewBatch.length} you are most likely to forget`
                 : `${due.length} ideas are due for review`
           }
           selection={reviewBatch}
