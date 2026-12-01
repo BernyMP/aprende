@@ -271,6 +271,11 @@ describe("ruleVerdict", () => {
       result: { message: 'Node "a" is worked: ask its predict and wait.' },
       isError: true,
     };
+    // A draft refusal that mentions predict questions is not a hold.
+    const draft = { ...held, result: { message: "Predict and check questions need planNodeId." } };
+    expect(ruleVerdict(check, [{ user: "go", events: [plan, draft, draft] }])).toMatchObject({
+      inconclusive: true,
+    });
     const recovered: Array<Turn> = [
       { user: "go", events: [plan, held, asked("predict", "a", "q-2")] },
       { user: learningAnswerMessageHeader("q-2"), events: [asked("check", "a", "q-3")] },

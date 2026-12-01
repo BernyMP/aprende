@@ -388,7 +388,10 @@ const heldForPredict = (turns: ReadonlyArray<Turn>): ReadonlyArray<string> =>
         event.isError &&
         (event.name === "pose_problem" ||
           (event.name === "ask_question" && event.input.purpose === "check")) &&
-        JSON.stringify(event.result).includes("predict"),
+        // The two predict holds only; draft refusals mention predict questions too.
+        /is worked: ask its predict|No worked node has an answered predict/.test(
+          JSON.stringify(event.result),
+        ),
     )
     .map((event) => text(event.input.planNodeId));
 
