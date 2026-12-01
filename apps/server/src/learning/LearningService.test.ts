@@ -807,7 +807,7 @@ it.effect("links propositions across sessions instead of duplicating them", () =
         [threadId, otherThreadId],
       );
       assert.equal(knowledge.chains.length, 1);
-      const found = yield* learning.searchGraph(null, { query: "prerequisites order" });
+      const found = yield* learning.searchGraph(threadId, { query: "prerequisites order" });
       // The chain into "Order" brings its premise along.
       assert.deepEqual(
         found.propositions.map((entry) => entry.name),
@@ -887,7 +887,7 @@ it.effect("keeps search and review to the lesson's notebook, and loses nothing o
         payload_json: "{}",
       })}`;
 
-      const search = (from: ThreadId | null, allNotebooks?: boolean) =>
+      const search = (from: ThreadId, allNotebooks?: boolean) =>
         learning.searchGraph(from, { query: "ecuacion", allNotebooks });
       const everyEquation = [quadratic, chemical, line, linear, cubic, exponential];
 
@@ -908,7 +908,6 @@ it.effect("keeps search and review to the lesson's notebook, and loses nothing o
       for (const everywhere of [
         yield* search(thread("chemistry"), true),
         yield* search(thread("scratch")),
-        yield* search(null),
       ])
         assert.sameMembers(
           everywhere.propositions.map((entry) => entry.id),

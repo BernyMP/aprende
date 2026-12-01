@@ -199,9 +199,9 @@ export class LearningService extends Context.Service<
         readonly edges: ReadonlyArray<LearningPlanEdge>;
       },
     ) => Effect.Effect<{ readonly version: number }, LearningError>;
-    /** Searches the calling session's notebook unless `allNotebooks`; no session searches them all. */
+    /** Searches the calling session's notebook unless `allNotebooks`. */
     readonly searchGraph: (
-      threadId: ThreadId | null,
+      threadId: ThreadId,
       input: {
         readonly query?: string | undefined;
         readonly limit?: number | undefined;
@@ -243,7 +243,7 @@ export class LearningService extends Context.Service<
     readonly getKnowledge: () => Effect.Effect<LearningKnowledgeView, LearningError>;
     /** Propositions due for spaced review, the most overdue first, scoped as `searchGraph` is. */
     readonly dueForReview: (
-      threadId: ThreadId | null,
+      threadId: ThreadId,
       input: {
         readonly limit?: number | undefined;
         readonly allNotebooks?: boolean | undefined;
@@ -971,11 +971,11 @@ export const layer = Layer.effect(
     });
 
     const notebookScope = Effect.fn("LearningService.notebookScope")(function* (
-      threadId: ThreadId | null,
+      threadId: ThreadId,
       allNotebooks: boolean | undefined,
       graph: ReadonlyArray<{ readonly notebookIds: ReadonlyArray<string | null> }>,
     ) {
-      if (threadId === null || allNotebooks === true) return null;
+      if (allNotebooks === true) return null;
       const notebookId = yield* projectOfThread(threadId);
       if (notebookId === null || (yield* managedFolders.isScratchProject(notebookId))) return null;
       const liveNotebookIds = new Set<string>();
@@ -992,13 +992,12 @@ export const layer = Layer.effect(
     });
 
     const scopedGraph = Effect.fn("LearningService.scopedGraph")(function* (
-      threadId: ThreadId | null,
+      threadId: ThreadId,
       allNotebooks: boolean | undefined,
     ) {
       const graph = yield* readGraph();
       const scope = yield* notebookScope(threadId, allNotebooks, graph);
       return {
-        scoped: scope !== null,
         all: graph.map((entry) => entry.view),
         inScope: graph.flatMap((entry) =>
           inNotebookScope(entry.notebookIds, scope) ? [entry.view] : [],
@@ -1910,14 +1909,12 @@ export const layer = Layer.effect(
     )(
       function* (threadId, input) {
         const graph = yield* scopedGraph(threadId, input.allNotebooks);
-        const due = (yield* reviewsOf(
-          graph.scoped ? graph.inScope.map((proposition) => proposition.id) : null,
-        ))
+        const names = new Map(graph.inScope.map((proposition) => [proposition.id, proposition]));
+        const due = (yield* reviewsOf(null))
           .map(({ view }) => view)
-          .filter((view) => view.due)
+          .filter((view) => view.due && names.has(view.propositionId))
           .toSorted((left, right) => left.dueAt.localeCompare(right.dueAt));
         const shown = due.slice(0, input.limit ?? 20);
-        const names = new Map(graph.inScope.map((proposition) => [proposition.id, proposition]));
         return {
           total: due.length,
           propositions: shown.flatMap((view) => {
