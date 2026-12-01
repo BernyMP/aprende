@@ -17,7 +17,7 @@ const words = (text: string) =>
     .split(NOT_A_WORD)
     .filter((word) => word.length > 0);
 
-/** One-letter words prefix too much ("a", "y"), so they count only when nothing else is asked. */
+/** One-letter words ("a", "y") say little, so they count only when nothing else is asked. */
 const queryWords = (query: string) => {
   const all = [...new Set(words(query))];
   const longer = all.filter((word) => Array.from(word).length > 1);
@@ -26,17 +26,18 @@ const queryWords = (query: string) => {
 
 const isShort = (word: string) => !UNSPACED.test(word) && Array.from(word).length < 4;
 
-/** Short words ("de", "the") match only whole words; longer ones also start a word. */
-const matcher = (word: string): ((fieldWord: string) => boolean) => {
+/** A word starts a field word; beside longer words a short one ("de", "the") must be whole. */
+const matcher = (word: string, wholeIfShort: boolean): ((fieldWord: string) => boolean) => {
   if (UNSPACED.test(word)) return (fieldWord) => fieldWord.includes(word);
-  if (isShort(word)) return (fieldWord) => fieldWord === word;
+  if (wholeIfShort && isShort(word)) return (fieldWord) => fieldWord === word;
   return (fieldWord) => fieldWord.startsWith(word);
 };
 
 /**
  * Best first: a query word in the name scores 2, in the statement 1, then words matched, then
- * newest. Beside other words, one in over half the entries counts for nothing and a short one only
- * ranks what a longer one found; entries matching under half the best's words drop out.
+ * newest. Beside longer words a short one only ranks what they found, and one in over half the
+ * entries counts only when the rest find nothing. Entries matching under half the best's longer
+ * words drop out, unless one is in their name.
  */
 export function rankGraph<T extends Searchable>(
   entries: ReadonlyArray<T>,
@@ -52,35 +53,40 @@ export function rankGraph<T extends Searchable>(
     name: words(entry.name),
     statement: words(entry.statement),
   }));
-  const asked = queryWords(query).map((word) => {
-    const matches = matcher(word);
+  const asked = queryWords(query);
+  const hasLong = asked.some((word) => !isShort(word));
+  const scoredWords = asked.map((word) => {
+    const matches = matcher(word, hasLong);
     const hits = fields.map(({ name, statement }) => ({
       inName: name.some(matches),
       inStatement: statement.some(matches),
     }));
     const found = hits.filter((hit) => hit.inName || hit.inStatement).length;
-    return { short: isShort(word), hits, common: found * 2 > fields.length };
+    return { anchor: !hasLong || !isShort(word), hits, common: found * 2 > fields.length };
   });
-  const rare = asked.filter((word) => !word.common);
-  const telling = asked.length > 1 && rare.length > 0 ? rare : asked;
-  const anchors = telling.some((word) => !word.short)
-    ? telling.filter((word) => !word.short)
-    : telling;
-  const scored = fields.flatMap(({ entry }, index) => {
-    const hit = (word: (typeof asked)[number]) => word.hits[index]!;
-    if (!anchors.some((word) => hit(word).inName || hit(word).inStatement)) return [];
-    let weight = 0;
-    let matched = 0;
-    for (const word of telling) {
-      const { inName, inStatement } = hit(word);
-      weight += (inName ? 2 : 0) + (inStatement ? 1 : 0);
-      if (inName || inStatement) matched += 1;
-    }
-    return [{ entry, weight, matched }];
-  });
-  const most = Math.max(0, ...scored.map(({ matched }) => matched));
-  return scored
-    .filter(({ matched }) => matched * 2 >= most)
+
+  const rank = (telling: typeof scoredWords) => {
+    const scored = fields.flatMap(({ entry }, index) => {
+      let weight = 0;
+      let matched = 0;
+      let anchors = 0;
+      let named = false;
+      for (const word of telling) {
+        const { inName, inStatement } = word.hits[index]!;
+        weight += (inName ? 2 : 0) + (inStatement ? 1 : 0);
+        if (!inName && !inStatement) continue;
+        matched += 1;
+        if (word.anchor) anchors += 1;
+        if (word.anchor && inName) named = true;
+      }
+      return anchors === 0 ? [] : [{ entry, weight, matched, anchors, named }];
+    });
+    const most = Math.max(0, ...scored.map(({ anchors }) => anchors));
+    return scored.filter(({ anchors, named }) => named || anchors * 2 >= most);
+  };
+  const rare = scoredWords.filter((word) => !word.common);
+  const found = asked.length > 1 && rare.length > 0 ? rank(rare) : [];
+  return (found.length > 0 ? found : rank(scoredWords))
     .toSorted((left, right) => right.weight - left.weight || right.matched - left.matched)
     .slice(0, limit)
     .map(({ entry }) => entry);

@@ -42,7 +42,12 @@ describe("rankGraph", () => {
     ["adds name and statement hits", "roots", ["Roots", "Double roots", "Discriminant"]],
     // "root" is in four of the six, so only "quadratic" counts.
     ["ignores a word most entries have", "quadratic root", ["Quadratic formula", "Discriminant"]],
-    ["matches a short word only whole", "roo", []],
+    // An entry named after a query word stays, however few of the words it matches.
+    [
+      "drops no entry named after a query word",
+      "discriminant roots quadratic",
+      ["Discriminant", "Quadratic formula", "Roots", "Double roots"],
+    ],
     ["finds nothing for a query with no words", "???", []],
     [
       "ignores one-letter words beside longer ones",
@@ -138,6 +143,91 @@ describe("rankGraph", () => {
     ["resource group lifecycle typescript", ["Resource groups"]],
   ])("finds only what %s is about", (query, expected) => {
     expect(rankGraph(unrelated, query, 50).map((found) => found.name)).toEqual(expected);
+  });
+
+  it.each([
+    [
+      "a one-entry notebook",
+      [entry("Closures capture variables", "A function keeps its scope alive.", "2026-01-01")],
+      [
+        ["javascript closures", ["Closures capture variables"]],
+        ["closures in javascript", ["Closures capture variables"]],
+      ],
+    ],
+    [
+      "a two-entry notebook",
+      [
+        entry("Quadratic equations", "An equation whose highest power is two.", "2026-01-01"),
+        entry(
+          "Discriminant",
+          "Its sign tells how many roots quadratic equations have.",
+          "2026-01-02",
+        ),
+      ],
+      [["solving quadratic equations", ["Quadratic equations", "Discriminant"]]],
+    ],
+    [
+      "a notebook about one thing",
+      [
+        entry("Virtual machines", "Azure runs VMs; you manage the operating system.", "2026-01-01"),
+        entry("Azure regions", "Azure groups datacenters into regions.", "2026-01-02"),
+        entry("Azure Functions", "Azure runs code when a trigger fires.", "2026-01-03"),
+      ],
+      [["azure networking", ["Azure Functions", "Azure regions", "Virtual machines"]]],
+    ],
+    [
+      "a graph where small words are everywhere",
+      [
+        entry("Derivative", "How fast a function changes.", "2026-01-01"),
+        entry("Product rule", "The derivative of a product is f′g + fg′.", "2026-01-02"),
+        entry(
+          "Chain rule",
+          "The derivative of a composition multiplies derivatives.",
+          "2026-01-03",
+        ),
+        entry("Limits", "What a function approaches near a point.", "2026-01-04"),
+        entry("Integral", "The area under a curve.", "2026-01-05"),
+        entry("Continuity", "No jumps or holes in a graph.", "2026-01-06"),
+        entry("Tangent line", "A line touching a curve at one point.", "2026-01-07"),
+        entry("Quotient rule", "Divide carefully.", "2026-01-08"),
+      ],
+      [["the derivative of a product", ["Product rule", "Chain rule", "Derivative"]]],
+    ],
+    [
+      "acronyms",
+      [
+        entry("VMs are IaaS", "You manage the operating system.", "2026-01-01"),
+        entry("APIs", "Programs call each other through them.", "2026-01-02"),
+        entry("Logs", "Records of what happened.", "2026-01-03"),
+        entry("Sets", "Collections without repeats.", "2026-01-04"),
+        entry("Azure regions", "A region is a set of datacenters.", "2026-01-05"),
+      ],
+      // With no longer word, short words start words as long ones do.
+      [
+        ["VM", ["VMs are IaaS"]],
+        ["API", ["APIs"]],
+        ["log", ["Logs"]],
+        ["set", ["Sets", "Azure regions"]],
+      ],
+    ],
+    [
+      "short words beside longer ones",
+      [
+        entry("Scale units", "A VM grows in units.", "2026-01-01"),
+        entry("Scale sets", "Many VMs grow together.", "2026-01-02"),
+        entry("Regions", "Datacenters near each other.", "2026-01-03"),
+        entry("Logs", "Records of what happened.", "2026-01-04"),
+        entry("Queues", "Messages wait their turn.", "2026-01-05"),
+      ],
+      // "vm" matches only the whole word, so it ranks "Scale units" first but finds nothing alone.
+      [["scale vm", ["Scale units", "Scale sets"]]],
+    ],
+  ] as const)("finds what a query is about in %s", (_, graph, rows) => {
+    for (const [query, expected] of rows)
+      expect(
+        rankGraph(graph, query, 50).map((found) => found.name),
+        query,
+      ).toEqual(expected);
   });
 
   it.each([
