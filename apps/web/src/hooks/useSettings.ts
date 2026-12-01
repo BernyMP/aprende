@@ -381,6 +381,11 @@ export function useEnvironmentIdentificationMode(): EnvironmentIdentificationMod
   return settingsHydrated ? mode : "none";
 }
 
+/** Developer options in Settings → About: shows the coding-agent plumbing learners do not need. */
+export function useDeveloperMode(): boolean {
+  return useClientSettings((settings) => settings.developerMode);
+}
+
 /** Legacy sidebar opt-ins still count, so those users land in the boring sidebar. */
 export function useBoringSidebarEnabled(): boolean {
   return useClientSettings(

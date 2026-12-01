@@ -73,10 +73,11 @@ const PROGRESS_ICON: Record<TopicProgress, typeof CircleIcon> = {
   known: CircleDashedIcon,
 };
 
+// Accent only: a filled disc with a check, a ring with a dot, a faded ring.
 const PROGRESS_ICON_CLASS: Record<TopicProgress, string> = {
-  todo: "text-muted-foreground",
-  inProgress: "text-info",
-  learned: "text-success",
+  todo: "text-muted-foreground/55",
+  inProgress: "text-primary [&>circle:last-child]:fill-primary [&>circle:last-child]:[r:3.5]",
+  learned: "fill-primary text-primary [&>path]:fill-none [&>path]:stroke-primary-foreground",
   known: "text-muted-foreground",
 };
 
@@ -120,8 +121,7 @@ export function NotebookPage(props: {
         </WorkspacePageHeader>
         {project?.isScratch ? (
           <p className="px-6 py-4 text-muted-foreground text-sm">
-            Sessions without a project are not in a notebook. Turn one into a project to give it an
-            outline.
+            These lessons are not in a notebook, so they have no outline.
           </p>
         ) : project !== null && notebook !== null ? (
           <NotebookBody project={project} notebook={notebook} />
@@ -299,11 +299,15 @@ function NotebookBody(props: {
   );
 }
 
-function TopicRow(props: {
+const TOPIC_ROW_CLASS =
+  "-mx-2 flex min-w-0 flex-1 gap-3 rounded-md px-2 py-3 text-start outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64";
+
+/** A topic in the outline. The row starts, continues or revisits it; its menu does the rest. */
+export function TopicRow(props: {
   readonly environmentId: EnvironmentId;
   readonly topic: LearningOutlineTopic;
   readonly progress: TopicProgress;
-  /** The lesson the topic's button returns to; without one, the button starts a lesson. */
+  /** The lesson the row returns to; without one, the row starts a lesson. */
   readonly latestLesson: EnvironmentThreadShell | undefined;
   readonly canMoveUp: boolean;
   readonly canMoveDown: boolean;
@@ -318,9 +322,11 @@ function TopicRow(props: {
   const Icon = PROGRESS_ICON[props.progress];
   const markAs = (status: LearningOutlineTopic["status"]) =>
     void props.onEdit([{ type: "setStatus", topicId: topic.id, status }]);
+  const action =
+    latestLesson === undefined ? "Start" : topic.status === "todo" ? "Continue" : "Revisit";
 
-  return (
-    <li className="flex gap-3 py-3">
+  const content = (
+    <>
       <Tooltip>
         <TooltipTrigger
           render={
@@ -331,7 +337,7 @@ function TopicRow(props: {
         </TooltipTrigger>
         <TooltipPopup side="top">{TOPIC_PROGRESS_LABEL[props.progress]}</TooltipPopup>
       </Tooltip>
-      <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
+      <span className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
         {renaming ? (
           <TopicTitleInput
             initial={topic.title}
@@ -342,69 +348,82 @@ function TopicRow(props: {
             }}
           />
         ) : (
-          <span className="font-medium text-foreground">{topic.title}</span>
+          <span className="font-medium text-foreground">
+            <span className="sr-only">{action}: </span>
+            {topic.title}
+          </span>
         )}
-        {topic.summary ? <p className="text-muted-foreground">{topic.summary}</p> : null}
+        {topic.summary ? <span className="text-muted-foreground">{topic.summary}</span> : null}
         {topic.status === "known" ? (
-          <p className="text-muted-foreground text-xs">Known, not checked by a lesson yet</p>
+          <span className="text-muted-foreground text-xs">Known, not checked by a lesson yet</span>
         ) : null}
-      </div>
-      <div className="flex shrink-0 items-start gap-1">
-        {latestLesson === undefined ? (
-          <Button size="xs" variant="outline" disabled={props.starting} onClick={props.onStart}>
-            Start
-          </Button>
-        ) : (
-          <Button
-            size="xs"
-            variant="outline"
-            render={
-              <Link
-                to="/$environmentId/$threadId"
-                params={{ environmentId: props.environmentId, threadId: latestLesson.id }}
-              />
-            }
-          >
-            {topic.status === "todo" ? "Continue" : "Revisit"}
-          </Button>
-        )}
-        <Menu>
-          <MenuTrigger
-            render={
-              <Button aria-label={`More for ${topic.title}`} size="icon-xs" variant="ghost-muted" />
-            }
-          >
-            <EllipsisIcon />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            {latestLesson === undefined ? null : (
-              <>
-                <MenuItem disabled={props.starting} onClick={props.onStart}>
-                  Start a new lesson
-                </MenuItem>
-                <MenuSeparator />
-              </>
-            )}
-            <MenuItem onClick={() => setRenaming(true)}>Rename</MenuItem>
-            <MenuItem disabled={!props.canMoveUp} onClick={() => props.onMove("up")}>
-              Move up
-            </MenuItem>
-            <MenuItem disabled={!props.canMoveDown} onClick={() => props.onMove("down")}>
-              Move down
-            </MenuItem>
-            <MenuSeparator />
-            {topic.status === "known" || topic.status === "learned" ? (
-              <MenuItem onClick={() => markAs("todo")}>Mark as to do</MenuItem>
-            ) : (
-              <MenuItem onClick={() => markAs("known")}>I already know this</MenuItem>
-            )}
-            <MenuSeparator />
-            <MenuItem variant="destructive" onClick={props.onRemove}>
-              Remove from outline
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
-      </div>
+      </span>
+    </>
+  );
+
+  return (
+    <li className="flex items-start gap-1">
+      {renaming ? (
+        <div className="flex min-w-0 flex-1 gap-3 py-3">{content}</div>
+      ) : latestLesson === undefined ? (
+        <button
+          type="button"
+          className={TOPIC_ROW_CLASS}
+          disabled={props.starting}
+          onClick={props.onStart}
+        >
+          {content}
+        </button>
+      ) : (
+        <Link
+          className={TOPIC_ROW_CLASS}
+          to="/$environmentId/$threadId"
+          params={{ environmentId: props.environmentId, threadId: latestLesson.id }}
+        >
+          {content}
+        </Link>
+      )}
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button
+              aria-label={`More for ${topic.title}`}
+              className="mt-2.5 shrink-0"
+              size="icon-xs"
+              variant="ghost-muted"
+            />
+          }
+        >
+          <EllipsisIcon />
+        </MenuTrigger>
+        <MenuPopup align="end">
+          {latestLesson === undefined ? null : (
+            <>
+              <MenuItem disabled={props.starting} onClick={props.onStart}>
+                Start a new lesson
+              </MenuItem>
+              <MenuSeparator />
+            </>
+          )}
+          <MenuItem onClick={() => setRenaming(true)}>Rename</MenuItem>
+          <MenuItem disabled={!props.canMoveUp} onClick={() => props.onMove("up")}>
+            Move up
+          </MenuItem>
+          <MenuItem disabled={!props.canMoveDown} onClick={() => props.onMove("down")}>
+            Move down
+          </MenuItem>
+          <MenuSeparator />
+          {topic.status === "known" || topic.status === "learned" ? (
+            <MenuItem onClick={() => markAs("todo")}>Mark as to do</MenuItem>
+          ) : (
+            <MenuItem onClick={() => markAs("known")}>I already know this</MenuItem>
+          )}
+          <MenuSeparator />
+          <MenuItem variant="destructive" onClick={props.onRemove}>
+            Remove from outline
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
     </li>
   );
 }

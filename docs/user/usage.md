@@ -2,7 +2,7 @@
 
 Open **Usage** from the Notebooks page or the command palette, or press `mod+u` on web and
 desktop when the terminal is not focused. Customize `usage.open` in
-**Settings → Keybindings**.
+**Settings → Keybindings**, which appears with [developer options](./learning.md#developer-options) on.
 
 On mobile, choose **Usage** in the workspace navigation.
 

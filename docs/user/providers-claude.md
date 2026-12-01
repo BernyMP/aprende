@@ -6,6 +6,9 @@ API key or account credential. Start with the default provider for one account;
 [provider setup](./install.md#providers) covers installation and shared provider
 settings.
 
+**Settings > Providers**, used below, appears with
+[developer options](./learning.md#developer-options) on.
+
 ## Separate accounts or configurations
 
 Use a separate Claude config directory for each account. This also works for named
@@ -59,10 +62,10 @@ window. Leave it empty for Claude Code's default.
 You can also send `/compact` in an existing conversation. Claude Code also
 compacts automatically.
 
-When you return to a large thread after Claude's prompt cache expires, a
-**Compact** chip with the thread's token count shows
-next to the send button. While it is on, Enter summarizes the history first, then
-sends your message. Click the chip to switch it to **Keep** and keep the full
+When you return to a large thread after Claude's prompt cache expires, sending
+summarizes the history first, then sends your message. With
+[developer options](./learning.md#developer-options) on, a **Compact** chip with the thread's
+token count shows next to the send button; click it to switch it to **Keep** and keep the full
 history for that message. The mobile app shows no chip: an eligible message sent
 from it summarizes first. The cache lasts about an hour on a Claude
 subscription and 5 minutes with an API key, Bedrock, or Vertex. See [commands and skills](./composer.md#commands-and-skills) for using

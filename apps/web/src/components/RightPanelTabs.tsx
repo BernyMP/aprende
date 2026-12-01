@@ -93,7 +93,7 @@ export interface RightPanelTabsProps {
 }
 
 const SURFACE_DISABLED_REASONS = {
-  files: "Files are only available when a project is open.",
+  files: "Files are only available when a notebook is open.",
   sideChat: "Side chats start after the first message.",
 } as const;
 
@@ -112,7 +112,7 @@ const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
   .join(",");
 
 const SURFACE_UNAVAILABLE_HINTS = {
-  files: "Available when a project is open.",
+  files: "Available when a notebook is open.",
   sideChat: "Available after the first message.",
 } as const;
 
@@ -206,7 +206,7 @@ function RightPanelEmptyState(props: {
       ? [
           {
             label: "Side chat",
-            description: "Ask a side question while this thread keeps working.",
+            description: "Ask a side question without interrupting this lesson.",
             icon: MessagesSquare,
             shortcut: "S",
             available: props.sideChatAvailable && !props.sideChatDisabledReason,

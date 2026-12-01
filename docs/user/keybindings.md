@@ -1,7 +1,10 @@
 # Keybindings
 
-Customize shortcuts in **Settings → Keybindings** on web and desktop. That page
-also lists the command IDs and defaults available in your version.
+Customize shortcuts in **Settings → Keybindings** on web and desktop, shown with
+[developer options](./learning.md#developer-options) on. That page also lists the command IDs and
+defaults available in your version. File search (`mod+p`, `mod+shift+f`), **Copy lesson**
+(`mod+shift+c`) and new lesson in the current notebook (`mod+shift+n`) work only with developer
+options on.
 
 ## Composer controls
 
@@ -24,7 +27,7 @@ while a turn is running, or as a new turn when the thread is stopped. Change it 
 Use `mod+shift+m` to choose a model and `mod+shift+h` to choose a host.
 To step a new thread to the next machine instead of opening the menu, bind
 **Composer: Cycle Host** in Keybindings. It has no default shortcut.
-Use `mod+shift+e` for effort and `mod+shift+a` for permissions.
+Use `mod+shift+e` for effort.
 
 To change effort one step without opening the picker, bind
 **Composer: Increase Effort** and **Composer: Decrease Effort** in Keybindings.

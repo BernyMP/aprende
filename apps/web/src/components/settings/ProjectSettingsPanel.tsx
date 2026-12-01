@@ -137,8 +137,6 @@ function CheckoutGroupingSelect({ member }: { member: SidebarProjectGroupMember 
   );
 }
 
-export type ProjectSettingsCategory = "general" | "project";
-
 interface ProjectSelection {
   readonly key: string;
   readonly environmentId: EnvironmentId | null;
@@ -565,7 +563,7 @@ function ProjectDetail({
               projectIcon?.kind === "lucide"
                 ? `${projectIcon.name} · ${projectIcon.color}`
                 : projectIcon?.kind === "monogram"
-                  ? `${projectIcon.text} · ${projectIcon.color}`
+                  ? projectIcon.text
                   : projectIcon?.kind === "emoji"
                     ? projectIcon.emoji
                     : (faviconPath ?? "Automatic")
@@ -652,7 +650,7 @@ function ProjectDetail({
             </>
           ) : null}
         </SettingsSection>
-        <ProjectDefaultsSettings category="project" />
+        <ProjectDefaultsSettings />
         {checkoutChoices}
         <SettingsSection title="Danger">
           <SettingsRow

@@ -29,7 +29,6 @@ export function useComposerMenuItems({
   environmentId,
   gitCwd,
   activeThreadId,
-  planModeUiEnabled,
   sideChatAvailable,
   sideChatDisabledReason,
   compactSlashCommandAvailable,
@@ -37,13 +36,13 @@ export function useComposerMenuItems({
   selectedProviderSkills,
   selectedProviderSlashCommands,
   showSkillsInSlashMenu,
+  modelSwitchAvailable,
   workspaceSkillsScanning,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
   readonly environmentId: EnvironmentId;
   readonly gitCwd: string | null;
   readonly activeThreadId: ThreadId | null;
-  readonly planModeUiEnabled: boolean;
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly compactSlashCommandAvailable: boolean;
@@ -51,6 +50,7 @@ export function useComposerMenuItems({
   readonly selectedProviderSkills: ServerProvider["skills"];
   readonly selectedProviderSlashCommands: ServerProvider["slashCommands"];
   readonly showSkillsInSlashMenu: boolean;
+  readonly modelSwitchAvailable: boolean;
   readonly workspaceSkillsScanning: boolean;
 }) {
   // Thread mentions rank by recency as of when the composer mounted.
@@ -91,28 +91,14 @@ export function useComposerMenuItems({
     }
     if (composerTrigger.kind === "slash-command") {
       const builtInSlashCommandItems = [
-        {
-          id: "slash:model",
-          type: "slash-command",
-          command: "model",
-          label: "/model",
-          description: "Switch response model for this thread",
-        },
-        ...(planModeUiEnabled
+        ...(modelSwitchAvailable
           ? ([
               {
-                id: "slash:plan",
+                id: "slash:model",
                 type: "slash-command",
-                command: "plan",
-                label: "/plan",
-                description: "Switch this thread into plan mode",
-              },
-              {
-                id: "slash:default",
-                type: "slash-command",
-                command: "default",
-                label: "/default",
-                description: "Switch this thread back to normal build mode",
+                command: "model",
+                label: "/model",
+                description: "Switch response model for this thread",
               },
             ] as const)
           : []),

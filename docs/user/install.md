@@ -31,7 +31,8 @@ aprende keeps its data in `~/.aprende`.
 
 ## Providers
 
-Open **Settings → Providers** and enable the provider you want.
+Open **Settings → Tutor**. **Tutor app** shows whether Claude and Codex are ready; turn on the one
+you want.
 
 | Provider | Install and authenticate                                                                     |
 | -------- | -------------------------------------------------------------------------------------------- |
@@ -39,14 +40,15 @@ Open **Settings → Providers** and enable the provider you want.
 | Codex    | Install [Codex CLI](https://developers.openai.com/codex/cli), then run `codex login`.        |
 
 aprende runs the CLI with your own login. It never asks for, stores or passes on API keys or
-account credentials. A provider's **Environment variables** are for CLI settings such as
+account credentials. A provider's **Environment variables**, in **Settings → Providers** with
+[developer options](./learning.md#developer-options) on, are for CLI settings such as
 `CLAUDE_CONFIG_DIR` or a base URL; aprende refuses variables named like a credential.
 
-Provider CLIs must be on your `PATH`. If aprende cannot find one, set its **Binary path** in
-provider settings, especially when you use a version manager.
+Provider CLIs must be on your `PATH`. If aprende cannot find one, set its path in
+**Settings → Tutor → Tutor app**, especially when you use a version manager.
 
-aprende warns when a provider version has known compatibility problems. Check
-**Settings → Providers** for the recommended version.
+aprende warns when a provider version has known compatibility problems. With developer options
+on, **Settings → Providers** shows the recommended version.
 
 For provider-specific setup and accounts, see [Codex](./providers-codex.md) and
 [Claude](./providers-claude.md).

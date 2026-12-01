@@ -770,11 +770,33 @@ const OVERLAY_MODE_BY_COMMAND = {
   "projectSearch.toggle": "content",
 } as const satisfies Partial<Record<string, SearchOverlayMode>>;
 
-export function overlayModeForCommand(command: string | null): SearchOverlayMode | null {
-  if (command === null) return null;
-  return command in OVERLAY_MODE_BY_COMMAND
-    ? OVERLAY_MODE_BY_COMMAND[command as keyof typeof OVERLAY_MODE_BY_COMMAND]
-    : null;
+/** File search is a developer option; without it only the command palette opens. */
+export function overlayModeForCommand(
+  command: string | null,
+  developerMode: boolean,
+): SearchOverlayMode | null {
+  if (command === null || !(command in OVERLAY_MODE_BY_COMMAND)) return null;
+  const mode = OVERLAY_MODE_BY_COMMAND[command as keyof typeof OVERLAY_MODE_BY_COMMAND];
+  return mode === "command" || developerMode ? mode : null;
+}
+
+// Coding-agent verbs a learner does not need; they show with developer options on.
+const DEVELOPER_ACTION_VALUES: ReadonlySet<string> = new Set([
+  "action:new-thread",
+  "action:new-thread-in",
+  "action:copy-prompt-link",
+  "action:copy-prompt-link-with-context",
+  "action:copy-thread-reference",
+  "action:restart-agent-session",
+  "action:open-file-picker",
+  "action:search-project-contents",
+]);
+
+export function paletteActionsFor<Item extends { readonly value: string }>(
+  items: ReadonlyArray<Item>,
+  developerMode: boolean,
+): ReadonlyArray<Item> {
+  return developerMode ? items : items.filter((item) => !DEVELOPER_ACTION_VALUES.has(item.value));
 }
 
 export function resolveCommandPaletteProject<TProject>(

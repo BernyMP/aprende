@@ -1,4 +1,7 @@
-import { APP_THEME_COLORS } from "@aprende/shared/themePalettes";
+// @effect-diagnostics nodeBuiltinImport:off - reads the stylesheet from disk.
+import * as NodeFS from "node:fs";
+
+import { APP_THEME_COLORS, type ThemeAppearance } from "@aprende/shared/themePalettes";
 import { describe, expect, it } from "vite-plus/test";
 
 import indexHtml from "../index.html?raw";
@@ -72,4 +75,69 @@ describe("index.html boot script", () => {
       expect(boot.metaContent).toBe(APP_THEME_COLORS[expected].chrome);
     },
   );
+});
+
+// Vitest drops CSS, so `?raw` comes back empty here.
+const indexCss = NodeFS.readFileSync(new URL("./index.css", import.meta.url), "utf8");
+
+// index.css carries a copy of the palette: light at the block's top level, dark under @variant dark.
+function stylesheetPalette(appearance: ThemeAppearance): Record<string, string> {
+  const start = indexCss.indexOf('html[data-theme-id="scholar"] {\n  --app-theme-canvas');
+  const darkStart = indexCss.indexOf("@variant dark {", start);
+  const block =
+    appearance === "light"
+      ? indexCss.slice(start, darkStart)
+      : indexCss.slice(darkStart, indexCss.indexOf("\n  }\n}", darkStart));
+  return Object.fromEntries(
+    Array.from(block.matchAll(/^\s*--([\w-]+): (#[0-9a-f]{6});$/gm), (match) => [
+      match[1],
+      match[2],
+    ]),
+  );
+}
+
+const cssVariable = (role: string) =>
+  role === "terminalSelection"
+    ? "app-theme-terminal-selection-background"
+    : `app-theme-${role.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`;
+
+function contrast(foreground: string, background: string) {
+  const luminance = (hex: string) => {
+    const [r = 0, g = 0, b = 0] = [1, 3, 5].map((index) => {
+      const channel = Number.parseInt(hex.slice(index, index + 2), 16) / 255;
+      return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [lighter, darker] = [luminance(foreground), luminance(background)].toSorted(
+    (a, b) => b - a,
+  );
+  return (lighter! + 0.05) / (darker! + 0.05);
+}
+
+describe.each(["light", "dark"] as const)("the %s palette", (appearance) => {
+  const colors = APP_THEME_COLORS[appearance];
+  const stylesheet = stylesheetPalette(appearance);
+
+  it("matches its copy in index.css", () => {
+    const copied = Object.fromEntries(
+      Object.keys(colors).map((role) => [role, stylesheet[cssVariable(role)]]),
+    );
+    expect(copied).toEqual(colors);
+  });
+
+  it("keeps reading text and labels at WCAG AA on their surfaces", () => {
+    const pairs = {
+      ink: [colors.text, colors.surface],
+      mutedInk: [colors.mutedForeground, colors.surface],
+      accentText: [colors.accent, colors.surface],
+      textOnAccent: [colors.messageActionForeground, colors.messageAction],
+      wrongPick: [stylesheet["wrong-pick"] ?? "", colors.surface],
+      sidebarMutedInk: [colors.sidebarMutedForeground, colors.sidebar],
+      sidebarMutedInkOnSelectedRow: [colors.sidebarMutedForeground, colors.sidebarRowSelected],
+    } as const;
+    for (const [name, [foreground, background]] of Object.entries(pairs)) {
+      expect(contrast(foreground, background), name).toBeGreaterThanOrEqual(4.5);
+    }
+  });
 });

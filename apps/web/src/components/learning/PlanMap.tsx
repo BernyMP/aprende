@@ -13,9 +13,9 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { edgePath, layoutPlan, type PlacedNode } from "./PlanMap.logic";
 
 const STEP_CLASS: Record<LearningPlanNodeMastery, string> = {
-  verified: "border-success/40 bg-success/10 text-foreground",
+  verified: "border-primary/35 bg-primary/7 text-foreground",
   answered: "border-border bg-muted/50 text-foreground",
-  shaky: "border-warning/50 bg-warning/10 text-foreground",
+  shaky: "border-wrong-pick/40 bg-wrong-pick/7 text-foreground",
   started: "border-border bg-card text-card-foreground",
   ahead: "border-border bg-card text-card-foreground",
 };
@@ -29,9 +29,9 @@ const STEP_ICON: Record<LearningPlanNodeMastery, LucideIcon | null> = {
 };
 
 const ICON_CLASS: Record<LearningPlanNodeMastery, string> = {
-  verified: "text-success",
+  verified: "text-primary",
   answered: "text-muted-foreground",
-  shaky: "text-warning",
+  shaky: "text-wrong-pick",
   started: "text-muted-foreground",
   ahead: "text-muted-foreground",
 };
@@ -56,14 +56,14 @@ function Step(props: {
     return (
       <li
         style={box}
-        className="absolute flex items-center justify-center gap-1.5 rounded-full border border-success/40 bg-success/10 font-medium text-foreground text-xs"
+        className="absolute flex items-center justify-center gap-1.5 rounded-full border border-primary/35 bg-primary/7 font-medium text-foreground text-xs"
       >
-        <CircleCheckIcon aria-hidden className="size-3.5 text-success" />
+        <CircleCheckIcon aria-hidden className="size-3.5 text-primary" />
         Your starting point
       </li>
     );
   }
-  // A current step that holds or needs repair keeps that look; only an untested one turns blue.
+  // A current step that holds or needs repair keeps that look; only an untested one takes the accent.
   const untested = mastery === "ahead" || mastery === "started";
   const Icon = node.goal ? FlagIcon : (STEP_ICON[mastery] ?? (current ? CircleDotIcon : null));
   const statusLabel = current
@@ -78,8 +78,8 @@ function Step(props: {
         "absolute flex items-center justify-center rounded-xl border leading-snug",
         compact ? "gap-1.5 px-2 text-xs" : "gap-2 px-3 text-sm",
         STEP_CLASS[mastery],
-        current && "font-medium ring-3 ring-info/15",
-        current && untested && "border-info bg-info/10 text-foreground",
+        current && "font-medium ring-3 ring-primary/15",
+        current && untested && "border-primary bg-primary/7 text-foreground",
         node.goal && mastery === "ahead" && !current && "border-dashed border-foreground/30",
       )}
     >
@@ -92,7 +92,7 @@ function Step(props: {
           aria-hidden
           className={cn(
             "size-3.5 shrink-0",
-            current && untested ? "text-info" : ICON_CLASS[mastery],
+            current && untested ? "text-primary" : ICON_CLASS[mastery],
           )}
         />
       )}
@@ -143,7 +143,7 @@ export function PlanMap(props: {
               strokeLinecap="round"
               strokeWidth={1.5}
               className={
-                walked(byId.get(edge.from)) ? "stroke-success/60" : "stroke-muted-foreground/35"
+                walked(byId.get(edge.from)) ? "stroke-primary/50" : "stroke-muted-foreground/35"
               }
             />
           ))}

@@ -13,6 +13,8 @@ import {
   resolveAddProjectEntry,
   createCommandPaletteSearchState,
   reduceCommandPaletteSearchState,
+  overlayModeForCommand,
+  paletteActionsFor,
   type CommandPaletteUiState,
 } from "./CommandPalette.logic";
 
@@ -878,5 +880,32 @@ describe("newThreadNoProjectIndex", () => {
   it("keeps a pinned or current scratch project in its own place", () => {
     expect(newThreadNoProjectIndex([entry(false, true, true), entry()])).toBe(0);
     expect(newThreadNoProjectIndex([entry(true), entry(true, false, true), entry()])).toBe(1);
+  });
+});
+
+describe("developer palette actions", () => {
+  it("leaves the coding-agent verbs and file search to developer options", () => {
+    const items = [
+      "action:notebooks",
+      "action:new-thread",
+      "action:new-thread-in",
+      "action:new-thread-without-project",
+      "action:copy-thread-reference",
+      "action:restart-agent-session",
+      "action:open-file-picker",
+      "action:search-project-contents",
+      "action:knowledge-review",
+      "action:settings",
+    ].map((value) => ({ value }));
+    expect(paletteActionsFor(items, false).map((item) => item.value)).toEqual([
+      "action:notebooks",
+      "action:new-thread-without-project",
+      "action:knowledge-review",
+      "action:settings",
+    ]);
+    expect(paletteActionsFor(items, true)).toEqual(items);
+    expect(overlayModeForCommand("filePicker.toggle", false)).toBeNull();
+    expect(overlayModeForCommand("projectSearch.toggle", true)).toBe("content");
+    expect(overlayModeForCommand("commandPalette.toggle", false)).toBe("command");
   });
 });
