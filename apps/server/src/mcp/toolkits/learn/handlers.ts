@@ -22,7 +22,7 @@ export const LEARN_TOOL_MESSAGES = {
     "Recorded and shown to the learner. Their notebook outline is still empty, so do not plan here: call propose_outline now with 4 to 12 topics for the whole subject.",
   set_plan: "The learner sees this plan now.",
   set_plan_worked:
-    "The learner sees this plan now. On each worked node, teach its worked example and have its predict answered before its check or problem.",
+    "The learner sees this plan now. A worked node's check or problem waits until the learner answers its predict.",
   set_profile:
     "Saved. It applies from the next session; follow it from now on, and do not ask for these again.",
   propose_outline:
