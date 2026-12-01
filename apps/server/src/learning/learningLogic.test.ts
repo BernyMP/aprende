@@ -11,8 +11,10 @@ import {
   formatAnswerMessage,
   formatSolutionMessage,
   gradeAnswer,
+  planApproachProblem,
   planProblem,
   practiceFolderName,
+  predictFirstProblem,
   problemDraftProblem,
   questionDraftProblem,
   shuffleOptions,
@@ -55,6 +57,49 @@ describe("planProblem", () => {
     );
     if (expected === undefined) expect(problem).toBeUndefined();
     else expect(problem).toContain(expected);
+  });
+});
+
+describe("worked nodes", () => {
+  const worked = { id: "w", title: "W", approach: "worked" as const };
+  const problem = { id: "p", title: "P", approach: "problem" as const };
+  const legacy = { id: "l", title: "L" };
+
+  it.each([
+    ["holds a worked node until its predict", [worked], [], "w", "predict"],
+    ["lets a worked node through once predicted", [worked], ["w"], "w", undefined],
+    ["never holds a problem node", [worked, problem], [], "p", undefined],
+    ["never holds a node saved without an approach", [legacy], [], "l", undefined],
+    [
+      "holds a problem on no node until a worked node is predicted",
+      [worked, problem],
+      [],
+      undefined,
+      "planNodeId",
+    ],
+    [
+      "lets a problem on no node through after any worked predict",
+      [worked, problem],
+      ["w"],
+      undefined,
+      undefined,
+    ],
+    ["never holds a plan without worked nodes", [problem, legacy], [], undefined, undefined],
+  ] as const)("%s", (_name, nodes, predicted, planNodeId, expected) => {
+    const held = predictFirstProblem({ nodes }, new Set(predicted), planNodeId);
+    if (expected === undefined) expect(held).toBeUndefined();
+    else expect(held).toContain(expected);
+    expect(predictFirstProblem(null, new Set(), planNodeId)).toBeUndefined();
+  });
+
+  it("needs a worked node only for a strand stored as new", () => {
+    const fresh = { name: "Recursion", level: "new" as const };
+    expect(planApproachProblem([problem], [fresh])).toContain("Recursion");
+    expect(planApproachProblem([problem, worked], [fresh])).toBeUndefined();
+    // Older assessments say a strand is new only in their text, so they never trip this.
+    expect(
+      planApproachProblem([problem], [{ name: "Recursion", solid: "Not found" }]),
+    ).toBeUndefined();
   });
 });
 

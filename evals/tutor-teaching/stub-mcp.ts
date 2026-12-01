@@ -39,13 +39,30 @@ const callCount = () =>
     ? NodeFS.readFileSync(logFile, "utf8").split("\n").filter(Boolean).length
     : 0;
 
-const resultFor = (name: string): unknown => {
+const listed = (input: unknown, key: string): ReadonlyArray<Record<string, unknown>> => {
+  const value = (input as Record<string, unknown>)[key];
+  return Array.isArray(value) ? (value as Array<Record<string, unknown>>) : [];
+};
+
+/** The handlers pick a variant of these results from the input; the stub picks the same one. */
+const variantOf = (name: string, input: unknown) => {
+  if (name === "set_plan" && listed(input, "nodes").some((node) => node.approach === "worked"))
+    return "set_plan_worked";
+  if (
+    name === "finish_measuring" &&
+    listed(input, "strands").some((strand) => strand.level === "new")
+  )
+    return "finish_measuring_new";
+  return name;
+};
+
+const resultFor = (name: string, input: unknown): unknown => {
   const number = callCount() + 1;
   if (name === "ask_question") return { questionId: `q-${number}`, message: config.results[name] };
   if (name === "pose_problem")
     return { problemId: `prob-${number}`, message: config.results[name] };
-  if (name === "set_plan") return { version: 1, message: config.results[name] };
-  const canned = config.results[name];
+  if (name === "set_plan") return { version: 1, message: config.results[variantOf(name, input)] };
+  const canned = config.results[variantOf(name, input)];
   return typeof canned === "string" ? { message: canned } : (canned ?? { message: "Done." });
 };
 
@@ -102,7 +119,7 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
             ],
           },
         });
-      const result = resultFor(name);
+      const result = resultFor(name, request.params?.arguments ?? {});
       const call: StubCall = { name, input: request.params?.arguments ?? {}, result };
       NodeFS.appendFileSync(logFile, `${JSON.stringify(call)}\n`);
       return send({

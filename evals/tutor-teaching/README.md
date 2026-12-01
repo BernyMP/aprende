@@ -1,7 +1,8 @@
 # Tutor teaching
 
 Plays short learning sessions against the tutor prompt and the `learn` tools, and checks how the
-tutor teaches: worked examples first for a novice, a problem first for an experienced learner,
+tutor teaches: worked examples first for a novice, with each new step's guess answered before
+its first check, a problem first for an experienced learner,
 the picture a guess needs given before the tutor asks for it, without its answer, checks and
 hints kept whatever the learner profile says, no learning-styles talk, the first-session
 profile questions, review problems that name the due propositions, notebook outline suggestions

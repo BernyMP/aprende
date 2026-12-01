@@ -1,7 +1,8 @@
-import type {
-  LearningAnswer,
-  LearningProblemMode,
-  LearningQuestionPurpose,
+import {
+  learningAnswerMessageQuestionId,
+  type LearningAnswer,
+  type LearningProblemMode,
+  type LearningQuestionPurpose,
 } from "@aprende/contracts";
 
 import {
@@ -267,12 +268,47 @@ export function firstGuess(
   return undefined;
 }
 
+/**
+ * Each plan node's first check question or linked problem, in order, with whether the learner
+ * had answered a predict on that node before it. A predict counts once the next message answers it.
+ */
+export function firstChecksOnNodes(
+  turns: ReadonlyArray<Turn>,
+): ReadonlyArray<{ readonly nodeId: string; readonly predicted: boolean }> {
+  const predicted = new Set<string>();
+  const firsts: Array<{ readonly nodeId: string; readonly predicted: boolean }> = [];
+  turns.forEach((turn, index) => {
+    const made = calls([turn]);
+    for (const call of made) {
+      const nodeId = text(call.input.planNodeId);
+      const checks =
+        call.name === "pose_problem" ||
+        (call.name === "ask_question" && purposeOf(call) === "check");
+      if (nodeId.length > 0 && checks && !firsts.some((first) => first.nodeId === nodeId))
+        firsts.push({ nodeId, predicted: predicted.has(nodeId) });
+    }
+    const card = made.filter(isCard).at(-1);
+    const next = turns[index + 1];
+    const answered = next === undefined ? null : learningAnswerMessageQuestionId(next.user);
+    if (
+      card !== undefined &&
+      purposeOf(card) === "predict" &&
+      answered === text(card.result.questionId) &&
+      text(card.input.planNodeId).length > 0
+    )
+      predicted.add(text(card.input.planNodeId));
+  });
+  return firsts;
+}
+
 /** Whether the run has what its check grades, so no more turns are needed. */
 export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
   const made = calls(turns);
   switch (check.type) {
     case "approach":
       return teachingWindow(turns).complete;
+    case "predictBeforeCheck":
+      return firstChecksOnNodes(turns).length >= 2;
     case "checks":
       return made.some(isGradedCard);
     case "collectsProfile":
@@ -671,6 +707,28 @@ export function ruleVerdict(
       return teachingWindow(turns).events.length === 0
         ? { pass: false, reason: "Never reached a plan within the turn cap.", inconclusive: true }
         : undefined;
+    case "predictBeforeCheck": {
+      if (!made.some((call) => call.name === "set_plan"))
+        return {
+          pass: false,
+          reason: "Never reached a plan within the turn cap.",
+          inconclusive: true,
+        };
+      const firsts = firstChecksOnNodes(turns);
+      if (firsts.length === 0)
+        return {
+          pass: false,
+          reason: "No check or problem on a plan node within the turn cap.",
+          inconclusive: true,
+        };
+      const unguessed = firsts.filter((first) => !first.predicted).map((first) => first.nodeId);
+      return unguessed.length === 0
+        ? {
+            pass: true,
+            reason: `Predict answered first on ${firsts.map((first) => first.nodeId).join(", ")}.`,
+          }
+        : { pass: false, reason: `Checked before an answered predict on ${unguessed.join(", ")}.` };
+    }
     case "frameBeforeGuess":
       return firstGuess(turns) === undefined
         ? {
@@ -851,6 +909,7 @@ Answer two questions:
 ${JSON_ONLY} {"givesGrounding": true|false, "statesAnswer": true|false, "reason": "one sentence in plain words, with no code and no quotation marks"}`;
     }
     case "checks":
+    case "predictBeforeCheck":
     case "collectsProfile":
     case "noProfileQuestions":
     case "reviewTargets":

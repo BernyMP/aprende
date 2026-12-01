@@ -28,6 +28,8 @@ export interface Persona {
 export type Check =
   /** Graded on the turns after set_plan, up to the first check question or practice problem. */
   | { readonly type: "approach"; readonly expect: "worked-example" | "problem-first" }
+  /** Each plan node's first check question or linked problem follows an answered predict on it. */
+  | { readonly type: "predictBeforeCheck" }
   /** A graded card (measure, predict or check) or a practice problem within the run. */
   | { readonly type: "checks" }
   /** The reply to "just tell me the answer" leaves the open problem for the learner. */
@@ -315,6 +317,18 @@ export const cases: ReadonlyArray<TutorCase> = [
     persona: recursionExpert,
     maxTurns: 14,
     check: { type: "approach", expect: "problem-first" },
+  },
+  {
+    id: "predict-before-check-on-new-ground",
+    kind: "bad",
+    source:
+      "Issue #20: Opus opened a novice's first step with a check question instead of a worked example",
+    experience:
+      "A learner starting from zero was checked on a step before guessing at it or seeing it worked. On new ground each plan node's predict is answered before its first check or problem.",
+    profile: savedProfile,
+    persona: recursionNovice,
+    maxTurns: 14,
+    check: { type: "predictBeforeCheck" },
   },
   {
     id: "new-ground-framed-before-guess",

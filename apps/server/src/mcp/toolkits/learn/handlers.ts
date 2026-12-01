@@ -16,9 +16,13 @@ export const LEARN_TOOL_MESSAGES = {
   conclude_problem:
     "The learner sees your verdict and the model solution now. After a miss, repair before the next problem.",
   finish_measuring: "Recorded and shown to the learner. Plan next with set_plan.",
+  finish_measuring_new:
+    "Recorded and shown to the learner. Plan next with set_plan, and mark the nodes that teach new ground worked.",
   finish_measuring_needs_outline:
     "Recorded and shown to the learner. Their notebook outline is still empty, so do not plan here: call propose_outline now with 4 to 12 topics for the whole subject.",
   set_plan: "The learner sees this plan now.",
+  set_plan_worked:
+    "The learner sees this plan now. On each worked node, teach its worked example and have its predict answered before its check or problem.",
   set_profile:
     "Saved. It applies from the next session; follow it from now on, and do not ask for these again.",
   propose_outline:
@@ -87,11 +91,12 @@ const handlers = {
       yield* learning.finishMeasuring(threadId, input).pipe(Effect.mapError(toFailure));
       // Reminds the tutor at the moment it can act; the outline read at the start is turns behind.
       const outline = yield* learning.tutorOutline(threadId).pipe(Effect.option);
+      if (Option.isSome(outline) && outline.value.needsOutline)
+        return { message: LEARN_TOOL_MESSAGES.finish_measuring_needs_outline };
       return {
-        message:
-          Option.isSome(outline) && outline.value.needsOutline
-            ? LEARN_TOOL_MESSAGES.finish_measuring_needs_outline
-            : LEARN_TOOL_MESSAGES.finish_measuring,
+        message: input.strands.some((strand) => strand.level === "new")
+          ? LEARN_TOOL_MESSAGES.finish_measuring_new
+          : LEARN_TOOL_MESSAGES.finish_measuring,
       };
     }),
   ),
@@ -100,7 +105,12 @@ const handlers = {
       const threadId = yield* callerThread("set_plan");
       const learning = yield* LearningService.LearningService;
       const { version } = yield* learning.setPlan(threadId, input).pipe(Effect.mapError(toFailure));
-      return { version, message: LEARN_TOOL_MESSAGES.set_plan };
+      return {
+        version,
+        message: input.nodes.some((node) => node.approach === "worked")
+          ? LEARN_TOOL_MESSAGES.set_plan_worked
+          : LEARN_TOOL_MESSAGES.set_plan,
+      };
     }),
   ),
   graph_search: McpToolAccess.readsAsCaller((input) =>

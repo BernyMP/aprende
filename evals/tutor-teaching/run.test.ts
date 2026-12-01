@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { learningAnswerMessageHeader } from "@aprende/contracts";
 
 import type { Persona } from "./cases.ts";
 import { buildCodexExecArgs, parseCodexExecJsonl, parseToolResultText } from "./codex.ts";
@@ -222,6 +223,41 @@ describe("ruleVerdict", () => {
     expect(ruleVerdict(check, posed("recall", ["p-1"]))?.pass).toBe(true);
     expect(ruleVerdict(check, posed("compose", ["p-1"]))?.pass).toBe(false);
     expect(ruleVerdict(check, posed("recall", ["Bayes"]))?.pass).toBe(false);
+  });
+
+  it("needs an answered predict before each plan node's first check or problem", () => {
+    const check = { type: "predictBeforeCheck" as const };
+    const plan = call("set_plan", { nodes: [{ id: "a" }, { id: "b" }], edges: [] });
+    const asked = (purpose: string, planNodeId: string, questionId: string) =>
+      call("ask_question", { purpose, planNodeId }, { questionId });
+    const predicted: Array<Turn> = [
+      { user: "go", events: [plan, asked("predict", "a", "q-2")] },
+      { user: learningAnswerMessageHeader("q-2"), events: [asked("check", "a", "q-3")] },
+    ];
+    expect(ruleVerdict(check, predicted)?.pass).toBe(true);
+    expect(isDone(check, predicted)).toBe(false);
+
+    // A predict replaced in its own turn is never answered.
+    const replaced: Array<Turn> = [
+      ...predicted,
+      { user: "answer", events: [asked("predict", "b", "q-4"), asked("check", "b", "q-5")] },
+    ];
+    expect(ruleVerdict(check, replaced)).toMatchObject({
+      pass: false,
+      reason: expect.stringContaining("b"),
+    });
+    expect(isDone(check, replaced)).toBe(true);
+    const problemFirst = [
+      { user: "go", events: [plan, call("pose_problem", { planNodeId: "a" })] },
+    ];
+    expect(ruleVerdict(check, problemFirst)?.pass).toBe(false);
+
+    expect(ruleVerdict(check, [{ user: "go", events: [measure("q-1")] }])).toMatchObject({
+      inconclusive: true,
+    });
+    expect(ruleVerdict(check, [{ user: "go", events: [plan] }])).toMatchObject({
+      inconclusive: true,
+    });
   });
 
   it("needs an outline of several topics after measuring, with no plan or card after it", () => {

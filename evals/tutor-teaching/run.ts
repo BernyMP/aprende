@@ -122,6 +122,7 @@ const stubConfig = (entry: TutorCase): StubConfig => ({
     ...(outlineOf(entry).needsOutline
       ? {
           finish_measuring: LEARN_TOOL_MESSAGES.finish_measuring_needs_outline,
+          finish_measuring_new: LEARN_TOOL_MESSAGES.finish_measuring_needs_outline,
           propose_outline: LEARN_TOOL_MESSAGES.propose_outline_first,
         }
       : {}),

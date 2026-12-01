@@ -21,6 +21,7 @@ import {
   type LearningProblemOutcome,
   type LearningProblemTarget,
   type LearningProblemWorkspace,
+  type LearningPlanApproach,
   type LearningPlanEdge,
   type LearningPlanNode,
   type LearningQuestionFormat,
@@ -180,6 +181,41 @@ export function planProblem(
     if (problem !== undefined) return problem;
   }
   return undefined;
+}
+
+/** A plan node as set_plan takes it; nodes of plans saved before approaches carry none. */
+export type PlanNodeDraft = LearningPlanNode & { readonly approach: LearningPlanApproach };
+
+/** Why a plan leaves new ground without a worked node, or undefined. Only a stored `new` level counts. */
+export function planApproachProblem(
+  nodes: ReadonlyArray<Pick<LearningPlanNode, "approach">>,
+  strands: ReadonlyArray<LearningStrand>,
+): string | undefined {
+  const fresh = strands.filter((strand) => strand.level === "new");
+  if (fresh.length === 0 || nodes.some((node) => node.approach === "worked")) return undefined;
+  return `Measuring found new ground (${fresh.map((strand) => strand.name).join(", ")}). Mark the nodes that teach it worked.`;
+}
+
+/**
+ * Why a check or problem must wait for a predict on new ground, or undefined. `planNodeId` is
+ * the card's node, undefined for a problem on no node; retests are never held.
+ */
+export function predictFirstProblem(
+  plan: { readonly nodes: ReadonlyArray<LearningPlanNode> } | null,
+  predicted: ReadonlySet<string>,
+  planNodeId: string | undefined,
+): string | undefined {
+  if (plan === null) return undefined;
+  if (planNodeId !== undefined) {
+    const node = plan.nodes.find((entry) => entry.id === planNodeId);
+    return node?.approach !== "worked" || predicted.has(planNodeId)
+      ? undefined
+      : `Node "${planNodeId}" is worked: ask its predict and wait for the learner's answer before its check or problem. A predict replaced before it was answered does not count.`;
+  }
+  const worked = plan.nodes.filter((node) => node.approach === "worked");
+  return worked.length === 0 || worked.some((node) => predicted.has(node.id))
+    ? undefined
+    : "No worked node has an answered predict yet. Teach one first: ask its predict and wait for the answer. To practice a problem node now, pass its planNodeId.";
 }
 
 /** null when the app does not grade the question. */
