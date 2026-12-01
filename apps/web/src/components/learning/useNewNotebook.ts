@@ -13,13 +13,16 @@ import { projectEnvironment } from "~/state/projects";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { toastManager } from "../ui/toast";
-import { NEW_NOTEBOOK_MESSAGE } from "./notebook.logic";
+import { newNotebookOpening } from "./notebook.logic";
 import { useStartSession } from "./useStartSession";
 
 const errorMessage = (error: unknown) =>
   error instanceof Error && error.message.trim().length > 0 ? error.message : "An error occurred.";
 
-/** Creates a notebook and opens the session where the tutor helps the learner set it up. */
+/**
+ * Creates a notebook and opens the session where the tutor helps the learner set it up, starting
+ * from what they want to learn when they have said it.
+ */
 export function useNewNotebook() {
   const navigate = useNavigate();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -28,7 +31,7 @@ export function useNewNotebook() {
   const startSession = useStartSession();
   const [creating, setCreating] = useState(false);
 
-  const create = async (environmentId: EnvironmentId) => {
+  const create = async (environmentId: EnvironmentId, topic: string | undefined) => {
     const result = await createNew({ environmentId, input: { name: NEW_NOTEBOOK_TITLE } });
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
@@ -53,7 +56,7 @@ export function useNewNotebook() {
     }
     const started = await startSession(project, {
       title: "Getting started",
-      text: NEW_NOTEBOOK_MESSAGE,
+      text: newNotebookOpening(topic),
       failureTitle: "Could not start the notebook",
     });
     if (!started) {
@@ -64,7 +67,7 @@ export function useNewNotebook() {
     }
   };
 
-  return async () => {
+  return async (topic?: string) => {
     if (creating) return;
     // Notebooks live on this device; a remote environment would put the folder on another machine.
     const environmentId =
@@ -82,6 +85,6 @@ export function useNewNotebook() {
       return;
     }
     setCreating(true);
-    await create(environmentId).finally(() => setCreating(false));
+    await create(environmentId, topic).finally(() => setCreating(false));
   };
 }

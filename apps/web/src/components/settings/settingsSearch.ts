@@ -289,6 +289,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["add project notebook base directory folder browser path home"],
   },
   {
+    id: "import-agent-history",
+    title: "Claude Code and Codex folders",
+    to: "/settings/threads",
+    searchTerms: ["import projects conversations threads history existing folders notebooks"],
+  },
+  {
     id: "delete-confirmation",
     title: "Delete confirmation",
     to: "/settings/general",

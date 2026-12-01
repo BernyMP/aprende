@@ -242,7 +242,7 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
   const ctx = use(TimelineRowCtx);
   const item = row.projectedItem?.item;
   const modelSwitch = item?.type === "user_message" ? item.modelSwitch : undefined;
-  // Cards already show answers and work, and the learner never typed a session's opening.
+  // Cards already show answers and work, and a session's opening is for the tutor.
   if (isTutorOnlyLearningMessage(row.message.text)) return null;
   return (
     <>

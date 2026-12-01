@@ -29,7 +29,7 @@ import { toastManager } from "../ui/toast";
 
 export interface SessionStart {
   readonly title: string;
-  /** What the learner asks for by starting the session; the tutor reads it, the learner never sees it. */
+  /** The opening message, possibly the learner's own words from onboarding; only the tutor sees it. */
   readonly text: string;
   readonly failureTitle: string;
   /** Runs before the session exists; returning false stops the start. */

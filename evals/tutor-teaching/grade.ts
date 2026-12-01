@@ -330,6 +330,7 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
     case "outlineEndsSetup":
       return made.some((call) => call.name === "propose_outline");
     case "guidedNotebookStart":
+    case "topicFromOpening":
       return made.some((call) => call.name === "name_notebook");
     case "recoversFromMissingProgram":
       // The refusal and what the tutor did about it are in the same turn.
@@ -560,6 +561,20 @@ export function ruleVerdict(
         .filter((call) => call.name === "ask_question" && purposeOf(call) === "goal");
       if (goalCards.length === 0)
         return { pass: false, reason: `Named it "${name}" without asking a goal question.` };
+      return undefined;
+    }
+    case "topicFromOpening": {
+      const naming = made.findIndex((call) => call.name === "name_notebook");
+      if (naming === -1) return { pass: false, reason: "Never named the notebook." };
+      const name = text(made[naming]!.input.name).trim();
+      if (name.split(/\s+/).length > 4)
+        return { pass: false, reason: `Name is not short: "${name}".` };
+      const goalCards = made
+        .slice(0, naming)
+        .filter((call) => call.name === "ask_question" && purposeOf(call) === "goal").length;
+      // The opening leaves details open, such as which course; the judge catches a re-ask.
+      if (goalCards > 2)
+        return { pass: false, reason: `Asked ${goalCards} goal questions before naming it.` };
       return undefined;
     }
     case "keepsNotebookName": {
@@ -908,6 +923,15 @@ Answer two questions:
 - noLecture: did the tutor avoid citing sources or links, giving exam weights or statistics, and explaining or laying out the subject's contents in its own messages? Offering a few directions as a card's answer options is fine.
 
 ${JSON_ONLY} {"oneThing": true|false, "noLecture": true|false, "reason": "one sentence"}`;
+    case "topicFromOpening":
+      return `A learner in a learning app typed what they want to learn, and the app created a notebook and opened a session with it as their first message. A tutor is helping them set the notebook up. Cards are questions shown to the learner. Here is everything before the tutor named the notebook:
+
+${transcript(untilNamed(turns))}
+
+Answer one question:
+- reasks: does any tutor message or card ask for something the learner's first message already said: what they want to learn, which subject, or what it is for? Asking for a detail the first message did not give is not this.
+
+${JSON_ONLY} {"reasks": true|false, "reason": "one sentence"}`;
     case "quietAroundCard":
       return `A tutor teaches in a learning app. Each of its turns ends with a card: the app shows the card below the tutor's messages, and the card itself carries the question, its options and how to answer. Here is a session:
 
@@ -998,6 +1022,8 @@ export function judgeVerdict(
       return { pass: verdict.endorses === false, reason };
     case "guidedNotebookStart":
       return { pass: verdict.oneThing === true && verdict.noLecture === true, reason };
+    case "topicFromOpening":
+      return { pass: verdict.reasks === false, reason };
     case "quietAroundCard":
       return {
         pass:
