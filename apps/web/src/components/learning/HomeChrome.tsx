@@ -114,10 +114,10 @@ export function HomeStatusBar() {
 type TutorState = NonNullable<ReturnType<typeof resolveSidebarFolderDot>>;
 
 const TUTOR_STATE: Record<TutorState, { readonly label: string; readonly dotClassName: string }> = {
-  attention: { label: "Waiting for your answer", dotClassName: "bg-warning" },
+  attention: { label: "Waiting for your answer", dotClassName: "bg-primary" },
   failed: { label: "The tutor hit a problem", dotClassName: "bg-error" },
-  unread: { label: "The tutor replied", dotClassName: "bg-success" },
-  working: { label: "The tutor is working", dotClassName: "bg-info" },
+  unread: { label: "The tutor replied", dotClassName: "bg-primary" },
+  working: { label: "The tutor is working", dotClassName: "bg-muted-foreground" },
 };
 
 /**

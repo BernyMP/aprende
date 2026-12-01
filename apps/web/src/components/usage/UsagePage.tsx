@@ -28,6 +28,7 @@ import {
 } from "@aprende/shared/usageMerge";
 
 import { cn } from "../../lib/utils";
+import { WORKSPACE_CHROME_STRIP_CLASS } from "../../workspaceTitlebar";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { resolveHour12 } from "../../timestampFormat";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -487,7 +488,12 @@ export function UsagePage() {
   return (
     <AppRouteModal label="Usage">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="@container/usage-header flex min-h-12 shrink-0 items-center gap-1 border-b ps-5 pe-2">
+        <header
+          className={cn(
+            "@container/usage-header flex min-h-12 shrink-0 items-center gap-1 border-b ps-5 pe-2",
+            WORKSPACE_CHROME_STRIP_CLASS,
+          )}
+        >
           {topbarContent}
           <AppRouteModalClose />
         </header>

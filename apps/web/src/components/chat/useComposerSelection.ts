@@ -7,7 +7,6 @@ import {
   type ModelSelection,
   ProviderInstanceId,
   type ServerProvider,
-  ProviderInteractionMode,
   RuntimeMode,
 } from "@aprende/contracts";
 import type { deriveThreadStructureRuntime } from "@aprende/client-runtime/state/thread-execution";
@@ -31,13 +30,11 @@ interface ComposerSelectionInput {
   readonly lockedProvider: ReturnType<typeof deriveLockedProvider>;
   readonly supportsProviderSwitchingViaHandoff: boolean;
   readonly runtimeMode: RuntimeMode;
-  readonly interactionMode: ProviderInteractionMode;
-  readonly interactionModeEnabled: boolean;
   readonly isLocalDraftThread: boolean;
   readonly scheduleComposerFocus: () => void;
 }
 
-/** The composer's choices for the next turn: provider and model, runtime and interaction mode. */
+/** The composer's choices for the next turn: provider and model, and runtime mode. */
 export function useComposerSelection(input: ComposerSelectionInput) {
   const {
     environmentId,
@@ -49,8 +46,6 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     lockedProvider,
     supportsProviderSwitchingViaHandoff,
     runtimeMode,
-    interactionMode,
-    interactionModeEnabled,
     isLocalDraftThread,
     scheduleComposerFocus,
   } = input;
@@ -60,9 +55,6 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   );
   const setComposerDraftModelSelection = useComposerDraftStore((store) => store.setModelSelection);
   const setComposerDraftRuntimeMode = useComposerDraftStore((store) => store.setRuntimeMode);
-  const setComposerDraftInteractionMode = useComposerDraftStore(
-    (store) => store.setInteractionMode,
-  );
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
 
   const handleRuntimeModeChange = (mode: RuntimeMode) => {
@@ -75,21 +67,6 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   };
   const handleRuntimeModeChangeStable = useStableCallback(handleRuntimeModeChange);
 
-  const handleInteractionModeChange = (mode: ProviderInteractionMode) => {
-    if (mode === "plan" && !interactionModeEnabled) return;
-    if (mode === interactionMode) return;
-    setComposerDraftInteractionMode(composerDraftTarget, mode);
-    if (isLocalDraftThread) {
-      setDraftThreadContext(composerDraftTarget, { interactionMode: mode });
-    }
-    scheduleComposerFocus();
-  };
-  const handleInteractionModeChangeStable = useStableCallback(handleInteractionModeChange);
-  const toggleInteractionMode = () => {
-    if (!interactionModeEnabled) return;
-    handleInteractionModeChange(interactionMode === "plan" ? "default" : "plan");
-  };
-  const toggleInteractionModeStable = useStableCallback(toggleInteractionMode);
   const openProviderSetup = (instanceId: ProviderInstanceId) => {
     void navigate({
       to: "/settings/providers",
@@ -191,11 +168,8 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const onProviderModelSelectStable = useStableCallback(onProviderModelSelect);
   return {
     getModelDisabledReason,
-    handleInteractionModeChange,
-    handleInteractionModeChangeStable,
     handleRuntimeModeChangeStable,
     onProviderModelSelectStable,
     openProviderSetupStable,
-    toggleInteractionModeStable,
   };
 }

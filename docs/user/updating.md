@@ -163,7 +163,8 @@ Machines without npm check the public npm registry directly.
 
 ## Update providers
 
-**Settings → Providers** shows provider updates for the selected environment.
+With [developer options](./learning.md#developer-options) on, **Settings → Providers**
+shows provider updates for the selected environment.
 **Update all** updates every outdated provider on every connected environment
 at once. Hover it to see which providers it will update. Providers that only
 offer a manual update command are not included.

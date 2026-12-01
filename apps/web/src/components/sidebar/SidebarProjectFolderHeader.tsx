@@ -15,7 +15,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 const FOLDER_DOT_CLASS_NAME = {
   attention: "bg-warning",
   failed: "bg-error",
-  unread: "bg-success",
+  unread: "bg-primary",
   working: "bg-info",
 } as const;
 

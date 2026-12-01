@@ -154,6 +154,7 @@ import {
   type CommandPaletteView,
   filterCommandPaletteGroups,
   buildNestedSearchItems,
+  paletteActionsFor,
   getCommandPaletteInputPlaceholder,
   getCommandPaletteMode,
   ITEM_ICON_CLASS,
@@ -1390,7 +1391,8 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const rootGroups = buildRootGroups({ actionItems, recentThreadItems });
+  const paletteActions = paletteActionsFor(actionItems, clientSettings.developerMode);
+  const rootGroups = buildRootGroups({ actionItems: paletteActions, recentThreadItems });
   // Every setting goes to the palette's own matcher, so settings get the same
   // word starts and typo tolerance as threads.
   const settingsSearchItems: CommandPaletteActionItem[] = settingsForThisPlatform(
@@ -1442,7 +1444,7 @@ function OpenCommandPaletteDialog(props: {
       ? {
           allOptions: {
             rootGroups,
-            nestedItems: buildNestedSearchItems(actionItems, deferredQuery),
+            nestedItems: buildNestedSearchItems(paletteActions, deferredQuery),
           },
         }
       : {}),
@@ -1869,7 +1871,7 @@ function OpenCommandPaletteDialog(props: {
       }
       return;
     }
-    if (command === "thread.copyReference") {
+    if (command === "thread.copyReference" && clientSettings.developerMode) {
       event.preventDefault();
       event.stopPropagation();
       if (activeThreadReferenceCopyTarget === null) return;

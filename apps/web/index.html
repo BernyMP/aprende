@@ -12,8 +12,8 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <script>
       (() => {
-        // Scholar's canvas, from packages/shared/src/themePalettes.ts.
-        const CHROME = { light: "#e7e6e3", dark: "#1f1f1e" };
+        // The palette's chrome, from packages/shared/src/themePalettes.ts.
+        const CHROME = { light: "#eceef1", dark: "#121418" };
         let mode = "system";
         try {
           const stored = window.localStorage.getItem("aprende:theme-appearance-mode");
@@ -42,15 +42,15 @@
       }
 
       body {
-        background: #e7e6e3;
-        color: #242321;
+        background: #eceef1;
+        color: #1a1d22;
         font-family:
           -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
       }
 
       html.dark body {
-        background: #1f1f1e;
-        color: #e6e5e1;
+        background: #121418;
+        color: #e5e8ec;
       }
 
       #boot-shell {
@@ -88,8 +88,8 @@
       }
 
       #boot-error {
-        --boot-error-fg: #242321;
-        --boot-error-bg: #e7e6e3;
+        --boot-error-fg: #1a1d22;
+        --boot-error-bg: #eceef1;
         --boot-error-line: color-mix(in srgb, currentColor 12%, transparent);
         display: flex;
         flex-direction: column;
@@ -102,8 +102,8 @@
       }
 
       html.dark #boot-error {
-        --boot-error-fg: #e6e5e1;
-        --boot-error-bg: #1f1f1e;
+        --boot-error-fg: #e5e8ec;
+        --boot-error-bg: #121418;
       }
 
       #boot-error h1 {

@@ -84,13 +84,13 @@ aprende opens on **Notebooks**. The notebook you studied last comes first, under
 you left off**, and the rest follow, each with how much of it you have learned and the topic to
 study next. The button on each card takes you to its next step. Come back with the aprende mark
 at the top left of any page or `mod+alt+l` (customize `notebooks.open` in
-**Settings → Keybindings**). **Search**, **Knowledge**, **Usage** and **Settings** are at the top
-of this page.
+[**Settings → Keybindings**](#developer-options)). **Search**, **Knowledge**, **Usage** and
+**Settings** are at the top of this page.
 
 aprende keeps track of your lessons for you: you pick a notebook and a topic, and it opens the
 right lesson. There is no list of lessons to manage. To see and arrange every lesson yourself,
-turn on **Settings → General → Sidebar → Lesson list**
-(see [Working with threads](./thread-sidebar.md)).
+turn on [developer options](#developer-options), then **Settings → General → Sidebar → Lesson
+list** (see [Working with threads](./thread-sidebar.md)).
 
 **Ask a quick question** starts a session outside any notebook. Its empty page lists five
 questions to try, each a different way to use the tutor: finding where your understanding breaks,
@@ -112,10 +112,10 @@ rename the notebook in its settings. To bring in a session from outside any note
 Open one notebook by clicking its name, the notebook name above a session, **Open notebook** in the
 command palette, or `mod+alt+o` (customize `notebook.open`).
 
-- Each topic has one button. **Start** begins a lesson on it, **Continue** returns to the lesson
-  you are in, and **Revisit** reopens the lesson of a topic you have learned. **Start** or
-  **Continue** at the top picks the next topic: the one you are learning, or else the first one
-  not started. To begin a topic again, choose **Start a new lesson** in its menu.
+- Click a topic to study it: a topic you have not started begins a lesson, one you are learning
+  returns to its lesson, and a learned one reopens its lesson. **Start** or **Continue** at the
+  top picks the next topic: the one you are learning, or else the first one not started. To begin
+  a topic again, choose **Start a new lesson** in its **…** menu.
 - The outline is yours. Add, rename, reorder or remove topics as you go. Removing a topic keeps its
   lessons.
 - **All lessons**, below the outline, lists every lesson in the notebook. To file a lesson under
@@ -134,8 +134,9 @@ Sessions started outside a notebook have no outline.
 
 **Knowledge** lists everything your sessions have recorded, newest first. Open it from the
 Notebooks page or the command palette, or press `mod+alt+k` (customize `knowledge.open` in
-**Settings → Keybindings**). Each idea shows what it follows from and the sessions that taught it;
-open a session to reread how it was taught. Search, or pick a subject, to narrow the list.
+[**Settings → Keybindings**](#developer-options)). Each idea shows what it follows from and the
+sessions that taught it; open a session to reread how it was taught. Search, or pick a subject, to
+narrow the list.
 
 To practice, select the ideas you want and choose **Practice**. aprende starts a session in the
 subject that taught them most recently, or another subject you pick, and the tutor starts posing
@@ -148,8 +149,8 @@ an idea back from memory just as it starts to fade is what makes it last.
 
 Each idea shows when its next review is. **Due for review** lists the ones due now; open it from
 **Knowledge**, from the command palette (**Review what's due**), or press `mod+alt+r` (customize
-`knowledge.review` in **Settings → Keybindings**). **Review** starts a session on the most overdue
-ideas, up to 10, where the tutor asks you to recall them.
+`knowledge.review` in [**Settings → Keybindings**](#developer-options)). **Review** starts a
+session on the most overdue ideas, up to 10, where the tutor asks you to recall them.
 
 How a review goes sets the next one. Solving a problem without hints sends the idea twice as far
 out; needing hints keeps the same gap; a miss starts it over at the shortest gap. Practicing an idea before it is due does not count toward its schedule. The first gap
@@ -172,9 +173,26 @@ a change later; nothing changes unless you choose it. These change how the tutor
 whether you do the work: it still asks you to predict and check, and it gives hints, not answers,
 on problems you are working.
 
+## Choosing your tutor
+
+**Settings → Tutor → New lessons → Model** chooses the tutor for new lessons: Claude or Codex, the
+model, and how hard it thinks. A lesson keeps the tutor it started with. **Tutor app** shows whether
+each one starts on your computer; if aprende cannot find it, enter where it is installed under
+**Binary path**. When the tutor cannot start, the lesson says so in one line with a link to these
+settings, and **Details** shows the full message.
+
 ## The tutor prompt
 
 **Settings → Tutor → Tutor prompt** shows the instructions the tutor follows. You can edit them and
 restore the default at any time. Your choices under **About you** are added after whichever prompt
 is in use, so you keep them, and later improvements to the default, without editing it. Changes
 apply to sessions you start or resume after saving.
+
+## Developer options
+
+aprende hides what a learner does not need. **Settings → About → Developer options** shows it:
+the other settings pages (General, Keybindings, Providers, Lessons, Notebooks, Archive and
+Diagnostics), the model picker in the message box, the record of what the tutor did before each
+reply, the timeline's message map, and file and lesson commands in the command palette, such as
+**Go to file**, **Search notebook files**, **Copy lesson** and **Restart tutor session**. Turn it off
+to hide them again.

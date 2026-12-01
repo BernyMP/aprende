@@ -24,6 +24,7 @@ import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 
 import { waitForStartedServerThread } from "../ChatView.logic";
+import { newLessonRuntimeMode } from "../chat/runtimeModeConfig";
 import { toastManager } from "../ui/toast";
 
 export interface SessionStart {
@@ -71,7 +72,10 @@ export function useStartSession() {
     if (start.beforeStart !== undefined && !(await start.beforeStart(threadId))) return false;
     const createdAt = new Date().toISOString();
     const title = truncate(start.title);
-    const runtimeMode = projectSettings.defaultRuntimeMode;
+    const runtimeMode = newLessonRuntimeMode(
+      projectSettings.defaultRuntimeMode,
+      config?.managedPolicy,
+    );
     const result = await startTurn({
       environmentId,
       input: {

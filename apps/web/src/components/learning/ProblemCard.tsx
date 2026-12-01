@@ -29,9 +29,9 @@ const MODE_LABEL: Record<LearningProblemView["mode"], string> = {
 };
 
 const OUTCOME = {
-  solved: { label: "Solved", variant: "success" },
-  partial: { label: "Partly there", variant: "warning" },
-  missed: { label: "Missed", variant: "error" },
+  solved: { label: "Solved", variant: "accent" },
+  partial: { label: "Partly there", variant: "secondary" },
+  missed: { label: "Missed", variant: "secondary" },
 } as const;
 
 interface WorkDraft {
@@ -66,7 +66,7 @@ export function ProblemCard(props: {
           Practice · {MODE_LABEL[problem.mode]}
         </p>
         {problem.retestOf !== null ? (
-          <Badge size="sm" variant="info">
+          <Badge size="sm" variant="accent">
             Retest
           </Badge>
         ) : null}
@@ -185,8 +185,8 @@ const checkLabel = (check: LearningCheckOutcome) =>
     : check.exitCode === null
       ? { label: "Could not run", variant: "error" as const }
       : check.exitCode === 0
-        ? { label: "Passed", variant: "success" as const }
-        : { label: `Failed with exit code ${check.exitCode}`, variant: "error" as const };
+        ? { label: "Passed", variant: "accent" as const }
+        : { label: `Failed with exit code ${check.exitCode}`, variant: "secondary" as const };
 
 /** Saves open edits in the practice folder, so a run or a submit sees what the learner sees. */
 const saveWorkspace = async (

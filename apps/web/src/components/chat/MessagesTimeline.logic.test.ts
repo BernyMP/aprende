@@ -998,6 +998,21 @@ describe("deriveMessagesTimelineRows", () => {
     expect(
       expandedRows.find((row) => row.kind === "turn-fold" && row.expanded === true),
     ).toBeDefined();
+
+    // Without the work log there is no fold to open, so the tutor's earlier text stays in place.
+    const learnerRows = deriveMessagesTimelineRows({
+      timelineEntries,
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      showWorkLog: false,
+    });
+    expect(learnerRows.map((row) => row.id)).toEqual([
+      "user-entry",
+      "assistant-first-entry",
+      "assistant-final-entry",
+    ]);
   });
 
   it.each([1, 2, 3])("folds %i completed activities after the terminal response", (count) => {
@@ -1348,7 +1363,7 @@ describe("deriveMessagesTimelineRows", () => {
       createdAt: time(second),
       entry: { id, createdAt: time(second), runId, label: "Ran command", tone: "tool" },
     });
-    const rows = (expandedRunIds: ReadonlySet<RunId>) =>
+    const rows = (expandedRunIds: ReadonlySet<RunId>, showWorkLog?: boolean) =>
       deriveMessagesTimelineRows({
         timelineEntries: [
           message("prompt", 0, "user", "turn_start"),
@@ -1362,6 +1377,7 @@ describe("deriveMessagesTimelineRows", () => {
         expandedRunIds,
         turnDiffSummaries: [],
         supportsConversationRollback: false,
+        ...(showWorkLog === undefined ? {} : { showWorkLog }),
       });
 
     const segmentKey = RunId.make(`${runId}:steer:steer`);
@@ -1382,6 +1398,12 @@ describe("deriveMessagesTimelineRows", () => {
       "steer",
       `turn-fold:${segmentKey}`,
       "work-after-steer",
+      "final",
+    ]);
+    // Without the work log, folded work stays hidden even for a fold left expanded.
+    expect(rows(new Set([runId, segmentKey]), false).map((row) => row.id)).toEqual([
+      "prompt",
+      "steer",
       "final",
     ]);
   });

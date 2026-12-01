@@ -6,9 +6,9 @@ asks for, stores or passes on an API key or account credential.
 ## Sign in
 
 Install Codex, then run `codex login` on the environment's machine. aprende picks
-up that login; refresh **Settings → Providers** if it still says you are signed
-out. [Provider setup](./install.md#providers) covers installation and custom
-configuration.
+up that login. If a lesson still says your tutor is signed out, select **Refresh**
+on that notice. [Provider setup](./install.md#providers) covers installation and
+custom configuration.
 
 Earlier versions could connect a ChatGPT account inside aprende. That sign-in is
 gone: such an instance now uses your own Codex login, and aprende deleted the
@@ -16,7 +16,8 @@ tokens it had stored.
 
 ## Use multiple accounts
 
-Each Codex instance uses the login in its own Codex home. Add another instance in
+Each Codex instance uses the login in its own Codex home. With
+[developer options](./learning.md#developer-options) on, add another instance in
 **Settings → Providers**, then select it from the thread's model picker.
 
 ### Continue threads across accounts

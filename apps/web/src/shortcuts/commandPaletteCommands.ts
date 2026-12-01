@@ -11,6 +11,7 @@ import {
   notifyThemeSaveFailure,
 } from "../components/CommandPaletteAppearanceItem";
 import { toastManager } from "../components/ui/toast";
+import { getClientSettings } from "../hooks/useSettings";
 import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
 import { scopeProjectRef } from "@aprende/client-runtime/environment";
 
@@ -26,7 +27,7 @@ function consume(event: KeyboardEvent): void {
 const toggleOverlay =
   (command: Parameters<typeof overlayModeForCommand>[0]): CommandHandler =>
   (event) => {
-    const mode = overlayModeForCommand(command);
+    const mode = overlayModeForCommand(command, getClientSettings().developerMode);
     if (mode === null) return false;
     consume(event);
     dispatchCommandPalette({ _tag: "ToggleMode", mode });

@@ -3,6 +3,9 @@
 Give the agent a task in the composer. Add files, quote a previous response, or
 include a skill when the task needs more context.
 
+The General, Keybindings and Providers settings this page names appear with
+[developer options](./learning.md#developer-options) on.
+
 Messages can contain up to 120,000 characters. Longer drafts stay in the composer
 so you can shorten them or split them into several messages.
 
@@ -240,12 +243,13 @@ provider. On mobile, both are also available before starting a thread on
 
 The slash menu also includes skills enabled for the provider.
 
-After you add or change skills, plugins, or MCP servers, use **Restart agent
-session** in the command palette on web and desktop. The conversation continues,
-and your next message starts the agent again with the new setup.
+After you add or change skills, plugins, or MCP servers, turn on
+[developer options](./learning.md#developer-options) and use **Restart tutor session** in the
+command palette on web and desktop. The conversation continues, and your next message starts the
+tutor again with the new setup.
 
 Provider commands must start the message to run. aprende commands such as
-`/model` and `/plan`, and skill mentions, work on any line.
+`/model` (with developer options on), and skill mentions, work on any line.
 
 Send `/compact` in an existing conversation to reduce context usage when the
 provider supports it.

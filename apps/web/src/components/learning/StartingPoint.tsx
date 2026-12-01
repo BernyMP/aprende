@@ -14,12 +14,12 @@ import { OPTION_MARKDOWN_PLUGINS } from "./QuestionCard.logic";
 const LEVELS: ReadonlyArray<LearningStrandLevel> = ["solid", "partial", "new"];
 
 const LEVEL = {
-  solid: { label: "solid", Icon: CircleCheckIcon, icon: "text-success", bar: "bg-success" },
+  solid: { label: "solid", Icon: CircleCheckIcon, icon: "text-primary", bar: "bg-primary" },
   partial: {
     label: "partly there",
     Icon: CircleDotIcon,
-    icon: "text-warning",
-    bar: "bg-warning",
+    icon: "text-primary",
+    bar: "bg-primary/50",
   },
   new: {
     label: "new",
@@ -51,7 +51,7 @@ function Detail(props: {
 }) {
   return (
     <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-2">
-      <dt className={props.flagged ? "text-warning-foreground" : "text-muted-foreground/80"}>
+      <dt className={props.flagged ? "text-wrong-pick" : "text-muted-foreground/80"}>
         {props.label}
       </dt>
       <dd className="text-muted-foreground">{props.children}</dd>

@@ -1,5 +1,5 @@
 import type { LearningQuestionView, ScopedThreadRef } from "@aprende/contracts";
-import { CheckIcon, XIcon } from "lucide-react";
+import { CheckIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -207,21 +207,36 @@ function AnsweredQuestion(props: {
                 key={option}
                 className={cn(
                   "flex items-start gap-2.5 rounded-lg border px-3 py-2",
-                  correct && "border-success/50 bg-success/8",
-                  graded && chosen && !correct && "border-destructive/50 bg-destructive/8",
+                  correct && "border-primary/35 bg-primary/7",
                   !chosen && !correct && "text-muted-foreground",
                 )}
               >
-                <span className="mt-px font-medium tabular-nums">{optionLabel(index)}</span>
+                <span
+                  className={cn(
+                    "mt-px font-medium tabular-nums",
+                    correct ? "text-primary" : "text-muted-foreground",
+                  )}
+                >
+                  {optionLabel(index)}
+                </span>
                 <span className="min-w-0 flex-1">
                   <LabelMarkdown text={option} />
                 </span>
                 {chosen ? (
-                  correct || !graded ? (
-                    <CheckIcon aria-label="Your answer" className="size-4 text-success" />
-                  ) : (
-                    <XIcon aria-label="Your answer" className="size-4 text-destructive" />
-                  )
+                  <span
+                    className={cn(
+                      "mt-0.5 shrink-0 font-medium text-xs",
+                      graded && !correct ? "text-wrong-pick" : "text-muted-foreground",
+                    )}
+                  >
+                    Your answer
+                  </span>
+                ) : null}
+                {correct ? (
+                  <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 font-medium text-primary text-xs">
+                    <CheckIcon aria-hidden className="size-3" />
+                    Correct
+                  </span>
                 ) : null}
               </li>
             );

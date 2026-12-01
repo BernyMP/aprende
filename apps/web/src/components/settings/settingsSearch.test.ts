@@ -85,11 +85,32 @@ describe("searchSettings", () => {
 
   it("hides settings whose controls are unavailable", () => {
     const ids = (hasProviderSettingsEnvironment: boolean) =>
-      filterAvailableSettingsSearchItems({ hasProviderSettingsEnvironment }).map((item) => item.id);
+      filterAvailableSettingsSearchItems({
+        hasProviderSettingsEnvironment,
+        developerMode: true,
+      }).map((item) => item.id);
     expect(ids(false)).not.toContain("provider-health-check-interval");
     expect(ids(true)).toContain("provider-health-check-interval");
     // Detail pages are not offered in search.
     expect(ids(true)).not.toContain("snap-shot-enabled");
+  });
+
+  it("offers only the learner pages without developer options", () => {
+    const items = (developerMode: boolean) =>
+      filterAvailableSettingsSearchItems({ hasProviderSettingsEnvironment: true, developerMode });
+    const learnerPages = new Set(items(false).map((item) => item.to));
+    expect(learnerPages).toEqual(
+      new Set(["/settings/tutor", "/settings/appearance", "/settings/about"]),
+    );
+    const learnerIds = items(false).map((item) => item.id);
+    expect(learnerIds).toContain("default-model");
+    expect(learnerIds).toContain("developer-options");
+    expect(learnerIds).not.toContain("diagnostics");
+    const developerIds = items(true).map((item) => item.id);
+    for (const id of ["diagnostics", "composer-rich-text", "archive", "providers"]) {
+      expect(developerIds).toContain(id);
+      expect(learnerIds).not.toContain(id);
+    }
   });
 
   it("finds keybinding commands by label, command id, and default key", () => {

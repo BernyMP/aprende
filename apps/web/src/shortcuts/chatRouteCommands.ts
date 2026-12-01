@@ -82,7 +82,11 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
 
   return registerCommands(
     {
-      "chat.newLocal": startNewLocal,
+      // A developer option; learners start lessons from a notebook or with chat.new.
+      "chat.newLocal": (event) => {
+        if (!getClientSettings().developerMode) return false;
+        startNewLocal(event);
+      },
       "chat.newWithoutProject": (event) => {
         const { activeThread, activeDraftThread } = readThreadContext();
         const environmentId = scratch.scratchEnvironmentId(

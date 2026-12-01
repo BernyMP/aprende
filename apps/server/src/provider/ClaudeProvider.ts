@@ -556,7 +556,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         status: "error",
         auth: { status: "unknown" },
         message: isCommandMissingCause(error)
-          ? "Claude Agent CLI (`claude`) was not found on PATH."
+          ? "Claude Agent CLI (`claude`) was not found on PATH. Set its path in Settings → Tutor → Tutor app."
           : "Failed to execute Claude Agent CLI health check.",
       },
     });

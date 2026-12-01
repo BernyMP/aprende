@@ -3,10 +3,7 @@ import { observeResize } from "~/lib/observeResize";
 import { resolveRestingComposerControlsLayout } from "../composerFooterLayout";
 import { useLayoutEffect, useRef, useState } from "react";
 
-export function useRestingComposerControlsLayout(
-  host: HTMLDivElement | null,
-  useControlsAsHost = false,
-) {
+export function useRestingComposerControlsLayout(host: HTMLDivElement | null) {
   const [controls, setControls] = useState<HTMLDivElement | null>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
   const attachControls = (element: HTMLDivElement | null) => {
@@ -20,14 +17,13 @@ export function useRestingComposerControlsLayout(
   }>({ hiddenCount: 0, visible: true });
 
   const measure = () => {
-    const currentHost = useControlsAsHost ? controls : host;
-    if (currentHost === null || !controls) return;
+    if (host === null || !controls) return;
 
     const measurement = measureRestingComposerControls(controls);
     if (!measurement) return;
-    const style = getComputedStyle(currentHost);
+    const style = getComputedStyle(host);
     const hostWidth =
-      currentHost.clientWidth -
+      host.clientWidth -
       (Number.parseFloat(style.paddingInlineStart) || 0) -
       (Number.parseFloat(style.paddingInlineEnd) || 0);
 
@@ -47,14 +43,13 @@ export function useRestingComposerControlsLayout(
 
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- observes control resize, DOM mutations and font loading to measure which controls fit
   useLayoutEffect(() => {
-    const currentHost = useControlsAsHost ? controls : host;
-    if (!currentHost || !controls) return;
+    if (!host || !controls) return;
     let stopObserving = () => {};
     const observeControls = () => {
       stopObserving();
       stopObserving = observeResize(
         [
-          currentHost,
+          host,
           controls,
           ...controls.querySelectorAll<HTMLElement>(
             "[data-resting-block], [data-composer-control-label], [data-chat-provider-model-picker-label]",
@@ -73,13 +68,11 @@ export function useRestingComposerControlsLayout(
       mutations.disconnect();
       document.fonts.removeEventListener("loadingdone", measure);
     };
-  }, [host, controls, useControlsAsHost, measure]);
+  }, [host, controls, measure]);
 
   return {
     controlsRef,
     attachControls,
-    hiddenBlockCount: layout.hiddenCount,
-    iconOnlyBlockCount: layout.iconOnlyCount ?? 0,
     controlsVisible: layout.visible,
   };
 }

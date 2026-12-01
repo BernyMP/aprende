@@ -72,6 +72,7 @@ describe("storage cleanup settings", () => {
     expect(decodeClientSettings({ diffLayout: "split", proactivePanelsEnabled: true })).toEqual(
       DEFAULT_CLIENT_SETTINGS,
     );
+    expect(decodeClientSettings({ sendShortcut: "mod-enter" }).developerMode).toBe(false);
   });
 });
 

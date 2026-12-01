@@ -4,12 +4,13 @@ import {
   type ServerProvider,
 } from "@aprende/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { Link } from "@tanstack/react-router";
 import { memo, useRef, useState } from "react";
-import { InfoIcon, XIcon } from "lucide-react";
+import { ChevronRightIcon, InfoIcon, XIcon } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button, InlineButton } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { formatProviderDriverKindLabel } from "../../providerModels";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RefreshIcon } from "../ui/refresh-icon";
@@ -115,11 +116,16 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
   const isUnauthenticated = status.status === "error" && status.auth.status === "unauthenticated";
   const incompatible = getIncompatibleVersion(status);
+  // One plain sentence for the learner; the provider's own words stay one click away.
   const title = isUnauthenticated
-    ? `${providerName} is unauthenticated`
+    ? "Your tutor is signed out."
     : incompatible
-      ? `${providerName} ${status.version ?? ""} is ${incompatible.status === "broken" ? "known to be broken" : "unsupported"}`
-      : `${providerName} provider status`;
+      ? incompatible.status === "broken"
+        ? "Your tutor's version is known to be broken."
+        : "Your tutor's version is not supported."
+      : status.status === "warning"
+        ? "Your tutor may not work right now."
+        : "Your tutor could not start.";
   const message = incompatible?.message ?? getProviderStatusMessage(status);
   const isWarning =
     incompatible?.status !== "broken" && (status.status === "warning" || incompatible !== null);
@@ -136,18 +142,27 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
         <AlertTitle>{title}</AlertTitle>
         <AlertDescription>
           <div className="flex flex-col gap-2">
-            <Tooltip>
-              <TooltipTrigger render={<div className="line-clamp-3" />}>{message}</TooltipTrigger>
-              <TooltipPopup side="top" className="whitespace-pre-wrap">
-                {message}
-              </TooltipPopup>
-            </Tooltip>
+            <Collapsible>
+              <CollapsibleTrigger className="flex items-center gap-1 font-medium hover:underline data-panel-open:[&_svg]:rotate-90">
+                <ChevronRightIcon className="size-3.5 transition-transform" aria-hidden />
+                Details
+              </CollapsibleTrigger>
+              <CollapsiblePanel>
+                {/* Wraps at the banner's width instead of widening it. */}
+                <p className="whitespace-pre-wrap pt-1 contain-inline-size">
+                  {providerName}: {message}
+                </p>
+              </CollapsiblePanel>
+            </Collapsible>
             <div className="flex flex-wrap items-center justify-end gap-3">
               {onOpenProviderSetup && hasProviderSetup(status) ? (
                 <InlineButton onClick={() => onOpenProviderSetup(status.instanceId)}>
                   Open provider setup
                 </InlineButton>
               ) : null}
+              <Button render={<Link to="/settings/tutor" />} size="xs" variant="outline">
+                Open Tutor settings
+              </Button>
               <Button
                 aria-label={`Refresh ${providerName} provider status`}
                 disabled={!canRefresh || isRefreshing}
