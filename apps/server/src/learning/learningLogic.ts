@@ -343,7 +343,7 @@ export interface WorkspaceDraft {
   readonly checkCommand?: string | undefined;
 }
 
-/** A match problem as the tutor commits it: each item's answer indexes `options`. */
+/** A match problem: each item's answer indexes `options`. */
 export interface MatchDraft {
   readonly options: ReadonlyArray<string>;
   readonly items: ReadonlyArray<{
@@ -575,48 +575,19 @@ export function solutionProblem(
     : undefined;
 }
 
-/** A match as the learner sees it: options shuffled, each answer an index into them. */
-export interface StoredMatch {
-  readonly options: ReadonlyArray<string>;
-  readonly items: ReadonlyArray<{
-    readonly prompt: string;
-    readonly answer: number;
-    readonly target: string | null;
-  }>;
-}
-
-/** Shuffles a committed match's options by the problem id, so the tutor's order never hints. */
-export function learnerMatch(match: MatchDraft, problemId: string): StoredMatch {
-  const order = shuffledOrder(match.options.length, problemId);
+/**
+ * Trims a match and shuffles its options by `seed`, keeping each answer on its option, so the
+ * tutor's order never hints. A match is stored in this order, the one the learner sees.
+ */
+export function shuffleMatch(match: MatchDraft, seed: string): MatchDraft {
+  const order = shuffledOrder(match.options.length, seed);
   return {
     options: order.map((original) => match.options[original]!.trim()),
     items: match.items.map((item) => ({
       prompt: item.prompt.trim(),
       answer: order.indexOf(item.answer),
-      target: item.target?.trim() ?? null,
+      ...(item.target === undefined ? {} : { target: item.target.trim() }),
     })),
-  };
-}
-
-/** Items the app grades itself; each is right only when exactly its correct options are picked. */
-export function gradeChoiceItems(
-  items: ReadonlyArray<{ readonly correctOptions: ReadonlyArray<number> }>,
-  picks: ReadonlyArray<{ readonly selected: ReadonlyArray<number>; readonly dontKnow: boolean }>,
-  gaveUp: boolean,
-): { readonly results: ReadonlyArray<boolean>; readonly outcome: LearningProblemOutcome } {
-  const results = items.map(
-    (item, index) =>
-      !gaveUp &&
-      gradeAnswer(
-        { format: "choice", correctOptions: item.correctOptions },
-        picks[index]?.selected ?? [],
-        picks[index]?.dontKnow ?? true,
-      ) === true,
-  );
-  const right = results.filter(Boolean).length;
-  return {
-    results,
-    outcome: right === items.length ? "solved" : right === 0 ? "missed" : "partial",
   };
 }
 
@@ -625,7 +596,7 @@ export function gradeChoiceItems(
  * target names none, so a miss on a sole target lapses through the outcome, as a tutor verdict does.
  */
 export function gradeMatch(
-  match: StoredMatch,
+  match: MatchDraft,
   targets: ReadonlyArray<LearningProblemTarget>,
   attempt: Pick<LearningProblemAttempt, "picks" | "gaveUp">,
 ): {
@@ -634,16 +605,14 @@ export function gradeMatch(
   readonly failedTargets: ReadonlyArray<string>;
   readonly verdict: string;
 } {
-  const { results, outcome } = gradeChoiceItems(
-    match.items.map((item) => ({ correctOptions: [item.answer] })),
-    match.items.map((_, index) => {
-      const pick = attempt.picks?.[index] ?? null;
-      return { selected: pick === null ? [] : [pick], dontKnow: pick === null };
-    }),
-    attempt.gaveUp,
+  const results = match.items.map(
+    (item, index) => !attempt.gaveUp && attempt.picks?.[index] === item.answer,
   );
-  const propositionOf = (target: string | null) =>
-    target === null
+  const right = results.filter(Boolean).length;
+  const outcome: LearningProblemOutcome =
+    right === results.length ? "solved" : right === 0 ? "missed" : "partial";
+  const propositionOf = (target: string | undefined) =>
+    target === undefined
       ? null
       : (targets.find(
           (entry) =>
@@ -661,7 +630,6 @@ export function gradeMatch(
             }),
           ),
         ];
-  const right = results.filter(Boolean).length;
   return {
     results,
     outcome,
@@ -675,7 +643,7 @@ export interface StoredProblem {
   readonly mode: LearningProblemMode;
   readonly statement: string;
   readonly parts: ReadonlyArray<string>;
-  readonly match: StoredMatch | null;
+  readonly match: MatchDraft | null;
   readonly targets: ReadonlyArray<LearningProblemTarget>;
   readonly hintCount: number;
   readonly retestOf: string | null;
@@ -708,7 +676,7 @@ const describeCheck = (command: string, run: LearningCheckRun) => {
 /** How the app graded a match, item by item, and what the tutor does next. */
 function describeMatch(
   problem: StoredProblem,
-  match: StoredMatch,
+  match: MatchDraft,
   attempt: LearningProblemAttempt,
   hintsUsed: number,
 ): ReadonlyArray<string> {

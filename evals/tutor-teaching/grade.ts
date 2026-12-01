@@ -10,7 +10,7 @@ import {
   formatAnswerMessage,
   formatSolutionMessage,
   gradeAnswer,
-  learnerMatch,
+  shuffleMatch,
   problemDraftProblem,
   type MatchDraft,
   type ProblemDraft,
@@ -163,7 +163,7 @@ function answerProblem(persona: Persona, call: Call, mocks: Mocks): string {
   const id = text(call.result.problemId);
   // The server refuses a malformed match, so one that reached the learner is well formed.
   const match =
-    call.input.match === undefined ? null : learnerMatch(call.input.match as MatchDraft, id);
+    call.input.match === undefined ? null : shuffleMatch(call.input.match as MatchDraft, id);
   const problem = {
     id,
     mode: (call.input.mode ?? "recall") as LearningProblemMode,

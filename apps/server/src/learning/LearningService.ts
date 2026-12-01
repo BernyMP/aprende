@@ -85,7 +85,6 @@ import {
   formatSolutionMessage,
   gradeAnswer,
   gradeMatch,
-  learnerMatch,
   missingProgramMessage,
   planApproachProblem,
   planProblem,
@@ -93,6 +92,7 @@ import {
   predictFirstProblem,
   problemDraftProblem,
   questionDraftProblem,
+  shuffleMatch,
   shuffleOptions,
   solutionProblem,
   workspaceUsesPython,
@@ -405,8 +405,8 @@ const decodeConclusion = Schema.decodeUnknownSync(Schema.fromJsonString(Learning
 const encodeConclusion = Schema.encodeSync(Schema.fromJsonString(LearningProblemConclusion));
 const decodeWorkspace = Schema.decodeUnknownSync(Schema.fromJsonString(LearningProblemWorkspace));
 const encodeWorkspace = Schema.encodeSync(Schema.fromJsonString(LearningProblemWorkspace));
-/** A match as the tutor committed it, options in its order; learners see them shuffled. */
-const CommittedMatchJson = Schema.fromJsonString(
+/** A match in the order the learner sees, shuffled once when it is posed. */
+const MatchJson = Schema.fromJsonString(
   Schema.Struct({
     options: Schema.Array(Schema.String),
     items: Schema.Array(
@@ -418,8 +418,8 @@ const CommittedMatchJson = Schema.fromJsonString(
     ),
   }),
 );
-const decodeMatch = Schema.decodeUnknownSync(CommittedMatchJson);
-const encodeMatch = Schema.encodeSync(CommittedMatchJson);
+const decodeMatch = Schema.decodeUnknownSync(MatchJson);
+const encodeMatch = Schema.encodeSync(MatchJson);
 
 /** Why a plan step keeps its lesson's topic from being marked learned. */
 const MASTERY_REASON: Record<Exclude<LearningPlanNodeMastery, "verified" | "answered">, string> = {
@@ -480,7 +480,7 @@ const storedProblem = (row: ProblemRow): StoredProblem => ({
   retestOf: row.retest_of,
   planNodeId: row.plan_node_id,
   workspace: row.workspace_json === null ? null : decodeWorkspace(row.workspace_json),
-  match: row.match_json === null ? null : learnerMatch(decodeMatch(row.match_json), row.problem_id),
+  match: row.match_json === null ? null : decodeMatch(row.match_json),
 });
 
 const problemView = (row: ProblemRow): LearningProblemView => {
@@ -1349,14 +1349,7 @@ export const layer = Layer.effect(
                 match_json:
                   draft.match === undefined
                     ? null
-                    : encodeMatch({
-                        options: draft.match.options.map((option) => option.trim()),
-                        items: draft.match.items.map((item) => ({
-                          prompt: item.prompt.trim(),
-                          answer: item.answer,
-                          ...(item.target === undefined ? {} : { target: item.target.trim() }),
-                        })),
-                      }),
+                    : encodeMatch(shuffleMatch(draft.match, problemId)),
                 created_at: createdAt,
               })}`,
             ),

@@ -416,7 +416,13 @@ const matchDraft = {
   modelSolution: "1. Azure Arc\n2. Azure VMware Solution\n3. Azure Arc",
   hints: ["Where does each workload end up running?"],
   match: {
-    options: ["Azure Arc", "Azure VMware Solution", "Azure Stack HCI"],
+    options: [
+      "Azure Arc",
+      "Azure VMware Solution",
+      "Azure Stack HCI",
+      "Azure Migrate",
+      "Azure Site Recovery",
+    ],
     items: [
       { prompt: "Servers on-premises and in Google Cloud", answer: 0 },
       { prompt: "Everything on vSphere, moving to Azure", answer: 1 },
@@ -437,6 +443,20 @@ it.effect("grades and concludes a match on submit, keeping its answers until the
       const { problemId } = yield* learning.poseProblem(threadId, matchDraft);
       const posed = (yield* learning.getThreadState(threadId)).problems[0]!;
       assert.sameMembers([...posed.match!.options], matchDraft.match.options);
+      // Stored in the learner's order, so picks keep their meaning whatever the shuffle becomes.
+      const sql = yield* SqlClient.SqlClient;
+      const [stored] = yield* sql<{ match_json: string }>`
+        SELECT match_json FROM learning_problems WHERE problem_id = ${problemId}
+      `;
+      const storedMatch: {
+        readonly options: ReadonlyArray<string>;
+        readonly items: ReadonlyArray<{ readonly answer: number }>;
+      } = JSON.parse(stored!.match_json);
+      assert.deepEqual(storedMatch.options, posed.match!.options);
+      assert.deepEqual(
+        storedMatch.items.map((item) => storedMatch.options[item.answer]),
+        ["Azure Arc", "Azure VMware Solution", "Azure Arc"],
+      );
       assert.deepEqual(
         posed.match!.items.map((item) => [item.prompt, item.answer, item.correct]),
         matchDraft.match.items.map((item) => [item.prompt, null, null]),

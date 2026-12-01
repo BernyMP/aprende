@@ -12,15 +12,14 @@ import {
   formatAnswerMessage,
   formatSolutionMessage,
   gradeAnswer,
-  gradeChoiceItems,
   gradeMatch,
-  learnerMatch,
   planApproachProblem,
   planProblem,
   practiceFolderName,
   predictFirstProblem,
   problemDraftProblem,
   questionDraftProblem,
+  shuffleMatch,
   shuffleOptions,
   solutionProblem,
   workspaceUsesPython,
@@ -216,7 +215,7 @@ describe("matching", () => {
     { name: "Azure Arc", propositionId: "p-arc" },
     { name: "Azure VMware Solution", propositionId: "p-avs" },
   ];
-  const shown = learnerMatch(committed, "prob-seed");
+  const shown = shuffleMatch(committed, "prob-seed");
   const answerNames = shown.items.map((item) => shown.options[item.answer]!);
   const picksFor = (names: ReadonlyArray<string | null>) => ({
     gaveUp: false,
@@ -224,7 +223,7 @@ describe("matching", () => {
   });
 
   it("shuffles the options per problem and keeps each item's answer on its option", () => {
-    expect(learnerMatch(committed, "prob-seed")).toEqual(shown);
+    expect(shuffleMatch(committed, "prob-seed")).toEqual(shown);
     expect(shown.options).not.toEqual(committed.options);
     expect(shown.options.toSorted()).toEqual(committed.options.toSorted());
     expect(answerNames).toEqual(["Azure Arc", "Azure VMware Solution", "Azure Arc"]);
@@ -265,27 +264,13 @@ describe("matching", () => {
   it("fails only the targets that wrong items name", () => {
     const untargeted = {
       ...shown,
-      items: shown.items.map((item) => ({ ...item, target: null })),
+      items: shown.items.map(({ target: _, ...item }) => item),
     };
     const wrong = picksFor(["Azure Arc", "Azure Arc", "Azure Arc"]);
     expect(gradeMatch(untargeted, targets.slice(0, 1), wrong).failedTargets).toEqual([]);
     expect(gradeMatch(untargeted, targets, wrong).failedTargets).toEqual([]);
     const named = [{ name: "Azure Arc", propositionId: null }, targets[1]!];
     expect(gradeMatch(shown, named, picksFor([null, null, null])).failedTargets).toEqual(["p-avs"]);
-  });
-
-  it("grades locally graded choice items by the same rule as a choice question", () => {
-    const items = [{ correctOptions: [0, 2] }, { correctOptions: [1] }];
-    expect(
-      gradeChoiceItems(
-        items,
-        [
-          { selected: [2, 0], dontKnow: false },
-          { selected: [1], dontKnow: true },
-        ],
-        false,
-      ),
-    ).toEqual({ results: [true, false], outcome: "partial" });
   });
 
   it("refuses the tutor's verdict on a problem the app graded", () => {
