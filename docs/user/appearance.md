@@ -6,7 +6,8 @@ appearance or stay in light or dark mode. The choice is saved separately on each
 
 Use **Change appearance** in the command palette to choose System, Light, or Dark without leaving
 chat. **Cmd+Option+Shift+A** on macOS or **Ctrl+Alt+Shift+A** on Windows/Linux cycles through those
-modes. Customize the shortcut under **Settings → Keybindings**.
+modes. Customize the shortcut under **Settings → Keybindings**, which appears with
+[developer options](./learning.md#developer-options) on.
 
 ## Math
 
