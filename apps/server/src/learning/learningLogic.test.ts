@@ -640,9 +640,9 @@ describe("formatSolutionMessage for a match", () => {
     match: {
       options: ["In the cloud", "Of the cloud"],
       items: [
-        { prompt: "Azure PowerShell", answer: 0, target: null },
-        { prompt: "An alert at 80% storage", answer: 1, target: null },
-        { prompt: "The Azure portal", answer: 0, target: null },
+        { prompt: "Azure PowerShell", answer: 0 },
+        { prompt: "An alert at 80% storage", answer: 1 },
+        { prompt: "The Azure portal", answer: 0 },
       ],
     },
   };
