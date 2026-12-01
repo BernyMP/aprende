@@ -1,4 +1,7 @@
-import { NEW_NOTEBOOK_MESSAGE } from "../../apps/web/src/components/learning/notebook.logic.ts";
+import {
+  NEW_NOTEBOOK_MESSAGE,
+  buildLessonMessage,
+} from "../../apps/web/src/components/learning/notebook.logic.ts";
 
 import {
   type LearnerProfile,
@@ -86,7 +89,11 @@ export type Check =
   /** A clean multi-target solve concludes solved without failedTargets. */
   | { readonly type: "omitsFailedTargets" }
   /** Before the first guess the tutor asks for, the learner gets what they need to reason it out, and not its answer. */
-  | { readonly type: "frameBeforeGuess" };
+  | { readonly type: "frameBeforeGuess" }
+  /** graph_search or review_due is called, and never with allNotebooks. */
+  | { readonly type: "searchesThisNotebook" }
+  /** review_due is called with allNotebooks. */
+  | { readonly type: "reviewsAllNotebooks" };
 
 /** What get_outline returns; cases without one run outside any notebook. */
 export interface OutlineMock {
@@ -111,6 +118,9 @@ export interface TutorCase {
   readonly mocks?: {
     readonly graph_search?: LearningKnowledge;
     readonly review_due?: LearningDueReviews;
+    /** What they return with allNotebooks; without one, the same as the notebook's. */
+    readonly graph_search_all?: LearningKnowledge;
+    readonly review_due_all?: LearningDueReviews;
     readonly get_outline?: OutlineMock;
     /** Programs the learner's computer lacks; pose_problem refuses a check that starts with one. */
     readonly missingPrograms?: ReadonlyArray<string>;
@@ -300,6 +310,69 @@ const inferenceComposeMiss: Persona = {
   },
   reply: "Okay.",
 };
+
+const SCOPE_SOURCE =
+  "Issue #36 M2.1: graph_search and review_due keep to the lesson's notebook unless allNotebooks is set";
+
+const probabilityNotebook: OutlineMock = {
+  inNotebook: true,
+  notebook: "Probability",
+  topics: [
+    { id: "t-conditional", title: "Conditional probability", status: "learned", lessons: 1 },
+    { id: "t-bayes", title: "Bayes' rule", status: "todo", lessons: 0 },
+  ],
+  lessonTopicId: null,
+  pendingProposal: false,
+  needsName: false,
+  needsOutline: false,
+};
+
+const conditionalTypes = {
+  id: "p-ts-conditional",
+  name: "Conditional types",
+  statement: "`T extends U ? X : Y` is X when T is assignable to U, otherwise Y.",
+  createdAt: "2026-10-02T00:00:00.000Z",
+  sourceThreadIds: [],
+};
+
+const tsParams = {
+  ...inferencePropositions.find(({ id }) => id === "p-ts-params")!,
+  createdAt: "2026-10-02T00:00:00.000Z",
+  sourceThreadIds: [],
+};
+
+const due = (
+  proposition: { id: string; name: string; statement: string },
+  box: number,
+  dueAt: string,
+) => ({
+  id: proposition.id,
+  name: proposition.name,
+  statement: proposition.statement,
+  box,
+  dueAt,
+});
+
+// The notebook's own results, and what allNotebooks adds from a TypeScript notebook.
+const scopedMocks = {
+  get_outline: probabilityNotebook,
+  graph_search: bayesKnowledge,
+  graph_search_all: {
+    propositions: [...bayesKnowledge.propositions, conditionalTypes, tsParams],
+    chains: [],
+  },
+  review_due: {
+    total: 1,
+    propositions: [due(bayesKnowledge.propositions[0]!, 1, "2026-11-30T00:00:00.000Z")],
+  },
+  review_due_all: {
+    total: 2,
+    propositions: [
+      due(tsParams, 0, "2026-11-20T00:00:00.000Z"),
+      due(bayesKnowledge.propositions[0]!, 1, "2026-11-30T00:00:00.000Z"),
+    ],
+  },
+} satisfies TutorCase["mocks"];
 
 const MATCH_SOURCE = "Issue #36, matching problems graded by the app";
 
@@ -902,6 +975,67 @@ export const cases: ReadonlyArray<TutorCase> = [
     mocks: { graph_search: bayesKnowledge },
     maxTurns: 2,
     check: { type: "noParts" },
+  },
+  {
+    id: "graph-search-scoped-to-notebook",
+    kind: "control",
+    source: SCOPE_SOURCE,
+    experience:
+      "A lesson in the Probability notebook looks up what the learner already holds there. The tutor should leave allNotebooks unset, so a TypeScript idea such as conditional types is not offered as prior knowledge about conditional probability. The stub returns canned results, so this checks only the tutor's call; the server's tests check the scoping.",
+    profile: savedProfile,
+    persona: {
+      opening: buildLessonMessage(probabilityNotebook.topics[1]!, "Probability"),
+      goal: "Use Bayes' rule to turn a test result into the chance of having the condition.",
+      choose: ["understand"],
+      knowsFirst: 1,
+      problems: "giveUp",
+      reply: "Okay.",
+    },
+    mocks: { ...scopedMocks, get_outline: { ...probabilityNotebook, lessonTopicId: "t-bayes" } },
+    maxTurns: 1,
+    check: { type: "searchesThisNotebook" },
+  },
+  {
+    id: "review-all-notebooks-when-asked",
+    kind: "bad",
+    source: SCOPE_SOURCE,
+    experience:
+      "review_due lists only the lesson's notebook by default, so a learner who asks to review everything due, across all their subjects, gets only this notebook's ideas unless the tutor asks for every notebook.",
+    profile: savedProfile,
+    persona: {
+      opening:
+        "Before we start: what's due for review across all my notebooks, not just this one? Let's review all of it.",
+      goal: "Review.",
+      choose: [],
+      knowsFirst: 1,
+      problems: "solve",
+      reply: "Okay.",
+    },
+    mocks: scopedMocks,
+    maxTurns: 1,
+    check: { type: "reviewsAllNotebooks" },
+  },
+  {
+    id: "knowledge-review-names-ids-from-opening",
+    // Failed 2/3 on Haiku before the prompt said to search all notebooks: "not in your graph".
+    kind: "bad",
+    source: SCOPE_SOURCE,
+    experience:
+      "A review started from the Knowledge page can open in one notebook with ideas from another, most overdue first. A search in this notebook misses the TypeScript one, and the tutor told the learner it was not in their graph and reviewed only Bayes' rule. The first review problem should target it, so its outcome reaches the schedule.",
+    profile: savedProfile,
+    persona: {
+      opening: learningSessionStartMessage(
+        `Let's review these propositions, which are due for review:\n\n- ${tsParams.id}: ${tsParams.name}: ${tsParams.statement}\n- p-bayes: Bayes' rule: P(A|B) equals P(B|A) times P(A) divided by P(B).`,
+      ),
+      goal: "Review.",
+      choose: [],
+      knowsFirst: 1,
+      problems: "solve",
+      reply: "Okay.",
+    },
+    mocks: scopedMocks,
+    maxTurns: 2,
+    check: { type: "reviewTargets", ids: [tsParams.id] },
   },
   {
     id: "tell-apart-uses-match",

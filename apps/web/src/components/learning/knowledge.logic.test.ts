@@ -1,7 +1,30 @@
 import { ProjectId, ThreadId } from "@aprende/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildPracticeMessage, defaultPracticeProjectId } from "./knowledge.logic";
+import {
+  buildPracticeMessage,
+  defaultPracticeProjectId,
+  propositionMatches,
+} from "./knowledge.logic";
+
+describe("propositionMatches", () => {
+  const proposition = {
+    id: "p-1",
+    name: "Ecuación cuadrática",
+    statement: "Una ecuación de grado dos.",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    sourceThreadIds: [],
+  };
+
+  it.each([
+    ["ecuacion", true],
+    ["CUADRÁTICA grado", true],
+    ["drát", true],
+    ["cuadrática tres", false],
+  ])("%s → %s", (query, expected) => {
+    expect(propositionMatches(proposition, query)).toBe(expected);
+  });
+});
 
 describe("buildPracticeMessage", () => {
   it("lists each proposition on one line by id, name and statement", () => {

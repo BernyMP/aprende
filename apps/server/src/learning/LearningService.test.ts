@@ -75,6 +75,10 @@ const makeLayer = (
     readonly spawn?: (command: Spawned) => Effect.Effect<ChildProcessSpawner.ChildProcessHandle>;
     /** Whether the session runs outside any notebook. */
     readonly scratch?: boolean;
+    /** Each session's notebook, as the thread shell reports it; "project-learning" otherwise. */
+    readonly threadProjects?: Readonly<Record<string, string>>;
+    readonly scratchProjects?: ReadonlyArray<string>;
+    readonly deletedProjects?: ReadonlyArray<string>;
     readonly notebook?: { readonly title: string; readonly projectIcon?: unknown };
     readonly projectUpdates?: Ref.Ref<ReadonlyArray<ProjectService.ProjectUpdateInput>>;
     /** Waiting for aprende's Python; succeeds unless given. */
@@ -92,9 +96,9 @@ const makeLayer = (
     ),
     Layer.provide(
       Layer.mock(ThreadManagementService.ThreadManagementService)({
-        getThreadShell: () =>
+        getThreadShell: (id) =>
           Effect.succeed({
-            projectId: ProjectId.make("project-learning"),
+            projectId: ProjectId.make(options?.threadProjects?.[id] ?? "project-learning"),
             worktreePath: options?.worktreePath ?? null,
           } as never),
         sendToThread: (input) =>
@@ -115,12 +119,14 @@ const makeLayer = (
     ),
     Layer.provide(
       Layer.mock(ProjectService.ProjectService)({
-        getById: () =>
-          Effect.succeedSome({
-            title: options?.notebook?.title ?? "Linear algebra",
-            projectIcon: options?.notebook?.projectIcon ?? null,
-            workspaceRoot: options?.root ?? process.cwd(),
-          } as never),
+        getById: (id) =>
+          options?.deletedProjects?.includes(id) === true
+            ? Effect.succeedNone
+            : Effect.succeedSome({
+                title: options?.notebook?.title ?? "Linear algebra",
+                projectIcon: options?.notebook?.projectIcon ?? null,
+                workspaceRoot: options?.root ?? process.cwd(),
+              } as never),
         update: (input) =>
           options?.projectUpdates === undefined
             ? Effect.die("no project update expected")
@@ -131,7 +137,10 @@ const makeLayer = (
     ),
     Layer.provide(
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-        isScratchProject: () => Effect.succeed(options?.scratch === true),
+        isScratchProject: (id) =>
+          Effect.succeed(
+            options?.scratch === true || options?.scratchProjects?.includes(id) === true,
+          ),
         namedProjectsRoot: process.cwd(),
       }),
     ),
@@ -923,13 +932,138 @@ it.effect("links propositions across sessions instead of duplicating them", () =
         [threadId, otherThreadId],
       );
       assert.equal(knowledge.chains.length, 1);
-      const found = yield* learning.searchGraph({ query: "prerequisites order" });
+      const found = yield* learning.searchGraph(threadId, { query: "prerequisites order" });
       // The chain into "Order" brings its premise along.
       assert.deepEqual(
         found.propositions.map((entry) => entry.name),
         ["Order", "Edges"],
       );
     }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
+
+it.effect("keeps search and review to the lesson's notebook, and loses nothing outside one", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    const thread = (name: string) => ThreadId.make(`thread-${name}`);
+    const threadProjects = {
+      [thread("algebra")]: "algebra",
+      [thread("chemistry")]: "chemistry",
+      [thread("scratch")]: "scratch",
+      // Recorded in chemistry, then moved to algebra.
+      [thread("moved")]: "chemistry",
+      // Deleted outright, so only the recorded notebook is left.
+      [thread("gone")]: "algebra",
+      [thread("closed")]: "closed",
+    };
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const sql = yield* SqlClient.SqlClient;
+      const record = Effect.fn(function* (
+        name: string,
+        propositions: ReadonlyArray<{ name: string; statement: string; sameAs?: string }>,
+        chains: ReadonlyArray<{ premises: ReadonlyArray<string>; conclusion: string }> = [],
+      ) {
+        const recorded = yield* learning.recordGraph(thread(name), {
+          propositions: propositions.map((entry, index) => ({ key: `k${index}`, ...entry })),
+          chains,
+        });
+        return recorded.propositions.map((entry) => entry.id);
+      });
+      const [quadratic, degree, discriminant] = yield* record(
+        "algebra",
+        [
+          { name: "Ecuación cuadrática", statement: "Una ecuación de grado dos." },
+          { name: "Grado", statement: "El mayor exponente." },
+          { name: "Discriminante", statement: "Dice cuántas raíces hay." },
+        ],
+        [
+          { premises: ["k1"], conclusion: "k0" },
+          { premises: ["k0"], conclusion: "k2" },
+        ],
+      );
+      const [chemical] = yield* record("chemistry", [
+        { name: "Ecuación química", statement: "Balancea átomos." },
+        // Met again in chemistry, so it belongs there too.
+        { name: "Ecuación cuadrática", statement: "Same idea.", sameAs: quadratic! },
+      ]);
+      const [line] = yield* record("scratch", [
+        { name: "Ecuación de la recta", statement: "y = mx + b." },
+      ]);
+      const [linear] = yield* record("moved", [
+        { name: "Ecuación lineal", statement: "ax + b = 0." },
+      ]);
+      const [cubic] = yield* record("gone", [
+        { name: "Ecuación cúbica", statement: "Grado tres." },
+      ]);
+      const [exponential] = yield* record("closed", [
+        { name: "Ecuación exponencial", statement: "La incógnita en el exponente." },
+      ]);
+      yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+        thread_id: thread("moved"),
+        project_id: "algebra",
+        title: "Lineales",
+        default_provider: "claude",
+        runtime_mode: "auto",
+        interaction_mode: "default",
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+        deleted_at: null,
+        payload_json: "{}",
+      })}`;
+
+      const search = (from: ThreadId, allNotebooks?: boolean) =>
+        learning.searchGraph(from, { query: "ecuacion", allNotebooks });
+      const everyEquation = [quadratic, chemical, line, linear, cubic, exponential];
+
+      const inAlgebra = yield* search(thread("algebra"));
+      assert.equal(inAlgebra.propositions[0]?.id, quadratic);
+      // Chains both ways around a match bring the propositions they name.
+      assert.sameMembers(
+        inAlgebra.propositions.map((entry) => entry.id),
+        [quadratic, line, linear, cubic, exponential, degree, discriminant],
+      );
+      assert.equal(inAlgebra.chains.length, 2);
+
+      const inChemistry = yield* search(thread("chemistry"));
+      assert.sameMembers(
+        inChemistry.propositions.map((entry) => entry.id),
+        [chemical, quadratic, line, exponential, degree, discriminant],
+      );
+      for (const everywhere of [
+        yield* search(thread("chemistry"), true),
+        yield* search(thread("scratch")),
+      ])
+        assert.sameMembers(
+          everywhere.propositions.map((entry) => entry.id),
+          [...everyEquation, degree, discriminant],
+        );
+
+      yield* TestClock.adjust("1 day");
+      const dueFrom = (from: ThreadId, allNotebooks?: boolean) =>
+        Effect.map(learning.dueForReview(from, { allNotebooks }), (due) =>
+          due.propositions.map((entry) => entry.id),
+        );
+      assert.sameMembers(yield* dueFrom(thread("chemistry")), [
+        chemical,
+        quadratic,
+        line,
+        exponential,
+      ]);
+      assert.sameMembers(yield* dueFrom(thread("chemistry"), true), [
+        ...everyEquation,
+        degree,
+        discriminant,
+      ]);
+    }).pipe(
+      Effect.provide(
+        makeLayer(sent, {
+          threadProjects,
+          scratchProjects: ["scratch"],
+          deletedProjects: ["closed"],
+        }),
+      ),
+    );
   }),
 );
 
@@ -946,7 +1080,7 @@ it.effect("schedules practiced propositions for spaced review from practice outc
         chains: [],
       });
       const [edgeId, orderId] = recorded.propositions.map((entry) => entry.id);
-      const dueIds = Effect.map(learning.dueForReview({}), (due) =>
+      const dueIds = Effect.map(learning.dueForReview(threadId, {}), (due) =>
         due.propositions.map((entry) => entry.id),
       );
       const boxOf = (id: string) =>

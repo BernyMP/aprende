@@ -48,6 +48,11 @@ const variantOf = (name: string, input: unknown) => {
     listed(input, "strands").some((strand) => strand.level === "new")
   )
     return "finish_measuring_new";
+  if (
+    (name === "graph_search" || name === "review_due") &&
+    (input as Record<string, unknown>).allNotebooks === true
+  )
+    return `${name}_all`;
   return name;
 };
 
