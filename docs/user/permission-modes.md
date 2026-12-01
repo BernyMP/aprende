@@ -12,7 +12,8 @@ existing lessons keep the mode they already had.
 | **Full access**       | Allows commands and edits without approval prompts.                                   |
 
 An administrator can cap the modes available on a machine with a
-[managed policy](./managed-policy.md#permission-modes); modes above the cap show who manages them.
+[managed policy](./managed-policy.md#permission-modes); a lesson above the cap shows who manages
+it and offers the broadest mode allowed.
 
 Approve or reject requests in the conversation to let the agent continue. Permission modes do
 not prevent the agent from asking questions about the task. Subagent approval requests appear in
