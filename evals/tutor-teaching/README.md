@@ -13,15 +13,19 @@ neither points at the card nor asks its question again, a problem with several s
 answers posed as parts, one answer field each, and a verdict on a problem combining several
 propositions that names the one the work broke down on.
 
-Each sample runs your own `claude` CLI, with your login, once per tutor turn, resuming the same
-session. The system prompt is the tutor prompt plus the learner profile's section, composed by the
-same code the adapters use. A stub MCP server (`stub-mcp.ts`) offers the real `learn` tool
-descriptions and schemas from this checkout and returns the real tool result text. A scripted
+Each sample runs your own `claude` or `codex` CLI, with your login, once per tutor turn, resuming
+the same session. The tutor prompt plus the learner profile's section, composed by the same code
+the adapters use, is Claude's system prompt and Codex's developer instructions. A stub MCP server
+(`stub-mcp.ts`) offers the real `learn` tool descriptions, schemas and annotations from this
+checkout and returns the real tool result text. A scripted
 learner (`learnerReply` in `grade.ts`) answers each card the way the case's persona says, through
 aprende's own answer formatting, so runs differ only by what the tutor does.
 
-Built-in tools are off, as are your settings and CLAUDE.md. Codex gets the same text as developer
-instructions but is not covered here.
+Built-in tools are off, as are your settings and CLAUDE.md. Codex runs read-only, never asks for
+approval and has its plan tool off, as the app runs it; unlike the app, web search is off too. Your
+`config.toml` and rules are ignored, but Codex still loads your global `AGENTS.md`, skills and
+plugins, so Codex scores can differ between machines. Each sample's Codex session is deleted when
+the sample ends. The judge is always Claude, so both providers are graded alike.
 
 ## Run
 
@@ -30,16 +34,20 @@ cd evals
 pnpm tutor-teaching --case novice-worked-example-first --samples 1 --out runs/check
 pnpm tutor-teaching --out runs/haiku
 pnpm tutor-teaching --model claude-opus-5-5 --out runs/opus
+pnpm tutor-teaching --provider codex --out runs/codex
 ```
 
-- Flags: `--model` (default `claude-haiku-5-5`), `--judge-model` (default `claude-haiku-5-5`),
+- Flags: `--provider claude|codex` (default `claude`), `--model` (default `claude-haiku-5-5`, or
+  `gpt-6-luna` for Codex), `--codex-bin <path>` (default `CODEX_BIN`, then `codex` on `PATH`),
+  `--judge-model` (default `claude-haiku-5-5`),
   `--case <id>` (repeatable), `--samples <n>` (default 3; a case fails when half or more fail),
   `--concurrency <n>` (default 4).
 - Baseline on older text: `git show main:apps/server/src/learning/tutorPrompt.ts >
   runs/old/tutorPrompt.ts`, then add `--prompt-module runs/old/tutorPrompt.ts`, and
   `--no-profile-section` when the old app had no profile. The tools stay this checkout's.
-- Cost: runs count against your Claude plan, not an API key. A full Haiku run is about 25 samples
-  and 150 CLI turns, and takes about 10 minutes at the default concurrency.
+- Cost: runs count against your Claude or ChatGPT plan, not an API key. Codex reports tokens, not
+  dollars, so a Codex summary prices only the judge. A full Haiku run is about 25 samples and 150
+  CLI turns, and takes about 10 minutes at the default concurrency.
 
 ## Add a case
 
@@ -47,7 +55,8 @@ Cases are in `cases.ts`. Each has a persona (the scripted learner), the saved pr
 and a check: a rule over the tool calls, or a question for the judge model in `grade.ts`. `run.test.ts`
 covers the grader and the scripted learner; extend it when you add a check.
 
-| Model            | Notes                         |
-| ---------------- | ----------------------------- |
-| claude-haiku-5-5 | Default; cheapest tutor model |
-| claude-opus-5-5  | One full run before merging   |
+| Model            | Notes                                     |
+| ---------------- | ----------------------------------------- |
+| claude-haiku-5-5 | Default; cheapest tutor model             |
+| claude-opus-5-5  | One full run before merging               |
+| gpt-6-luna       | Codex default; works with a ChatGPT login |
