@@ -1455,7 +1455,7 @@ html[data-theme-id]:not([data-theme-id=""]) {
    roles explicit prevents the thread toolbar from falling back to the default
    dark-mode whites while preserving the same theme file across clients. */
 html[data-theme-id] [data-chat-header] {
-  background-color: var(--toolbar-background);
+  background-color: var(--app-chrome-background);
   color: var(--contrast-toolbar-foreground);
 }
 

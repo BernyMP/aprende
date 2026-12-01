@@ -646,7 +646,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     ? {
                         label: "Done",
                         icon: "done" as const,
-                        className: "text-success-foreground",
+                        className: "text-primary",
                       }
                     : null;
   const isWokeStatus = topStatus?.icon === "woke";

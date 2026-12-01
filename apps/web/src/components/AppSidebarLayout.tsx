@@ -59,6 +59,7 @@ import {
   useSidebarVisibility,
 } from "./ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+import { WORKSPACE_CHROME_CONTROLS_CLASS } from "../workspaceTitlebar";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 
@@ -332,6 +333,7 @@ function SidebarControl() {
       ref={appShellCommandsRef}
       className={cn(
         "pointer-events-none fixed left-[var(--workspace-controls-left)] top-[var(--workspace-controls-top)] z-50 ml-px flex h-[var(--workspace-topbar-height)] items-center",
+        WORKSPACE_CHROME_CONTROLS_CLASS,
         isMobile && mobileSheetMounted && "hidden",
       )}
       data-sidebar-control=""
@@ -371,7 +373,10 @@ function HomeControl() {
   return (
     <div
       ref={appShellCommandsRef}
-      className="pointer-events-none fixed left-[var(--workspace-controls-left)] top-[var(--workspace-controls-top)] z-50 ml-px flex h-[var(--workspace-topbar-height)] items-center"
+      className={cn(
+        "pointer-events-none fixed left-[var(--workspace-controls-left)] top-[var(--workspace-controls-top)] z-50 ml-px flex h-[var(--workspace-topbar-height)] items-center",
+        WORKSPACE_CHROME_CONTROLS_CLASS,
+      )}
     >
       <Tooltip>
         <TooltipTrigger
