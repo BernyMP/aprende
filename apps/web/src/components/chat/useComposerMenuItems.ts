@@ -29,7 +29,6 @@ export function useComposerMenuItems({
   environmentId,
   gitCwd,
   activeThreadId,
-  planModeUiEnabled,
   sideChatAvailable,
   sideChatDisabledReason,
   compactSlashCommandAvailable,
@@ -43,7 +42,6 @@ export function useComposerMenuItems({
   readonly environmentId: EnvironmentId;
   readonly gitCwd: string | null;
   readonly activeThreadId: ThreadId | null;
-  readonly planModeUiEnabled: boolean;
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly compactSlashCommandAvailable: boolean;
@@ -98,24 +96,6 @@ export function useComposerMenuItems({
           label: "/model",
           description: "Switch response model for this thread",
         },
-        ...(planModeUiEnabled
-          ? ([
-              {
-                id: "slash:plan",
-                type: "slash-command",
-                command: "plan",
-                label: "/plan",
-                description: "Switch this thread into plan mode",
-              },
-              {
-                id: "slash:default",
-                type: "slash-command",
-                command: "default",
-                label: "/default",
-                description: "Switch this thread back to normal build mode",
-              },
-            ] as const)
-          : []),
         ...(sideChatAvailable
           ? ([
               {

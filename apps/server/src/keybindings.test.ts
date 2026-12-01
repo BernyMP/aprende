@@ -181,6 +181,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           { key: "mod+shift+d+o", command: "terminal.new" },
           { key: "mod+x", command: "invalid.command" },
           { key: "mod+alt+a", command: "theme.select", when: "!terminalFocus" },
+          { key: "mod+shift+a", command: "composer.mode", when: "!terminalFocus" },
         ]),
       );
 

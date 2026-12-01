@@ -142,7 +142,6 @@ import {
 } from "../rightPanelStore";
 import { createChatCanvasStore, resolveChatCanvasModel } from "./chat/canvasStore";
 
-import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
 import { shortcutLabelForCommand } from "../keybindings";
@@ -1499,9 +1498,6 @@ export default function ChatView(props: ChatViewProps) {
           providerSubagentModels,
           reportedModelSelection,
         );
-  // A new thread shows the strip, since it names the permissions the first send uses.
-  const showComposerContextStrip =
-    !embedded && isDraftHeroState && activeProject !== null && !showProviderSubagentBar;
   const {
     needsLoadBalancing,
     loadBalancing,
@@ -2228,11 +2224,9 @@ export default function ChatView(props: ChatViewProps) {
   const {
     getModelDisabledReason,
     handleInteractionModeChange,
-    handleInteractionModeChangeStable,
     handleRuntimeModeChangeStable,
     onProviderModelSelectStable,
     openProviderSetupStable,
-    toggleInteractionModeStable,
   } = useComposerSelection({
     environmentId,
     composerDraftTarget,
@@ -2821,7 +2815,7 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
-                    <ComposerSurface.Shell contextRow={showComposerContextStrip}>
+                    <ComposerSurface.Shell>
                       <ComposerSurface.Host
                         inert={queuedRunEdit.isSaving}
                         aria-busy={queuedRunEdit.isSaving}
@@ -2932,7 +2926,6 @@ export default function ChatView(props: ChatViewProps) {
                                 activeEnvironmentUnavailable ? null : threadSyncPhase
                               }
                               runtimeMode={runtimeMode}
-                              defaultRuntimeMode={defaultRuntimeMode}
                               interactionMode={interactionMode}
                               lockedProvider={modelPickerLockedProvider}
                               providerStatuses={providerStatuses as ServerProvider[]}
@@ -2953,7 +2946,6 @@ export default function ChatView(props: ChatViewProps) {
                               keybindings={keybindings}
                               gitCwd={gitCwd}
                               onComposerOverlayHeightChange={publishComposerOverlayHeightStable}
-                              permissionsShownInStrip={showComposerContextStrip && !isServerThread}
                               promptRef={promptRef}
                               composerImagesRef={composerImagesRef}
                               composerFilesRef={composerFilesRef}
@@ -2982,9 +2974,7 @@ export default function ChatView(props: ChatViewProps) {
                               onProviderModelSelect={onProviderModelSelectStable}
                               onOpenProviderSetup={openProviderSetupStable}
                               getModelDisabledReason={getModelDisabledReason}
-                              toggleInteractionMode={toggleInteractionModeStable}
                               handleRuntimeModeChange={handleRuntimeModeChangeStable}
-                              handleInteractionModeChange={handleInteractionModeChangeStable}
                               focusComposer={focusComposerStable}
                               scheduleComposerFocus={scheduleComposerFocusStable}
                               setThreadError={setThreadError}
@@ -2998,24 +2988,6 @@ export default function ChatView(props: ChatViewProps) {
                           )}
                         </div>
                       </ComposerSurface.Host>
-                      <div className="min-h-0">
-                        <div className="relative z-0">
-                          {!embedded && !isServerThread && activeProject !== null ? (
-                            <div className="pointer-events-auto">
-                              <ComposerSurface.ContextStrip>
-                                <ComposerContextPermissions
-                                  environmentId={environmentId}
-                                  runtimeMode={runtimeMode}
-                                  supportedRuntimeModes={
-                                    activeProviderStatus?.supportedRuntimeModes
-                                  }
-                                  onRuntimeModeChange={handleRuntimeModeChangeStable}
-                                />
-                              </ComposerSurface.ContextStrip>
-                            </div>
-                          ) : null}
-                        </div>
-                      </div>
                       {isDraftHeroState &&
                       (composerBannerItems.length > 0 || activeProject?.isScratch === true) ? (
                         // Out of flow, like the headline, so nothing here moves the centered composer.

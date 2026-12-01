@@ -1,14 +1,8 @@
 # Permission modes
 
-Permission modes control when an agent needs your approval to act. Choose a mode in the message
-composer; it applies to that thread. A new thread names its mode under the composer. In a thread
-on your default mode, open the model picker and choose **Permissions** at its bottom, or press
-`mod+shift+a`. A thread on another mode shows the mode next to the model.
-
-Set the default for new threads in **Settings → Lessons → New lessons → Permissions**.
-Projects can override the environment default. New threads use this setting rather than the
-mode of the thread you were viewing. The initial default is **Full access**; existing threads
-and modes you choose in a draft keep their permissions.
+Permission modes control when an agent needs your approval to act. aprende has no control for
+choosing one. New lessons start in **Full access** unless a managed policy or a default saved by an
+earlier version sets another mode, and existing lessons keep the mode they already had.
 
 | Mode                  | Behavior                                                                              |
 | --------------------- | ------------------------------------------------------------------------------------- |

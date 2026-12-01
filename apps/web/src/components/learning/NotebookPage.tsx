@@ -120,8 +120,7 @@ export function NotebookPage(props: {
         </WorkspacePageHeader>
         {project?.isScratch ? (
           <p className="px-6 py-4 text-muted-foreground text-sm">
-            Sessions without a project are not in a notebook. Turn one into a project to give it an
-            outline.
+            These lessons are not in a notebook, so they have no outline.
           </p>
         ) : project !== null && notebook !== null ? (
           <NotebookBody project={project} notebook={notebook} />

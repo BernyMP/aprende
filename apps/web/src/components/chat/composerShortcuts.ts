@@ -21,6 +21,5 @@ export function composerShortcutCommands(composerRef: ComposerHandleRef): ChatSh
       if (!event.repeat) composerRef.current?.stepReasoningEffort(-1);
     },
     "composer.effort": openControl(composerRef, "composer.effort"),
-    "composer.mode": openControl(composerRef, "composer.mode"),
   } satisfies ChatShortcutCommands;
 }

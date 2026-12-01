@@ -172,6 +172,7 @@ function encodeWhenAst(node: KeybindingWhenNode): string {
 const RETIRED_KEYBINDING_COMMANDS: ReadonlySet<string> = new Set([
   "theme.select",
   "themeEditor.toggle",
+  "composer.mode",
 ]);
 
 function isRetiredKeybindingEntry(entry: unknown): boolean {

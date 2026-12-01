@@ -144,15 +144,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["new lesson notebook thread project provider reasoning effort"],
   },
   {
-    id: "default-permissions",
-    title: "Permissions",
-    to: "/settings/threads",
-    scope: "project-defaults",
-    searchTerms: [
-      "new thread default runtime mode supervised approvals auto accept edits full access",
-    ],
-  },
-  {
     id: "color-scheme",
     title: "Color scheme",
     to: "/settings/appearance",
@@ -249,7 +240,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "in-app-notifications",
     title: "In-app notifications",
     to: "/settings/general",
-    searchTerms: ["notification toast popup completion input approval failure"],
+    searchTerms: ["notification toast popup completion input failure"],
   },
   {
     id: "time-format",
