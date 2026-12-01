@@ -16,6 +16,7 @@ import {
   LearningProblemWorkspace,
   MessageId,
   planNodeMastery,
+  predictedPlanNodes,
   type LearningAnswerInput,
   type LearningAnswerResult,
   type LearnerProfilePatch,
@@ -36,7 +37,6 @@ import {
   type LearningProblemResult,
   type LearningProblemView,
   type LearningPlanEdge,
-  type LearningPlanNode,
   type LearningPlanNodeMastery,
   type LearningProposition,
   type LearningQuestionView,
@@ -84,13 +84,16 @@ import {
   formatSolutionMessage,
   gradeAnswer,
   missingProgramMessage,
+  planApproachProblem,
   planProblem,
   practiceFolderName,
+  predictFirstProblem,
   problemDraftProblem,
   questionDraftProblem,
   shuffleOptions,
   solutionProblem,
   workspaceUsesPython,
+  type PlanNodeDraft,
   type ProblemDraft,
   type QuestionDraft,
   type StoredProblem,
@@ -191,7 +194,7 @@ export class LearningService extends Context.Service<
     readonly setPlan: (
       threadId: ThreadId,
       input: {
-        readonly nodes: ReadonlyArray<LearningPlanNode>;
+        readonly nodes: ReadonlyArray<PlanNodeDraft>;
         readonly edges: ReadonlyArray<LearningPlanEdge>;
       },
     ) => Effect.Effect<{ readonly version: number }, LearningError>;
@@ -607,6 +610,22 @@ export const layer = Layer.effect(
         Effect.map((rows) => (rows[0] === undefined ? null : decodePlan(rows[0].plan_json))),
       );
 
+    const readPredictedNodes = (threadId: ThreadId) =>
+      sql<QuestionRow>`SELECT * FROM learning_questions WHERE thread_id = ${threadId}`.pipe(
+        Effect.map((rows) => predictedPlanNodes(rows.map(questionView))),
+        Effect.mapError(dbError("Could not read the questions.")),
+      );
+
+    // Read before a card replaces an open one, so a refused check never skips the learner's predict.
+    const predictFirst = (
+      threadId: ThreadId,
+      plan: LearningPlan | null,
+      planNodeId: string | undefined,
+    ) =>
+      readPredictedNodes(threadId).pipe(
+        Effect.map((predicted) => predictFirstProblem(plan, predicted, planNodeId)),
+      );
+
     const readOutline = Effect.fn("LearningService.readOutline")(function* (projectId: ProjectId) {
       const rows = yield* sql<{ outline_json: string }>`
         SELECT outline_json FROM learning_outlines WHERE project_id = ${projectId}
@@ -811,6 +830,10 @@ export const layer = Layer.effect(
         plan === null ? null : new Set(plan.nodes.map((node) => node.id)),
       );
       if (problem !== undefined) return yield* fail(problem);
+      if (draft.purpose === "check") {
+        const waiting = yield* predictFirst(threadId, plan, draft.planNodeId);
+        if (waiting !== undefined) return yield* fail(waiting);
+      }
       const questionId = yield* newId("q");
       const createdAt = yield* nowIso;
       const options = (draft.options ?? []).map((option) => option.trim());
@@ -871,9 +894,21 @@ export const layer = Layer.effect(
       function* (threadId, input) {
         const problem = planProblem(input.nodes, input.edges);
         if (problem !== undefined) return yield* fail(problem);
+        const assessed = yield* sql<{ assessment_json: string }>`
+          SELECT assessment_json FROM learning_assessments WHERE thread_id = ${threadId}
+        `.pipe(Effect.mapError(dbError("Could not read the assessment.")));
+        const strands =
+          assessed[0] === undefined ? [] : decodeAssessment(assessed[0].assessment_json).strands;
         const previous = yield* readPlan(threadId).pipe(
           Effect.mapError(dbError("Could not read the plan.")),
         );
+        const unworked = planApproachProblem(
+          input.nodes,
+          strands,
+          previous,
+          yield* readPredictedNodes(threadId),
+        );
+        if (unworked !== undefined) return yield* fail(unworked);
         const plan: LearningPlan = {
           nodes: input.nodes,
           edges: input.edges,
@@ -1206,6 +1241,10 @@ export const layer = Layer.effect(
         plan === null ? null : new Set(plan.nodes.map((node) => node.id)),
       );
       if (problem !== undefined) return yield* fail(problem);
+      if (draft.retestOf === undefined) {
+        const waiting = yield* predictFirst(threadId, plan, draft.planNodeId);
+        if (waiting !== undefined) return yield* fail(waiting);
+      }
       const program = checkProgram(draft.workspace?.checkCommand ?? "");
       if (program !== undefined && (yield* runtimes.isMissing(program)))
         return yield* fail(missingProgramMessage(program));

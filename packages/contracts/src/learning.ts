@@ -80,10 +80,16 @@ export const LearningQuestionView = Schema.Struct({
 });
 export type LearningQuestionView = typeof LearningQuestionView.Type;
 
+/** How a plan node is taught: `worked` from worked examples, `problem` from a problem first. */
+export const LearningPlanApproach = Schema.Literals(["worked", "problem"]);
+export type LearningPlanApproach = typeof LearningPlanApproach.Type;
+
+/** Plans saved before nodes had an approach carry none. */
 export const LearningPlanNode = Schema.Struct({
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
   title: BoundedText,
   summary: Schema.optional(Schema.String),
+  approach: Schema.optional(LearningPlanApproach),
 });
 export type LearningPlanNode = typeof LearningPlanNode.Type;
 
@@ -274,6 +280,20 @@ type MasteryProblem = Pick<LearningProblemView, "planNodeId" | "status"> & {
   readonly conclusion: Pick<LearningProblemConclusion, "outcome" | "concludedAt"> | null;
 };
 
+/** The plan nodes with an answered predict, "I don't know" included; a skipped one does not count. */
+export function predictedPlanNodes(questions: ReadonlyArray<MasteryQuestion>): ReadonlySet<string> {
+  const predicted = new Set<string>();
+  for (const question of questions)
+    if (
+      question.purpose === "predict" &&
+      question.planNodeId !== null &&
+      question.status === "answered" &&
+      question.answer !== null
+    )
+      predicted.add(question.planNodeId);
+  return predicted;
+}
+
 /**
  * Each plan node's mastery from its checks and problems, in the order they were answered. Only
  * a graded pass clears a graded failure; nodes with nothing answered are absent, so `ahead`.
@@ -284,13 +304,11 @@ export function planNodeMastery(
 ): ReadonlyMap<string, LearningPlanNodeMastery> {
   type Result = "pass" | "fail" | "recall" | "recallUnknown";
   const results = new Map<string, Array<{ readonly at: string; readonly result: Result }>>();
-  const predicted = new Set<string>();
   const add = (nodeId: string, at: string, result: Result) =>
     results.set(nodeId, [...(results.get(nodeId) ?? []), { at, result }]);
   for (const question of questions) {
     const { answer, planNodeId } = question;
     if (planNodeId === null || question.status !== "answered" || answer === null) continue;
-    if (question.purpose === "predict") predicted.add(planNodeId);
     if (question.purpose !== "check") continue;
     if (question.format === "recall")
       add(planNodeId, answer.answeredAt, answer.dontKnow ? "recallUnknown" : "recall");
@@ -308,7 +326,7 @@ export function planNodeMastery(
   }
 
   const mastery = new Map<string, LearningPlanNodeMastery>();
-  for (const nodeId of predicted) mastery.set(nodeId, "started");
+  for (const nodeId of predictedPlanNodes(questions)) mastery.set(nodeId, "started");
   for (const [nodeId, events] of results) {
     let state: LearningPlanNodeMastery = "ahead";
     let gradedFailed = false;

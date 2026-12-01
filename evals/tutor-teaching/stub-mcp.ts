@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 // A stdio MCP server that plays aprende's tutor tools for one eval sample. run.ts writes the tool
-// list and canned results to the file in STUB_CONFIG; each call is answered from it and appended
-// to STUB_LOG, whose length numbers the cards across the sample's CLI runs.
+// list and canned results to the file in STUB_CONFIG; each call is answered from it, or refused as
+// the server would refuse it given the record in STUB_LOG, and appended there. The log's length numbers the
+// cards across the sample's CLI runs.
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
+
+import { parseStubLog, refusalFor, type StubCall, type StubLogEntry } from "./stub-refusals.ts";
 
 export interface StubConfig {
   readonly tools: ReadonlyArray<{
@@ -25,36 +28,36 @@ export interface StubConfig {
   readonly missingPrograms?: Readonly<Record<string, string>>;
 }
 
-export interface StubCall {
-  readonly name: string;
-  readonly input: unknown;
-  readonly result: unknown;
-}
-
 const config = JSON.parse(NodeFS.readFileSync(process.env.STUB_CONFIG!, "utf8")) as StubConfig;
 const logFile = process.env.STUB_LOG!;
 
-const callCount = () =>
-  NodeFS.existsSync(logFile)
-    ? NodeFS.readFileSync(logFile, "utf8").split("\n").filter(Boolean).length
-    : 0;
+const readLog = (): ReadonlyArray<StubLogEntry> =>
+  NodeFS.existsSync(logFile) ? parseStubLog(NodeFS.readFileSync(logFile, "utf8")) : [];
 
-const resultFor = (name: string): unknown => {
-  const number = callCount() + 1;
+const listed = (input: unknown, key: string): ReadonlyArray<Record<string, unknown>> => {
+  const value = (input as Record<string, unknown>)[key];
+  return Array.isArray(value) ? (value as Array<Record<string, unknown>>) : [];
+};
+
+/** The handlers pick a variant of these results from the input; the stub picks the same one. */
+const variantOf = (name: string, input: unknown) => {
+  if (name === "set_plan" && listed(input, "nodes").some((node) => node.approach === "worked"))
+    return "set_plan_worked";
+  if (
+    name === "finish_measuring" &&
+    listed(input, "strands").some((strand) => strand.level === "new")
+  )
+    return "finish_measuring_new";
+  return name;
+};
+
+const resultFor = (name: string, input: unknown, number: number): unknown => {
   if (name === "ask_question") return { questionId: `q-${number}`, message: config.results[name] };
   if (name === "pose_problem")
     return { problemId: `prob-${number}`, message: config.results[name] };
-  if (name === "set_plan") return { version: 1, message: config.results[name] };
-  const canned = config.results[name];
+  if (name === "set_plan") return { version: 1, message: config.results[variantOf(name, input)] };
+  const canned = config.results[variantOf(name, input)];
   return typeof canned === "string" ? { message: canned } : (canned ?? { message: "Done." });
-};
-
-/** The failure for a problem whose check starts with a missing program, as the server refuses it. */
-const refusalFor = (name: string, input: unknown): string | undefined => {
-  if (name !== "pose_problem") return undefined;
-  const command = (input as { workspace?: { checkCommand?: unknown } }).workspace?.checkCommand;
-  const program = typeof command === "string" ? command.trim().split(/\s+/)[0] : undefined;
-  return program === undefined ? undefined : config.missingPrograms?.[program];
 };
 
 const send = (message: unknown) => process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -82,33 +85,27 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
       return send({ jsonrpc: "2.0", id: request.id, result: { tools: config.tools } });
     case "tools/call": {
       const name = request.params?.name ?? "";
-      const refusal = refusalFor(name, request.params?.arguments ?? {});
-      // A refused call shows no card, so it is not logged and takes no card number.
-      if (refusal !== undefined)
-        return send({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            isError: true,
-            content: [
-              {
-                type: "text",
-                text: JSON.stringify({
-                  _tag: "OrchestratorMcpFailure",
-                  code: "invalid_request",
-                  message: refusal,
-                }),
-              },
-            ],
-          },
-        });
-      const result = resultFor(name);
-      const call: StubCall = { name, input: request.params?.arguments ?? {}, result };
+      const input = (request.params?.arguments ?? {}) as Record<string, unknown>;
+      const log = readLog();
+      const refusal = refusalFor(name, input, log, config.missingPrograms);
+      const result =
+        refusal === undefined
+          ? resultFor(name, input, log.length + 1)
+          : { _tag: "OrchestratorMcpFailure", code: "invalid_request", message: refusal };
+      const call: StubCall = {
+        name,
+        input,
+        result,
+        ...(refusal === undefined ? {} : { refused: true }),
+      };
       NodeFS.appendFileSync(logFile, `${JSON.stringify(call)}\n`);
       return send({
         jsonrpc: "2.0",
         id: request.id,
-        result: { content: [{ type: "text", text: JSON.stringify(result) }] },
+        result: {
+          ...(refusal === undefined ? {} : { isError: true }),
+          content: [{ type: "text", text: JSON.stringify(result) }],
+        },
       });
     }
     default:

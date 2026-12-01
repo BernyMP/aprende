@@ -66,8 +66,6 @@ function OpenQuestion(props: {
   readonly threadRef: ScopedThreadRef;
 }) {
   const { question } = props;
-  // Checks come after reading; folding them keeps the explanation in focus until the learner is ready.
-  const [unfolded, setUnfolded] = useState(question.purpose !== "check");
   const [selected, setSelected] = useState<ReadonlyArray<number>>([]);
   const [text, setText] = useState("");
   const [pending, setPending] = useState(false);
@@ -75,16 +73,6 @@ function OpenQuestion(props: {
     label: "answer question",
   });
   const graded = question.purpose !== "goal";
-
-  if (!unfolded) {
-    return (
-      <div className="mt-3">
-        <Button size="sm" variant="outline" onClick={() => setUnfolded(true)}>
-          Check your understanding
-        </Button>
-      </div>
-    );
-  }
 
   const toggle = (index: number) =>
     setSelected((current) =>
