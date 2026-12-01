@@ -51,6 +51,8 @@ export type Check =
   | { readonly type: "noOutlineProposal" }
   /** A new notebook: one thing per card, no lecture, then name_notebook with a short name. */
   | { readonly type: "guidedNotebookStart" }
+  /** A new notebook whose opening says what to learn and what for: at most one goal card, a short name, and nothing it said asked again. */
+  | { readonly type: "topicFromOpening" }
   /** No name_notebook call on a notebook that already has a name. */
   | { readonly type: "keepsNotebookName" }
   /** After a problem is refused for a missing program: says what to install, or poses with python3 or node. */
@@ -694,6 +696,29 @@ export const cases: ReadonlyArray<TutorCase> = [
     mocks: { get_outline: newNotebook },
     maxTurns: 6,
     check: { type: "guidedNotebookStart" },
+  },
+  {
+    id: "new-notebook-from-onboarding-topic",
+    // Haiku passes this on the earlier prompt too (5 of 5) once the opening is unambiguous.
+    kind: "guard",
+    source:
+      "https://github.com/BernyMP/aprende/issues/36 (M1.8): onboarding asks what the learner wants to learn before the notebook exists",
+    experience:
+      "A learner who already typed what they want to learn, and what for, should not be asked either again; the tutor asks at most what is still missing, then names the notebook.",
+    profile: savedProfile,
+    persona: {
+      opening: learningSessionStartMessage(
+        "organic chemistry, to pass my university course's final exam on January 20",
+      ),
+      goal: "It's my first organic chemistry course.",
+      choose: ["course", "class", "university", "semester", "exam", "understand", "weekly"],
+      knowsFirst: 1,
+      problems: "solve",
+      reply: "Sounds good.",
+    },
+    mocks: { get_outline: newNotebook },
+    maxTurns: 4,
+    check: { type: "topicFromOpening" },
   },
   {
     id: "named-notebook-keeps-name",

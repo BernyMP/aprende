@@ -33,6 +33,8 @@ function quoteProviderBinary(
   return fallback;
 }
 
+export type OnboardingProviderState = ReturnType<typeof getOnboardingProviderState>;
+
 export function getOnboardingProviderState(provider: ServerProvider | undefined) {
   if (provider === undefined) return "checking";
   if (!provider.enabled || provider.status === "disabled") return "disabled";

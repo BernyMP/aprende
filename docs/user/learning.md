@@ -18,8 +18,7 @@ A session starts with what you want to understand. Type your goal in the compose
    check passes.
 4. **One step at a time.** Before each guess you get what you need to think it through: the picture
    and the terms, never the answer. You then guess what comes next, get the explanation, and check
-   yourself with a question that applies it. Check questions stay folded until you choose
-   **Check your understanding**, so you can finish reading first. Where you are new to the subject,
+   yourself with a question that applies it. Where you are new to the subject,
    the explanation is a fully worked example, and each next example hands more to you. Where you
    already know the ground, steps start with a problem for you to try.
 
@@ -107,7 +106,8 @@ for your answer.
 
 **New notebook** opens a session right away. You don't need to know yet what you want to study:
 the tutor asks, one question at a time, what you want to learn, why, and what you are working
-toward, such as an exam. Then it names the notebook, finds your starting point and suggests an
+toward, such as an exam. A notebook started from setup's **What do you want to learn?** begins
+with your answer, so the tutor asks only what is still missing. Then it names the notebook, finds your starting point and suggests an
 outline. Accept the outline and your notebook opens, ready for a lesson on its first topic. You can
 rename the notebook in its settings. To bring in a session from outside any notebook, use
 **Move to notebook** in its menu.
