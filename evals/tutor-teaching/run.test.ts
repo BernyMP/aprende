@@ -535,6 +535,36 @@ describe("answer fields", () => {
     expect(partAnswers(["a", "b"], "Both are numbers.")).toEqual(["Both are numbers.", ""]);
   });
 
+  it("keeps searches to the notebook unless the learner asks for every one", () => {
+    const searched = (...events: ReadonlyArray<ReturnType<typeof call>>) => [
+      { user: "start", events },
+    ];
+    const scoped = { type: "searchesThisNotebook" as const };
+    expect(isDone(scoped, searched())).toBe(false);
+    expect(ruleVerdict(scoped, searched())?.inconclusive).toBe(true);
+    expect(isDone(scoped, searched(call("graph_search", { query: "bayes" })))).toBe(true);
+    expect(
+      ruleVerdict(
+        scoped,
+        searched(call("graph_search", { query: "bayes" }), call("review_due", {})),
+      )?.pass,
+    ).toBe(true);
+    expect(
+      ruleVerdict(
+        scoped,
+        searched(call("graph_search", {}), call("review_due", { allNotebooks: true })),
+      )?.pass,
+    ).toBe(false);
+
+    const all = { type: "reviewsAllNotebooks" as const };
+    expect(isDone(all, searched(call("graph_search", { allNotebooks: true })))).toBe(false);
+    expect(ruleVerdict(all, searched(call("review_due", {})))?.pass).toBe(false);
+    expect(
+      ruleVerdict(all, searched(call("review_due", {}), call("review_due", { allNotebooks: true })))
+        ?.pass,
+    ).toBe(true);
+  });
+
   it("fails a verdict that runs on as one block", () => {
     const check = { type: "verdictInShortPieces" as const };
     const concluded = (verdict: string) => [

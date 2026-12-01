@@ -4,13 +4,13 @@ import type {
   LearningReview,
   ProjectId,
 } from "@aprende/contracts";
+import { foldSearchQuery } from "@aprende/shared/paletteSearch";
 
-/** Every word must appear in the name or statement, as `graph_search` matches. */
+/** Every word must appear in the name or statement, ignoring case and accents. */
 export function propositionMatches(proposition: LearningProposition, query: string): boolean {
-  const haystack = `${proposition.name} ${proposition.statement}`.toLowerCase();
-  return query
-    .toLowerCase()
-    .split(/\s+/)
+  const haystack = foldSearchQuery(`${proposition.name} ${proposition.statement}`);
+  return foldSearchQuery(query)
+    .split(" ")
     .every((word) => haystack.includes(word));
 }
 

@@ -5,7 +5,8 @@ tutor teaches: worked examples first for a novice, with each new step's guess an
 its first check, a problem first for an experienced learner,
 the picture a guess needs given before the tutor asks for it, without its answer, checks and
 hints kept whatever the learner profile says, no learning-styles talk, the first-session
-profile questions, review problems that name the due propositions, notebook outline suggestions
+profile questions, review problems that name the due propositions, searches and reviews kept to
+the lesson's notebook unless the learner asks for every one, notebook outline suggestions
 made after measuring and only inside a notebook, a notebook's first session ending at its outline,
 a starting point written in short levelled phrases, a new notebook set up one question at a time,
 without asking again what the learner's opening already said, before the tutor names it, coding
@@ -21,11 +22,12 @@ Each sample runs your own `claude` or `codex` CLI, with your login, once per tut
 the same session. The tutor prompt plus the learner profile's section, composed by the same code
 the adapters use, is Claude's system prompt and Codex's developer instructions. A stub MCP server
 (`stub-mcp.ts`) offers the real `learn` tool descriptions, schemas and annotations from this
-checkout and returns the real tool result text. It refuses five things the server refuses, with the
-server's own message, by running its checks on each question, problem, plan and verdict: a draft
-the server rejects, a plan over new ground with no worked node, a worked node's check or problem
-before the learner has answered its predict, a check that needs a program the case's computer
-lacks, and a verdict it rejects, such as one on a match the app already graded.
+checkout and returns the real tool result text, or a case's canned search results; a search with
+`allNotebooks` gets the case's wider ones, as the server would. It refuses five things the server
+refuses, with the server's own message, by running its checks on each question, problem, plan and
+verdict: a draft the server rejects, a plan over new ground with no worked node, a worked node's
+check or problem before the learner has answered its predict, a check that needs a program the
+case's computer lacks, and a verdict it rejects, such as one on a match the app already graded.
 Other server refusals, such as a retest of a problem that does not exist, are not simulated.
 A scripted learner (`learnerReply` in `grade.ts`) answers each card the way the case's persona
 says, through aprende's own answer formatting, so runs differ only by what the tutor does.

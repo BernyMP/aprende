@@ -49,7 +49,7 @@ import {
   type LearningSubmitSolutionInput,
   type LearningThreadState,
   type LearningTutorPrompt,
-  type ProjectId,
+  ProjectId,
   type ThreadId,
 } from "@aprende/contracts";
 import * as HostProcess from "@aprende/shared/HostProcess";
@@ -74,6 +74,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { forgetRemovedThreadWorktree } from "../workspace/threadWorktree.ts";
+import { inNotebookScope, type NotebookScope, rankGraph } from "./graphSearch.ts";
 import {
   answerProblem,
   applyOutlineOps,
@@ -201,10 +202,15 @@ export class LearningService extends Context.Service<
         readonly edges: ReadonlyArray<LearningPlanEdge>;
       },
     ) => Effect.Effect<{ readonly version: number }, LearningError>;
-    readonly searchGraph: (input: {
-      readonly query?: string | undefined;
-      readonly limit?: number | undefined;
-    }) => Effect.Effect<LearningKnowledge, LearningError>;
+    /** Searches the calling session's notebook unless `allNotebooks`. */
+    readonly searchGraph: (
+      threadId: ThreadId,
+      input: {
+        readonly query?: string | undefined;
+        readonly limit?: number | undefined;
+        readonly allNotebooks?: boolean | undefined;
+      },
+    ) => Effect.Effect<LearningKnowledge, LearningError>;
     readonly recordGraph: (
       threadId: ThreadId,
       input: GraphRecordInput,
@@ -238,10 +244,14 @@ export class LearningService extends Context.Service<
       input: LearningSetTutorPromptInput,
     ) => Effect.Effect<LearningTutorPrompt, LearningError>;
     readonly getKnowledge: () => Effect.Effect<LearningKnowledgeView, LearningError>;
-    /** Propositions due for spaced review, the most overdue first. */
-    readonly dueForReview: (input: {
-      readonly limit?: number | undefined;
-    }) => Effect.Effect<LearningDueReviews, LearningError>;
+    /** Propositions due for spaced review, the most overdue first, scoped as `searchGraph` is. */
+    readonly dueForReview: (
+      threadId: ThreadId,
+      input: {
+        readonly limit?: number | undefined;
+        readonly allNotebooks?: boolean | undefined;
+      },
+    ) => Effect.Effect<LearningDueReviews, LearningError>;
     readonly snoozeReview: (input: LearningSnoozeReviewInput) => Effect.Effect<void, LearningError>;
     readonly getProfile: () => Effect.Effect<LearnerProfile, LearningError>;
     readonly updateProfile: (
@@ -322,7 +332,12 @@ interface PropositionRow {
   readonly name: string;
   readonly statement: string;
   readonly created_at: string;
-  readonly source_thread_ids: string | null;
+}
+
+interface SourceRow {
+  readonly proposition_id: string;
+  readonly thread_id: string;
+  readonly project_id: string | null;
 }
 
 interface SessionRow {
@@ -550,14 +565,15 @@ const checkInvocation = (platform: NodeJS.Platform, command: string) =>
     ? { command: "cmd.exe", args: ["/d", "/s", "/c", `(${command}) 2>&1`] }
     : { command: "/bin/sh", args: ["-c", `exec 2>&1\n${command}`] };
 
-const propositionView = (row: PropositionRow): LearningProposition => ({
+const propositionView = (
+  row: PropositionRow,
+  sources: ReadonlyArray<SourceRow>,
+): LearningProposition => ({
   id: row.proposition_id,
   name: row.name,
   statement: row.statement,
   createdAt: row.created_at,
-  sourceThreadIds: (row.source_thread_ids ?? "")
-    .split(",")
-    .filter((id) => id.length > 0) as Array<ThreadId>,
+  sourceThreadIds: sources.map((source) => source.thread_id as ThreadId),
 });
 
 const chainView = (row: ChainRow): LearningChain => ({
@@ -681,6 +697,12 @@ export const layer = Layer.effect(
       if (shell === null) return yield* fail("Could not find the session.");
       return shell.projectId;
     });
+
+    const projectOfThread = (threadId: ThreadId) =>
+      threads.getThreadShell(threadId).pipe(
+        Effect.map((shell) => shell?.projectId ?? null),
+        Effect.mapError(dbError("Could not find the session.")),
+      );
 
     // A topic id the outline no longer has, or a thread moved to another notebook, leaves the lesson loose.
     const lessonOf = Effect.fn("LearningService.lessonOf")(function* (threadId: ThreadId) {
@@ -962,49 +984,93 @@ export const layer = Layer.effect(
       },
     );
 
-    const listPropositions = Effect.fn("LearningService.listPropositions")(function* (where: {
-      readonly words: ReadonlyArray<string>;
-      readonly limit: number;
-    }) {
+    // A source's notebook is its session's, so a moved lesson takes what it taught along; the
+    // stored notebook answers for a session that is gone.
+    const readGraph = Effect.fn("LearningService.readGraph")(function* () {
       const rows = yield* sql<PropositionRow>`
-          SELECT p.proposition_id, p.name, p.statement, p.created_at,
-            (SELECT group_concat(s.thread_id) FROM learning_proposition_sources s
-              WHERE s.proposition_id = p.proposition_id) AS source_thread_ids
-          FROM learning_propositions p
-          ORDER BY p.created_at DESC
-        `;
-      const words = where.words.map((word) => word.toLowerCase());
-      return rows
-        .filter((row) => {
-          const haystack = `${row.name} ${row.statement}`.toLowerCase();
-          return words.every((word) => haystack.includes(word));
-        })
-        .slice(0, where.limit)
-        .map(propositionView);
+        SELECT proposition_id, name, statement, created_at FROM learning_propositions
+        ORDER BY created_at DESC
+      `;
+      const sources = yield* sql<SourceRow>`
+        SELECT s.proposition_id, s.thread_id, COALESCE(t.project_id, s.project_id) AS project_id
+        FROM learning_proposition_sources s
+        LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id
+        ORDER BY s.created_at
+      `;
+      const byProposition = Map.groupBy(sources, (source) => source.proposition_id);
+      return rows.map((row) => {
+        const own = byProposition.get(row.proposition_id) ?? [];
+        return {
+          view: propositionView(row, own),
+          notebookIds: own.map((source) => source.project_id),
+        };
+      });
     });
 
-    const chainsAmong = (ids: ReadonlySet<string> | null) =>
-      sql<ChainRow>`SELECT * FROM learning_chains ORDER BY created_at`.pipe(
-        Effect.map((rows) =>
-          rows.map(chainView).filter((chain) => ids === null || ids.has(chain.conclusion)),
+    const notebookScope = Effect.fn("LearningService.notebookScope")(function* (
+      threadId: ThreadId,
+      allNotebooks: boolean | undefined,
+      graph: ReadonlyArray<{ readonly notebookIds: ReadonlyArray<string | null> }>,
+    ) {
+      if (allNotebooks === true) return null;
+      const notebookId = yield* projectOfThread(threadId);
+      if (notebookId === null || (yield* managedFolders.isScratchProject(notebookId))) return null;
+      const liveNotebookIds = new Set<string>();
+      for (const id of new Set(graph.flatMap((entry) => entry.notebookIds))) {
+        if (id === null) continue;
+        const project = ProjectId.make(id);
+        if (
+          Option.isSome(yield* projects.getById(project)) &&
+          !(yield* managedFolders.isScratchProject(project))
+        )
+          liveNotebookIds.add(id);
+      }
+      return { notebookId, liveNotebookIds } satisfies NotebookScope;
+    });
+
+    const scopedGraph = Effect.fn("LearningService.scopedGraph")(function* (
+      threadId: ThreadId,
+      allNotebooks: boolean | undefined,
+    ) {
+      const graph = yield* readGraph();
+      const scope = yield* notebookScope(threadId, allNotebooks, graph);
+      return {
+        all: graph.map((entry) => entry.view),
+        inScope: graph.flatMap((entry) =>
+          inNotebookScope(entry.notebookIds, scope) ? [entry.view] : [],
         ),
-      );
+      };
+    });
+
+    /** Chains where any of `ids` is a premise or the conclusion. */
+    const chainsTouching = (ids: ReadonlyArray<string>) =>
+      ids.length === 0
+        ? Effect.succeed([])
+        : sql<ChainRow>`
+            SELECT * FROM learning_chains
+            WHERE conclusion_id IN ${sql.in(ids)}
+              OR EXISTS (SELECT 1 FROM json_each(premises_json) WHERE value IN ${sql.in(ids)})
+            ORDER BY created_at
+          `.pipe(Effect.map((rows) => rows.map(chainView)));
 
     const searchGraph: LearningService["Service"]["searchGraph"] = Effect.fn(
       "LearningService.searchGraph",
     )(
-      function* (input) {
-        const words = (input.query ?? "").split(/\s+/).filter((word) => word.length > 0);
-        const matches = yield* listPropositions({ words, limit: input.limit ?? 50 });
-        const chains = yield* chainsAmong(new Set(matches.map((entry) => entry.id)));
-        // Chains name their premises by id; return those propositions so the tutor can read them.
+      function* (threadId, input) {
+        const graph = yield* scopedGraph(threadId, input.allNotebooks);
+        const matches = rankGraph(graph.inScope, input.query ?? "", input.limit ?? 50);
         const found = new Set(matches.map((entry) => entry.id));
-        const premiseIds = new Set(chains.flatMap((chain) => chain.premises));
-        const premises = (yield* listPropositions({
-          words: [],
-          limit: Number.MAX_SAFE_INTEGER,
-        })).filter((entry) => premiseIds.has(entry.id) && !found.has(entry.id));
-        return { propositions: [...matches, ...premises], chains };
+        const chains = yield* chainsTouching([...found]);
+        // Chains name propositions by id; return the other end so the tutor can read them.
+        const linked = new Set(
+          chains
+            .flatMap((chain) => [...chain.premises, chain.conclusion])
+            .filter((id) => !found.has(id)),
+        );
+        return {
+          propositions: [...matches, ...graph.all.filter((entry) => linked.has(entry.id))],
+          chains,
+        };
       },
       Effect.mapError(dbError("Could not search the knowledge graph.")),
     );
@@ -1014,13 +1080,25 @@ export const layer = Layer.effect(
     )(function* (threadId, input) {
       const createdAt = yield* nowIso;
       const keys = new Map<string, string>();
+      const named = [
+        ...new Set([
+          ...input.propositions.flatMap((entry) =>
+            entry.sameAs === undefined ? [] : [entry.sameAs],
+          ),
+          ...input.chains.flatMap((chain) => [...chain.premises, chain.conclusion]),
+        ]),
+      ];
       const existing = new Set(
-        (yield* sql<{
-          proposition_id: string;
-        }>`SELECT proposition_id FROM learning_propositions`.pipe(
-          Effect.mapError(dbError("Could not read the knowledge graph.")),
-        )).map((row) => row.proposition_id),
+        named.length === 0
+          ? []
+          : (yield* sql<{ proposition_id: string }>`
+              SELECT proposition_id FROM learning_propositions
+              WHERE proposition_id IN ${sql.in(named)}
+            `.pipe(Effect.mapError(dbError("Could not read the knowledge graph.")))).map(
+              (row) => row.proposition_id,
+            ),
       );
+      const projectId = yield* projectOfThread(threadId);
       const inserts: Array<Effect.Effect<unknown, SqlError>> = [];
       for (const entry of input.propositions) {
         if (keys.has(entry.key)) return yield* fail(`Key "${entry.key}" appears twice.`);
@@ -1041,8 +1119,9 @@ export const layer = Layer.effect(
           );
         }
         inserts.push(sql`
-          INSERT OR IGNORE INTO learning_proposition_sources (proposition_id, thread_id, created_at)
-          VALUES (${keys.get(entry.key)!}, ${threadId}, ${createdAt})
+          INSERT OR IGNORE INTO learning_proposition_sources
+            (proposition_id, thread_id, project_id, created_at)
+          VALUES (${keys.get(entry.key)!}, ${threadId}, ${projectId}, ${createdAt})
         `);
       }
       const resolve = (reference: string) =>
@@ -1301,6 +1380,7 @@ export const layer = Layer.effect(
       const names = new Map(
         (yield* sql<{ proposition_id: string; name: string }>`
           SELECT proposition_id, name FROM learning_propositions
+          WHERE proposition_id IN ${sql.in([...new Set(draft.targets.map((target) => target.trim()))])}
         `.pipe(Effect.mapError(dbError("Could not read the knowledge graph.")))).map((row) => [
           row.proposition_id,
           row.name,
@@ -1894,8 +1974,9 @@ export const layer = Layer.effect(
       "LearningService.getKnowledge",
     )(
       function* () {
-        const propositions = yield* listPropositions({ words: [], limit: Number.MAX_SAFE_INTEGER });
-        const chains = yield* chainsAmong(null);
+        const propositions = (yield* readGraph()).map((entry) => entry.view);
+        const chains =
+          (yield* sql<ChainRow>`SELECT * FROM learning_chains ORDER BY created_at`).map(chainView);
         const sessions = yield* sql<SessionRow>`
           SELECT thread_id, project_id, title, created_at FROM orchestration_v2_projection_threads
           WHERE deleted_at IS NULL AND thread_id IN (
@@ -1922,17 +2003,14 @@ export const layer = Layer.effect(
     const dueForReview: LearningService["Service"]["dueForReview"] = Effect.fn(
       "LearningService.dueForReview",
     )(
-      function* (input) {
+      function* (threadId, input) {
+        const graph = yield* scopedGraph(threadId, input.allNotebooks);
+        const names = new Map(graph.inScope.map((proposition) => [proposition.id, proposition]));
         const due = (yield* reviewsOf(null))
           .map(({ view }) => view)
-          .filter((view) => view.due)
+          .filter((view) => view.due && names.has(view.propositionId))
           .toSorted((left, right) => left.dueAt.localeCompare(right.dueAt));
         const shown = due.slice(0, input.limit ?? 20);
-        const names = new Map(
-          (yield* listPropositions({ words: [], limit: Number.MAX_SAFE_INTEGER })).map(
-            (proposition) => [proposition.id, proposition],
-          ),
-        );
         return {
           total: due.length,
           propositions: shown.flatMap((view) => {
