@@ -15,6 +15,7 @@ import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import {
   getOnboardingProviderState,
+  type OnboardingProviderState,
   resolveOnboardingProviderInstallCommand,
   resolveOnboardingProviderLoginCommand,
   selectOnboardingProvidersByDriver,
@@ -123,7 +124,7 @@ export function WelcomeWizard({
       disablePointerDismissal
       onOpenChange={(_, event) => {
         event.cancel();
-        if (event.reason === "close-press") void finish();
+        if (event.reason === "close-press" || event.reason === "escape-key") void finish();
       }}
     >
       <WizardPopup
@@ -477,6 +478,7 @@ function TutorList({
   });
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const [setup, setSetup] = useState<TutorSetup | null>(null);
+  const [checkedFrom, setCheckedFrom] = useState<OnboardingProviderState | null>(null);
 
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- asks the environment to check its tutor apps again when setup shows them
   useEffect(() => {
@@ -485,6 +487,8 @@ function TutorList({
 
   const byDriver = selectOnboardingProvidersByDriver(providers);
   const tutors = allowedTutors(serverConfig);
+  const setupState = setup === null ? null : getOnboardingProviderState(byDriver.get(setup.driver));
+  const unchanged = checkedFrom !== null && checkedFrom === setupState;
   return (
     <section>
       {machineLabel === null ? null : <h2 className="mb-2 text-sm font-medium">{machineLabel}</h2>}
@@ -500,6 +504,7 @@ function TutorList({
               setupAvailable={serverConfig !== null}
               onShowSetup={() => {
                 if (provider === undefined || serverConfig === null) return;
+                setCheckedFrom(null);
                 setSetup({
                   driver,
                   command: provider.installed
@@ -522,7 +527,19 @@ function TutorList({
         <TutorSetupCommand
           setup={setup}
           computer={onThisComputer ? "this computer" : (machineLabel ?? "that computer")}
-          onCheckAgain={() => void refreshProviders({ environmentId, input: {} })}
+          checkResult={
+            !unchanged
+              ? null
+              : setupState === "signIn"
+                ? "Still not signed in."
+                : "Still not found."
+          }
+          onCheckAgain={async () => {
+            const before = setupState;
+            setCheckedFrom(null);
+            await refreshProviders({ environmentId, input: {} });
+            setCheckedFrom(before);
+          }}
           onClose={() => {
             setSetup(null);
             void refreshProviders({ environmentId, input: {} });
@@ -572,7 +589,7 @@ function TutorRow({
     provider === undefined
       ? null
       : state === "install"
-        ? "Not installed."
+        ? "Not found. Already installed? Set its path in Settings, under Tutor."
         : state === "signIn"
           ? "Not signed in."
           : state === "disabled"
@@ -598,7 +615,7 @@ function TutorRow({
       </div>
       <div className="shrink-0">
         {state === "ready" ? (
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success-foreground">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-primary">
             <CheckIcon className="size-3.5" />
             Ready
           </span>
@@ -623,12 +640,14 @@ function TutorRow({
 function TutorSetupCommand({
   setup,
   computer,
+  checkResult,
   onCheckAgain,
   onClose,
 }: {
   readonly setup: TutorSetup;
   readonly computer: string;
-  readonly onCheckAgain: () => void;
+  readonly checkResult: string | null;
+  readonly onCheckAgain: () => Promise<void>;
   readonly onClose: () => void;
 }) {
   const { copyToClipboard, isCopied } = useCopyToClipboard();
@@ -640,11 +659,14 @@ function TutorSetupCommand({
       <code className="mt-2 block rounded bg-muted px-2 py-1.5 font-mono text-xs break-all">
         {setup.command}
       </code>
-      <div className="mt-2 flex justify-end gap-1">
+      <div className="mt-2 flex items-center justify-end gap-1">
+        {checkResult === null ? null : (
+          <p className="mr-auto text-xs text-muted-foreground">{checkResult}</p>
+        )}
         <Button size="xs" variant="ghost" onClick={() => copyToClipboard(setup.command)}>
           {isCopied ? "Copied" : "Copy"}
         </Button>
-        <Button size="xs" variant="ghost" onClick={onCheckAgain}>
+        <Button size="xs" variant="ghost" onClick={() => void onCheckAgain()}>
           Check again
         </Button>
         <Button size="xs" variant="ghost-muted" onClick={onClose}>

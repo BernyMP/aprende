@@ -2,7 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@aprende/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -114,11 +114,18 @@ it("pairs first when this browser has no aprende of its own, then shows that com
   expect(state.newNotebook).not.toHaveBeenCalled();
 });
 
-it("looking around first finishes setup without creating a notebook", async () => {
+it.each([
+  [
+    "looking around first",
+    () => userEvent.click(page.getByRole("button", { name: "I'll look around first." })),
+  ],
+  ["Escape", () => userEvent.keyboard("{Escape}")],
+])("%s finishes setup without creating a notebook", async (_, leave) => {
   setup();
   await using screen = await mount(true);
   await userEvent.click(screen.getByRole("button", { name: "Continue" }));
-  await userEvent.click(screen.getByRole("button", { name: "I'll look around first." }));
+  await expect.element(screen.getByRole("heading", { name: /What do you want/ })).toBeVisible();
+  await leave();
   await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
   expect(state.completeOnboarding).toHaveBeenCalledOnce();
   expect(state.newNotebook).not.toHaveBeenCalled();
