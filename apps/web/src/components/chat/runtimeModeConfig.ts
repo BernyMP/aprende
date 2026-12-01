@@ -1,4 +1,8 @@
-import type { RuntimeMode } from "@aprende/contracts";
+import {
+  DEFAULT_RUNTIME_MODE,
+  type ManagedPolicySummary,
+  type RuntimeMode,
+} from "@aprende/contracts";
 
 export const runtimeModeConfig: Record<RuntimeMode, { label: string }> = {
   "approval-required": { label: "Supervised" },
@@ -19,4 +23,16 @@ export function resolveCompatibleRuntimeMode(
       ? runtimeModeOptions.filter((mode) => supportedRuntimeModes.includes(mode))
       : runtimeModeOptions;
   return { modes, mode: modes.includes(runtimeMode) ? runtimeMode : (modes[0] ?? runtimeMode) };
+}
+
+/**
+ * The mode a new lesson starts in. Learners cannot see or reset the default, so one saved by an
+ * earlier version is ignored; under a managed policy the server's default, already lowered to the
+ * policy's ceiling, still applies.
+ */
+export function newLessonRuntimeMode(
+  configured: RuntimeMode,
+  managedPolicy: ManagedPolicySummary | undefined,
+): RuntimeMode {
+  return managedPolicy === undefined ? DEFAULT_RUNTIME_MODE : configured;
 }

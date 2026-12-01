@@ -6,7 +6,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import { memo, useRef, useState } from "react";
-import { InfoIcon, XIcon } from "lucide-react";
+import { ChevronRightIcon, InfoIcon, XIcon } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -143,9 +143,13 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
         <AlertDescription>
           <div className="flex flex-col gap-2">
             <Collapsible>
-              <CollapsibleTrigger render={<InlineButton />}>Details</CollapsibleTrigger>
+              <CollapsibleTrigger className="flex items-center gap-1 font-medium hover:underline data-panel-open:[&_svg]:rotate-90">
+                <ChevronRightIcon className="size-3.5 transition-transform" aria-hidden />
+                Details
+              </CollapsibleTrigger>
               <CollapsiblePanel>
-                <p className="whitespace-pre-wrap pt-1">
+                {/* Wraps at the banner's width instead of widening it. */}
+                <p className="whitespace-pre-wrap pt-1 contain-inline-size">
                   {providerName}: {message}
                 </p>
               </CollapsiblePanel>

@@ -137,8 +137,6 @@ function CheckoutGroupingSelect({ member }: { member: SidebarProjectGroupMember 
   );
 }
 
-export type ProjectSettingsCategory = "general" | "project";
-
 interface ProjectSelection {
   readonly key: string;
   readonly environmentId: EnvironmentId | null;
@@ -652,7 +650,7 @@ function ProjectDetail({
             </>
           ) : null}
         </SettingsSection>
-        <ProjectDefaultsSettings category="project" />
+        <ProjectDefaultsSettings />
         {checkoutChoices}
         <SettingsSection title="Danger">
           <SettingsRow

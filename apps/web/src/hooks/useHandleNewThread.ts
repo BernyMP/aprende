@@ -27,6 +27,7 @@ import {
   resolveNewThreadModelSelectionOverride,
 } from "../lib/chatThreadActions";
 import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
+import { newLessonRuntimeMode } from "../components/chat/runtimeModeConfig";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../state/server";
 import { resolveThreadRouteTarget } from "../threadRoutes";
@@ -151,7 +152,10 @@ export function createNewThreadHandler(router: AnyRouter) {
     const projectDefaultModelSelection = fallbackResolution.fallback
       ? fallbackResolution.selection
       : configuredDefaultModelSelection;
-    const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
+    const defaultRuntimeMode = newLessonRuntimeMode(
+      projectSettings.settings.defaultRuntimeMode,
+      environmentServerConfigs.get(projectRef.environmentId)?.managedPolicy,
+    );
     const resolveModelSelectionOverride = (destinationDraftId: DraftId) =>
       resolveNewThreadModelSelectionOverride({
         projectDefaultSelection: projectDefaultModelSelection ?? null,

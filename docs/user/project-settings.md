@@ -1,5 +1,8 @@
 # Settings and project overrides
 
+Most settings on this page, including Providers and Notebooks, appear with
+[developer options](./learning.md#developer-options) on.
+
 On web and desktop, the "Applying settings for …" sentence at the top of Settings pages picks
 the project and environment a change applies to. Pages that only hold device preferences, such as
 Appearance, don't show it. They start at **All notebooks** and **All environments**

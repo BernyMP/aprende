@@ -3,6 +3,9 @@
 Give the agent a task in the composer. Add files, quote a previous response, or
 include a skill when the task needs more context.
 
+The General, Keybindings and Providers settings this page names appear with
+[developer options](./learning.md#developer-options) on.
+
 Messages can contain up to 120,000 characters. Longer drafts stay in the composer
 so you can shorten them or split them into several messages.
 

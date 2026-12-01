@@ -6,6 +6,9 @@ API key or account credential. Start with the default provider for one account;
 [provider setup](./install.md#providers) covers installation and shared provider
 settings.
 
+**Settings > Providers**, used below, appears with
+[developer options](./learning.md#developer-options) on.
+
 ## Separate accounts or configurations
 
 Use a separate Claude config directory for each account. This also works for named

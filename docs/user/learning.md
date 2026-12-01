@@ -84,8 +84,8 @@ aprende opens on **Notebooks**. The notebook you studied last comes first, under
 you left off**, and the rest follow, each with how much of it you have learned and the topic to
 study next. The button on each card takes you to its next step. Come back with the aprende mark
 at the top left of any page or `mod+alt+l` (customize `notebooks.open` in
-**Settings → Keybindings**). **Search**, **Knowledge**, **Usage** and **Settings** are at the top
-of this page.
+[**Settings → Keybindings**](#developer-options)). **Search**, **Knowledge**, **Usage** and
+**Settings** are at the top of this page.
 
 aprende keeps track of your lessons for you: you pick a notebook and a topic, and it opens the
 right lesson. There is no list of lessons to manage. To see and arrange every lesson yourself,
@@ -135,8 +135,9 @@ Sessions started outside a notebook have no outline.
 
 **Knowledge** lists everything your sessions have recorded, newest first. Open it from the
 Notebooks page or the command palette, or press `mod+alt+k` (customize `knowledge.open` in
-**Settings → Keybindings**). Each idea shows what it follows from and the sessions that taught it;
-open a session to reread how it was taught. Search, or pick a subject, to narrow the list.
+[**Settings → Keybindings**](#developer-options)). Each idea shows what it follows from and the
+sessions that taught it; open a session to reread how it was taught. Search, or pick a subject, to
+narrow the list.
 
 To practice, select the ideas you want and choose **Practice**. aprende starts a session in the
 subject that taught them most recently, or another subject you pick, and the tutor starts posing
@@ -149,8 +150,8 @@ an idea back from memory just as it starts to fade is what makes it last.
 
 Each idea shows when its next review is. **Due for review** lists the ones due now; open it from
 **Knowledge**, from the command palette (**Review what's due**), or press `mod+alt+r` (customize
-`knowledge.review` in **Settings → Keybindings**). **Review** starts a session on the most overdue
-ideas, up to 10, where the tutor asks you to recall them.
+`knowledge.review` in [**Settings → Keybindings**](#developer-options)). **Review** starts a
+session on the most overdue ideas, up to 10, where the tutor asks you to recall them.
 
 How a review goes sets the next one. Solving a problem without hints sends the idea twice as far
 out; needing hints keeps the same gap; a miss starts it over at the shortest gap. Practicing an idea before it is due does not count toward its schedule. The first gap

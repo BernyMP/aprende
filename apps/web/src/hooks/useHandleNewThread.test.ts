@@ -93,8 +93,10 @@ vi.mock("@aprende/client-runtime/environment", () => ({
   scopeThreadRef: (environmentId: string, threadId: string) => ({ environmentId, threadId }),
 }));
 vi.mock("@aprende/contracts", () => ({
+  clampManagedRuntimeMode: (_policy: unknown, mode: string) => mode,
   DEFAULT_RUNTIME_MODE: "default",
   DEFAULT_SERVER_SETTINGS: {},
+  isManagedSettingPath: () => false,
 }));
 vi.mock("@aprende/shared/projectSettings", () => ({
   resolveProjectSettings: (settings: Record<string, unknown>) => ({

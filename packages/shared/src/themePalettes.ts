@@ -121,7 +121,7 @@ const SCHOLAR_LIGHT_COLORS: ThemeColors = {
   searchMatchActiveForeground: "#21180a",
   sidebar: "#eceef1",
   sidebarForeground: "#1a1d22",
-  sidebarMutedForeground: "#5b636e",
+  sidebarMutedForeground: "#565e69",
   sidebarControlSurface: "#e2e4e7",
   sidebarRowHover: "#e2e4e7",
   sidebarRowActive: "#dbdde0",
