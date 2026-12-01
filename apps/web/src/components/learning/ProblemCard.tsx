@@ -218,15 +218,19 @@ function MatchItems(props: {
                 <ToggleGroup
                   aria-labelledby={labelId}
                   className="flex-wrap"
+                  variant="default"
+                  size="sm"
                   value={value === null ? [] : [value]}
                   onValueChange={(next) => onPick(index, toPick(next[0]))}
                 >
                   {match.options.map((option, at) => (
-                    <Toggle key={option} value={String(at)}>
+                    <Toggle key={option} value={String(at)} variant="choice">
                       <LabelMarkdown text={option} />
                     </Toggle>
                   ))}
-                  <Toggle value={DONT_KNOW}>I don't know</Toggle>
+                  <Toggle value={DONT_KNOW} variant="pill">
+                    I don't know
+                  </Toggle>
                 </ToggleGroup>
               ) : (
                 <div className="w-full sm:w-64">
