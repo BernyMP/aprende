@@ -55,6 +55,7 @@ describe("rankGraph", () => {
       ["Roots", "Double roots", "Discriminant"],
     ],
     ["keeps one-letter words when nothing else is asked", "x", ["Quadratic formula"]],
+    ["matches a lone one-letter word only whole", "a", ["Double roots", "Roots", "Discriminant"]],
     [
       "lists the most recent for an empty query",
       "  ",
@@ -221,6 +222,23 @@ describe("rankGraph", () => {
       ],
       // "vm" matches only the whole word, so it ranks "Scale units" first but finds nothing alone.
       [["scale vm", ["Scale units", "Scale sets"]]],
+    ],
+    [
+      "acronyms beside longer words",
+      [
+        entry("VMs are IaaS", "You manage the operating system.", "2026-01-01"),
+        entry("Scale sets", "Many VMs grow together.", "2026-01-02"),
+        entry("APIs", "Programs call each other through them.", "2026-01-03"),
+        entry("Regions", "Datacenters near each other.", "2026-01-04"),
+        entry("Management of the cloud", "What you do to keep it running.", "2026-01-05"),
+      ],
+      // Two or three capitals are an acronym and find entries as a longer word does.
+      [
+        ["VM sizes", ["VMs are IaaS", "Scale sets"]],
+        ["API gateway", ["APIs"]],
+        ["what is a VM", ["VMs are IaaS", "Management of the cloud", "Scale sets"]],
+        ["vm sizes", []],
+      ],
     ],
   ] as const)("finds what a query is about in %s", (_, graph, rows) => {
     for (const [query, expected] of rows)

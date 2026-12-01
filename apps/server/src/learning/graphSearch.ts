@@ -17,27 +17,36 @@ const words = (text: string) =>
     .split(NOT_A_WORD)
     .filter((word) => word.length > 0);
 
-/** One-letter words ("a", "y") say little, so they count only when nothing else is asked. */
+// "VM", "API": every letter a capital, in the query as typed. "The" or "De" opening a sentence is not.
+const ACRONYM = /^\p{Lu}{2,3}$/u;
+
+/**
+ * Folded query words, each marked when typed as an acronym. One-letter words ("a", "y") say little,
+ * so they count only when nothing else is asked.
+ */
 const queryWords = (query: string) => {
-  const all = [...new Set(words(query))];
-  const longer = all.filter((word) => Array.from(word).length > 1);
-  return longer.length > 0 ? longer : all;
+  const all = new Map<string, boolean>();
+  for (const typed of query.normalize("NFC").split(NOT_A_WORD))
+    for (const word of words(typed)) all.set(word, all.get(word) === true || ACRONYM.test(typed));
+  const asked = [...all].map(([word, acronym]) => ({ word, acronym }));
+  const longer = asked.filter(({ word }) => Array.from(word).length > 1);
+  return longer.length > 0 ? longer : asked;
 };
 
 const isShort = (word: string) => !UNSPACED.test(word) && Array.from(word).length < 4;
 
-/** A word starts a field word; beside longer words a short one ("de", "the") must be whole. */
-const matcher = (word: string, wholeIfShort: boolean): ((fieldWord: string) => boolean) => {
+/** A word starts a field word, except a one-letter word or a short one beside longer ones. */
+const matcher = (word: string, whole: boolean): ((fieldWord: string) => boolean) => {
   if (UNSPACED.test(word)) return (fieldWord) => fieldWord.includes(word);
-  if (wholeIfShort && isShort(word)) return (fieldWord) => fieldWord === word;
+  if (whole || Array.from(word).length === 1) return (fieldWord) => fieldWord === word;
   return (fieldWord) => fieldWord.startsWith(word);
 };
 
 /**
  * Best first: a query word in the name scores 2, in the statement 1, then words matched, then
- * newest. Beside longer words a short one only ranks what they found, and one in over half the
- * entries counts only when the rest find nothing. Entries matching under half the best's longer
- * words drop out, unless one is in their name.
+ * newest. Beside longer words or acronyms a short one only ranks what they found; one in over half
+ * the entries counts only when the rest find nothing. Entries matching under half the best's
+ * finding words drop out, unless one is in their name.
  */
 export function rankGraph<T extends Searchable>(
   entries: ReadonlyArray<T>,
@@ -54,15 +63,17 @@ export function rankGraph<T extends Searchable>(
     statement: words(entry.statement),
   }));
   const asked = queryWords(query);
-  const hasLong = asked.some((word) => !isShort(word));
+  const finds = (word: (typeof asked)[number]) => word.acronym || !isShort(word.word);
+  const hasLong = asked.some(finds);
   const scoredWords = asked.map((word) => {
-    const matches = matcher(word, hasLong);
+    const anchor = !hasLong || finds(word);
+    const matches = matcher(word.word, !anchor);
     const hits = fields.map(({ name, statement }) => ({
       inName: name.some(matches),
       inStatement: statement.some(matches),
     }));
     const found = hits.filter((hit) => hit.inName || hit.inStatement).length;
-    return { anchor: !hasLong || !isShort(word), hits, common: found * 2 > fields.length };
+    return { anchor, hits, common: found * 2 > fields.length };
   });
 
   const rank = (telling: typeof scoredWords) => {
