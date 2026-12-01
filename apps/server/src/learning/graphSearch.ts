@@ -6,7 +6,10 @@ interface Searchable {
   readonly createdAt: string;
 }
 
-const NOT_A_WORD = /[^\p{L}\p{N}]+/u;
+// Marks stay inside a word: Devanagari, Thai and vowelled Arabic write vowels with them.
+const NOT_A_WORD = /[^\p{L}\p{N}\p{M}]+/u;
+// Chinese, Japanese and Korean run words together, so their query words match anywhere.
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
 /** Case- and accent-folded words, so "ecuacion" finds "Ecuación". */
 const words = (text: string) =>
@@ -21,13 +24,19 @@ const queryWords = (query: string) => {
   return longer.length > 0 ? longer : all;
 };
 
-const anyStartsWith = (fieldWords: ReadonlyArray<string>, word: string) =>
-  fieldWords.some((fieldWord) => fieldWord.startsWith(word));
+const isShort = (word: string) => !UNSPACED.test(word) && Array.from(word).length < 4;
+
+/** Short words ("de", "the") match only whole words; longer ones also start a word. */
+const matcher = (word: string): ((fieldWord: string) => boolean) => {
+  if (UNSPACED.test(word)) return (fieldWord) => fieldWord.includes(word);
+  if (isShort(word)) return (fieldWord) => fieldWord === word;
+  return (fieldWord) => fieldWord.startsWith(word);
+};
 
 /**
- * Entries where some field word starts with some query word, best first: a query word in the
- * name scores 2 and in the statement 1, then more query words matched, then newest. An empty
- * query lists the newest.
+ * Best first: a query word in the name scores 2, in the statement 1, then words matched, then
+ * newest. Beside other words, one in over half the entries counts for nothing and a short one only
+ * ranks what a longer one found; entries matching under half the best's words drop out.
  */
 export function rankGraph<T extends Searchable>(
   entries: ReadonlyArray<T>,
@@ -37,22 +46,41 @@ export function rankGraph<T extends Searchable>(
   const newestFirst = entries.toSorted((left, right) =>
     right.createdAt.localeCompare(left.createdAt),
   );
-  const asked = queryWords(query);
-  if (asked.length === 0) return newestFirst.slice(0, limit);
-  return newestFirst
-    .flatMap((entry) => {
-      const name = words(entry.name);
-      const statement = words(entry.statement);
-      let weight = 0;
-      let matched = 0;
-      for (const word of asked) {
-        const inName = anyStartsWith(name, word);
-        const inStatement = anyStartsWith(statement, word);
-        weight += (inName ? 2 : 0) + (inStatement ? 1 : 0);
-        if (inName || inStatement) matched += 1;
-      }
-      return matched === 0 ? [] : [{ entry, weight, matched }];
-    })
+  if (query.trim().length === 0) return newestFirst.slice(0, limit);
+  const fields = newestFirst.map((entry) => ({
+    entry,
+    name: words(entry.name),
+    statement: words(entry.statement),
+  }));
+  const asked = queryWords(query).map((word) => {
+    const matches = matcher(word);
+    const hits = fields.map(({ name, statement }) => ({
+      inName: name.some(matches),
+      inStatement: statement.some(matches),
+    }));
+    const found = hits.filter((hit) => hit.inName || hit.inStatement).length;
+    return { short: isShort(word), hits, common: found * 2 > fields.length };
+  });
+  const rare = asked.filter((word) => !word.common);
+  const telling = asked.length > 1 && rare.length > 0 ? rare : asked;
+  const anchors = telling.some((word) => !word.short)
+    ? telling.filter((word) => !word.short)
+    : telling;
+  const scored = fields.flatMap(({ entry }, index) => {
+    const hit = (word: (typeof asked)[number]) => word.hits[index]!;
+    if (!anchors.some((word) => hit(word).inName || hit(word).inStatement)) return [];
+    let weight = 0;
+    let matched = 0;
+    for (const word of telling) {
+      const { inName, inStatement } = hit(word);
+      weight += (inName ? 2 : 0) + (inStatement ? 1 : 0);
+      if (inName || inStatement) matched += 1;
+    }
+    return [{ entry, weight, matched }];
+  });
+  const most = Math.max(0, ...scored.map(({ matched }) => matched));
+  return scored
+    .filter(({ matched }) => matched * 2 >= most)
     .toSorted((left, right) => right.weight - left.weight || right.matched - left.matched)
     .slice(0, limit)
     .map(({ entry }) => entry);
