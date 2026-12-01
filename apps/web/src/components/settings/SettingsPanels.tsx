@@ -43,7 +43,6 @@ import {
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { scopedIdleCompaction } from "./scopedSettings";
-import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import {
@@ -940,8 +939,6 @@ export function ThreadsSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <ProjectDefaultsSettings category="general" />
-
       <SettingsSection id="text-generation" title="Lesson titles">
         <SettingsRow
           serverScoped
@@ -1086,6 +1083,8 @@ export function ThreadsSettingsPanel() {
 
 export function AboutSettingsPanel() {
   const primaryPolicy = usePrimaryManagedPolicy();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
   return (
     <SettingsPageContainer>
       <SettingsSection id="about" title="App">
@@ -1120,14 +1119,27 @@ export function AboutSettingsPanel() {
           </>
         )}
         <SettingsRow
-          {...searchableSetting("diagnostics")}
-          description="Inspect processes, resource use, and logs."
+          {...searchableSetting("developer-options")}
+          description="Show advanced settings, the work log, the model picker and file commands."
           control={
-            <Button render={<Link to="/settings/diagnostics" />} size="sm" variant="outline">
-              View diagnostics
-            </Button>
+            <Switch
+              checked={settings.developerMode}
+              onCheckedChange={(checked) => updateSettings({ developerMode: Boolean(checked) })}
+              aria-label="Developer options"
+            />
           }
         />
+        {settings.developerMode ? (
+          <SettingsRow
+            {...searchableSetting("diagnostics")}
+            description="Inspect processes, resource use, and logs."
+            control={
+              <Button render={<Link to="/settings/diagnostics" />} size="sm" variant="outline">
+                View diagnostics
+              </Button>
+            }
+          />
+        ) : null}
       </SettingsSection>
 
       <SettingsSection id="legal" title="Legal">

@@ -1,23 +1,38 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  EnvironmentId,
-  LearnerProfile,
-  LearnerProfilePatch,
-  LearningTutorPrompt,
+import {
+  AuthSettingsWriteScope,
+  type EnvironmentId,
+  type LearnerProfile,
+  type LearnerProfilePatch,
+  type LearningTutorPrompt,
+  ProviderDriverKind,
+  type ServerProvider,
 } from "@aprende/contracts";
 import { LEARNER_INTERESTS_MAX_CHARS, LEARNER_LANGUAGE_MAX_CHARS } from "@aprende/contracts";
+import { resolvePastedPath } from "@aprende/shared/path";
 import { useState } from "react";
 
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import {
+  useEnvironmentSettings,
+  usePersistEnvironmentProviderInstanceMutation,
+} from "~/hooks/useSettings";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { formatProviderDriverKindLabel } from "../../providerModels";
+import { useEnvironmentProviders } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { getProviderStatusMessage } from "../chat/ProviderStatusBanner";
 import { Button } from "../ui/button";
+import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { toastManager } from "../ui/toast";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
+import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
 const NOT_SET = "unset";
@@ -70,6 +85,8 @@ export function TutorSettingsPanel() {
   );
   return (
     <SettingsPageContainer>
+      <ProjectDefaultsSettings category="general" />
+      {environmentId === null ? null : <TutorAppSection environmentId={environmentId} />}
       <LearnerProfileSection environmentId={environmentId} />
       <FoldedSettingsSection
         id="tutor-prompt"
@@ -275,5 +292,82 @@ function TutorPromptEditor(props: {
         </span>
       </div>
     </>
+  );
+}
+
+// The tutor runs the learner's own CLI; these are the drivers whose settings take a binary path.
+const BINARY_PATH_DRIVERS: ReadonlySet<ProviderDriverKind> = new Set([
+  ProviderDriverKind.make("claudeAgent"),
+  ProviderDriverKind.make("codex"),
+]);
+
+/** Whether each tutor CLI starts, with the one fix a learner may need: where its binary is. */
+function TutorAppSection(props: { readonly environmentId: EnvironmentId }) {
+  const { environmentId } = props;
+  const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
+  const settings = useEnvironmentSettings(environmentId);
+  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const persist = usePersistEnvironmentProviderInstanceMutation(environmentId);
+  const tutors = providers.filter(
+    (provider) => provider.enabled && BINARY_PATH_DRIVERS.has(provider.driver),
+  );
+  if (tutors.length === 0) return null;
+
+  const saveBinaryPath = async (provider: ServerProvider, binaryPath: string) => {
+    const instance = settings.providerInstances?.[provider.instanceId] ?? {
+      driver: provider.driver,
+    };
+    const config =
+      typeof instance.config === "object" && instance.config !== null
+        ? (instance.config as Record<string, unknown>)
+        : {};
+    const { binaryPath: _previous, ...rest } = config;
+    const result = await persist({
+      operation: "upsert",
+      instanceId: provider.instanceId,
+      instance: { ...instance, config: binaryPath === "" ? rest : { ...rest, binaryPath } },
+    });
+    if (result._tag === "Failure") {
+      toastManager.add({ type: "error", title: "Could not save the binary path" });
+    }
+  };
+
+  return (
+    <SettingsSection id="tutor-app" title="Tutor app">
+      {tutors.map((provider) => {
+        const name = provider.displayName?.trim() || formatProviderDriverKindLabel(provider.driver);
+        const config = settings.providerInstances?.[provider.instanceId]?.config;
+        const binaryPath =
+          typeof config === "object" &&
+          config !== null &&
+          typeof (config as { binaryPath?: unknown }).binaryPath === "string"
+            ? (config as { binaryPath: string }).binaryPath
+            : "";
+        return (
+          <SettingsRow
+            key={provider.instanceId}
+            title={name}
+            description={
+              provider.status === "ready"
+                ? `Ready${provider.version ? `, version ${provider.version}` : ""}.`
+                : getProviderStatusMessage(provider)
+            }
+            control={
+              <DraftInput
+                size="sm"
+                className="w-full sm:w-56"
+                value={binaryPath}
+                onCommit={(next) => void saveBinaryPath(provider, next.trim())}
+                normalizeDraft={resolvePastedPath}
+                placeholder={provider.driver === "codex" ? "codex" : "claude"}
+                spellCheck={false}
+                disabled={!canWrite}
+                aria-label={`${name} binary path`}
+              />
+            }
+          />
+        );
+      })}
+    </SettingsSection>
   );
 }

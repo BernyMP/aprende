@@ -1,7 +1,10 @@
 # Keybindings
 
-Customize shortcuts in **Settings → Keybindings** on web and desktop. That page
-also lists the command IDs and defaults available in your version.
+Customize shortcuts in **Settings → Keybindings** on web and desktop, shown with
+[developer options](./learning.md#developer-options) on. That page also lists the command IDs and
+defaults available in your version. File search (`mod+p`, `mod+shift+f`), **Copy lesson**
+(`mod+shift+c`) and new lesson in the current notebook (`mod+shift+n`) work only with developer
+options on.
 
 ## Composer controls
 

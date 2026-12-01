@@ -36,6 +36,7 @@ describe("new thread commands", () => {
       ...DEFAULT_CLIENT_SETTINGS,
       boringSidebarEnabled: scenario.mode === "boring",
       legacySidebarEnabled: scenario.mode === "legacy",
+      developerMode: true,
     });
     using _projects = vi
       .spyOn(entities, "readProjects")

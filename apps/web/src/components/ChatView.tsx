@@ -2124,6 +2124,7 @@ export default function ChatView(props: ChatViewProps) {
       ...rightPanelShortcuts,
       ...threadLifecycleShortcuts,
       "thread.copyReference": ({ event }) => {
+        if (!settings.developerMode) return false;
         if (!event.repeat) copyActiveThreadReference();
       },
       "chat.find": () => {

@@ -52,6 +52,8 @@ interface ComposerPrimaryActionsProps {
   compactBeforeSendTokens?: number | null;
   keepFullHistory?: boolean;
   onToggleKeepFullHistory?: () => void;
+  /** Off for learners: compaction before a send still happens, without the toggle to skip it. */
+  compactToggleVisible?: boolean;
 }
 
 const formatPendingPrimaryActionLabel = (input: {
@@ -106,6 +108,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   compactBeforeSendTokens = null,
   keepFullHistory = false,
   onToggleKeepFullHistory,
+  compactToggleVisible = true,
 }: ComposerPrimaryActionsProps) {
   const pointerFocusProps = preserveComposerFocusOnPointerDown
     ? { onPointerDown: preventPointerFocus }
@@ -352,7 +355,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       <TooltipPopup>{submitTooltip}</TooltipPopup>
     </Tooltip>
   );
-  if (compactTokens === null) return submit;
+  if (compactTokens === null || !compactToggleVisible) return submit;
 
   return (
     <div data-chat-composer-compact-send="true" className="flex items-center gap-2">

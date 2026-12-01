@@ -1348,7 +1348,7 @@ describe("deriveMessagesTimelineRows", () => {
       createdAt: time(second),
       entry: { id, createdAt: time(second), runId, label: "Ran command", tone: "tool" },
     });
-    const rows = (expandedRunIds: ReadonlySet<RunId>) =>
+    const rows = (expandedRunIds: ReadonlySet<RunId>, showWorkLog?: boolean) =>
       deriveMessagesTimelineRows({
         timelineEntries: [
           message("prompt", 0, "user", "turn_start"),
@@ -1362,6 +1362,7 @@ describe("deriveMessagesTimelineRows", () => {
         expandedRunIds,
         turnDiffSummaries: [],
         supportsConversationRollback: false,
+        ...(showWorkLog === undefined ? {} : { showWorkLog }),
       });
 
     const segmentKey = RunId.make(`${runId}:steer:steer`);
@@ -1382,6 +1383,12 @@ describe("deriveMessagesTimelineRows", () => {
       "steer",
       `turn-fold:${segmentKey}`,
       "work-after-steer",
+      "final",
+    ]);
+    // Without the work log, folded work stays hidden even for a fold left expanded.
+    expect(rows(new Set([runId, segmentKey]), false).map((row) => row.id)).toEqual([
+      "prompt",
+      "steer",
       "final",
     ]);
   });

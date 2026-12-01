@@ -66,6 +66,8 @@ export function ComposerControlsBar(props: {
   onModelPickerOpenChange: (open: boolean) => void;
   modelPickerIconClassName: string | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
+  /** Off for learners, who choose the tutor in Settings → Tutor; a provider problem still shows. */
+  modelPickerVisible: boolean;
 }) {
   const {
     environmentId,
@@ -173,6 +175,7 @@ export function ComposerControlsBar(props: {
       onOpenProviderSetup={onOpenProviderSetup}
     />
   );
+  if (!showProviderUnavailable && !props.modelPickerVisible) return null;
   return showProviderUnavailable ? (
     <ComposerControl
       type="button"

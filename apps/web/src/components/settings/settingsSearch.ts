@@ -41,11 +41,14 @@ export interface SettingsSearchItem {
   readonly macOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
+  /** A row on a learner page that only shows with developer options on. */
+  readonly developerOnly?: boolean;
   readonly secondary?: boolean;
 }
 
 export interface SettingsSearchAvailability {
   readonly hasProviderSettingsEnvironment: boolean;
+  readonly developerMode: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -81,10 +84,20 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   },
 ];
 
-// Detail pages (Diagnostics, SnapShots) stay routable but are not offered in search.
-const SETTINGS_NAV_PATHS: ReadonlySet<SettingsPath> = new Set(
-  SETTINGS_NAV_GROUPS.flatMap((group) => group.paths),
-);
+// The rest of Settings shows with developer options on; its pages stay routable either way.
+const LEARNER_SETTINGS_PATHS: ReadonlySet<SettingsPath> = new Set([
+  "/settings/tutor",
+  "/settings/appearance",
+  "/settings/about",
+]);
+
+export function settingsNavGroups(developerMode: boolean): typeof SETTINGS_NAV_GROUPS {
+  if (developerMode) return SETTINGS_NAV_GROUPS;
+  return SETTINGS_NAV_GROUPS.map((group) => ({
+    ...group,
+    paths: group.paths.filter((path) => LEARNER_SETTINGS_PATHS.has(path)),
+  })).filter((group) => group.paths.length > 0);
+}
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
@@ -126,7 +139,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "project-defaults",
     title: "Notebook defaults and overrides",
-    to: "/settings/threads",
+    to: "/settings/tutor",
     scope: "project-defaults",
     searchTerms: ["model workspace environments projects project inheritance checkout threads"],
   },
@@ -139,9 +152,17 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "default-model",
     title: "Default model",
-    to: "/settings/threads",
+    to: "/settings/tutor",
     scope: "project-defaults",
-    searchTerms: ["new lesson notebook thread project provider reasoning effort"],
+    searchTerms: [
+      "new lesson notebook thread project provider reasoning effort tutor claude codex",
+    ],
+  },
+  {
+    id: "tutor-app",
+    title: "Tutor app",
+    to: "/settings/tutor",
+    searchTerms: ["provider claude codex binary path install not found could not start problem"],
   },
   {
     id: "color-scheme",
@@ -319,6 +340,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Diagnostics",
     to: "/settings/about",
     searchTerms: ["logs traces processes resource history failures spans cpu memory"],
+    developerOnly: true,
+  },
+  {
+    id: "developer-options",
+    title: "Developer options",
+    to: "/settings/about",
+    searchTerms: [
+      "advanced settings work log file commands providers keybindings archive diagnostics model picker",
+    ],
   },
   {
     id: "credits",
@@ -464,13 +494,18 @@ export function searchableSetting(id: SettingsSearchItemId): {
   return { id: anchorId, title };
 }
 
+/** Detail pages (Diagnostics, SnapShots) stay routable but are not offered in search. */
 export function filterAvailableSettingsSearchItems(
   availability: SettingsSearchAvailability,
 ): ReadonlyArray<SettingsSearchItem> {
   const items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS;
+  const navPaths = new Set(
+    settingsNavGroups(availability.developerMode).flatMap((group) => group.paths),
+  );
   return items.filter(
     (item) =>
-      SETTINGS_NAV_PATHS.has(item.to) &&
+      navPaths.has(item.to) &&
+      (!item.developerOnly || availability.developerMode) &&
       (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment),
   );
 }

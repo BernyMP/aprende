@@ -1,8 +1,9 @@
 # Working with threads
 
 aprende has no sidebar by default: [notebooks](./learning.md#notebooks) keep track of your lessons.
-The lesson list is a sidebar that lists every lesson, with pin, snooze and settle. Turn it on in
-**Settings → General → Sidebar → Lesson list**. The sections on pinning, reordering, settling and
+The lesson list is a sidebar that lists every lesson, with pin, snooze and settle. Turn on
+[developer options](./learning.md#developer-options), then **Settings → General → Sidebar →
+Lesson list**. The sections on pinning, reordering, settling and
 snoozing below describe it.
 
 Use a new thread for a separate task.
@@ -175,8 +176,8 @@ On mobile, the thread list search also lists message matches and opens them at
 the matching message; on an iPad with a keyboard, `Cmd+K` opens the same
 palette.
 
-Use **Settings → Keybindings** to find or customize shortcuts for searching files
-and copying a thread link, which opens the thread from anywhere you paste it and pastes into a
+With [developer options](./learning.md#developer-options) on, use **Settings → Keybindings** to
+find or customize shortcuts for searching files and copying a thread link, which opens the thread from anywhere you paste it and pastes into a
 composer as a thread chip (see [sharing a thread](./prompt-links.md#share-a-thread)).
 **Lesson ID** copies the bare ID for scripts and the `aprende` CLI. See
 [keybindings](./keybindings.md) for custom configuration.
