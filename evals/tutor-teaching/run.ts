@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// An eval script, not server code: it runs the learner's own `claude` CLI and writes files.
+// An eval script, not server code: it runs the learner's own `claude` or `codex` CLI and writes files.
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -8,6 +8,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { TUTOR_MCP_TOOL_NAMES } from "@aprende/contracts";
+import * as Context from "effect/Context";
 import { Tool } from "effect/ai";
 
 import { learnerProfileSection } from "../../apps/server/src/learning/learnerProfile.ts";
@@ -17,6 +18,12 @@ import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
 import { LEARN_TOOL_MESSAGES } from "../../apps/server/src/mcp/toolkits/learn/handlers.ts";
 import { LearnToolkit } from "../../apps/server/src/mcp/toolkits/learn/tools.ts";
 import { cases, type TutorCase } from "./cases.ts";
+import {
+  buildCodexExecArgs,
+  type CodexExecOutput,
+  parseCodexExecJsonl,
+  parseToolResultText,
+} from "./codex.ts";
 import {
   isDone,
   judgePrompt,
@@ -31,7 +38,9 @@ import type { StubConfig } from "./stub-mcp.ts";
 const { values } = NodeUtil.parseArgs({
   options: {
     out: { type: "string" },
-    model: { type: "string", default: "claude-haiku-5-5" },
+    provider: { type: "string", default: "claude" },
+    "codex-bin": { type: "string" },
+    model: { type: "string" },
     "judge-model": { type: "string", default: "claude-haiku-5-5" },
     case: { type: "string", multiple: true },
     samples: { type: "string", default: "3" },
@@ -43,7 +52,11 @@ const { values } = NodeUtil.parseArgs({
 if (!values.out) throw new Error("Use --out <directory> [--model <id>] [--case <id>].");
 const outDirectory = NodePath.resolve(values.out);
 NodeFS.mkdirSync(outDirectory, { recursive: true });
-const model = values.model;
+const provider = values.provider;
+if (provider !== "claude" && provider !== "codex")
+  throw new Error("--provider is claude or codex.");
+const model = values.model ?? (provider === "codex" ? "gpt-6-luna" : "claude-haiku-5-5");
+const codexBinary = values["codex-bin"] || process.env.CODEX_BIN || "codex";
 const judgeModel = values["judge-model"];
 const samples = Number(values.samples);
 const selected = values.case ? cases.filter((entry) => values.case!.includes(entry.id)) : cases;
@@ -69,6 +82,13 @@ const tools = [
   name: tool.name,
   description: Tool.getDescription(tool) ?? "",
   inputSchema: advertisedJsonSchema(tool),
+  // As McpHttpServer advertises them.
+  annotations: {
+    readOnlyHint: Context.get(tool.annotations, Tool.Readonly),
+    destructiveHint: Context.get(tool.annotations, Tool.Destructive),
+    idempotentHint: Context.get(tool.annotations, Tool.Idempotent),
+    openWorldHint: Context.get(tool.annotations, Tool.OpenWorld),
+  },
 }));
 
 const outlineOf = (entry: TutorCase) =>
@@ -174,16 +194,9 @@ const runClaude = (input: {
                 : Array.isArray(block.content)
                   ? block.content
                   : [];
-            const raw = content
-              .map((part: { text?: string }) => part.text ?? "")
-              .join("")
-              .trim();
-            let result: Record<string, unknown> = {};
-            try {
-              result = JSON.parse(raw) as Record<string, unknown>;
-            } catch {
-              result = { text: raw };
-            }
+            const result = parseToolResultText(
+              content.map((part: { text?: string }) => part.text ?? "").join(""),
+            );
             events.push({ kind: "call", ...call, result, isError: block.is_error === true });
           }
         }
@@ -192,6 +205,51 @@ const runClaude = (input: {
         return reject(new Error(`claude exited ${code}: ${stderr.slice(-500)}`));
       resolve({ events, costUsd });
     });
+  });
+
+const CODEX_TURN_TIMEOUT_MS = 10 * 60_000;
+
+/** One tutor turn through `codex exec --json`. A failed turn still reports its thread id. */
+const runCodex = (input: {
+  readonly cwd: string;
+  readonly args: ReadonlyArray<string>;
+}): Promise<CodexExecOutput> =>
+  new Promise((resolve, reject) => {
+    const child = NodeChildProcess.spawn(codexBinary, input.args, {
+      cwd: input.cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+      // Codex's clock.sleep tool lets a tutor wait hours for the learner after posing a card.
+      timeout: CODEX_TURN_TIMEOUT_MS,
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString("utf8")));
+    child.on("error", reject);
+    child.on("close", (code, signal) => {
+      const output = parseCodexExecJsonl(stdout);
+      if (signal === "SIGTERM")
+        return resolve({
+          ...output,
+          error: `turn ran past ${CODEX_TURN_TIMEOUT_MS / 60_000} minutes and was stopped`,
+        });
+      if (code !== 0)
+        return resolve({
+          ...output,
+          error: `${output.error ?? "failed"} (exit ${code}): ${stderr.slice(-500)}`,
+        });
+      resolve(output);
+    });
+  });
+
+/** Best effort: drops the sample's saved Codex session from the learner's history. */
+const deleteCodexThread = (threadId: string) =>
+  new Promise<void>((resolve) => {
+    const child = NodeChildProcess.spawn(codexBinary, ["delete", "--force", threadId], {
+      stdio: "ignore",
+    });
+    child.on("error", () => resolve());
+    child.on("close", () => resolve());
   });
 
 const judge = async (cwd: string, prompt: string) => {
@@ -235,6 +293,7 @@ interface SampleResult {
   readonly case: string;
   readonly kind: TutorCase["kind"];
   readonly sample: number;
+  readonly provider: "claude" | "codex";
   readonly model: string;
   readonly pass: boolean;
   readonly reason: string;
@@ -245,50 +304,79 @@ interface SampleResult {
 
 const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult> => {
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "aprende-tutor-eval-"));
-  const configFile = NodePath.join(directory, "stub.json");
-  NodeFS.writeFileSync(configFile, JSON.stringify(stubConfig(entry)));
+  const stub = {
+    command: process.execPath,
+    args: [NodePath.join(import.meta.dirname, "stub-mcp.ts")],
+    configFile: NodePath.join(directory, "stub.json"),
+    logFile: NodePath.join(directory, "calls.jsonl"),
+  };
+  NodeFS.writeFileSync(stub.configFile, JSON.stringify(stubConfig(entry)));
   const mcpConfig = JSON.stringify({
     mcpServers: {
       aprende: {
         type: "stdio",
-        command: process.execPath,
-        args: [NodePath.join(import.meta.dirname, "stub-mcp.ts")],
-        env: { STUB_CONFIG: configFile, STUB_LOG: NodePath.join(directory, "calls.jsonl") },
+        command: stub.command,
+        args: stub.args,
+        env: { STUB_CONFIG: stub.configFile, STUB_LOG: stub.logFile },
       },
     },
   });
   const sessionId = NodeCrypto.randomUUID();
+  let codexThreadId: string | undefined;
   const turns: Array<Turn> = [];
   let costUsd = 0;
+
+  const tutorTurn = async (message: string): Promise<ReadonlyArray<TurnEvent>> => {
+    if (provider === "codex") {
+      const result = await runCodex({
+        cwd: directory,
+        args: buildCodexExecArgs({
+          cwd: directory,
+          model,
+          instructions: instructionsFor(entry),
+          stub,
+          message,
+          ...(codexThreadId === undefined ? {} : { threadId: codexThreadId }),
+        }),
+      });
+      codexThreadId ??= result.threadId;
+      if (result.error !== undefined) throw new Error(`codex: ${result.error}`);
+      if (codexThreadId === undefined) throw new Error("codex: no thread.started event");
+      return result.events;
+    }
+    const result = await runClaude({
+      cwd: directory,
+      args: [
+        "-p",
+        message,
+        "--model",
+        model,
+        "--system-prompt",
+        instructionsFor(entry),
+        "--mcp-config",
+        mcpConfig,
+        "--strict-mcp-config",
+        "--setting-sources",
+        "",
+        "--tools",
+        "",
+        "--allowedTools",
+        "mcp__aprende",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        ...(turns.length === 0 ? ["--session-id", sessionId] : ["--resume", sessionId]),
+      ],
+    });
+    costUsd += result.costUsd;
+    return result.events;
+  };
+
   try {
     let message = entry.persona.opening;
     while (turns.length < entry.maxTurns) {
-      const result = await runClaude({
-        cwd: directory,
-        args: [
-          "-p",
-          message,
-          "--model",
-          model,
-          "--system-prompt",
-          instructionsFor(entry),
-          "--mcp-config",
-          mcpConfig,
-          "--strict-mcp-config",
-          "--setting-sources",
-          "",
-          "--tools",
-          "",
-          "--allowedTools",
-          "mcp__aprende",
-          "--output-format",
-          "stream-json",
-          "--verbose",
-          ...(turns.length === 0 ? ["--session-id", sessionId] : ["--resume", sessionId]),
-        ],
-      });
-      costUsd += result.costUsd;
-      turns.push({ user: message, events: result.events });
+      const events = await tutorTurn(message);
+      turns.push({ user: message, events });
       if (isDone(entry.check, turns)) break;
       message = learnerReply(entry.persona, turns, entry.mocks);
     }
@@ -306,6 +394,7 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
         case: entry.id,
         kind: entry.kind,
         sample,
+        provider,
         model,
         pass: false,
         reason: verdict.reason,
@@ -313,12 +402,22 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
         costUsd,
         error: verdict.reason,
       };
-    return { case: entry.id, kind: entry.kind, sample, model, ...verdict, turns, costUsd };
+    return {
+      case: entry.id,
+      kind: entry.kind,
+      sample,
+      provider,
+      model,
+      ...verdict,
+      turns,
+      costUsd,
+    };
   } catch (error) {
     return {
       case: entry.id,
       kind: entry.kind,
       sample,
+      provider,
       model,
       pass: false,
       reason: "error",
@@ -327,6 +426,7 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
       error: error instanceof Error ? error.message : String(error),
     };
   } finally {
+    if (codexThreadId !== undefined) await deleteCodexThread(codexThreadId);
     NodeFS.rmSync(directory, { recursive: true, force: true });
   }
 };
@@ -352,7 +452,7 @@ await Promise.all(
   }),
 );
 
-const lines = [`# Tutor teaching: ${model}`, ""];
+const lines = [`# Tutor teaching: ${model} (${provider})`, ""];
 lines.push("| Case | Kind | Passed | Result |", "| --- | --- | --- | --- |");
 for (const entry of selected) {
   const rows = results.filter((result) => result.case === entry.id && result.error === undefined);
@@ -363,6 +463,11 @@ for (const entry of selected) {
 }
 const cost = results.reduce((total, result) => total + result.costUsd, 0);
 const errors = results.filter((result) => result.error !== undefined);
-lines.push("", `List-price cost: $${cost.toFixed(2)}. Errors: ${errors.length}.`);
+lines.push(
+  "",
+  provider === "codex"
+    ? `Tutor cost: n/a (Codex CLI reports tokens, not USD); judge cost: $${cost.toFixed(2)}. Errors: ${errors.length}.`
+    : `List-price cost: $${cost.toFixed(2)}. Errors: ${errors.length}.`,
+);
 NodeFS.writeFileSync(NodePath.join(outDirectory, "summary.md"), `${lines.join("\n")}\n`);
 process.stdout.write(`\n${lines.join("\n")}\n`);

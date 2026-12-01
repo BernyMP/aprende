@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import type { Persona } from "./cases.ts";
+import { buildCodexExecArgs, parseCodexExecJsonl, parseToolResultText } from "./codex.ts";
 import {
   firstGuess,
   isDone,
@@ -562,5 +563,168 @@ describe("judgeVerdict", () => {
       judgeVerdict(check, '{"workedExampleFirst": true, "problemFirst": true, "reason": "x"}').pass,
     ).toBe(false);
     expect(judgeVerdict(check, "no json").inconclusive).toBe(true);
+  });
+});
+
+describe("codex exec", () => {
+  const jsonl = (...events: ReadonlyArray<unknown>) =>
+    events.map((event) => JSON.stringify(event)).join("\n");
+  const toolCall = (id: string, tool: string, extra: Record<string, unknown>) => ({
+    type: "item.completed",
+    item: { id, type: "mcp_tool_call", server: "aprende", tool, arguments: {}, ...extra },
+  });
+
+  it("parses a tool result's JSON object, and anything else as text", () => {
+    expect(parseToolResultText(' {"questionId": "q-1"}\n')).toEqual({ questionId: "q-1" });
+    expect(parseToolResultText("Done.")).toEqual({ text: "Done." });
+    expect(parseToolResultText("[1]")).toEqual({ text: "[1]" });
+  });
+
+  it("keeps text and calls in the order Codex emitted them, skipping noise", () => {
+    const output = parseCodexExecJsonl(
+      [
+        "WARNING: proceeding, even though we could not update PATH",
+        jsonl(
+          { type: "thread.started", thread_id: "t-1" },
+          { type: "turn.started" },
+          { type: "item.completed", item: { id: "e", type: "error", message: "no metadata" } },
+          { type: "item.completed", item: { id: "a", type: "agent_message", text: "First" } },
+          toolCall("b", "get_outline", {
+            arguments: { why: "x" },
+            result: { content: [{ type: "text", text: '{"inNotebook":false}' }] },
+            error: null,
+            status: "completed",
+          }),
+          { type: "item.completed", item: { id: "c", type: "agent_message", text: "  " } },
+          toolCall("d", "html_render", {
+            result: { content: [{ type: "text", text: "Rendered." }] },
+            status: "completed",
+          }),
+          {
+            type: "item.completed",
+            item: { id: "g", type: "mcp_tool_call", server: "apps", tool: "search", arguments: {} },
+          },
+          { type: "item.completed", item: { id: "f", type: "agent_message", text: "Last" } },
+          { type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } },
+        ),
+      ].join("\n"),
+    );
+    expect(output).toEqual({
+      threadId: "t-1",
+      events: [
+        { kind: "text", text: "First" },
+        call("get_outline", { why: "x" }, { inNotebook: false }),
+        call("html_render", {}, { text: "Rendered." }),
+        { kind: "text", text: "Last" },
+      ],
+    });
+  });
+
+  it("marks failed and refused calls as errors", () => {
+    const { events } = parseCodexExecJsonl(
+      jsonl(
+        toolCall("a", "ask_question", {
+          result: null,
+          error: { message: "user cancelled MCP tool call" },
+          status: "failed",
+        }),
+        toolCall("b", "pose_problem", {
+          result: {
+            content: [{ type: "text", text: '{"code":"invalid_request"}' }],
+            isError: true,
+          },
+          error: null,
+          status: "completed",
+        }),
+        { type: "turn.completed" },
+      ),
+    );
+    expect(events).toEqual([
+      { ...call("ask_question", {}, { message: "user cancelled MCP tool call" }), isError: true },
+      { ...call("pose_problem", {}, { code: "invalid_request" }), isError: true },
+    ]);
+  });
+
+  it("fails a turn on turn.failed or an error it never recovered from", () => {
+    const started = { type: "thread.started", thread_id: "t-1" };
+    expect(
+      parseCodexExecJsonl(
+        jsonl(
+          started,
+          { type: "error", message: "bad model" },
+          {
+            type: "turn.failed",
+            error: { message: "model not supported" },
+          },
+        ),
+      ),
+    ).toEqual({ threadId: "t-1", events: [], error: "model not supported" });
+    expect(
+      parseCodexExecJsonl(jsonl(started, { type: "error", message: "stream closed" })).error,
+    ).toBe("stream closed");
+    expect(parseCodexExecJsonl(jsonl(started)).error).toBe("turn did not complete");
+    expect(
+      parseCodexExecJsonl(
+        jsonl(started, { type: "error", message: "Reconnecting 1/5" }, { type: "turn.completed" }),
+      ).error,
+    ).toBeUndefined();
+  });
+
+  it("starts a read-only session, then resumes it with the same overrides", () => {
+    const input = {
+      cwd: "/tmp/sample",
+      model: "gpt-6-luna",
+      instructions: 'Teach "one" step.\nThen check.',
+      stub: {
+        command: "/bin/node",
+        args: ["/evals/stub-mcp.ts"],
+        configFile: "/tmp/sample/stub.json",
+        logFile: "/tmp/sample/calls.jsonl",
+      },
+      message: "Teach me recursion.",
+    };
+    const overrides = [
+      "-c",
+      'developer_instructions="Teach \\"one\\" step.\\nThen check."',
+      "-c",
+      'approval_policy="never"',
+      "-c",
+      'sandbox_mode="read-only"',
+      "-c",
+      "tools.update_plan.enabled=false",
+      "-c",
+      'web_search="disabled"',
+      "-c",
+      'mcp_servers.aprende.command="/bin/node"',
+      "-c",
+      'mcp_servers.aprende.args=["/evals/stub-mcp.ts"]',
+      "-c",
+      'mcp_servers.aprende.env.STUB_CONFIG="/tmp/sample/stub.json"',
+      "-c",
+      'mcp_servers.aprende.env.STUB_LOG="/tmp/sample/calls.jsonl"',
+    ];
+    const shared = ["--json", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check"];
+    expect(buildCodexExecArgs(input)).toEqual([
+      "exec",
+      ...shared,
+      "--sandbox",
+      "read-only",
+      "-C",
+      "/tmp/sample",
+      "-m",
+      "gpt-6-luna",
+      ...overrides,
+      "Teach me recursion.",
+    ]);
+    expect(buildCodexExecArgs({ ...input, threadId: "t-1", message: "Go on." })).toEqual([
+      "exec",
+      "resume",
+      ...shared,
+      "-m",
+      "gpt-6-luna",
+      ...overrides,
+      "t-1",
+      "Go on.",
+    ]);
   });
 });

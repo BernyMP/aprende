@@ -11,6 +11,13 @@ export interface StubConfig {
     readonly name: string;
     readonly description: string;
     readonly inputSchema: unknown;
+    /** Codex refuses a tool not marked read-only under its never-ask, read-only policy. */
+    readonly annotations?: {
+      readonly readOnlyHint?: boolean;
+      readonly destructiveHint?: boolean;
+      readonly idempotentHint?: boolean;
+      readonly openWorldHint?: boolean;
+    };
   }>;
   /** Results keyed by tool name. A string is the `message` field; `{ id }` names the card. */
   readonly results: Readonly<Record<string, unknown>>;
