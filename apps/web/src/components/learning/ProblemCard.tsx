@@ -234,7 +234,10 @@ function MatchItems(props: {
                     value={value}
                     items={{
                       ...Object.fromEntries(
-                        match.options.map((option, at) => [String(at), option]),
+                        match.options.map((option, at) => [
+                          String(at),
+                          <LabelMarkdown key={option} text={option} />,
+                        ]),
                       ),
                       [DONT_KNOW]: "I don't know",
                     }}
@@ -246,7 +249,7 @@ function MatchItems(props: {
                     <SelectPopup>
                       {match.options.map((option, at) => (
                         <SelectItem key={option} value={String(at)}>
-                          {option}
+                          <LabelMarkdown text={option} />
                         </SelectItem>
                       ))}
                       <SelectItem value={DONT_KNOW}>I don't know</SelectItem>

@@ -37,8 +37,8 @@ teaching a step and near the end of a session. To start whenever you like, ask f
 
 - Work the problem in the card. A problem with several separate answers gives you a field for each.
   One that asks which of a few named things fits each case, or which group each item belongs to,
-  gives you buttons to pick from instead: aprende grades it the moment you submit, and the card
-  shows which you got right.
+  gives you buttons instead, or a list to pick from when there are many or long options: aprende
+  grades it the moment you submit, and the card shows which you got right.
 - **Hint** shows one hint at a time, gentlest first. The tutor sees how many you used.
 - **Give up** sends what you have so far. It tells the tutor where to help. On a problem you answer
   by picking, giving up shows the answers without scoring any picks.
