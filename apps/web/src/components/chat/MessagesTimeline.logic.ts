@@ -1446,7 +1446,7 @@ export function deriveMessagesTimelineRows(input: {
   supportsConversationRollback: boolean;
   threadStartCheckpointReady?: boolean;
   availableRevertTurnCounts?: ReadonlySet<number> | undefined;
-  /** Off for learners: a turn's folded work stays folded and its "Worked for" row is not shown. */
+  /** Off for learners: a turn's work stays folded, its text stays visible, and no "Worked for" row is shown. */
   showWorkLog?: boolean;
 }): MessagesTimelineRow[] {
   const showWorkLog = input.showWorkLog ?? true;
@@ -1504,6 +1504,8 @@ export function deriveMessagesTimelineRows(input: {
   for (const fold of foldsByAnchorEntryId.values()) {
     if (!showWorkLog || !input.expandedRunIds?.has(fold.runId)) {
       for (const entryId of fold.hiddenEntryIds) {
+        // Without the work log nothing can reopen the fold, so the tutor's text stays out of it.
+        if (!showWorkLog && timelineEntryById.get(entryId)?.kind === "message") continue;
         collapsedEntryIds.add(entryId);
       }
       for (const entryId of fold.entryIds) {

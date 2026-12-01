@@ -998,6 +998,21 @@ describe("deriveMessagesTimelineRows", () => {
     expect(
       expandedRows.find((row) => row.kind === "turn-fold" && row.expanded === true),
     ).toBeDefined();
+
+    // Without the work log there is no fold to open, so the tutor's earlier text stays in place.
+    const learnerRows = deriveMessagesTimelineRows({
+      timelineEntries,
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      showWorkLog: false,
+    });
+    expect(learnerRows.map((row) => row.id)).toEqual([
+      "user-entry",
+      "assistant-first-entry",
+      "assistant-final-entry",
+    ]);
   });
 
   it.each([1, 2, 3])("folds %i completed activities after the terminal response", (count) => {
