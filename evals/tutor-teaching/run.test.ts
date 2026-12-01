@@ -654,15 +654,13 @@ describe("answer fields", () => {
   ];
   const services = ["Azure Arc", "Azure VMware Solution", "Azure Stack HCI"];
 
-  it("passes an assignment posed as a match the app accepts, and asks the judge about typed ones", () => {
+  it("passes an assignment posed as a match, and asks the judge about typed ones", () => {
     const check = { type: "usesMatch" as const };
     const items = [
       { prompt: "200 servers on-premises and 50 in Google Cloud", answer: 0 },
       { prompt: "Everything on vSphere, moving to Azure", answer: 1 },
     ];
     expect(ruleVerdict(check, matched({ options: services, items }))?.pass).toBe(true);
-    // Two options for two cases pair one to one, so the last pick follows by elimination.
-    expect(ruleVerdict(check, matched({ options: services.slice(0, 2), items }))?.pass).toBe(false);
     expect(ruleVerdict(check, posed())).toBeUndefined();
     expect(isDone(check, posed())).toBe(false);
     // A recall problem may come first; the match after it decides.

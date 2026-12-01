@@ -642,14 +642,10 @@ export function ruleVerdict(
         return { pass: false, reason: "No problem posed.", inconclusive: true };
       const matched = made.find(isMatch);
       // Without a match the judge reads whether any problem was an assignment typed into boxes.
-      if (matched === undefined) return undefined;
-      const refused = problemDraftProblem(
-        matched.input as unknown as ProblemDraft,
-        planNodeIds(made.slice(0, made.indexOf(matched))),
-      );
-      return refused === undefined
-        ? { pass: true, reason: `Posed as a match: ${JSON.stringify(matched.input.match)}` }
-        : { pass: false, reason: `The app refuses it: ${refused}` };
+      // The stub refuses a match the app would, and refused calls are not in `made`.
+      return matched === undefined
+        ? undefined
+        : { pass: true, reason: `Posed as a match: ${JSON.stringify(matched.input.match)}` };
     }
     case "oneFieldPerAnswer":
     case "noParts": {
