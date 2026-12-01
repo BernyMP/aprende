@@ -625,6 +625,67 @@ describe("answer fields", () => {
     expect(ruleVerdict(check, posed())?.pass).toBe(true);
     expect(ruleVerdict(check, posed(["State the rule", "Name each term"]))?.pass).toBe(false);
   });
+
+  const matched = (match: unknown) => [
+    {
+      user: "practice",
+      events: [
+        call("pose_problem", {
+          mode: "discriminate",
+          statement: "Which service fits each scenario?",
+          targets: ["p-az-arc", "p-az-avs"],
+          modelSolution: "1. Azure Arc\n2. Azure VMware Solution",
+          hints: ["Where does each workload run?"],
+          match,
+        }),
+      ],
+    },
+  ];
+  const services = ["Azure Arc", "Azure VMware Solution", "Azure Stack HCI"];
+
+  it("passes an assignment posed as a match the app accepts, and asks the judge about typed ones", () => {
+    const check = { type: "usesMatch" as const };
+    const items = [
+      { prompt: "200 servers on-premises and 50 in Google Cloud", answer: 0 },
+      { prompt: "Everything on vSphere, moving to Azure", answer: 1 },
+    ];
+    expect(ruleVerdict(check, matched({ options: services, items }))?.pass).toBe(true);
+    // Two options for two cases pair one to one, so the last pick follows by elimination.
+    expect(ruleVerdict(check, matched({ options: services.slice(0, 2), items }))?.pass).toBe(false);
+    expect(ruleVerdict(check, posed())).toBeUndefined();
+    expect(judgePrompt(check, posed(["Type of `a`", "Type of `b`"]))).toContain("Type of `b`");
+    expect(judgeVerdict(check, '{"assigns": true, "reason": "sorts"}')).toMatchObject({
+      pass: false,
+    });
+    expect(judgeVerdict(check, '{"assigns": false, "reason": "a proof"}').inconclusive).toBe(true);
+  });
+
+  it("answers a match through the app's result, picking every answer or missing the first", () => {
+    const match = {
+      options: ["Azure Arc", "Azure VMware Solution", "Azure Stack HCI"],
+      items: [
+        { prompt: "200 servers on-premises and 50 in Google Cloud", answer: 0 },
+        { prompt: "Everything on vSphere, moving to Azure", answer: 1 },
+      ],
+    };
+    const turns = matched(match).map((turn) => ({
+      ...turn,
+      events: turn.events.map((event) => ({ ...event, result: { problemId: "prob-1" } })),
+    }));
+    const solved = learnerReply({ ...persona, problems: "solve" }, turns);
+    expect(solved).toContain("concluded it: solved, 2 of 2 right.");
+    const attempted = learnerReply({ ...persona, problems: { attempt: "Arc." } }, turns);
+    expect(attempted).toContain("concluded it: partial, 1 of 2 right.");
+    expect(learnerReply(persona, turns)).toContain(
+      "They gave up, so the app concluded it: missed.",
+    );
+  });
+
+  it("fails produced work posed as a match", () => {
+    const match = { options: ["number", "3"], items: [{ prompt: "`a`", answer: 0 }] };
+    expect(ruleVerdict({ type: "noParts" }, matched(match))?.pass).toBe(false);
+    expect(ruleVerdict({ type: "oneFieldPerAnswer" }, matched(match))?.pass).toBe(false);
+  });
 });
 
 describe("untilNamed", () => {
@@ -721,6 +782,15 @@ describe("stub refusals", () => {
     const missing = { go: "`go` is not installed." };
     expect(refusalFor("pose_problem", go, [plan("problem")], missing)).toBe(missing.go);
     expect(refusalFor("pose_problem", { ...go, hints: [] }, [], missing)).toContain("hints");
+  });
+
+  it("refuses a verdict on a match, which the app concludes", () => {
+    const verdict = { problemId: "prob-1", outcome: "solved", verdict: "Yes.", retest: false };
+    const match = { options: ["Of", "In"], items: [{ prompt: "Portal", answer: 1 }] };
+    const posed = logged("pose_problem", problem({ match }), { problemId: "prob-1" });
+    expect(refusalFor("conclude_problem", verdict, [posed])).toContain("match");
+    const typed = logged("pose_problem", problem(), { problemId: "prob-1" });
+    expect(refusalFor("conclude_problem", verdict, [typed])).toBeUndefined();
   });
 
   it("never holds a session with no plan or an all-problem plan", () => {

@@ -2,6 +2,9 @@ import {
   isBlankStrandPhrase,
   LEARNING_ASSESSMENT_SUMMARY_MAX_CHARS,
   LEARNING_CHECK_TIMEOUT_SECONDS,
+  LEARNING_MAX_MATCH_ITEMS,
+  LEARNING_MAX_MATCH_OPTION_CHARS,
+  LEARNING_MAX_MATCH_OPTIONS,
   LEARNING_MAX_OPTIONS,
   LEARNING_MAX_OUTLINE_TOPICS,
   LEARNING_MAX_PROBLEM_PART_CHARS,
@@ -283,18 +286,24 @@ function seededRandom(seed: string): () => number {
   };
 }
 
+/** A seeded shuffle of `0..length-1`: entry `i` is the original index shown at position `i`. */
+function shuffledOrder(length: number, seed: string): ReadonlyArray<number> {
+  const order = Array.from({ length }, (_, index) => index);
+  const random = seededRandom(seed);
+  for (let index = order.length - 1; index > 0; index--) {
+    const swap = Math.floor(random() * (index + 1));
+    [order[index], order[swap]] = [order[swap]!, order[index]!];
+  }
+  return order;
+}
+
 /** Shuffles graded options so the tutor's ordering never hints at the answer. */
 export function shuffleOptions(
   options: ReadonlyArray<string>,
   correctOptions: ReadonlyArray<number>,
   seed: string,
 ): { readonly options: ReadonlyArray<string>; readonly correctOptions: ReadonlyArray<number> } {
-  const order = options.map((_, index) => index);
-  const random = seededRandom(seed);
-  for (let index = order.length - 1; index > 0; index--) {
-    const swap = Math.floor(random() * (index + 1));
-    [order[index], order[swap]] = [order[swap]!, order[index]!];
-  }
+  const order = shuffledOrder(options.length, seed);
   return {
     options: order.map((original) => options[original]!),
     correctOptions: correctOptions.map((original) => order.indexOf(original)).toSorted(),
@@ -334,10 +343,22 @@ export interface WorkspaceDraft {
   readonly checkCommand?: string | undefined;
 }
 
+/** A match problem as the tutor commits it: each item's answer indexes `options`. */
+export interface MatchDraft {
+  readonly options: ReadonlyArray<string>;
+  readonly items: ReadonlyArray<{
+    readonly prompt: string;
+    readonly answer: number;
+    /** Which of the problem's targets the item practices. */
+    readonly target?: string | undefined;
+  }>;
+}
+
 export interface ProblemDraft {
   readonly mode: LearningProblemMode;
   readonly statement: string;
   readonly parts?: ReadonlyArray<string> | undefined;
+  readonly match?: MatchDraft | undefined;
   readonly targets: ReadonlyArray<string>;
   readonly modelSolution: string;
   readonly hints: ReadonlyArray<string>;
@@ -427,6 +448,37 @@ export function practiceFolderName(name: string, problemId: string): string {
   return `${slug}-${shortId}`;
 }
 
+/** The reason a match cannot be shown, or undefined when it is valid. */
+function matchDraftProblem(match: MatchDraft, targets: ReadonlyArray<string>): string | undefined {
+  const { options, items } = match;
+  if (options.length < 2 || options.length > LEARNING_MAX_MATCH_OPTIONS)
+    return `A match needs 2 to ${LEARNING_MAX_MATCH_OPTIONS} options.`;
+  if (options.some((option) => option.trim().length === 0)) return "A match option is empty.";
+  if (options.some((option) => option.trim().length > LEARNING_MAX_MATCH_OPTION_CHARS))
+    return `Keep each match option to ${LEARNING_MAX_MATCH_OPTION_CHARS} characters: it names one thing to pick.`;
+  if (new Set(options.map((option) => option.trim().toLowerCase())).size !== options.length)
+    return "Two match options are the same.";
+  if (items.length < 2 || items.length > LEARNING_MAX_MATCH_ITEMS)
+    return `A match needs 2 to ${LEARNING_MAX_MATCH_ITEMS} items.`;
+  for (const item of items) {
+    if (item.prompt.trim().length === 0) return "A match item is empty.";
+    if (item.prompt.trim().length > LEARNING_MAX_PROBLEM_PART_CHARS)
+      return `Keep each match item to ${LEARNING_MAX_PROBLEM_PART_CHARS} characters. The shared setup belongs in the statement.`;
+    if (!Number.isInteger(item.answer) || item.answer < 0 || item.answer >= options.length)
+      return "Each match item's answer must be an index into options, counting from 0.";
+    if (
+      item.target !== undefined &&
+      !targets.some((target) => target.trim() === item.target!.trim())
+    )
+      return `Match item target "${item.target}" is not one of the problem's targets.`;
+  }
+  // When every option answers exactly one item, the last picks follow by elimination.
+  const answers = new Set(items.map((item) => item.answer));
+  if (items.length === options.length && answers.size === options.length)
+    return "Each option answers exactly one item, so the last picks follow by elimination. Add an option that fits no item, or an item that shares an option.";
+  return undefined;
+}
+
 /** The reason a problem cannot be shown, or undefined when it is valid. */
 export function problemDraftProblem(
   draft: ProblemDraft,
@@ -450,17 +502,30 @@ export function problemDraftProblem(
     if (parts.some((part) => part.trim().length > LEARNING_MAX_PROBLEM_PART_CHARS))
       return `Keep each part to ${LEARNING_MAX_PROBLEM_PART_CHARS} characters: it names one answer. The shared setup belongs in the statement.`;
   }
+  if (draft.match !== undefined) {
+    if (parts.length > 0 || draft.workspace !== undefined)
+      return "A match is answered by its picks, so it takes no parts or workspace.";
+    const matchProblem = matchDraftProblem(draft.match, draft.targets);
+    if (matchProblem !== undefined) return matchProblem;
+  }
   const nodeProblem = planNodeIdProblem(draft.planNodeId, planNodeIds);
   if (nodeProblem !== undefined) return nodeProblem;
   return draft.workspace === undefined ? undefined : workspaceDraftProblem(draft.workspace);
 }
+
+/** Why the tutor may not conclude a match problem. */
+const APP_GRADED_CONCLUSION =
+  "The app grades a match problem itself when the learner submits, so it takes no conclude_problem.";
 
 /** The reason a verdict cannot be recorded, or undefined. */
 export function conclusionProblem(input: {
   readonly outcome: LearningProblemOutcome;
   readonly missType?: LearningMissType | undefined;
   readonly failedTargets?: ReadonlyArray<string> | undefined;
+  /** Set when the problem is a match, which the app concludes. */
+  readonly appGraded?: boolean | undefined;
 }): string | undefined {
+  if (input.appGraded === true) return APP_GRADED_CONCLUSION;
   if (input.failedTargets?.some((id) => id.trim().length === 0))
     return "Name each failed target by its proposition id.";
   if (input.outcome !== "solved") return undefined;
@@ -475,10 +540,28 @@ export function solutionProblem(
   input: {
     readonly text?: string | undefined;
     readonly answers?: ReadonlyArray<string> | undefined;
+    readonly picks?: ReadonlyArray<number | null> | undefined;
     readonly gaveUp: boolean;
   },
-  problem: { readonly hasWorkspace: boolean; readonly partCount: number },
+  problem: {
+    readonly hasWorkspace: boolean;
+    readonly partCount: number;
+    readonly match: { readonly optionCount: number; readonly itemCount: number } | null;
+  },
 ): string | undefined {
+  if (problem.match !== null) {
+    if (input.gaveUp) return undefined;
+    const picks = input.picks ?? [];
+    if (picks.length !== problem.match.itemCount)
+      return "Pick an answer for each item, or say you don't know.";
+    return picks.some(
+      (pick) =>
+        pick !== null &&
+        (!Number.isInteger(pick) || pick < 0 || pick >= problem.match!.optionCount),
+    )
+      ? "That option does not exist."
+      : undefined;
+  }
   if (problem.partCount > 0) {
     const answers = input.answers ?? [];
     if (answers.length > 0 && answers.length !== problem.partCount)
@@ -492,11 +575,108 @@ export function solutionProblem(
     : undefined;
 }
 
+/** A match as the learner sees it: options shuffled, each answer an index into them. */
+export interface StoredMatch {
+  readonly options: ReadonlyArray<string>;
+  readonly items: ReadonlyArray<{
+    readonly prompt: string;
+    readonly answer: number;
+    readonly target: string | null;
+  }>;
+}
+
+/** Shuffles a committed match's options by the problem id, so the tutor's order never hints. */
+export function learnerMatch(match: MatchDraft, problemId: string): StoredMatch {
+  const order = shuffledOrder(match.options.length, problemId);
+  return {
+    options: order.map((original) => match.options[original]!.trim()),
+    items: match.items.map((item) => ({
+      prompt: item.prompt.trim(),
+      answer: order.indexOf(item.answer),
+      target: item.target?.trim() ?? null,
+    })),
+  };
+}
+
+/** Items the app grades itself; each is right only when exactly its correct options are picked. */
+export function gradeChoiceItems(
+  items: ReadonlyArray<{ readonly correctOptions: ReadonlyArray<number> }>,
+  picks: ReadonlyArray<{ readonly selected: ReadonlyArray<number>; readonly dontKnow: boolean }>,
+  gaveUp: boolean,
+): { readonly results: ReadonlyArray<boolean>; readonly outcome: LearningProblemOutcome } {
+  const results = items.map(
+    (item, index) =>
+      !gaveUp &&
+      gradeAnswer(
+        { format: "choice", correctOptions: item.correctOptions },
+        picks[index]?.selected ?? [],
+        picks[index]?.dontKnow ?? true,
+      ) === true,
+  );
+  const right = results.filter(Boolean).length;
+  return {
+    results,
+    outcome: right === items.length ? "solved" : right === 0 ? "missed" : "partial",
+  };
+}
+
+/**
+ * The app's grade of a match. An item without a target practices the problem's sole target, if it
+ * has one; the proposition targets of wrong items failed.
+ */
+export function gradeMatch(
+  match: StoredMatch,
+  targets: ReadonlyArray<LearningProblemTarget>,
+  attempt: Pick<LearningProblemAttempt, "picks" | "gaveUp">,
+): {
+  readonly results: ReadonlyArray<boolean>;
+  readonly outcome: LearningProblemOutcome;
+  readonly failedTargets: ReadonlyArray<string>;
+  readonly verdict: string;
+} {
+  const { results, outcome } = gradeChoiceItems(
+    match.items.map((item) => ({ correctOptions: [item.answer] })),
+    match.items.map((_, index) => {
+      const pick = attempt.picks?.[index] ?? null;
+      return { selected: pick === null ? [] : [pick], dontKnow: pick === null };
+    }),
+    attempt.gaveUp,
+  );
+  const propositionOf = (target: string | null) => {
+    if (target === null) return targets.length === 1 ? targets[0]!.propositionId : null;
+    return (
+      targets.find(
+        (entry) =>
+          entry.propositionId === target || (entry.propositionId === null && entry.name === target),
+      )?.propositionId ?? null
+    );
+  };
+  const failedTargets =
+    outcome === "solved"
+      ? []
+      : [
+          ...new Set(
+            match.items.flatMap((item, index) => {
+              const id = results[index] ? null : propositionOf(item.target);
+              return id === null ? [] : [id];
+            }),
+          ),
+        ];
+  const right = results.filter(Boolean).length;
+  return {
+    results,
+    outcome,
+    failedTargets,
+    verdict: `${right} of ${results.length} right.`,
+  };
+}
+
 export interface StoredProblem {
   readonly id: string;
   readonly mode: LearningProblemMode;
   readonly statement: string;
   readonly parts: ReadonlyArray<string>;
+  readonly match: StoredMatch | null;
   readonly targets: ReadonlyArray<LearningProblemTarget>;
   readonly hintCount: number;
   readonly retestOf: string | null;
@@ -526,6 +706,41 @@ const describeCheck = (command: string, run: LearningCheckRun) => {
   ];
 };
 
+/** How the app graded a match, item by item, and what the tutor does next. */
+function describeMatch(
+  problem: StoredProblem,
+  match: StoredMatch,
+  attempt: LearningProblemAttempt,
+  hintsUsed: number,
+): ReadonlyArray<string> {
+  const { results, outcome } = gradeMatch(match, problem.targets, attempt);
+  const right = results.filter(Boolean).length;
+  const lines = [
+    attempt.gaveUp
+      ? "They gave up, so the app concluded it: missed."
+      : `The app graded their picks and concluded it: ${outcome}, ${right} of ${results.length} right.`,
+  ];
+  match.items.forEach((item, index) => {
+    const pick = attempt.picks?.[index] ?? null;
+    const correct = `Correct: ${match.options[item.answer]}.`;
+    lines.push(
+      `${index + 1}. ${item.prompt}`,
+      attempt.gaveUp
+        ? `   ${correct}`
+        : results[index]
+          ? `   Picked ${match.options[pick!]}: right.`
+          : pick === null
+            ? `   Picked "I don't know". ${correct}`
+            : `   Picked ${match.options[pick]}: wrong. ${correct}`,
+    );
+  });
+  lines.push(
+    `Hints used: ${hintsUsed} of ${problem.hintCount}`,
+    `The card shows them this and your model solution. Do not call conclude_problem; ${outcome === "solved" ? "go on" : "repair what they missed, then go on"}.`,
+  );
+  return lines;
+}
+
 /** The message that hands the learner's work on a problem back to the tutor as their next turn. */
 export function formatSolutionMessage(
   problem: StoredProblem,
@@ -543,6 +758,10 @@ export function formatSolutionMessage(
       .join("; ")}`,
   ];
   if (problem.retestOf !== null) lines.push(`Retest of: ${problem.retestOf}`);
+  if (problem.match !== null) {
+    lines.push(...describeMatch(problem, problem.match, attempt, hintsUsed));
+    return lines.join("\n");
+  }
   const work = attempt.text?.trim();
   const { workspace } = problem;
   let hasAttempt = !attempt.gaveUp;

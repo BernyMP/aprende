@@ -33,6 +33,7 @@ import {
   type LearningKnowledge,
   type LearningKnowledgeView,
   type LearningMissType,
+  type LearningProblemMatch,
   type LearningProblemOutcome,
   type LearningProblemResult,
   type LearningProblemView,
@@ -83,6 +84,8 @@ import {
   formatAnswerMessage,
   formatSolutionMessage,
   gradeAnswer,
+  gradeMatch,
+  learnerMatch,
   missingProgramMessage,
   planApproachProblem,
   planProblem,
@@ -310,6 +313,7 @@ interface ProblemRow {
   readonly attempt_json: string | null;
   readonly conclusion_json: string | null;
   readonly workspace_json: string | null;
+  readonly match_json: string | null;
   readonly created_at: string;
 }
 
@@ -401,6 +405,21 @@ const decodeConclusion = Schema.decodeUnknownSync(Schema.fromJsonString(Learning
 const encodeConclusion = Schema.encodeSync(Schema.fromJsonString(LearningProblemConclusion));
 const decodeWorkspace = Schema.decodeUnknownSync(Schema.fromJsonString(LearningProblemWorkspace));
 const encodeWorkspace = Schema.encodeSync(Schema.fromJsonString(LearningProblemWorkspace));
+/** A match as the tutor committed it, options in its order; learners see them shuffled. */
+const CommittedMatchJson = Schema.fromJsonString(
+  Schema.Struct({
+    options: Schema.Array(Schema.String),
+    items: Schema.Array(
+      Schema.Struct({
+        prompt: Schema.String,
+        answer: Schema.Int,
+        target: Schema.optional(Schema.String),
+      }),
+    ),
+  }),
+);
+const decodeMatch = Schema.decodeUnknownSync(CommittedMatchJson);
+const encodeMatch = Schema.encodeSync(CommittedMatchJson);
 
 /** Why a plan step keeps its lesson's topic from being marked learned. */
 const MASTERY_REASON: Record<Exclude<LearningPlanNodeMastery, "verified" | "answered">, string> = {
@@ -461,13 +480,20 @@ const storedProblem = (row: ProblemRow): StoredProblem => ({
   retestOf: row.retest_of,
   planNodeId: row.plan_node_id,
   workspace: row.workspace_json === null ? null : decodeWorkspace(row.workspace_json),
+  match: row.match_json === null ? null : learnerMatch(decodeMatch(row.match_json), row.problem_id),
 });
 
 const problemView = (row: ProblemRow): LearningProblemView => {
   const problem = storedProblem(row);
   const hints = decodeStrings(row.hints_json);
-  // The solution and the hints not yet asked for stay on the server until the tutor concludes.
+  const attempt = row.attempt_json === null ? null : decodeAttempt(row.attempt_json);
+  // The solution, the hints not yet asked for and the match answers stay on the server until it is concluded.
   const concluded = row.status === "concluded";
+  const { match } = problem;
+  const results =
+    match === null || !concluded || attempt === null
+      ? null
+      : gradeMatch(match, problem.targets, attempt).results;
   return {
     id: problem.id,
     threadId: row.thread_id as ThreadId,
@@ -482,10 +508,21 @@ const problemView = (row: ProblemRow): LearningProblemView => {
     hintCount: hints.length,
     hintsUsed: row.hints_used,
     createdAt: row.created_at,
-    attempt: row.attempt_json === null ? null : decodeAttempt(row.attempt_json),
+    attempt,
     conclusion: row.conclusion_json === null ? null : decodeConclusion(row.conclusion_json),
     modelSolution: concluded ? row.model_solution : null,
     workspace: problem.workspace,
+    match:
+      match === null
+        ? null
+        : ({
+            options: match.options,
+            items: match.items.map((item, index) => ({
+              prompt: item.prompt,
+              answer: concluded ? item.answer : null,
+              correct: results?.[index] ?? null,
+            })),
+          } satisfies LearningProblemMatch),
   };
 };
 
@@ -1309,6 +1346,17 @@ export const layer = Layer.effect(
                 attempt_json: null,
                 conclusion_json: null,
                 workspace_json: created === null ? null : encodeWorkspace(created.workspace),
+                match_json:
+                  draft.match === undefined
+                    ? null
+                    : encodeMatch({
+                        options: draft.match.options.map((option) => option.trim()),
+                        items: draft.match.items.map((item) => ({
+                          prompt: item.prompt.trim(),
+                          answer: item.answer,
+                          ...(item.target === undefined ? {} : { target: item.target.trim() }),
+                        })),
+                      }),
                 created_at: createdAt,
               })}`,
             ),
@@ -1348,18 +1396,131 @@ export const layer = Layer.effect(
       return { problem: problemView(row) };
     });
 
+    const unconcludable = (status: string) =>
+      status === "open"
+        ? "The learner has not submitted their work yet. Wait for it before concluding."
+        : status === "concluded"
+          ? "That problem is already concluded."
+          : "That problem was replaced before the learner submitted it.";
+
+    /**
+     * Concludes a problem that still has status `from`, and moves each proposition target's
+     * review, in one transaction; the tutor's verdict and the app's grade both land here. The
+     * app's grade claims an open problem with the learner's attempt. Undefined when not claimed.
+     */
+    const settleProblem = Effect.fn("LearningService.settleProblem")(function* (
+      threadId: ThreadId,
+      problemId: string,
+      conclusion: LearningProblemConclusion,
+      claim:
+        | { readonly from: "submitted" }
+        | { readonly from: "open"; readonly attempt: LearningProblemAttempt },
+    ) {
+      const failedSet = new Set(conclusion.failedTargets);
+      const settled = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const rows =
+              claim.from === "open"
+                ? yield* sql<ProblemRow>`
+                    UPDATE learning_problems SET status = 'concluded',
+                      attempt_json = ${encodeAttempt(claim.attempt)},
+                      conclusion_json = ${encodeConclusion(conclusion)}
+                    WHERE problem_id = ${problemId} AND thread_id = ${threadId} AND status = 'open'
+                    RETURNING *
+                  `
+                : yield* sql<ProblemRow>`
+                    UPDATE learning_problems SET status = 'concluded', conclusion_json = ${encodeConclusion(conclusion)}
+                    WHERE problem_id = ${problemId} AND thread_id = ${threadId} AND status = 'submitted'
+                    RETURNING *
+                  `;
+            const row = rows[0];
+            if (row === undefined) return undefined;
+            const targets = decodeTargets(row.targets_json);
+            const propositionIds = [
+              ...new Set(
+                targets.flatMap((target) =>
+                  target.propositionId === null ? [] : [target.propositionId],
+                ),
+              ),
+            ];
+            // Name-only targets count too: a miss on a problem with one is not the proposition's alone.
+            const targetCount = new Set(
+              targets.map((target) => target.propositionId ?? `name:${target.name}`),
+            ).size;
+            for (const { row: current, view } of yield* reviewsOf(propositionIds)) {
+              const next = nextReview({
+                row: current,
+                due: view.due,
+                outcome: conclusion.outcome,
+                hintsUsed: row.hints_used,
+                isRetest: row.retest_of !== null,
+                targetCount,
+                failedTarget:
+                  failedSet.size === 0
+                    ? undefined
+                    : failedSet.has(view.propositionId)
+                      ? "failed"
+                      : "unlisted",
+                now: conclusion.concludedAt,
+              });
+              if (next !== null) yield* saveReview(view.propositionId, next);
+            }
+            return row;
+          }),
+        )
+        .pipe(Effect.mapError(dbError("Could not save the verdict.")));
+      if (settled !== undefined) yield* changed(threadId);
+      return settled;
+    });
+
     const submitSolution: LearningService["Service"]["submitSolution"] = Effect.fn(
       "LearningService.submitSolution",
     )(function* (input) {
       const current = yield* readProblem(input.threadId, input.problemId);
       if (current.status !== "open")
         return yield* fail("That problem was already submitted or replaced.");
-      const { workspace, parts } = storedProblem(current);
+      const stored = storedProblem(current);
+      const { workspace, parts, match } = stored;
       const problem = solutionProblem(input, {
         hasWorkspace: workspace !== null,
         partCount: parts.length,
+        match:
+          match === null
+            ? null
+            : { optionCount: match.options.length, itemCount: match.items.length },
       });
       if (problem !== undefined) return yield* fail(problem);
+      if (match !== null) {
+        const attempt: LearningProblemAttempt = {
+          ...(input.picks === undefined ? {} : { picks: [...input.picks] }),
+          gaveUp: input.gaveUp,
+          submittedAt: yield* nowIso,
+        };
+        const graded = gradeMatch(match, stored.targets, attempt);
+        const row = yield* settleProblem(
+          input.threadId,
+          input.problemId,
+          {
+            outcome: graded.outcome,
+            verdict: graded.verdict,
+            retest: false,
+            ...(graded.failedTargets.length === 0 ? {} : { failedTargets: graded.failedTargets }),
+            concludedAt: attempt.submittedAt,
+          },
+          { from: "open", attempt },
+        );
+        // Two submits can race; only the one that graded it tells the tutor.
+        if (row === undefined)
+          return yield* fail("That problem was already submitted or replaced.");
+        // The grade stands when the send fails: the learner already sees it.
+        yield* sendToTutor(
+          input.threadId,
+          "learning-solution",
+          formatSolutionMessage(storedProblem(row), attempt, row.hints_used),
+        );
+        return { problem: problemView(row) };
+      }
       const checkCommand = workspace?.checkCommand ?? null;
       const check =
         workspace === null || checkCommand === null || input.gaveUp
@@ -1428,20 +1589,13 @@ export const layer = Layer.effect(
     const concludeProblem: LearningService["Service"]["concludeProblem"] = Effect.fn(
       "LearningService.concludeProblem",
     )(function* (threadId, input) {
-      const problem = conclusionProblem(input);
+      const current = yield* readProblem(threadId, input.problemId);
+      const problem = conclusionProblem({ ...input, appGraded: current.match_json !== null });
       if (problem !== undefined) return yield* fail(problem);
+      // Targets never change after the problem is posed, so these checks need no transaction.
+      if (current.status !== "submitted") return yield* fail(unconcludable(current.status));
       const failedTargets = [...new Set(input.failedTargets?.map((id) => id.trim()))];
       if (failedTargets.length > 0) {
-        // Targets never change after the problem is posed, so this check needs no transaction.
-        const current = yield* readProblem(threadId, input.problemId);
-        if (current.status !== "submitted")
-          return yield* fail(
-            current.status === "open"
-              ? "The learner has not submitted their work yet. Wait for it before concluding."
-              : current.status === "concluded"
-                ? "That problem is already concluded."
-                : "That problem was replaced before the learner submitted it.",
-          );
         const validIds = [
           ...new Set(
             decodeTargets(current.targets_json).flatMap((target) =>
@@ -1457,74 +1611,21 @@ export const layer = Layer.effect(
               : `failedTargets "${unknown}" is not a proposition target of this problem. Valid target ids: ${validIds.join(", ")}.`,
           );
       }
-      const conclusion: LearningProblemConclusion = {
-        outcome: input.outcome,
-        verdict: input.verdict.trim(),
-        ...(input.missType === undefined ? {} : { missType: input.missType }),
-        retest: input.retest,
-        ...(failedTargets.length === 0 ? {} : { failedTargets }),
-        concludedAt: yield* nowIso,
-      };
-      const failedSet = new Set(failedTargets);
-      const concluded = yield* sql
-        .withTransaction(
-          Effect.gen(function* () {
-            const rows = yield* sql<{
-              targets_json: string;
-              hints_used: number;
-              retest_of: string | null;
-            }>`
-              UPDATE learning_problems SET status = 'concluded', conclusion_json = ${encodeConclusion(conclusion)}
-              WHERE problem_id = ${input.problemId} AND thread_id = ${threadId} AND status = 'submitted'
-              RETURNING targets_json, hints_used, retest_of
-            `;
-            const row = rows[0];
-            if (row === undefined) return false;
-            const targets = decodeTargets(row.targets_json);
-            const propositionIds = [
-              ...new Set(
-                targets.flatMap((target) =>
-                  target.propositionId === null ? [] : [target.propositionId],
-                ),
-              ),
-            ];
-            // Name-only targets count too: a miss on a problem with one is not the proposition's alone.
-            const targetCount = new Set(
-              targets.map((target) => target.propositionId ?? `name:${target.name}`),
-            ).size;
-            for (const { row: current, view } of yield* reviewsOf(propositionIds)) {
-              const next = nextReview({
-                row: current,
-                due: view.due,
-                outcome: input.outcome,
-                hintsUsed: row.hints_used,
-                isRetest: row.retest_of !== null,
-                targetCount,
-                failedTarget:
-                  failedSet.size === 0
-                    ? undefined
-                    : failedSet.has(view.propositionId)
-                      ? "failed"
-                      : "unlisted",
-                now: conclusion.concludedAt,
-              });
-              if (next !== null) yield* saveReview(view.propositionId, next);
-            }
-            return true;
-          }),
-        )
-        .pipe(Effect.mapError(dbError("Could not save the verdict.")));
-      if (!concluded) {
-        const current = yield* readProblem(threadId, input.problemId);
-        return yield* fail(
-          current.status === "open"
-            ? "The learner has not submitted their work yet. Wait for it before concluding."
-            : current.status === "concluded"
-              ? "That problem is already concluded."
-              : "That problem was replaced before the learner submitted it.",
-        );
-      }
-      yield* changed(threadId);
+      const settled = yield* settleProblem(
+        threadId,
+        input.problemId,
+        {
+          outcome: input.outcome,
+          verdict: input.verdict.trim(),
+          ...(input.missType === undefined ? {} : { missType: input.missType }),
+          retest: input.retest,
+          ...(failedTargets.length === 0 ? {} : { failedTargets }),
+          concludedAt: yield* nowIso,
+        },
+        { from: "submitted" },
+      );
+      if (settled === undefined)
+        return yield* fail(unconcludable((yield* readProblem(threadId, input.problemId)).status));
     });
 
     const pendingProposal = (projectId: ProjectId) =>

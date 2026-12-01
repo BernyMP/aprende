@@ -157,7 +157,10 @@ export type LearningAssessment = typeof LearningAssessment.Type;
 export const LearningProblemMode = Schema.Literals(["recall", "discriminate", "compose"]);
 export type LearningProblemMode = typeof LearningProblemMode.Type;
 
-/** `submitted` waits for the tutor's verdict; `skipped` was replaced before the learner submitted. */
+/**
+ * `submitted` waits for the tutor's verdict; a match problem skips it, since the app concludes it
+ * on submit. `skipped` was replaced before the learner submitted.
+ */
 export const LearningProblemStatus = Schema.Literals(["open", "submitted", "concluded", "skipped"]);
 export type LearningProblemStatus = typeof LearningProblemStatus.Type;
 
@@ -209,10 +212,33 @@ export type LearningCheckRun = typeof LearningCheckRun.Type;
 export const LEARNING_MAX_PROBLEM_PARTS = 8;
 export const LEARNING_MAX_PROBLEM_PART_CHARS = 300;
 
+/** A match problem's caps: named options to pick from, and cases that each take one pick. */
+export const LEARNING_MAX_MATCH_OPTIONS = 8;
+export const LEARNING_MAX_MATCH_ITEMS = 8;
+export const LEARNING_MAX_MATCH_OPTION_CHARS = 100;
+
+/**
+ * A problem answered by picking one of `options` for each item; the app grades it. Options are
+ * in the order the learner sees. `answer` and `correct` are null until the problem is concluded.
+ */
+export const LearningProblemMatch = Schema.Struct({
+  options: Schema.Array(Schema.String),
+  items: Schema.Array(
+    Schema.Struct({
+      prompt: Schema.String,
+      answer: Schema.NullOr(Schema.Int),
+      correct: Schema.NullOr(Schema.Boolean),
+    }),
+  ),
+});
+export type LearningProblemMatch = typeof LearningProblemMatch.Type;
+
 export const LearningProblemAttempt = Schema.Struct({
   text: Schema.optional(Schema.String),
   /** One answer per part, in order, empty where the learner left a part blank. */
   answers: Schema.optional(Schema.Array(Schema.String)),
+  /** For a match problem: the option picked for each item, in order; null for "I don't know". */
+  picks: Schema.optional(Schema.Array(Schema.NullOr(Schema.Int))),
   /** How the check ran on submit. */
   check: Schema.optional(LearningCheckOutcome),
   gaveUp: Schema.Boolean,
@@ -231,7 +257,7 @@ export const LearningProblemConclusion = Schema.Struct({
 });
 export type LearningProblemConclusion = typeof LearningProblemConclusion.Type;
 
-/** What the learner may see. The model solution and unrevealed hints stay on the server until the tutor concludes. */
+/** What the learner may see. The model solution, unrevealed hints and match answers stay on the server until the problem is concluded. */
 export const LearningProblemView = Schema.Struct({
   id: TrimmedNonEmptyString,
   threadId: ThreadId,
@@ -253,6 +279,7 @@ export const LearningProblemView = Schema.Struct({
   conclusion: Schema.NullOr(LearningProblemConclusion),
   modelSolution: Schema.NullOr(Schema.String),
   workspace: Schema.NullOr(LearningProblemWorkspace),
+  match: Schema.NullOr(LearningProblemMatch),
 });
 export type LearningProblemView = typeof LearningProblemView.Type;
 
@@ -544,6 +571,10 @@ export const LearningSubmitSolutionInput = Schema.Struct({
     Schema.Array(Schema.String.check(Schema.isMaxLength(LEARNING_MAX_TEXT_CHARS))).check(
       Schema.isMaxLength(LEARNING_MAX_PROBLEM_PARTS),
     ),
+  ),
+  /** For a match problem: the option picked for each item, in order; null for "I don't know". */
+  picks: Schema.optional(
+    Schema.Array(Schema.NullOr(Schema.Int)).check(Schema.isMaxLength(LEARNING_MAX_MATCH_ITEMS)),
   ),
   gaveUp: Schema.Boolean,
 });

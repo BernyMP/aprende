@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  type LearningProblemView,
   type OrchestrationV2ServerCommand,
   NEW_NOTEBOOK_TITLE,
   ProjectId,
@@ -404,6 +405,98 @@ it.effect("keeps a problem's parts and one trimmed answer per part", () =>
   }),
 );
 
+const matchDraft = {
+  mode: "discriminate" as const,
+  statement: "Which service fits each scenario?",
+  targets: ["Azure Arc", "Azure VMware Solution"],
+  modelSolution: "1. Azure Arc\n2. Azure VMware Solution\n3. Azure Arc",
+  hints: ["Where does each workload end up running?"],
+  match: {
+    options: ["Azure Arc", "Azure VMware Solution", "Azure Stack HCI"],
+    items: [
+      { prompt: "Servers on-premises and in Google Cloud", answer: 0 },
+      { prompt: "Everything on vSphere, moving to Azure", answer: 1 },
+      { prompt: "Kubernetes in another cloud", answer: 0 },
+    ],
+  },
+};
+
+/** Picks by option name, wherever the shuffle put it; null is "I don't know". */
+const picksOf = (problem: LearningProblemView, names: ReadonlyArray<string | null>) =>
+  names.map((name) => (name === null ? null : problem.match!.options.indexOf(name)));
+
+it.effect("grades and concludes a match on submit, keeping its answers until then", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const { problemId } = yield* learning.poseProblem(threadId, matchDraft);
+      const posed = (yield* learning.getThreadState(threadId)).problems[0]!;
+      assert.sameMembers([...posed.match!.options], matchDraft.match.options);
+      assert.deepEqual(
+        posed.match!.items.map((item) => [item.prompt, item.answer, item.correct]),
+        matchDraft.match.items.map((item) => [item.prompt, null, null]),
+      );
+      const conclude = learning.concludeProblem(threadId, {
+        problemId,
+        outcome: "solved",
+        verdict: "Yes.",
+        retest: false,
+      });
+      assert.include((yield* Effect.flip(conclude)).message, "match");
+
+      const work = {
+        threadId,
+        problemId,
+        gaveUp: false,
+        picks: picksOf(posed, ["Azure Arc", "Azure Arc", null]),
+      };
+      const { problem } = yield* learning.submitSolution(work);
+      assert.equal(problem.status, "concluded");
+      assert.deepEqual(problem.attempt?.picks, work.picks);
+      assert.deepEqual(
+        problem.match!.items.map((item) => [problem.match!.options[item.answer!], item.correct]),
+        [
+          ["Azure Arc", true],
+          ["Azure VMware Solution", false],
+          ["Azure Arc", false],
+        ],
+      );
+      assert.equal(problem.modelSolution, matchDraft.modelSolution);
+      assert.deepEqual(
+        [problem.conclusion?.outcome, problem.conclusion?.retest, problem.conclusion?.verdict],
+        ["partial", false, "1 of 3 right."],
+      );
+      // Two submits can race; the second grades nothing and tells the tutor nothing.
+      assert.isTrue(Exit.isFailure(yield* learning.submitSolution(work).pipe(Effect.exit)));
+      const texts = yield* Ref.get(sent);
+      assert.equal(texts.length, 1);
+      assert.equal(learningSolutionMessageProblemId(texts[0]!), problemId);
+      assert.include(texts[0]!, "concluded it: partial, 1 of 3 right.");
+      assert.include(texts[0]!, "Do not call conclude_problem");
+      assert.include((yield* Effect.flip(conclude)).message, "match");
+      assert.equal((yield* learning.getThreadState(threadId)).problems[0]!.status, "concluded");
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
+
+it.effect("keeps the app's grade when the result cannot reach the tutor", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const { problemId } = yield* learning.poseProblem(threadId, matchDraft);
+      const exit = yield* learning
+        .submitSolution({ threadId, problemId, gaveUp: true })
+        .pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(exit));
+      const problem = (yield* learning.getThreadState(threadId)).problems[0]!;
+      assert.equal(problem.status, "concluded");
+      assert.equal(problem.conclusion?.outcome, "missed");
+    }).pipe(Effect.provide(makeLayer(sent, { sendFails: true })));
+  }),
+);
+
 it.effect("reopens the problem when the work cannot reach the tutor", () =>
   Effect.gen(function* () {
     const sent = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -705,6 +798,10 @@ it.effect("holds a worked node's check and problems until its predict is answere
         "predict",
       );
       assert.include(yield* refusal(learning.poseProblem(threadId, problemDraft)), "planNodeId");
+      assert.include(
+        yield* refusal(learning.poseProblem(threadId, { ...matchDraft, planNodeId: "w" })),
+        "predict",
+      );
       const onProblemNode = yield* learning.poseProblem(threadId, {
         ...problemDraft,
         planNodeId: "p",
@@ -975,6 +1072,87 @@ it.effect("moves reviews only for retests and the targets a verdict names as fai
       }
       yield* conclude(judged, "missed", { failedTargets: [edgeId, ` ${edgeId} `, edgeId] });
       assert.deepEqual((yield* problemOf(judged)).conclusion?.failedTargets, [edgeId]);
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
+
+it.effect("schedules reviews from the app's grade of a match as from the tutor's verdict", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const recorded = yield* learning.recordGraph(threadId, {
+        propositions: [
+          { key: "judged", name: "Judged", statement: "The tutor judges it." },
+          { key: "graded", name: "Graded", statement: "The app grades it." },
+        ],
+        chains: [],
+      });
+      const [judgedId, gradedId] = recorded.propositions.map((entry) => entry.id) as [
+        string,
+        string,
+      ];
+      const reviewOf = (id: string) =>
+        Effect.map(learning.getKnowledge(), (knowledge) => {
+          const { propositionId: _, ...review } = knowledge.reviews.find(
+            (entry) => entry.propositionId === id,
+          )!;
+          return review;
+        });
+      const byTutor = Effect.fn(function* (
+        outcome: "solved" | "partial" | "missed",
+        failedTargets?: ReadonlyArray<string>,
+      ) {
+        const { problemId } = yield* learning.poseProblem(threadId, {
+          ...problemDraft,
+          targets: [judgedId],
+        });
+        yield* learning.submitSolution({ threadId, problemId, text: "Work.", gaveUp: false });
+        yield* learning.concludeProblem(threadId, {
+          problemId,
+          outcome,
+          verdict: "Judged.",
+          retest: false,
+          ...(failedTargets === undefined ? {} : { failedTargets }),
+        });
+      });
+      // One target and no item targets: any wrong item fails it.
+      const byApp = Effect.fn(function* (names: ReadonlyArray<string | null> | "giveUp") {
+        const { problemId } = yield* learning.poseProblem(threadId, {
+          ...matchDraft,
+          targets: [gradedId],
+        });
+        const posed = (yield* learning.getThreadState(threadId)).problems.at(-1)!;
+        const { problem } = yield* learning.submitSolution(
+          names === "giveUp"
+            ? { threadId, problemId, gaveUp: true }
+            : { threadId, problemId, gaveUp: false, picks: picksOf(posed, names) },
+        );
+        return problem.conclusion!;
+      });
+      const right = ["Azure Arc", "Azure VMware Solution", "Azure Arc"];
+
+      yield* TestClock.adjust("1 day");
+      yield* byTutor("solved");
+      assert.equal((yield* byApp(right)).outcome, "solved");
+      assert.deepEqual(yield* reviewOf(gradedId), yield* reviewOf(judgedId));
+      assert.equal((yield* reviewOf(gradedId)).box, 1);
+
+      yield* TestClock.adjust("2 days");
+      yield* byTutor("partial", [judgedId]);
+      const partial = yield* byApp(["Azure Arc", "Azure Arc", "Azure Arc"]);
+      assert.deepEqual([partial.outcome, partial.failedTargets], ["partial", [gradedId]]);
+      assert.deepEqual(yield* reviewOf(gradedId), yield* reviewOf(judgedId));
+      assert.equal((yield* reviewOf(gradedId)).box, 0);
+
+      yield* TestClock.adjust("1 day");
+      yield* byTutor("solved");
+      yield* byApp(right);
+      yield* TestClock.adjust("2 days");
+      yield* byTutor("missed");
+      assert.equal((yield* byApp("giveUp")).outcome, "missed");
+      assert.deepEqual(yield* reviewOf(gradedId), yield* reviewOf(judgedId));
+      assert.equal((yield* reviewOf(gradedId)).box, 0);
     }).pipe(Effect.provide(makeLayer(sent)));
   }),
 );

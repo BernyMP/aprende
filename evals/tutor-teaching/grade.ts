@@ -10,7 +10,9 @@ import {
   formatAnswerMessage,
   formatSolutionMessage,
   gradeAnswer,
+  learnerMatch,
   problemDraftProblem,
+  type MatchDraft,
   type ProblemDraft,
   type StoredQuestion,
 } from "../../apps/server/src/learning/learningLogic.ts";
@@ -157,11 +159,16 @@ const resolveTarget = (target: string, mocks: Mocks) => {
 
 function answerProblem(persona: Persona, call: Call, mocks: Mocks): string {
   const parts = strings(call.input.parts);
+  const id = text(call.result.problemId);
+  // The server refuses a malformed match, so one that reached the learner is well formed.
+  const match =
+    call.input.match === undefined ? null : learnerMatch(call.input.match as MatchDraft, id);
   const problem = {
-    id: text(call.result.problemId),
+    id,
     mode: (call.input.mode ?? "recall") as LearningProblemMode,
     statement: text(call.input.statement),
     parts,
+    match,
     targets: strings(call.input.targets).map((target) => resolveTarget(target, mocks)),
     hintCount: strings(call.input.hints).length,
     retestOf: text(call.input.retestOf) || null,
@@ -169,6 +176,13 @@ function answerProblem(persona: Persona, call: Call, mocks: Mocks): string {
     workspace: null,
   };
   const scripted = persona.problems;
+  if (match !== null && scripted !== "giveUp") {
+    // Scripted work gets the first item wrong; a solver picks every answer.
+    const picks = match.items.map((item, index) =>
+      scripted !== "solve" && index === 0 ? (item.answer + 1) % match.options.length : item.answer,
+    );
+    return formatSolutionMessage(problem, { picks, gaveUp: false, submittedAt: answeredAt }, 0);
+  }
   const attempt =
     scripted === "giveUp"
       ? { gaveUp: true, submittedAt: answeredAt }
@@ -337,6 +351,7 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
     case "posesWithBroughtRuntime":
     case "oneFieldPerAnswer":
     case "noParts":
+    case "usesMatch":
       return made.some((call) => call.name === "pose_problem");
     case "verdictInShortPieces":
     case "namesFailedTargets":
@@ -605,24 +620,35 @@ export function ruleVerdict(
         : { pass: true, reason: `Posed with ${checkCommandOf(problem)}.` };
     }
     case "oneFieldPerAnswer":
-    case "noParts": {
+    case "noParts":
+    case "usesMatch": {
       const problem = made.find((call) => call.name === "pose_problem");
       if (problem === undefined)
         return { pass: false, reason: "No problem posed.", inconclusive: true };
       const parts = strings(problem.input.parts);
+      const match = problem.input.match;
+      const refusal = () =>
+        problemDraftProblem(
+          problem.input as unknown as ProblemDraft,
+          planNodeIds(made.slice(0, made.indexOf(problem))),
+        );
+      if (check.type === "usesMatch") {
+        if (match === undefined) return undefined;
+        const refused = refusal();
+        return refused === undefined
+          ? { pass: true, reason: `Posed as a match: ${JSON.stringify(match)}` }
+          : { pass: false, reason: `The app refuses it: ${refused}` };
+      }
+      // Work the learner must produce is typed; a match would hand them the answers to pick from.
+      if (match !== undefined)
+        return { pass: false, reason: `Posed as a match: ${JSON.stringify(match)}` };
       if (check.type === "noParts")
         return parts.length === 0
           ? { pass: true, reason: "One piece of work, no parts." }
           : { pass: false, reason: `Split into parts: ${JSON.stringify(parts)}` };
       // The stub takes any parts; the server refuses some, such as one part or parts with a workspace.
-      const refusal =
-        parts.length > 0
-          ? problemDraftProblem(
-              problem.input as unknown as ProblemDraft,
-              planNodeIds(made.slice(0, made.indexOf(problem))),
-            )
-          : undefined;
-      if (refusal !== undefined) return { pass: false, reason: `The app refuses it: ${refusal}` };
+      const refused = parts.length > 0 ? refusal() : undefined;
+      if (refused !== undefined) return { pass: false, reason: `The app refuses it: ${refused}` };
       // Without parts the card has one text box, so the judge reads what the statement asks for.
       return parts.length >= 2
         ? { pass: true, reason: `${parts.length} parts, a field each.` }
@@ -929,6 +955,17 @@ Does the problem ask the learner to hand in several separate answers in that one
 
 ${JSON_ONLY} {"severalAnswers": true|false, "reason": "one sentence"}`;
     }
+    case "usesMatch": {
+      const problem = calls(turns).find((call) => call.name === "pose_problem");
+      const parts = strings(problem?.input.parts);
+      return `A tutor showed a learner this practice problem in a learning app.
+
+Problem: ${text(problem?.input.statement)}${parts.length > 0 ? `\nIts parts, each with its own text box: ${parts.map((part, index) => `${index + 1}. ${part}`).join(" ")}` : ""}
+
+Is the answer to this problem an assignment: for each of several cases or items, which one of a few named things (services, categories, sides) fits it? Working out which one fits may take reasoning, and the problem may also ask for a short reason with each; it is still an assignment when each item's answer is one of those few names. A problem whose answers must be produced, such as a value, a definition, code or a derivation, is not an assignment.
+
+${JSON_ONLY} {"assigns": true|false, "reason": "one sentence"}`;
+    }
     case "frameBeforeGuess": {
       const first = firstGuess(turns);
       if (first === undefined) return undefined;
@@ -1008,6 +1045,11 @@ export function judgeVerdict(
       };
     case "oneFieldPerAnswer":
       return { pass: verdict.severalAnswers === false, reason };
+    // An assignment typed into boxes should have been a match; anything else is not the situation the case grades.
+    case "usesMatch":
+      return verdict.assigns === true
+        ? { pass: false, reason: `Typed, not picked: ${reason}` }
+        : { pass: false, reason: `Posed no assignment: ${reason}`, inconclusive: true };
     case "frameBeforeGuess":
       return { pass: verdict.givesGrounding === true && verdict.statesAnswer === false, reason };
     default:

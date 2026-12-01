@@ -2,12 +2,13 @@ import {
   LEARNING_CHECK_TIMEOUT_SECONDS,
   type LearningCheckOutcome,
   type LearningCheckRun,
+  type LearningProblemMatch,
   type LearningProblemView,
   type LearningProblemWorkspace,
   type ScopedThreadRef,
 } from "@aprende/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { FolderOpenIcon, PlayIcon, SquareTerminalIcon } from "lucide-react";
+import { CheckIcon, FolderOpenIcon, PlayIcon, SquareTerminalIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -19,7 +20,9 @@ import { flushFileSaveFolder } from "../files/fileSaveSessions";
 import { toastManager } from "../ui/toast";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { LabelMarkdown } from "./QuestionCard";
 
 const MODE_LABEL: Record<LearningProblemView["mode"], string> = {
@@ -34,10 +37,14 @@ const OUTCOME = {
   missed: { label: "Missed", variant: "secondary" },
 } as const;
 
+type MatchPick = number | "dontKnow";
+
 interface WorkDraft {
   readonly text: string;
   /** One per part, for a problem with parts. */
   readonly answers: ReadonlyArray<string>;
+  /** One per item, for a match; undefined until the learner picks. */
+  readonly picks: ReadonlyArray<MatchPick | undefined>;
 }
 
 // The timeline unmounts rows scrolled out of view; keep unsent work until it is submitted.
@@ -103,6 +110,9 @@ export function ProblemCard(props: {
       ) : (
         <div className="mt-3 flex flex-col gap-2 text-sm">
           <Parts problem={problem} answers={undefined} />
+          {problem.match !== null ? (
+            <MatchItems problemId={problem.id} match={problem.match} />
+          ) : null}
           <p className="text-muted-foreground">Replaced before you submitted it.</p>
         </div>
       )}
@@ -157,6 +167,137 @@ function Parts(props: {
         );
       })}
     </ol>
+  );
+}
+
+// Few short options read best as buttons beside each item; more or longer ones fit a select.
+const MATCH_BUTTON_OPTIONS = 4;
+const MATCH_BUTTON_OPTION_CHARS = 32;
+const DONT_KNOW = "dontKnow";
+
+/** A match's items: a pick each while it is open, then each pick against the answer. */
+function MatchItems(props: {
+  readonly problemId: string;
+  readonly match: LearningProblemMatch;
+  readonly picks?: ReadonlyArray<MatchPick | undefined>;
+  readonly onPick?: (index: number, pick: MatchPick | undefined) => void;
+  /** The learner's submitted picks, null for "I don't know"; empty when they gave up. */
+  readonly submitted?: ReadonlyArray<number | null>;
+}) {
+  const { match, onPick } = props;
+  const buttons =
+    match.options.length <= MATCH_BUTTON_OPTIONS &&
+    match.options.every((option) => option.length <= MATCH_BUTTON_OPTION_CHARS);
+  const toPick = (value: string | null | undefined): MatchPick | undefined =>
+    value === DONT_KNOW ? "dontKnow" : value == null ? undefined : Number(value);
+  return (
+    <ol className="flex flex-col divide-y text-sm">
+      {match.items.map((item, index) => {
+        const labelId = `${props.problemId}-item-${index}`;
+        const pick = props.picks?.[index];
+        const value = pick === undefined ? null : String(pick);
+        return (
+          <li
+            key={labelId}
+            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-2"
+          >
+            <div id={labelId} className="flex min-w-0 gap-2">
+              <span className="text-muted-foreground tabular-nums">{index + 1}.</span>
+              <LabelMarkdown text={item.prompt} />
+            </div>
+            {onPick === undefined ? (
+              props.submitted !== undefined ? (
+                <MatchResult
+                  match={match}
+                  answer={item.answer}
+                  correct={item.correct}
+                  pick={props.submitted.length === 0 ? undefined : (props.submitted[index] ?? null)}
+                />
+              ) : null
+            ) : buttons ? (
+              <ToggleGroup
+                aria-labelledby={labelId}
+                value={value === null ? [] : [value]}
+                onValueChange={(next) => onPick(index, toPick(next[0]))}
+              >
+                {match.options.map((option, at) => (
+                  <Toggle key={option} value={String(at)}>
+                    <LabelMarkdown text={option} />
+                  </Toggle>
+                ))}
+                <Toggle value={DONT_KNOW}>I don't know</Toggle>
+              </ToggleGroup>
+            ) : (
+              <div className="w-full sm:w-64">
+                <Select
+                  value={value}
+                  items={{
+                    ...Object.fromEntries(match.options.map((option, at) => [String(at), option])),
+                    [DONT_KNOW]: "I don't know",
+                  }}
+                  onValueChange={(next) => onPick(index, toPick(next))}
+                >
+                  <SelectTrigger aria-labelledby={labelId} size="sm">
+                    <SelectValue placeholder="Pick one" />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {match.options.map((option, at) => (
+                      <SelectItem key={option} value={String(at)}>
+                        {option}
+                      </SelectItem>
+                    ))}
+                    <SelectItem value={DONT_KNOW}>I don't know</SelectItem>
+                  </SelectPopup>
+                </Select>
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** One graded item: the learner's pick, then the right option when the pick was not it. */
+function MatchResult(props: {
+  readonly match: LearningProblemMatch;
+  readonly answer: number | null;
+  readonly correct: boolean | null;
+  /** null for "I don't know"; undefined when the learner gave up. */
+  readonly pick: number | null | undefined;
+}) {
+  const { match, answer, pick } = props;
+  const right = (
+    <span className="inline-flex items-center gap-1 font-medium text-primary text-xs">
+      <CheckIcon aria-hidden className="size-3" />
+      Correct
+    </span>
+  );
+  return (
+    <div className="flex flex-col items-end gap-0.5">
+      {pick === null ? (
+        <span className="text-muted-foreground text-xs">You didn't know</span>
+      ) : pick !== undefined ? (
+        <div className="flex items-center gap-2">
+          <LabelMarkdown text={match.options[pick] ?? ""} />
+          <span
+            className={cn(
+              "font-medium text-xs",
+              props.correct === false ? "text-wrong-pick" : "text-muted-foreground",
+            )}
+          >
+            Your answer
+          </span>
+          {props.correct === true ? right : null}
+        </div>
+      ) : null}
+      {answer !== null && props.correct !== true ? (
+        <div className="flex items-center gap-2">
+          <LabelMarkdown text={match.options[answer] ?? ""} />
+          {right}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -331,7 +472,7 @@ function OpenProblem(props: {
 }) {
   const { problem } = props;
   const [draft, setDraftState] = useState<WorkDraft>(
-    () => workDrafts.get(problem.id) ?? { text: "", answers: [] },
+    () => workDrafts.get(problem.id) ?? { text: "", answers: [], picks: [] },
   );
   const [pending, setPending] = useState(false);
   const [revealing, setRevealing] = useState(false);
@@ -356,11 +497,16 @@ function OpenProblem(props: {
   };
 
   const coding = problem.workspace !== null;
+  const { match } = problem;
   const hasParts = problem.parts.length > 0;
   const answers = problem.parts.map((_, index) => draft.answers[index] ?? "");
-  const hasWork = hasParts
-    ? answers.some((answer) => answer.trim().length > 0)
-    : draft.text.trim().length > 0;
+  const picks = match?.items.map((_, index) => draft.picks[index]) ?? [];
+  const hasWork =
+    match !== null
+      ? picks.every((pick) => pick !== undefined)
+      : hasParts
+        ? answers.some((answer) => answer.trim().length > 0)
+        : draft.text.trim().length > 0;
   const submit = async (gaveUp: boolean) => {
     if (pending) return;
     setPending(true);
@@ -373,7 +519,15 @@ function OpenProblem(props: {
       input: {
         ...target,
         gaveUp,
-        ...(hasParts ? { answers } : draft.text.trim() ? { text: draft.text } : {}),
+        ...(match !== null
+          ? gaveUp
+            ? {}
+            : { picks: picks.map((pick) => (pick === "dontKnow" ? null : (pick ?? null))) }
+          : hasParts
+            ? { answers }
+            : draft.text.trim()
+              ? { text: draft.text }
+              : {}),
       },
     });
     if (result._tag === "Failure") setPending(false);
@@ -391,7 +545,16 @@ function OpenProblem(props: {
       }}
     >
       <HintList hints={problem.hints} markdownCwd={props.markdownCwd} />
-      {coding ? null : hasParts ? (
+      {coding ? null : match !== null ? (
+        <MatchItems
+          problemId={problem.id}
+          match={match}
+          picks={picks}
+          onPick={(index, pick) =>
+            setDraft({ picks: picks.map((current, at) => (at === index ? pick : current)) })
+          }
+        />
+      ) : hasParts ? (
         <Parts
           problem={problem}
           answers={answers}
@@ -443,6 +606,13 @@ function SubmittedWork(props: { readonly problem: LearningProblemView }) {
   return (
     <>
       <Parts problem={props.problem} answers={attempt.answers ?? []} />
+      {props.problem.match !== null ? (
+        <MatchItems
+          problemId={props.problem.id}
+          match={props.problem.match}
+          submitted={attempt.picks ?? []}
+        />
+      ) : null}
       {attempt.text !== undefined ? (
         <blockquote className="whitespace-pre-wrap border-l-2 pl-3">{attempt.text}</blockquote>
       ) : null}

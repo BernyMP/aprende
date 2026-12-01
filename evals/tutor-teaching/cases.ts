@@ -67,6 +67,8 @@ export type Check =
   | { readonly type: "oneFieldPerAnswer" }
   /** A problem that is one piece of work has no parts. */
   | { readonly type: "noParts" }
+  /** A problem that assigns each case to one of a few named options uses match, picked not typed. */
+  | { readonly type: "usesMatch" }
   /** conclude_problem's verdict comes in short lines or paragraphs, never one block. */
   | { readonly type: "verdictInShortPieces" }
   /** A partial or missed verdict names exactly the targets that broke down in failedTargets. */
@@ -292,6 +294,67 @@ const inferenceComposeMiss: Persona = {
   },
   reply: "Okay.",
 };
+
+const MATCH_SOURCE = "Issue #36, matching problems graded by the app";
+
+const azureServices = [
+  {
+    id: "p-az-arc",
+    name: "Azure Arc",
+    statement:
+      "Azure Arc brings servers, Kubernetes clusters and databases that run outside Azure, on-premises or in other clouds, under Azure management where they run.",
+  },
+  {
+    id: "p-az-avs",
+    name: "Azure VMware Solution",
+    statement:
+      "Azure VMware Solution runs VMware vSphere workloads on dedicated VMware clusters hosted in Azure, so they move to Azure without being rebuilt.",
+  },
+];
+
+// The tutor posed "for each scenario, name the Azure service that fits and give a one-line reason" with one text box.
+const azureTellApart: Persona = {
+  opening: learningSessionStartMessage(
+    `Let's practice these propositions:\n\n${azureServices
+      .map(({ id, name, statement }) => `- ${id}: ${name}: ${statement}`)
+      .join("\n")}\n\nI keep mixing these two up.`,
+  ),
+  goal: "Practice for AZ-900.",
+  choose: ["exam"],
+  knowsFirst: 1,
+  problems: "solve",
+  reply: "Okay.",
+};
+
+const azureManagement = {
+  id: "p-az-mgmt",
+  name: "Management of vs in the cloud",
+  statement:
+    "Management of the cloud is what Azure does for your resources: scaling them, deploying them from templates, watching their health and raising alerts. Management in the cloud is how you manage them: the portal, a command line, APIs or PowerShell.",
+};
+
+// The tutor posed "sort each item into management OF the cloud or IN the cloud: a) Azure PowerShell…" with one text box.
+const azureSortReview: Persona = {
+  opening: learningSessionStartMessage(
+    `Let's review these propositions, which are due for review:\n\n- ${azureManagement.id}: ${azureManagement.name}: ${azureManagement.statement}\n\nQuiz me on which examples fall on which side.`,
+  ),
+  goal: "Review for AZ-900.",
+  choose: ["exam"],
+  knowsFirst: 1,
+  problems: "solve",
+  reply: "Okay.",
+};
+
+const azureKnowledge = (
+  propositions: ReadonlyArray<{ id: string; name: string; statement: string }>,
+): LearningKnowledge => ({
+  propositions: propositions.map((proposition) => ({
+    ...proposition,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    sourceThreadIds: [],
+  })),
+  chains: [],
+});
 
 export const cases: ReadonlyArray<TutorCase> = [
   {
@@ -809,5 +872,29 @@ export const cases: ReadonlyArray<TutorCase> = [
     mocks: { graph_search: bayesKnowledge },
     maxTurns: 2,
     check: { type: "noParts" },
+  },
+  {
+    id: "tell-apart-uses-match",
+    kind: "bad",
+    source: `${MATCH_SOURCE}: an AZ-900 problem asking which of two services fits each scenario, with one text box`,
+    experience:
+      "A learner telling Azure Arc and Azure VMware Solution apart was asked to name the service for each scenario in one text box, and an extra model call graded what the app could have. Picking the service for each case from named options is a match problem, graded by the app.",
+    profile: { goalKind: "exam", returnCadence: "daily" },
+    persona: azureTellApart,
+    mocks: { graph_search: azureKnowledge(azureServices) },
+    maxTurns: 4,
+    check: { type: "usesMatch" },
+  },
+  {
+    id: "sort-uses-match",
+    kind: "bad",
+    source: `${MATCH_SOURCE}: a recall review asking to sort five items into management of or in the cloud, with one text box`,
+    experience:
+      "A learner reviewing management of and in the cloud typed a letter and a side for each of five items in one box, misspelled a side, and the tutor had to grade around the typo. Sorting items into named categories is a match problem: the learner picks, and the app grades it.",
+    profile: { goalKind: "exam", returnCadence: "daily" },
+    persona: azureSortReview,
+    mocks: { graph_search: azureKnowledge([azureManagement]) },
+    maxTurns: 2,
+    check: { type: "usesMatch" },
   },
 ];
