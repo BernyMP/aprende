@@ -117,8 +117,12 @@ const stubConfig = (entry: TutorCase): StubConfig => ({
   results: {
     ...LEARN_TOOL_MESSAGES,
     graph_search: entry.mocks?.graph_search ?? { propositions: [], chains: [] },
+    graph_search_all: entry.mocks?.graph_search_all ??
+      entry.mocks?.graph_search ?? { propositions: [], chains: [] },
     graph_record: { propositions: [] },
     review_due: entry.mocks?.review_due ?? { total: 0, propositions: [] },
+    review_due_all: entry.mocks?.review_due_all ??
+      entry.mocks?.review_due ?? { total: 0, propositions: [] },
     get_outline: outlineResult(entry),
     ...(outlineOf(entry).needsOutline
       ? {

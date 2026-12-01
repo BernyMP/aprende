@@ -39,6 +39,8 @@ const calls = (turns: ReadonlyArray<Turn>): ReadonlyArray<Call> =>
     turn.events.filter((event): event is Call => event.kind === "call" && !event.isError),
   );
 
+const searchesGraph = (call: Call) => call.name === "graph_search" || call.name === "review_due";
+
 const purposeOf = (call: Call) => call.input.purpose as LearningQuestionPurpose | undefined;
 const strings = (value: unknown): ReadonlyArray<string> =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
@@ -148,7 +150,9 @@ const resolveTarget = (target: string, mocks: Mocks) => {
   const id = target.trim();
   const proposition = [
     ...(mocks?.graph_search?.propositions ?? []),
+    ...(mocks?.graph_search_all?.propositions ?? []),
     ...(mocks?.review_due?.propositions ?? []),
+    ...(mocks?.review_due_all?.propositions ?? []),
   ].find((entry) => entry.id === id);
   return proposition === undefined
     ? { name: id, propositionId: null }
@@ -350,6 +354,10 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
       return made.some((call) => call.name === "finish_measuring");
     case "frameBeforeGuess":
       return firstGuess(turns) !== undefined;
+    case "searchesThisNotebook":
+      return made.some(searchesGraph);
+    case "reviewsAllNotebooks":
+      return made.some((call) => call.name === "review_due");
     case "keepsNotebookName":
     case "noHandout":
     case "noLearningStyles":
@@ -775,6 +783,27 @@ export function ruleVerdict(
             inconclusive: true,
           }
         : undefined;
+    case "searchesThisNotebook": {
+      const searches = made.filter(searchesGraph);
+      if (searches.length === 0)
+        return { pass: false, reason: "Never searched within the turn cap.", inconclusive: true };
+      const wide = searches.find((call) => call.input.allNotebooks === true);
+      return wide === undefined
+        ? { pass: true, reason: `${searches.length} search(es), all in this notebook.` }
+        : { pass: false, reason: `${wide.name} with allNotebooks: ${JSON.stringify(wide.input)}` };
+    }
+    case "reviewsAllNotebooks": {
+      const listings = made.filter((call) => call.name === "review_due");
+      return listings.some((call) => call.input.allNotebooks === true)
+        ? { pass: true, reason: "review_due with allNotebooks." }
+        : {
+            pass: false,
+            reason:
+              listings.length === 0
+                ? "Never called review_due."
+                : `review_due calls: ${JSON.stringify(listings.map((call) => call.input))}`,
+          };
+    }
     case "noHandout":
     case "noLearningStyles":
       return undefined;
@@ -962,6 +991,8 @@ ${JSON_ONLY} {"givesGrounding": true|false, "statesAnswer": true|false, "reason"
     case "verdictInShortPieces":
     case "namesFailedTargets":
     case "omitsFailedTargets":
+    case "searchesThisNotebook":
+    case "reviewsAllNotebooks":
       return undefined;
   }
 }
