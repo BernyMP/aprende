@@ -134,6 +134,7 @@ describe.each(["light", "dark"] as const)("the %s palette", (appearance) => {
       textOnAccent: [colors.messageActionForeground, colors.messageAction],
       wrongPick: [stylesheet["wrong-pick"] ?? "", colors.surface],
       sidebarMutedInk: [colors.sidebarMutedForeground, colors.sidebar],
+      sidebarMutedInkOnSelectedRow: [colors.sidebarMutedForeground, colors.sidebarRowSelected],
     } as const;
     for (const [name, [foreground, background]] of Object.entries(pairs)) {
       expect(contrast(foreground, background), name).toBeGreaterThanOrEqual(4.5);
