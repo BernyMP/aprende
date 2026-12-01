@@ -510,9 +510,16 @@ it.effect("keeps the app's grade when the result cannot reach the tutor", () =>
     yield* Effect.gen(function* () {
       const learning = yield* LearningService.LearningService;
       const { problemId } = yield* learning.poseProblem(threadId, matchDraft);
-      const { problem } = yield* learning.submitSolution({ threadId, problemId, gaveUp: true });
+      // Giving up scores no picks, even ones a client sends.
+      const { problem } = yield* learning.submitSolution({
+        threadId,
+        problemId,
+        gaveUp: true,
+        picks: [0, 1, null],
+      });
       assert.equal(problem.status, "concluded");
       assert.equal(problem.conclusion?.outcome, "missed");
+      assert.isUndefined(problem.attempt?.picks);
       assert.deepEqual((yield* learning.getThreadState(threadId)).problems[0], problem);
     }).pipe(Effect.provide(makeLayer(sent, { sendFails: true })));
   }),

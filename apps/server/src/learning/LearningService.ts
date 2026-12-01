@@ -1486,7 +1486,7 @@ export const layer = Layer.effect(
       if (problem !== undefined) return yield* fail(problem);
       if (match !== null) {
         const attempt: LearningProblemAttempt = {
-          ...(input.picks === undefined ? {} : { picks: [...input.picks] }),
+          ...(input.picks === undefined || input.gaveUp ? {} : { picks: [...input.picks] }),
           gaveUp: input.gaveUp,
           submittedAt: yield* nowIso,
         };

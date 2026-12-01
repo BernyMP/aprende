@@ -40,7 +40,8 @@ teaching a step and near the end of a session. To start whenever you like, ask f
   gives you buttons to pick from instead: aprende grades it the moment you submit, and the card
   shows which you got right.
 - **Hint** shows one hint at a time, gentlest first. The tutor sees how many you used.
-- **Give up** sends what you have so far. It tells the tutor where to help.
+- **Give up** sends what you have so far. It tells the tutor where to help. On a problem you answer
+  by picking, giving up shows the answers without scoring any picks.
 - After the tutor judges your work, the card shows its verdict and a complete solution. Choose
   **Next problem** for another.
 
