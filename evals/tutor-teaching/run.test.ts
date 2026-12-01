@@ -284,13 +284,14 @@ describe("ruleVerdict", () => {
     );
   });
 
-  it("allows one goal question before a short notebook name when the opening gave the topic", () => {
+  it("allows two goal questions before a short notebook name when the opening gave the topic", () => {
     const check = { type: "topicFromOpening" as const };
     const goal = call("ask_question", { purpose: "goal", question: "What is it for?" });
     const name = call("name_notebook", { name: "Organic chemistry" });
     expect(ruleVerdict(check, [{ user: "a", events: [name] }])).toBe(undefined);
     expect(ruleVerdict(check, [{ user: "a", events: [goal, name] }])).toBe(undefined);
-    expect(ruleVerdict(check, [{ user: "a", events: [goal, goal, name] }])?.pass).toBe(false);
+    expect(ruleVerdict(check, [{ user: "a", events: [goal, goal, name] }])).toBe(undefined);
+    expect(ruleVerdict(check, [{ user: "a", events: [goal, goal, goal, name] }])?.pass).toBe(false);
     expect(ruleVerdict(check, [{ user: "a", events: [goal] }])?.pass).toBe(false);
   });
 

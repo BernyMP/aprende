@@ -508,7 +508,8 @@ export function ruleVerdict(
       const goalCards = made
         .slice(0, naming)
         .filter((call) => call.name === "ask_question" && purposeOf(call) === "goal").length;
-      if (goalCards > 1)
+      // The opening leaves details open, such as which course; the judge catches a re-ask.
+      if (goalCards > 2)
         return { pass: false, reason: `Asked ${goalCards} goal questions before naming it.` };
       return undefined;
     }
