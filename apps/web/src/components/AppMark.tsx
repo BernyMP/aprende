@@ -1,13 +1,13 @@
 import type { SVGProps } from "react";
 
-// Drawn on the 1024 app-icon canvas, the same outline as assets/*/icon.svg.
+// Drawn on the 1024 app-icon canvas, the same shapes as assets/*/icon.svg.
 const MARK_PATH =
-  "M254.5 769.5H453.6V618.4H604.7V419.3H508.6V522.3H357.5V673.4H254.5Z M680.2 220.2A75.5 75.5 0 1 1 680.2 371.2A75.5 75.5 0 1 1 680.2 220.2Z";
+  "M306 718V357.5A360.5 360.5 0 0 1 666.5 718Z M663.7 284A76.3 76.3 0 1 1 663.7 436.6A76.3 76.3 0 1 1 663.7 284Z";
 
-/** aprende's mark, "Next Step": a climbed staircase and one dot just ahead, in the current text colour. */
+/** aprende's mark, "Frontier": a quarter disc of what you know and a dot just past its edge, in the current text colour. */
 export function AppMark(props: SVGProps<SVGSVGElement>) {
   return (
-    <svg {...props} viewBox="205 208 577 577" xmlns="http://www.w3.org/2000/svg">
+    <svg {...props} viewBox="258.9 266 499.2 499.2" xmlns="http://www.w3.org/2000/svg">
       <path fill="currentColor" d={MARK_PATH} />
     </svg>
   );
