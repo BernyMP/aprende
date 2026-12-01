@@ -104,7 +104,13 @@ function MarkdownCodeBlockTitleContent({
   if (fenceTitle) {
     return (
       <>
-        <PierreEntryIcon pathValue={fenceTitle} kind="file" theme={theme} className="size-3.5" />
+        <PierreEntryIcon
+          pathValue={fenceTitle}
+          kind="file"
+          theme={theme}
+          monochrome
+          className="size-3.5"
+        />
         <span className="truncate">{fenceTitle}</span>
       </>
     );
@@ -121,7 +127,13 @@ function MarkdownCodeBlockTitleContent({
           <span className="inline-flex shrink-0 rounded-sm" aria-label={`Language: ${language}`} />
         }
       >
-        <PierreEntryIcon pathValue={fileName} kind="file" theme={theme} className="size-3.5" />
+        <PierreEntryIcon
+          pathValue={fileName}
+          kind="file"
+          theme={theme}
+          monochrome
+          className="size-3.5"
+        />
       </TooltipTrigger>
       <TooltipPopup side="top">{language}</TooltipPopup>
     </Tooltip>

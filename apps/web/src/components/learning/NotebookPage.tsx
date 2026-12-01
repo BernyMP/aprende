@@ -73,10 +73,11 @@ const PROGRESS_ICON: Record<TopicProgress, typeof CircleIcon> = {
   known: CircleDashedIcon,
 };
 
+// Accent only: a filled disc with a check, a ring with a dot, a faded ring.
 const PROGRESS_ICON_CLASS: Record<TopicProgress, string> = {
-  todo: "text-muted-foreground",
-  inProgress: "text-info",
-  learned: "text-success",
+  todo: "text-muted-foreground/55",
+  inProgress: "text-primary [&>circle:last-child]:fill-primary [&>circle:last-child]:[r:3.5]",
+  learned: "fill-primary text-primary [&>path]:fill-none [&>path]:stroke-primary-foreground",
   known: "text-muted-foreground",
 };
 

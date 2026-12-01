@@ -200,7 +200,7 @@ function NotebookCard(props: {
                 aria-valuenow={learned}
               >
                 <div
-                  className="h-full rounded-full bg-success"
+                  className="h-full rounded-full bg-primary"
                   style={{ width: `${(learned / topics.length) * 100}%` }}
                 />
               </div>

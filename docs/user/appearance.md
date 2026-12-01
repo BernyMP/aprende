@@ -1,8 +1,8 @@
 # Appearance
 
-aprende has one theme, built for long study sessions: soft warm whites, stone grays and one quiet
-green accent. Open **Settings → Appearance** to follow the system appearance or stay in light or
-dark mode. The choice is saved separately on each device or browser.
+aprende has one theme, built for long study sessions: a white reading page on cool gray chrome,
+graphite text and one deep ink-blue accent. Open **Settings → Appearance** to follow the system
+appearance or stay in light or dark mode. The choice is saved separately on each device or browser.
 
 Use **Change appearance** in the command palette to choose System, Light, or Dark without leaving
 chat. **Cmd+Option+Shift+A** on macOS or **Ctrl+Alt+Shift+A** on Windows/Linux cycles through those
