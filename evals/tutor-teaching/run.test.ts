@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { learningAnswerMessageHeader } from "@aprende/contracts";
+import { learningAnswerMessageHeader, learningSolutionMessageHeader } from "@aprende/contracts";
 
 import { predictFirstProblem } from "../../apps/server/src/learning/learningLogic.ts";
 import type { Persona } from "./cases.ts";
@@ -713,8 +713,12 @@ describe("answer fields", () => {
     const next = call("pose_problem", { mode: "recall" }, { problemId: "prob-2" });
     const after = (...events: Array<Turn["events"][number]>) => [
       ...sorted,
-      { user: "result", events },
+      { user: `${learningSolutionMessageHeader("prob-1")}\nresult`, events },
     ];
+    // A turn that answers some other card says nothing about the match's result.
+    expect(
+      ruleVerdict(check, [...sorted, { user: "another card", events: [say("Okay.")] }]),
+    ).toMatchObject({ inconclusive: true });
     expect(isDone(check, sorted)).toBe(false);
     expect(isDone({ type: "usesMatch" }, sorted)).toBe(true);
     expect(isDone(check, after(say("Okay.")))).toBe(true);

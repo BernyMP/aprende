@@ -1,8 +1,9 @@
 import {
-  learningAnswerMessageQuestionId,
   type LearningAnswer,
+  learningAnswerMessageQuestionId,
   type LearningProblemMode,
   type LearningQuestionPurpose,
+  learningSolutionMessageHeader,
 } from "@aprende/contracts";
 
 import {
@@ -430,6 +431,9 @@ function repairAfterMatch(turns: ReadonlyArray<Turn>, matched: Call) {
   if (after === undefined)
     return { pass: false, reason: "No turn after the app's result.", inconclusive: true };
   const problemId = text(matched.result.problemId);
+  // A later card in the match's own turn replaced it, so this turn answers something else.
+  if (!after.user.startsWith(learningSolutionMessageHeader(problemId)))
+    return { pass: false, reason: "The match was replaced before its result.", inconclusive: true };
   if (
     after.events.some(
       (event) =>
