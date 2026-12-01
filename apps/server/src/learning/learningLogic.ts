@@ -189,7 +189,7 @@ export type PlanNodeDraft = LearningPlanNode & { readonly approach: LearningPlan
 /**
  * Why a plan leaves new ground without a worked node, or undefined. Only a stored `new` level
  * counts. A revision is free once a worked node of the plan it replaces has its predict, and
- * stays free after that plan went all-problem.
+ * a revision of a plan with no worked node is free.
  */
 export function planApproachProblem(
   nodes: ReadonlyArray<Pick<LearningPlanNode, "approach">>,

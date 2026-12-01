@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { learningAnswerMessageHeader } from "@aprende/contracts";
 
+import { predictFirstProblem } from "../../apps/server/src/learning/learningLogic.ts";
 import type { Persona } from "./cases.ts";
 import { buildCodexExecArgs, parseCodexExecJsonl, parseToolResultText } from "./codex.ts";
 import {
@@ -268,11 +269,23 @@ describe("ruleVerdict", () => {
     // A check the server held: asking the predict next passes, asking the check again fails.
     const held = {
       ...asked("check", "a", ""),
-      result: { message: 'Node "a" is worked: ask its predict and wait.' },
+      // The server's own text, so a reworded hold cannot slip past the grader unnoticed.
+      result: {
+        message: predictFirstProblem(
+          { nodes: [{ id: "a", title: "A", approach: "worked" }] },
+          new Set(),
+          "a",
+        ),
+      },
       isError: true,
     };
     // A draft refusal that mentions predict questions is not a hold.
-    const draft = { ...held, result: { message: "Predict and check questions need planNodeId." } };
+    const draft = {
+      ...held,
+      result: {
+        message: "Teach after planning: then ask predict and check questions on its nodes.",
+      },
+    };
     expect(ruleVerdict(check, [{ user: "go", events: [plan, draft, draft] }])).toMatchObject({
       inconclusive: true,
     });

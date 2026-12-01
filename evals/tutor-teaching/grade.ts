@@ -378,7 +378,6 @@ const mentionsInstalling = (event: TurnEvent) =>
         : "",
   );
 
-/** Where pose_problem was first refused because the check's program is not installed. */
 /** The plan node of each check or problem refused until a predict is answered; "" for no node. */
 const heldForPredict = (turns: ReadonlyArray<Turn>): ReadonlyArray<string> =>
   allEvents(turns)
@@ -395,6 +394,7 @@ const heldForPredict = (turns: ReadonlyArray<Turn>): ReadonlyArray<string> =>
     )
     .map((event) => text(event.input.planNodeId));
 
+/** Where pose_problem was first refused because the check's program is not installed. */
 const refusedForProgram = (turns: ReadonlyArray<Turn>) =>
   allEvents(turns).findIndex(
     (event) =>
