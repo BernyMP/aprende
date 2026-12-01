@@ -8,3 +8,4 @@ Product decisions the developer settled, one per line, oldest first: `YYYY-MM-DD
 2026-11-12: A practice problem with several separate answers names each in `pose_problem` `parts` and gets one field per part; one piece of work stays one box, and a code workspace takes no parts. Receipt: https://github.com/BernyMP/aprende/pull/33
 2026-11-12: Question and practice cards ask for no confidence rating and no thinking-out-loud box. Receipt: https://github.com/BernyMP/aprende/pull/33
 2026-11-12: Before a guess the tutor gives what it needs (what the idea is for, the picture, the terms, what it builds on) and leaves out the answer; measuring questions and review get no frame. Receipt: https://github.com/BernyMP/aprende/pull/34
+2026-12-01: A check question shows its options or answer field at once, with no button to open it, like predict and measure. Receipt: https://github.com/BernyMP/aprende/pull/43
