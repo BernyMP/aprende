@@ -107,6 +107,10 @@ describe("worked nodes", () => {
       "Recursion",
     );
     expect(planApproachProblem([problem], [fresh], previous, new Set([worked.id]))).toBeUndefined();
+    // And stays free on later revisions, when the replaced plan no longer has a worked node.
+    const revised = { nodes: [problem, { ...worked, approach: "problem" as const }] };
+    expect(planApproachProblem([problem], [fresh], revised, new Set([worked.id]))).toBeUndefined();
+    expect(planApproachProblem([problem], [fresh], revised, none)).toContain("Recursion");
   });
 });
 

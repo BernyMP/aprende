@@ -198,8 +198,10 @@ export function planApproachProblem(
 ): string | undefined {
   const fresh = strands.filter((strand) => strand.level === "new");
   if (fresh.length === 0 || nodes.some((node) => node.approach === "worked")) return undefined;
-  if (previous?.nodes.some((node) => node.approach === "worked" && predicted.has(node.id)))
-    return undefined;
+  const workedBefore = previous?.nodes.filter((node) => node.approach === "worked") ?? [];
+  // A plan already revised to all problems keeps its freedom through its predicted nodes.
+  const taught = workedBefore.length > 0 ? workedBefore : (previous?.nodes ?? []);
+  if (taught.some((node) => predicted.has(node.id))) return undefined;
   return `Measuring found new ground (${fresh.map((strand) => strand.name).join(", ")}). Mark the nodes that teach it worked.`;
 }
 
