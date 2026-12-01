@@ -36,8 +36,12 @@ teaching a step and near the end of a session. To start whenever you like, ask f
 "Let me practice this" or "Give me problems on eigenvectors".
 
 - Work the problem in the card. A problem with several separate answers gives you a field for each.
+  One that asks which of a few named things fits each case, or which group each item belongs to,
+  gives you buttons instead, or a list to pick from when there are many or long options: aprende
+  grades it the moment you submit, and the card shows which you got right.
 - **Hint** shows one hint at a time, gentlest first. The tutor sees how many you used.
-- **Give up** sends what you have so far. It tells the tutor where to help.
+- **Give up** sends what you have so far. It tells the tutor where to help. On a problem you answer
+  by picking, giving up shows the answers without scoring any picks.
 - After the tutor judges your work, the card shows its verdict and a complete solution. Choose
   **Next problem** for another.
 
@@ -105,7 +109,8 @@ for your answer.
 
 **New notebook** opens a session right away. You don't need to know yet what you want to study:
 the tutor asks, one question at a time, what you want to learn, why, and what you are working
-toward, such as an exam. Then it names the notebook, finds your starting point and suggests an
+toward, such as an exam. A notebook started from setup's **What do you want to learn?** begins
+with your answer, so the tutor asks only what is still missing. Then it names the notebook, finds your starting point and suggests an
 outline. Accept the outline and your notebook opens, ready for a lesson on its first topic. You can
 rename the notebook in its settings. To bring in a session from outside any notebook, use
 **Move to notebook** in its menu.

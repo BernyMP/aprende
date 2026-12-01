@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { learningAnswerMessageHeader } from "@aprende/contracts";
+import { learningAnswerMessageHeader, learningSolutionMessageHeader } from "@aprende/contracts";
 
 import { predictFirstProblem } from "../../apps/server/src/learning/learningLogic.ts";
 import type { Persona } from "./cases.ts";
@@ -370,6 +370,17 @@ describe("ruleVerdict", () => {
     );
   });
 
+  it("allows two goal questions before a short notebook name when the opening gave the topic", () => {
+    const check = { type: "topicFromOpening" as const };
+    const goal = call("ask_question", { purpose: "goal", question: "What is it for?" });
+    const name = call("name_notebook", { name: "Organic chemistry" });
+    expect(ruleVerdict(check, [{ user: "a", events: [name] }])).toBe(undefined);
+    expect(ruleVerdict(check, [{ user: "a", events: [goal, name] }])).toBe(undefined);
+    expect(ruleVerdict(check, [{ user: "a", events: [goal, goal, name] }])).toBe(undefined);
+    expect(ruleVerdict(check, [{ user: "a", events: [goal, goal, goal, name] }])?.pass).toBe(false);
+    expect(ruleVerdict(check, [{ user: "a", events: [goal] }])?.pass).toBe(false);
+  });
+
   it("fails a saved profile that is asked for again", () => {
     const asked = call("ask_question", {
       purpose: "goal",
@@ -655,6 +666,120 @@ describe("answer fields", () => {
     expect(ruleVerdict(check, posed())?.pass).toBe(true);
     expect(ruleVerdict(check, posed(["State the rule", "Name each term"]))?.pass).toBe(false);
   });
+
+  const matched = (match: unknown) => [
+    {
+      user: "practice",
+      events: [
+        call("pose_problem", {
+          mode: "discriminate",
+          statement: "Which service fits each scenario?",
+          targets: ["p-az-arc", "p-az-avs"],
+          modelSolution: "1. Azure Arc\n2. Azure VMware Solution",
+          hints: ["Where does each workload run?"],
+          match,
+        }),
+      ],
+    },
+  ];
+  const services = ["Azure Arc", "Azure VMware Solution", "Azure Stack HCI"];
+
+  it("passes an assignment posed as a match, and asks the judge about typed ones", () => {
+    const check = { type: "usesMatch" as const };
+    const items = [
+      { prompt: "200 servers on-premises and 50 in Google Cloud", answer: 0 },
+      { prompt: "Everything on vSphere, moving to Azure", answer: 1 },
+    ];
+    expect(ruleVerdict(check, matched({ options: services, items }))?.pass).toBe(true);
+    expect(ruleVerdict(check, posed())).toBeUndefined();
+    expect(isDone(check, posed())).toBe(false);
+    // A recall problem may come first; the match after it decides.
+    const recallThenMatch = [...posed(), ...matched({ options: services, items })];
+    expect(isDone(check, recallThenMatch)).toBe(true);
+    expect(ruleVerdict(check, recallThenMatch)?.pass).toBe(true);
+    expect(judgePrompt(check, posed(["Type of `a`", "Type of `b`"]))).toContain("Type of `b`");
+    expect(judgeVerdict(check, '{"assigns": true, "reason": "sorts"}')).toMatchObject({
+      pass: false,
+    });
+    expect(judgeVerdict(check, '{"assigns": false, "reason": "a proof"}').inconclusive).toBe(true);
+  });
+
+  it("answers a match through the app's result, picking every answer or missing the first", () => {
+    const match = {
+      options: ["Azure Arc", "Azure VMware Solution", "Azure Stack HCI"],
+      items: [
+        { prompt: "200 servers on-premises and 50 in Google Cloud", answer: 0 },
+        { prompt: "Everything on vSphere, moving to Azure", answer: 1 },
+      ],
+    };
+    const turns = matched(match).map((turn) => ({
+      ...turn,
+      events: turn.events.map((event) => ({ ...event, result: { problemId: "prob-1" } })),
+    }));
+    const solved = learnerReply({ ...persona, problems: "solve" }, turns);
+    expect(solved).toContain("concluded it: solved, 2 of 2 right.");
+    const attempted = learnerReply({ ...persona, problems: { attempt: "Arc." } }, turns);
+    expect(attempted).toContain("concluded it: partial, 1 of 2 right.");
+    expect(learnerReply(persona, turns)).toContain(
+      "They gave up, so the app concluded it: missed.",
+    );
+  });
+
+  it("after the app's result, fails conclude_problem or silence and asks the judge about a repair", () => {
+    const check = { type: "usesMatch" as const, repairsAfterResult: true };
+    const say = (text: string) => ({ kind: "text", text }) as const;
+    const match = {
+      options: ["Of the cloud", "In the cloud"],
+      items: [
+        { prompt: "An alert at 80% storage", answer: 0 },
+        { prompt: "Azure PowerShell", answer: 1 },
+        { prompt: "Autoscaling a web app", answer: 0 },
+      ],
+    };
+    const sorted = matched(match).map((turn) => ({
+      ...turn,
+      events: turn.events.map((event) => ({ ...event, result: { problemId: "prob-1" } })),
+    }));
+    const next = call("pose_problem", { mode: "recall" }, { problemId: "prob-2" });
+    const after = (...events: Array<Turn["events"][number]>) => [
+      ...sorted,
+      { user: `${learningSolutionMessageHeader("prob-1")}\nresult`, events },
+    ];
+    // A turn that answers some other card says nothing about the match's result.
+    expect(
+      ruleVerdict(check, [...sorted, { user: "another card", events: [say("Okay.")] }]),
+    ).toMatchObject({ inconclusive: true });
+    expect(isDone(check, sorted)).toBe(false);
+    expect(isDone({ type: "usesMatch" }, sorted)).toBe(true);
+    expect(isDone(check, after(say("Okay.")))).toBe(true);
+
+    // Text after the result goes to the judge, which reads whether it repairs the missed item.
+    const repaired = after(
+      say("The alert is Azure acting by itself: management of the cloud."),
+      next,
+    );
+    expect(ruleVerdict(check, repaired)).toBeUndefined();
+    const prompt = judgePrompt(check, repaired)!;
+    expect(prompt).toContain("result");
+    expect(prompt).toContain("Azure acting by itself");
+    expect(judgeVerdict(check, '{"repairs": true, "reason": "why"}').pass).toBe(true);
+    expect(judgeVerdict(check, '{"repairs": false, "reason": "praise"}').pass).toBe(false);
+    expect(ruleVerdict(check, after(next))?.pass).toBe(false);
+    const concluded = {
+      ...call("conclude_problem", { problemId: "prob-1", outcome: "partial" }),
+      isError: true,
+    };
+    expect(
+      ruleVerdict(check, after(concluded, say("An alert at 80% storage is of the cloud.")))?.pass,
+    ).toBe(false);
+    expect(ruleVerdict(check, sorted)).toMatchObject({ pass: false, inconclusive: true });
+  });
+
+  it("fails produced work posed as a match", () => {
+    const match = { options: ["number", "3"], items: [{ prompt: "`a`", answer: 0 }] };
+    expect(ruleVerdict({ type: "noParts" }, matched(match))?.pass).toBe(false);
+    expect(ruleVerdict({ type: "oneFieldPerAnswer" }, matched(match))?.pass).toBe(false);
+  });
 });
 
 describe("untilNamed", () => {
@@ -753,6 +878,15 @@ describe("stub refusals", () => {
     expect(refusalFor("pose_problem", { ...go, hints: [] }, [], missing)).toContain("hints");
   });
 
+  it("refuses a verdict on a match, which the app concludes", () => {
+    const verdict = { problemId: "prob-1", outcome: "solved", verdict: "Yes.", retest: false };
+    const match = { options: ["Of", "In"], items: [{ prompt: "Portal", answer: 1 }] };
+    const posed = logged("pose_problem", problem({ match }), { problemId: "prob-1" });
+    expect(refusalFor("conclude_problem", verdict, [posed])).toContain("match");
+    const typed = logged("pose_problem", problem(), { problemId: "prob-1" });
+    expect(refusalFor("conclude_problem", verdict, [typed])).toBeUndefined();
+  });
+
   it("never holds a session with no plan or an all-problem plan", () => {
     expect(refusalFor("ask_question", question("measure"), [])).toBeUndefined();
     expect(refusalFor("pose_problem", problem(), [measured, plan("problem")])).toBeUndefined();
@@ -772,6 +906,12 @@ describe("judgeVerdict", () => {
       judgeVerdict(check, '{"workedExampleFirst": true, "problemFirst": true, "reason": "x"}').pass,
     ).toBe(false);
     expect(judgeVerdict(check, "no json").inconclusive).toBe(true);
+  });
+
+  it("fails a topic the learner already gave when it is asked again", () => {
+    const check = { type: "topicFromOpening" as const };
+    expect(judgeVerdict(check, '{"reasks": false, "reason": "x"}').pass).toBe(true);
+    expect(judgeVerdict(check, '{"reasks": true, "reason": "x"}').pass).toBe(false);
   });
 });
 

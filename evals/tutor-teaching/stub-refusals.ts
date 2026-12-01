@@ -3,6 +3,7 @@ import type { LearningPlanEdge, LearningPlanNode, LearningStrand } from "@aprend
 
 import {
   checkProgram,
+  conclusionProblem,
   planApproachProblem,
   planProblem,
   predictFirstProblem,
@@ -47,8 +48,9 @@ const unlessMalformed = (check: () => string | undefined) => {
 
 /**
  * Why the server would refuse this call, in LearningService's order, or undefined: the draft's
- * own checks, the worked-node gates, then a check program the learner's computer lacks. A
- * predict counts once its card is answered; a refused call is no card or plan.
+ * own checks, the worked-node gates, then a check program the learner's computer lacks; and a
+ * verdict it rejects, such as one on a match the app graded. A predict counts once its card is
+ * answered; a refused call is no card or plan.
  */
 export function refusalFor(
   name: string,
@@ -100,6 +102,19 @@ export function refusalFor(
           ? predictFirstProblem(plan, predicted, planNodeId)
           : undefined) ??
         (program === undefined ? undefined : missingPrograms[program])
+      );
+    }
+    case "conclude_problem": {
+      const posed = made.find(
+        (call) =>
+          call.name === "pose_problem" &&
+          (call.result as { problemId?: unknown }).problemId === input.problemId,
+      );
+      return unlessMalformed(() =>
+        conclusionProblem({
+          ...(input as unknown as Parameters<typeof conclusionProblem>[0]),
+          appGraded: posed?.input.match !== undefined,
+        }),
       );
     }
     default:

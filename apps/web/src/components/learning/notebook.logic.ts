@@ -151,6 +151,10 @@ export function buildLessonMessage(topic: LearningOutlineTopic, notebook: string
 /** What starting a new notebook asks the tutor for; the tutor takes it from there. */
 export const NEW_NOTEBOOK_MESSAGE = "I want to start a new notebook.";
 
+/** A new notebook's opening: what the learner typed, word for word, or the plain ask without it. */
+export const newNotebookOpening = (topic: string | undefined): string =>
+  topic === undefined || topic.trim() === "" ? NEW_NOTEBOOK_MESSAGE : topic;
+
 /** Where `topicId` lands when it moves one place up or down, as a `move` op's `after`. */
 export function neighborPlacement(
   topics: ReadonlyArray<LearningOutlineTopic>,

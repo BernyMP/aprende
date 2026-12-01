@@ -32,7 +32,7 @@ export const LEARN_TOOL_MESSAGES = {
   mark_topic_learned: "The learner sees the topic marked learned in their notebook.",
   name_notebook: "The learner sees the new name now. Go on: measure where they stand.",
   get_outline_needs_name:
-    "The learner just created this notebook. Before measuring, find out what they want to learn, then what it is for. One short goal question per card, about one thing: ask which exam, then when, never both at once. Then name it with name_notebook.",
+    "The learner just created this notebook. Before measuring, find out what is still missing: what they want to learn, then what it is for. One short goal question per card, about one thing: ask which exam, then when, never both at once. Then name it with name_notebook.",
   get_outline_needs_outline:
     "The outline is empty, so this session sets the notebook up. Find the goal and measure as usual. After finish_measuring, suggest an outline for the whole subject with propose_outline instead of planning.",
 } as const;

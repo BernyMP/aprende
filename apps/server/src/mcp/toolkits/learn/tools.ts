@@ -1,5 +1,7 @@
 import {
   LEARNING_CHECK_TIMEOUT_SECONDS,
+  LEARNING_MAX_MATCH_ITEMS,
+  LEARNING_MAX_MATCH_OPTIONS,
   LEARNING_MAX_OPTIONS,
   LEARNING_MAX_PROBLEM_PARTS,
   LEARNING_MAX_WORKSPACE_FILES,
@@ -86,7 +88,7 @@ const AskQuestionTool = Tool.make("ask_question", {
   .annotate(Tool.OpenWorld, false);
 
 const PoseProblemTool = Tool.make("pose_problem", {
-  description: `Show the learner one practice problem as a card. Commit a complete model solution and graded hints before they see it. For programming practice, add a workspace: the app writes your starter files into a new project folder, where the learner edits and runs them. Otherwise the card gives one text box, so ask for one piece of work, or name each separate answer in parts and the card gives a field for each. The card is placed below everything you write in this turn. Their work and the hints they used arrive as their next message. Posing replaces an unanswered question or problem.`,
+  description: `Show the learner one practice problem as a card, below everything you write this turn. Commit a complete model solution and graded hints first. The card gives one text box for one piece of work, a field per entry in parts, a pick per item in match, or with a workspace, starter files in a new folder the learner edits and runs. Their work and the hints they used arrive as their next message. Posing replaces an unanswered question or problem.`,
   parameters: Schema.Struct({
     mode: LearningProblemMode.annotate({
       description:
@@ -98,7 +100,24 @@ const PoseProblemTool = Tool.make("pose_problem", {
     }),
     parts: Schema.optional(
       Schema.Array(Text).annotate({
-        description: `Only when the problem wants several separate answers: 2 to ${LEARNING_MAX_PROBLEM_PARTS} short prompts, each asking for exactly one answer, like "The type of \`theme.mode\`" or "Does line 4 compile? Say why." The card shows an answer field under each. Say in the prompt what it refers to, never by a letter in a code comment. Never the steps of one solution, and never with a workspace.`,
+        description: `Only when the problem wants several separate typed answers: 2 to ${LEARNING_MAX_PROBLEM_PARTS} short prompts, each asking for one, like "The type of \`theme.mode\`" or "Does line 4 compile? Say why." Say in the prompt what it refers to, never by a letter in a code comment. Never the steps of one solution.`,
+      }),
+    ),
+    match: Schema.optional(
+      Schema.Struct({
+        options: Schema.Array(Schema.String).annotate({
+          description: `2 to ${LEARNING_MAX_MATCH_OPTIONS} short names. One may fit several items or none, so no pick follows by elimination.`,
+        }),
+        items: Schema.Array(
+          Schema.Struct({
+            prompt: Schema.String,
+            answer: Schema.Int.annotate({ description: "Index of its option, from 0." }),
+            target: Schema.optional(Schema.String.annotate({ description: "One of targets." })),
+          }),
+        ).annotate({ description: `2 to ${LEARNING_MAX_MATCH_ITEMS}.` }),
+      }).annotate({
+        description:
+          "When the answer is which of a few named things fits each item, or which category each belongs to; not when it must be produced or explained. The app grades and concludes it.",
       }),
     ),
     targets: Schema.Array(Text).annotate({
@@ -140,7 +159,7 @@ const PoseProblemTool = Tool.make("pose_problem", {
         }),
         checkCommand: Schema.optional(
           Schema.String.annotate({
-            description: `Run in the folder by the learner and on submit, stopped after ${LEARNING_CHECK_TIMEOUT_SECONDS} s. Test the behavior asked for, like \`python3 -m unittest\`. aprende brings \`python3\` and \`node\`, each with its standard library only. The call fails when the learner's computer lacks any other program you start the check with.`,
+            description: `Run in the folder by the learner and on submit, stopped after ${LEARNING_CHECK_TIMEOUT_SECONDS} s. Test the behavior asked for, like \`python3 -m unittest\`.`,
           }),
         ),
       }),
@@ -334,7 +353,7 @@ const GraphRecordTool = Tool.make("graph_record", {
 
 const ReviewDueTool = Tool.make("review_due", {
   description:
-    "List the propositions due for spaced review in this notebook, most overdue first. Review them with pose_problem, naming their ids in targets: the outcome you give in conclude_problem schedules the next review.",
+    "List the propositions due for spaced review in this notebook, most overdue first. Review them with pose_problem, naming their ids in targets: each problem's outcome schedules the next review.",
   parameters: Schema.Struct({
     limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),
     allNotebooks: AllNotebooks,

@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
+import { ExistingFoldersImport } from "./ExistingFoldersImport";
 import {
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
@@ -1075,6 +1076,9 @@ export function ThreadsSettingsPanel() {
               aria-label="Add project base directory"
             />
           }
+        />
+        <ExistingFoldersImport
+          environmentIds={connectedEnvironments.map((connected) => connected.environmentId)}
         />
       </SettingsSection>
     </SettingsPageContainer>

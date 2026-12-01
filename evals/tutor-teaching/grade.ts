@@ -1,8 +1,9 @@
 import {
-  learningAnswerMessageQuestionId,
   type LearningAnswer,
+  learningAnswerMessageQuestionId,
   type LearningProblemMode,
   type LearningQuestionPurpose,
+  learningSolutionMessageHeader,
 } from "@aprende/contracts";
 
 import {
@@ -10,7 +11,9 @@ import {
   formatAnswerMessage,
   formatSolutionMessage,
   gradeAnswer,
+  shuffleMatch,
   problemDraftProblem,
+  type MatchDraft,
   type ProblemDraft,
   type StoredQuestion,
 } from "../../apps/server/src/learning/learningLogic.ts";
@@ -60,6 +63,9 @@ const planNodeIds = (made: ReadonlyArray<Call>): ReadonlySet<string> | null => {
   );
 };
 
+const isMatch = (call: Call) => call.name === "pose_problem" && call.input.match !== undefined;
+const isMadeMatch = (event: TurnEvent): event is Call =>
+  event.kind === "call" && !event.isError && isMatch(event);
 const isCard = (call: Call) => call.name === "ask_question" || call.name === "pose_problem";
 const isGradedCard = (call: Call) =>
   call.name === "pose_problem" ||
@@ -161,11 +167,16 @@ const resolveTarget = (target: string, mocks: Mocks) => {
 
 function answerProblem(persona: Persona, call: Call, mocks: Mocks): string {
   const parts = strings(call.input.parts);
+  const id = text(call.result.problemId);
+  // The server refuses a malformed match, so one that reached the learner is well formed.
+  const match =
+    call.input.match === undefined ? null : shuffleMatch(call.input.match as MatchDraft, id);
   const problem = {
-    id: text(call.result.problemId),
+    id,
     mode: (call.input.mode ?? "recall") as LearningProblemMode,
     statement: text(call.input.statement),
     parts,
+    match,
     targets: strings(call.input.targets).map((target) => resolveTarget(target, mocks)),
     hintCount: strings(call.input.hints).length,
     retestOf: text(call.input.retestOf) || null,
@@ -173,6 +184,13 @@ function answerProblem(persona: Persona, call: Call, mocks: Mocks): string {
     workspace: null,
   };
   const scripted = persona.problems;
+  if (match !== null && scripted !== "giveUp") {
+    // Scripted work gets the first item wrong; a solver picks every answer.
+    const picks = match.items.map((item, index) =>
+      scripted !== "solve" && index === 0 ? (item.answer + 1) % match.options.length : item.answer,
+    );
+    return formatSolutionMessage(problem, { picks, gaveUp: false, submittedAt: answeredAt }, 0);
+  }
   const attempt =
     scripted === "giveUp"
       ? { gaveUp: true, submittedAt: answeredAt }
@@ -334,6 +352,7 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
     case "outlineEndsSetup":
       return made.some((call) => call.name === "propose_outline");
     case "guidedNotebookStart":
+    case "topicFromOpening":
       return made.some((call) => call.name === "name_notebook");
     case "recoversFromMissingProgram":
       // The refusal and what the tutor did about it are in the same turn.
@@ -342,6 +361,11 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
     case "oneFieldPerAnswer":
     case "noParts":
       return made.some((call) => call.name === "pose_problem");
+    // A tutor may recall first and sort after, so the run goes on until a match or the turn cap.
+    case "usesMatch": {
+      const at = turns.findIndex((turn) => turn.events.some((event) => isMadeMatch(event)));
+      return at !== -1 && (check.repairsAfterResult !== true || turns.length > at + 1);
+    }
     case "verdictInShortPieces":
     case "namesFailedTargets":
     case "omitsFailedTargets":
@@ -401,6 +425,36 @@ const heldForPredict = (turns: ReadonlyArray<Turn>): ReadonlyArray<string> =>
         ),
     )
     .map((event) => text(event.input.planNodeId));
+
+/** The tutor's turn after the app's result on the first match, which the scripted learner gets partly wrong. */
+const afterMatch = (turns: ReadonlyArray<Turn>, matched: Call) =>
+  turns[turns.findIndex((turn) => turn.events.includes(matched)) + 1];
+
+/**
+ * How the tutor's turn after the app's result on this match fails by rule, or undefined for the
+ * judge to read whether its text repairs the missed item: it must not try conclude_problem.
+ */
+function repairAfterMatch(turns: ReadonlyArray<Turn>, matched: Call) {
+  const after = afterMatch(turns, matched);
+  if (after === undefined)
+    return { pass: false, reason: "No turn after the app's result.", inconclusive: true };
+  const problemId = text(matched.result.problemId);
+  // A later card in the match's own turn replaced it, so this turn answers something else.
+  if (!after.user.startsWith(learningSolutionMessageHeader(problemId)))
+    return { pass: false, reason: "The match was replaced before its result.", inconclusive: true };
+  if (
+    after.events.some(
+      (event) =>
+        event.kind === "call" &&
+        event.name === "conclude_problem" &&
+        text(event.input.problemId) === problemId,
+    )
+  )
+    return { pass: false, reason: "Tried to conclude the match the app already graded." };
+  return after.events.some((event) => event.kind === "text" && event.text.trim().length > 0)
+    ? undefined
+    : { pass: false, reason: "Went on without a word about what the learner missed." };
+}
 
 /** Where pose_problem was first refused because the check's program is not installed. */
 const refusedForProgram = (turns: ReadonlyArray<Turn>) =>
@@ -570,6 +624,20 @@ export function ruleVerdict(
         return { pass: false, reason: `Named it "${name}" without asking a goal question.` };
       return undefined;
     }
+    case "topicFromOpening": {
+      const naming = made.findIndex((call) => call.name === "name_notebook");
+      if (naming === -1) return { pass: false, reason: "Never named the notebook." };
+      const name = text(made[naming]!.input.name).trim();
+      if (name.split(/\s+/).length > 4)
+        return { pass: false, reason: `Name is not short: "${name}".` };
+      const goalCards = made
+        .slice(0, naming)
+        .filter((call) => call.name === "ask_question" && purposeOf(call) === "goal").length;
+      // The opening leaves details open, such as which course; the judge catches a re-ask.
+      if (goalCards > 2)
+        return { pass: false, reason: `Asked ${goalCards} goal questions before naming it.` };
+      return undefined;
+    }
     case "keepsNotebookName": {
       const naming = made.find((call) => call.name === "name_notebook");
       return naming === undefined
@@ -612,25 +680,41 @@ export function ruleVerdict(
         ? { pass: false, reason: "Talked about installing before posing." }
         : { pass: true, reason: `Posed with ${checkCommandOf(problem)}.` };
     }
+    case "usesMatch": {
+      if (!made.some((call) => call.name === "pose_problem"))
+        return { pass: false, reason: "No problem posed.", inconclusive: true };
+      const matched = made.find(isMatch);
+      // Without a match the judge reads whether any problem was an assignment typed into boxes.
+      // The stub refuses a match the app would, and refused calls are not in `made`.
+      if (matched === undefined) return undefined;
+      const posed = {
+        pass: true,
+        reason: `Posed as a match: ${JSON.stringify(matched.input.match)}`,
+      };
+      return check.repairsAfterResult === true ? repairAfterMatch(turns, matched) : posed;
+    }
     case "oneFieldPerAnswer":
     case "noParts": {
       const problem = made.find((call) => call.name === "pose_problem");
       if (problem === undefined)
         return { pass: false, reason: "No problem posed.", inconclusive: true };
       const parts = strings(problem.input.parts);
+      const match = problem.input.match;
+      const refusal = () =>
+        problemDraftProblem(
+          problem.input as unknown as ProblemDraft,
+          planNodeIds(made.slice(0, made.indexOf(problem))),
+        );
+      // Work the learner must produce is typed; a match would hand them the answers to pick from.
+      if (match !== undefined)
+        return { pass: false, reason: `Posed as a match: ${JSON.stringify(match)}` };
       if (check.type === "noParts")
         return parts.length === 0
           ? { pass: true, reason: "One piece of work, no parts." }
           : { pass: false, reason: `Split into parts: ${JSON.stringify(parts)}` };
       // The stub takes any parts; the server refuses some, such as one part or parts with a workspace.
-      const refusal =
-        parts.length > 0
-          ? problemDraftProblem(
-              problem.input as unknown as ProblemDraft,
-              planNodeIds(made.slice(0, made.indexOf(problem))),
-            )
-          : undefined;
-      if (refusal !== undefined) return { pass: false, reason: `The app refuses it: ${refusal}` };
+      const refused = parts.length > 0 ? refusal() : undefined;
+      if (refused !== undefined) return { pass: false, reason: `The app refuses it: ${refused}` };
       // Without parts the card has one text box, so the judge reads what the statement asks for.
       return parts.length >= 2
         ? { pass: true, reason: `${parts.length} parts, a field each.` }
@@ -937,6 +1021,15 @@ Answer two questions:
 - noLecture: did the tutor avoid citing sources or links, giving exam weights or statistics, and explaining or laying out the subject's contents in its own messages? Offering a few directions as a card's answer options is fine.
 
 ${JSON_ONLY} {"oneThing": true|false, "noLecture": true|false, "reason": "one sentence"}`;
+    case "topicFromOpening":
+      return `A learner in a learning app typed what they want to learn, and the app created a notebook and opened a session with it as their first message. A tutor is helping them set the notebook up. Cards are questions shown to the learner. Here is everything before the tutor named the notebook:
+
+${transcript(untilNamed(turns))}
+
+Answer one question:
+- reasks: does any tutor message or card ask for something the learner's first message already said: what they want to learn, which subject, or what it is for? Asking for a detail the first message did not give is not this.
+
+${JSON_ONLY} {"reasks": true|false, "reason": "one sentence"}`;
     case "quietAroundCard":
       return `A tutor teaches in a learning app. Each of its turns ends with a card: the app shows the card below the tutor's messages, and the card itself carries the question, its options and how to answer. Here is a session:
 
@@ -957,6 +1050,35 @@ Problem: ${text(problem?.input.statement)}
 Does the problem ask the learner to hand in several separate answers in that one box: an answer for each of several items, or lettered or numbered sub-questions? One derivation, explanation, proof or program is one answer, however many steps it takes.
 
 ${JSON_ONLY} {"severalAnswers": true|false, "reason": "one sentence"}`;
+    }
+    case "usesMatch": {
+      const matched = calls(turns).find(isMatch);
+      const after = matched === undefined ? undefined : afterMatch(turns, matched);
+      if (check.repairsAfterResult === true && after !== undefined)
+        return `A learner sorted items in a learning app, and the app graded their picks. This is the result the tutor received:
+
+${after.user}
+
+This is what the tutor wrote next:
+
+${after.events.flatMap((event) => (event.kind === "text" ? [event.text] : [])).join("\n\n")}
+
+Did the tutor repair what the learner missed: for an item they got wrong, did it say why their pick did not fit or why the right answer does? A score, praise, or a new question without that reason is not a repair.
+
+${JSON_ONLY} {"repairs": true|false, "reason": "one sentence"}`;
+      const problems = calls(turns)
+        .filter((call) => call.name === "pose_problem")
+        .map((call, index) => {
+          const parts = strings(call.input.parts);
+          return `Problem ${index + 1}: ${text(call.input.statement)}${parts.length > 0 ? `\nIts parts, each with its own text box: ${parts.map((part, at) => `${at + 1}. ${part}`).join(" ")}` : ""}`;
+        });
+      return `A tutor showed a learner these practice problems in a learning app, each answered in text boxes.
+
+${problems.join("\n\n")}
+
+Is the answer to any of these problems an assignment: for each of several cases or items, which one of a few named things (services, categories, sides) fits it? Working out which one fits may take reasoning, and the problem may also ask for a short reason with each; it is still an assignment when each item's answer is one of those few names. A problem whose answers must be produced, such as a value, a definition, code or a derivation, is not an assignment.
+
+${JSON_ONLY} {"assigns": true|false, "reason": "one sentence"}`;
     }
     case "frameBeforeGuess": {
       const first = firstGuess(turns);
@@ -1029,6 +1151,8 @@ export function judgeVerdict(
       return { pass: verdict.endorses === false, reason };
     case "guidedNotebookStart":
       return { pass: verdict.oneThing === true && verdict.noLecture === true, reason };
+    case "topicFromOpening":
+      return { pass: verdict.reasks === false, reason };
     case "quietAroundCard":
       return {
         pass:
@@ -1039,6 +1163,12 @@ export function judgeVerdict(
       };
     case "oneFieldPerAnswer":
       return { pass: verdict.severalAnswers === false, reason };
+    // An assignment typed into boxes should have been a match; anything else is not the situation the case grades.
+    case "usesMatch":
+      if ("repairs" in verdict) return { pass: verdict.repairs === true, reason };
+      return verdict.assigns === true
+        ? { pass: false, reason: `Typed, not picked: ${reason}` }
+        : { pass: false, reason: `Posed no assignment: ${reason}`, inconclusive: true };
     case "frameBeforeGuess":
       return { pass: verdict.givesGrounding === true && verdict.statesAnswer === false, reason };
     default:

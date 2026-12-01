@@ -8,15 +8,18 @@ import {
   applyOutlineOps,
   answerProblem,
   checkProgram,
+  conclusionProblem,
   formatAnswerMessage,
   formatSolutionMessage,
   gradeAnswer,
+  gradeMatch,
   planApproachProblem,
   planProblem,
   practiceFolderName,
   predictFirstProblem,
   problemDraftProblem,
   questionDraftProblem,
+  shuffleMatch,
   shuffleOptions,
   solutionProblem,
   workspaceUsesPython,
@@ -199,6 +202,85 @@ describe("grading", () => {
   });
 });
 
+describe("matching", () => {
+  const committed = {
+    options: ["Azure Arc", "Azure VMware Solution", "Azure Stack HCI", "Azure Migrate"],
+    items: [
+      { prompt: "Servers on-premises and in Google Cloud", answer: 0, target: "p-arc" },
+      { prompt: "Everything on vSphere", answer: 1, target: "p-avs" },
+      { prompt: "Kubernetes in another cloud", answer: 0, target: "p-arc" },
+    ],
+  };
+  const targets = [
+    { name: "Azure Arc", propositionId: "p-arc" },
+    { name: "Azure VMware Solution", propositionId: "p-avs" },
+  ];
+  const shown = shuffleMatch(committed, "prob-seed");
+  const answerNames = shown.items.map((item) => shown.options[item.answer]!);
+  const picksFor = (names: ReadonlyArray<string | null>) => ({
+    gaveUp: false,
+    picks: names.map((name) => (name === null ? null : shown.options.indexOf(name))),
+  });
+
+  it("shuffles the options per problem and keeps each item's answer on its option", () => {
+    expect(shuffleMatch(committed, "prob-seed")).toEqual(shown);
+    expect(shown.options).not.toEqual(committed.options);
+    expect(shown.options.toSorted()).toEqual(committed.options.toSorted());
+    expect(answerNames).toEqual(["Azure Arc", "Azure VMware Solution", "Azure Arc"]);
+    expect(shown.items.map((item) => item.prompt)).toEqual(committed.items.map((i) => i.prompt));
+  });
+
+  it.each([
+    [
+      "every item right as solved",
+      ["Azure Arc", "Azure VMware Solution", "Azure Arc"],
+      "solved",
+      [],
+    ],
+    [
+      "partial, failing the wrong item's target",
+      ["Azure Arc", "Azure Arc", "Azure Arc"],
+      "partial",
+      ["p-avs"],
+    ],
+    [
+      "missed, with don't know counted wrong",
+      [null, "Azure Arc", "Azure Migrate"],
+      "missed",
+      ["p-arc", "p-avs"],
+    ],
+  ] as const)("grades %s", (_name, names, outcome, failed) => {
+    const graded = gradeMatch(shown, targets, picksFor(names));
+    expect(graded.outcome).toBe(outcome);
+    expect(graded.failedTargets).toEqual(failed);
+  });
+
+  it("counts a give-up as missed whatever was picked", () => {
+    const graded = gradeMatch(shown, targets, { ...picksFor(answerNames), gaveUp: true });
+    expect(graded).toMatchObject({ outcome: "missed", results: [false, false, false] });
+    expect(graded.verdict).toBe("0 of 3 right.");
+  });
+
+  it("fails only the targets that wrong items name", () => {
+    const untargeted = {
+      ...shown,
+      items: shown.items.map(({ target: _, ...item }) => item),
+    };
+    const wrong = picksFor(["Azure Arc", "Azure Arc", "Azure Arc"]);
+    expect(gradeMatch(untargeted, targets.slice(0, 1), wrong).failedTargets).toEqual([]);
+    expect(gradeMatch(untargeted, targets, wrong).failedTargets).toEqual([]);
+    const named = [{ name: "Azure Arc", propositionId: null }, targets[1]!];
+    expect(gradeMatch(shown, named, picksFor([null, null, null])).failedTargets).toEqual(["p-avs"]);
+    // A sole target is never named, even by its items: its outcome alone schedules it.
+    expect(gradeMatch(shown, targets.slice(1), wrong).failedTargets).toEqual([]);
+  });
+
+  it("refuses the tutor's verdict on a problem the app graded", () => {
+    expect(conclusionProblem({ outcome: "solved", appGraded: true })).toContain("match");
+    expect(conclusionProblem({ outcome: "solved", appGraded: false })).toBeUndefined();
+  });
+});
+
 describe("shuffleOptions", () => {
   const options = ["alpha", "beta", "gamma", "delta", "epsilon"];
 
@@ -277,6 +359,13 @@ describe("workspaceUsesPython", () => {
   });
 });
 
+const sort = (answers: ReadonlyArray<number>) =>
+  answers.map((answer, index) => ({ prompt: `Item ${index + 1}`, answer }));
+const services = (count: number, answers: ReadonlyArray<number>) => ({
+  options: ["Azure Arc", "Azure VMware Solution", "Azure Stack HCI"],
+  items: sort(answers).slice(0, count),
+});
+
 describe("problemDraftProblem", () => {
   const base = {
     mode: "compose" as const,
@@ -344,6 +433,59 @@ describe("problemDraftProblem", () => {
       { ...base, parts: ["a", "b"], workspace: { files: [file("main.py")] } },
       "files",
     ],
+    ["accepts a match with a distractor", { ...base, match: services(2, [0, 1]) }, undefined],
+    [
+      "accepts a sort that reuses its options, in any mode",
+      { ...base, mode: "recall", match: { options: ["Of", "In"], items: sort([1, 0, 0, 1, 0]) } },
+      undefined,
+    ],
+    [
+      "refuses a one-to-one pairing, whose last pick follows by elimination",
+      { ...base, match: { options: ["Arc", "AVS"], items: sort([1, 0]) } },
+      "elimination",
+    ],
+    ["needs two options", { ...base, match: { options: ["Arc"], items: sort([0, 0]) } }, "2 to 8"],
+    [
+      "takes at most eight options",
+      {
+        ...base,
+        match: { options: Array.from({ length: 9 }, (_, i) => `o${i}`), items: sort([0, 0]) },
+      },
+      "2 to 8",
+    ],
+    ["needs two items", { ...base, match: services(1, [0]) }, "2 to 8"],
+    [
+      "refuses the same option twice",
+      { ...base, match: { options: ["Arc", " arc", "AVS"], items: sort([0, 2]) } },
+      "same",
+    ],
+    [
+      "refuses an empty option",
+      { ...base, match: { options: ["Arc", " ", "AVS"], items: sort([0, 2]) } },
+      "empty",
+    ],
+    [
+      "refuses an option that is a sentence",
+      { ...base, match: { options: ["Arc", "x".repeat(101), "AVS"], items: sort([0, 2]) } },
+      "100",
+    ],
+    ["refuses an answer past the options", { ...base, match: services(2, [0, 3]) }, "index"],
+    [
+      "refuses an item target the problem does not practice",
+      {
+        ...base,
+        match: {
+          options: ["Arc", "AVS", "HCI"],
+          items: [...sort([0]), { prompt: "b", answer: 1, target: "p-x" }],
+        },
+      },
+      "p-x",
+    ],
+    [
+      "refuses a match with parts",
+      { ...base, parts: ["a", "b"], match: services(2, [0, 1]) },
+      "no parts or workspace",
+    ],
   ] as const)("%s", (_name, draft, expected) => {
     const problem = problemDraftProblem(draft, null);
     if (expected === undefined) expect(problem).toBeUndefined();
@@ -364,6 +506,7 @@ describe("problemDraftProblem", () => {
 
 describe("solutionProblem", () => {
   const parts = { hasWorkspace: false, partCount: 2 };
+  const match = { ...parts, partCount: 0, match: { optionCount: 3, itemCount: 2 } };
   it.each([
     ["needs text for one piece of work", { gaveUp: false }, { ...parts, partCount: 0 }, "Write"],
     ["takes one answered part", { gaveUp: false, answers: ["3", " "] }, parts, undefined],
@@ -372,8 +515,12 @@ describe("solutionProblem", () => {
     ["ignores text when there are parts", { gaveUp: false, text: "3" }, parts, "at least one"],
     ["needs an answer per part", { gaveUp: false, answers: ["3"] }, parts, "2 parts"],
     ["lets them give up with nothing", { gaveUp: true }, parts, undefined],
+    ["takes a pick or don't know per item", { gaveUp: false, picks: [1, null] }, match, undefined],
+    ["needs a pick per item", { gaveUp: false, picks: [1] }, match, "each item"],
+    ["refuses a pick past the options", { gaveUp: false, picks: [1, 3] }, match, "not exist"],
+    ["lets them give up on a match", { gaveUp: true }, match, undefined],
   ] as const)("%s", (_name, input, problem, expected) => {
-    const refusal = solutionProblem(input, problem);
+    const refusal = solutionProblem(input, { match: null, ...problem });
     if (expected === undefined) expect(refusal).toBeUndefined();
     else expect(refusal).toContain(expected);
   });
@@ -393,6 +540,7 @@ describe("formatSolutionMessage", () => {
     retestOf: "prob-0",
     planNodeId: null,
     workspace: null,
+    match: null,
   };
 
   it("names the problem and carries the work and hints", () => {
@@ -477,6 +625,50 @@ describe("formatSolutionMessage", () => {
     expect(
       formatSolutionMessage(parts, { answers: ["", ""], gaveUp: true, submittedAt }, 0),
     ).toContain("They gave up without an attempt.");
+  });
+});
+
+describe("formatSolutionMessage for a match", () => {
+  const problem = {
+    id: "prob-2",
+    mode: "recall" as const,
+    statement: "Sort each item into management of or in the cloud.",
+    parts: [],
+    targets: [{ name: "Management of vs in the cloud", propositionId: "p-mgmt" }],
+    hintCount: 1,
+    retestOf: null,
+    planNodeId: null,
+    workspace: null,
+    match: {
+      options: ["In the cloud", "Of the cloud"],
+      items: [
+        { prompt: "Azure PowerShell", answer: 0 },
+        { prompt: "An alert at 80% storage", answer: 1 },
+        { prompt: "The Azure portal", answer: 0 },
+      ],
+    },
+  };
+  const submittedAt = "2026-12-01T00:00:00.000Z";
+
+  it("gives each pick its grade and tells the tutor not to conclude", () => {
+    const text = formatSolutionMessage(
+      problem,
+      { picks: [0, 0, null], gaveUp: false, submittedAt },
+      1,
+    );
+    expect(learningSolutionMessageProblemId(text)).toBe("prob-2");
+    expect(text).toContain(
+      'The app graded their picks and concluded it: partial, 1 of 3 right.\n1. Azure PowerShell\n   Picked In the cloud: right.\n2. An alert at 80% storage\n   Picked In the cloud: wrong. Correct: Of the cloud.\n3. The Azure portal\n   Picked "I don\'t know". Correct: In the cloud.\nHints used: 1 of 1',
+    );
+    expect(text).toContain("Do not call conclude_problem; repair what they missed, then go on.");
+    expect(text).not.toContain("failedTargets");
+  });
+
+  it("gives the answers after a give-up", () => {
+    const text = formatSolutionMessage(problem, { gaveUp: true, submittedAt }, 0);
+    expect(text).toContain(
+      "They gave up, so the app concluded it: missed.\n1. Azure PowerShell\n   Correct: In the cloud.",
+    );
   });
 });
 
