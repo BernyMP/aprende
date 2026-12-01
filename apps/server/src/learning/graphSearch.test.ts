@@ -234,15 +234,17 @@ describe("rankGraph", () => {
         entry("Availability", "Use two copies or more.", "2026-01-06"),
         entry("S3 storage", "Object storage in the cloud.", "2026-01-07"),
         entry("EC2", "Rented servers.", "2026-01-08"),
+        entry("USB", "A plug, and VMSS is a longer acronym.", "2026-01-09"),
       ],
-      // A capital then two or three capitals or digits, maybe a plural "s", is an acronym and finds
-      // entries as a longer word does.
+      // Two or three capitals or digits, the first a capital, maybe a plural "s", is an acronym and
+      // finds entries as a longer word does.
       [
         ["VM sizes", ["VMs are IaaS", "Scale sets"]],
         ["API gateway", ["APIs"]],
         ["what is a VM", ["VMs are IaaS", "Management of the cloud", "Scale sets"]],
         ["vm sizes", []],
         // An acronym matches as written, so "US" is not "use" and "OR" is not "or".
+        // Nor is it the start of a longer acronym such as "USB" or "VMSS".
         ["US regions", ["Regions"]],
         ["IaaS OR PaaS", ["VMs are IaaS"]],
         ["VMs sizes", ["VMs are IaaS", "Scale sets"]],

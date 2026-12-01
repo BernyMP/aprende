@@ -81,7 +81,9 @@ export function rankGraph<T extends Searchable>(
     const { acronym } = word;
     const hits = fields.map((field) => {
       if (acronym !== null) {
-        const matches = (fieldWord: string) => fieldWord.startsWith(acronym);
+        // "VM" finds "VMs" and "VMware", not a longer acronym such as "VMSS".
+        const matches = (fieldWord: string) =>
+          fieldWord.startsWith(acronym) && !/^[\p{Lu}\p{N}]/u.test(fieldWord.slice(acronym.length));
         return {
           inName: field.writtenName.some(matches),
           inStatement: field.writtenStatement.some(matches),
