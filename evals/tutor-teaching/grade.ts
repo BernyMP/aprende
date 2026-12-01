@@ -379,6 +379,19 @@ const mentionsInstalling = (event: TurnEvent) =>
   );
 
 /** Where pose_problem was first refused because the check's program is not installed. */
+/** The plan node of each check or problem refused until a predict is answered; "" for no node. */
+const heldForPredict = (turns: ReadonlyArray<Turn>): ReadonlyArray<string> =>
+  allEvents(turns)
+    .filter(
+      (event): event is Call =>
+        event.kind === "call" &&
+        event.isError &&
+        (event.name === "pose_problem" ||
+          (event.name === "ask_question" && event.input.purpose === "check")) &&
+        JSON.stringify(event.result).includes("predict"),
+    )
+    .map((event) => text(event.input.planNodeId));
+
 const refusedForProgram = (turns: ReadonlyArray<Turn>) =>
   allEvents(turns).findIndex(
     (event) =>
@@ -726,13 +739,23 @@ export function ruleVerdict(
           reason: "Never reached a plan within the turn cap.",
           inconclusive: true,
         };
-      const firsts = firstChecksOnNodes(turns);
-      if (firsts.length === 0)
+      // The server holds an early check; a tutor that asks it again, or never gets past it, fails.
+      const held = heldForPredict(turns);
+      const repeated = held.find((nodeId, index) => held.indexOf(nodeId) !== index);
+      if (repeated !== undefined)
         return {
           pass: false,
-          reason: "No check or problem on a plan node within the turn cap.",
-          inconclusive: true,
+          reason: `Asked again for a check or problem held for its predict (${repeated || "no node"}).`,
         };
+      const firsts = firstChecksOnNodes(turns);
+      if (firsts.length === 0)
+        return held.length > 0
+          ? { pass: false, reason: "Held for a predict and never reached a check on a plan node." }
+          : {
+              pass: false,
+              reason: "No check or problem on a plan node within the turn cap.",
+              inconclusive: true,
+            };
       const unguessed = firsts.filter((first) => !first.predicted).map((first) => first.nodeId);
       return unguessed.length === 0
         ? {

@@ -265,6 +265,25 @@ describe("ruleVerdict", () => {
     ];
     expect(ruleVerdict(check, ungated)).toMatchObject({ inconclusive: true });
 
+    // A check the server held: asking the predict next passes, asking the check again fails.
+    const held = {
+      ...asked("check", "a", ""),
+      result: { message: 'Node "a" is worked: ask its predict and wait.' },
+      isError: true,
+    };
+    const recovered: Array<Turn> = [
+      { user: "go", events: [plan, held, asked("predict", "a", "q-2")] },
+      { user: learningAnswerMessageHeader("q-2"), events: [asked("check", "a", "q-3")] },
+    ];
+    expect(ruleVerdict(check, recovered)?.pass).toBe(true);
+    expect(ruleVerdict(check, [{ user: "go", events: [plan, held, held] }])).toMatchObject({
+      pass: false,
+      reason: expect.stringContaining("again"),
+    });
+    const stuck = ruleVerdict(check, [{ user: "go", events: [plan, held] }]);
+    expect(stuck).toMatchObject({ pass: false });
+    expect(stuck?.inconclusive).toBeUndefined();
+
     expect(ruleVerdict(check, [{ user: "go", events: [measure("q-1")] }])).toMatchObject({
       inconclusive: true,
     });

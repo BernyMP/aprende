@@ -188,7 +188,8 @@ export type PlanNodeDraft = LearningPlanNode & { readonly approach: LearningPlan
 
 /**
  * Why a plan leaves new ground without a worked node, or undefined. Only a stored `new` level
- * counts, and a revision is free once a worked node of the plan it replaces has its predict.
+ * counts. A revision is free once a worked node of the plan it replaces has its predict, and
+ * stays free after that plan went all-problem.
  */
 export function planApproachProblem(
   nodes: ReadonlyArray<Pick<LearningPlanNode, "approach">>,
@@ -198,11 +199,12 @@ export function planApproachProblem(
 ): string | undefined {
   const fresh = strands.filter((strand) => strand.level === "new");
   if (fresh.length === 0 || nodes.some((node) => node.approach === "worked")) return undefined;
-  const workedBefore = previous?.nodes.filter((node) => node.approach === "worked") ?? [];
-  // A plan already revised to all problems keeps its freedom through its predicted nodes.
-  const taught = workedBefore.length > 0 ? workedBefore : (previous?.nodes ?? []);
-  if (taught.some((node) => predicted.has(node.id))) return undefined;
-  return `Measuring found new ground (${fresh.map((strand) => strand.name).join(", ")}). Mark worked the nodes they have nothing to attempt with yet.`;
+  if (previous !== null) {
+    const workedBefore = previous.nodes.filter((node) => node.approach === "worked");
+    if (workedBefore.length === 0 || workedBefore.some((node) => predicted.has(node.id)))
+      return undefined;
+  }
+  return `Measuring found new ground (${fresh.map((strand) => strand.name).join(", ")}), so at least one node must be worked: mark the ones the learner has least to attempt with.`;
 }
 
 /**
