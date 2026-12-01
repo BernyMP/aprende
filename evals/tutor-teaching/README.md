@@ -18,9 +18,12 @@ Each sample runs your own `claude` or `codex` CLI, with your login, once per tut
 the same session. The tutor prompt plus the learner profile's section, composed by the same code
 the adapters use, is Claude's system prompt and Codex's developer instructions. A stub MCP server
 (`stub-mcp.ts`) offers the real `learn` tool descriptions, schemas and annotations from this
-checkout and returns the real tool result text. A scripted
-learner (`learnerReply` in `grade.ts`) answers each card the way the case's persona says, through
-aprende's own answer formatting, so runs differ only by what the tutor does.
+checkout and returns the real tool result text. It refuses what the server refuses, with the
+server's own message, by running its checks on each question, problem and plan: a draft the server
+rejects, a plan over new ground with no worked node, a worked node's check or problem before the
+learner has answered its predict, and a check that needs a program the case's computer lacks.
+A scripted learner (`learnerReply` in `grade.ts`) answers each card the way the case's persona
+says, through aprende's own answer formatting, so runs differ only by what the tutor does.
 
 Built-in tools are off, as are your settings and CLAUDE.md. Codex runs read-only, never asks for
 approval and has its plan tool off, as the app runs it; unlike the app, web search is off too. Your

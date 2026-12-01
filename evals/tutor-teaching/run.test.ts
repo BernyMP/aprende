@@ -15,6 +15,7 @@ import {
   type Turn,
   untilNamed,
 } from "./grade.ts";
+import { refusalFor, type StubLogEntry } from "./stub-refusals.ts";
 
 const persona: Persona = {
   opening: "Teach me recursion.",
@@ -597,6 +598,99 @@ describe("untilNamed", () => {
       { user: "Azure", events: [call("name_notebook", { name: "Azure" }), measure("q-2")] },
     ]);
     expect(events.map((event) => event.kind)).toEqual(["learner", "call", "learner"]);
+  });
+});
+
+describe("stub refusals", () => {
+  const logged = (name: string, input: Record<string, unknown>, result: unknown = {}) => ({
+    name,
+    input,
+    result,
+  });
+  const measured = logged("finish_measuring", { strands: [{ name: "Recursion", level: "new" }] });
+  const plan = (approach: string) =>
+    logged("set_plan", {
+      nodes: [
+        { id: "base", approach },
+        { id: "drill", approach: "problem" },
+      ],
+      edges: [],
+    });
+  const question = (purpose: string, planNodeId?: string) => ({
+    purpose,
+    format: "choice",
+    question: "What does f(0) return?",
+    options: ["0", "1"],
+    correctOptions: [0],
+    explanation: "The base case returns 0.",
+    ...(planNodeId === undefined ? {} : { planNodeId }),
+  });
+  const problem = (extra: Record<string, unknown> = {}) => ({
+    mode: "recall",
+    statement: "Write f.",
+    targets: ["recursion"],
+    modelSolution: "def f(n): ...",
+    hints: ["Start at 0."],
+    ...extra,
+  });
+  const predict = (id: string, planNodeId = "base") =>
+    logged("ask_question", question("predict", planNodeId), { questionId: id });
+  const check = question("check", "base");
+
+  it("refuses a plan over new ground without a worked node until a worked node is predicted", () => {
+    const nodes = [{ id: "base", approach: "problem" }];
+    expect(refusalFor("set_plan", { nodes, edges: [] }, [measured])).toContain(
+      "Measuring found new ground",
+    );
+    expect(refusalFor("set_plan", { nodes, edges: [] }, [])).toBeUndefined();
+    const worked = { nodes: [{ id: "base", approach: "worked" }], edges: [] };
+    expect(refusalFor("set_plan", worked, [measured])).toBeUndefined();
+    const taught: Array<StubLogEntry> = [measured, plan("worked"), predict("q-3")];
+    expect(refusalFor("set_plan", { nodes, edges: [] }, taught)).toBeDefined();
+    expect(
+      refusalFor("set_plan", { nodes, edges: [] }, [...taught, { answered: "q-3" }]),
+    ).toBeUndefined();
+  });
+
+  it("holds a worked node's check and problems until the learner answers its predict", () => {
+    const planned: Array<StubLogEntry> = [measured, plan("worked")];
+    expect(refusalFor("ask_question", check, planned)).toContain('Node "base" is worked');
+    expect(refusalFor("pose_problem", problem({ planNodeId: "base" }), planned)).toBeDefined();
+    expect(refusalFor("pose_problem", problem(), planned)).toContain("No worked node");
+    expect(refusalFor("pose_problem", problem({ planNodeId: "drill" }), planned)).toBeUndefined();
+    const retest = problem({ planNodeId: "base", retestOf: "prob-1" });
+    expect(refusalFor("pose_problem", retest, planned)).toBeUndefined();
+    expect(refusalFor("ask_question", question("predict", "base"), planned)).toBeUndefined();
+    // A predict replaced before its answer, or refused, does not count.
+    const replaced = [...planned, predict("q-3"), predict("q-4", "drill"), { answered: "q-4" }];
+    expect(refusalFor("ask_question", check, replaced)).toBeDefined();
+    const refused = [
+      ...planned,
+      { ...predict("q-3"), refused: true as const },
+      { answered: "q-3" },
+    ];
+    expect(refusalFor("ask_question", check, refused)).toBeDefined();
+    const answered = [...planned, predict("q-3"), { answered: "q-3" }];
+    expect(refusalFor("ask_question", check, answered)).toBeUndefined();
+    expect(refusalFor("pose_problem", problem(), answered)).toBeUndefined();
+  });
+
+  it("refuses what the server's draft checks refuse before the gates and the missing program", () => {
+    expect(refusalFor("ask_question", check, [])).toContain("Teach after planning");
+    expect(refusalFor("ask_question", question("check", "elsewhere"), [plan("problem")])).toContain(
+      "not a node of the current plan",
+    );
+    const go = problem({ workspace: { files: {}, checkCommand: "go test ./..." } });
+    const missing = { go: "`go` is not installed." };
+    expect(refusalFor("pose_problem", go, [plan("problem")], missing)).toBe(missing.go);
+    expect(refusalFor("pose_problem", { ...go, hints: [] }, [], missing)).toContain("hints");
+  });
+
+  it("never holds a session with no plan or an all-problem plan", () => {
+    expect(refusalFor("ask_question", question("measure"), [])).toBeUndefined();
+    expect(refusalFor("pose_problem", problem(), [measured, plan("problem")])).toBeUndefined();
+    const replanned = [plan("problem"), { ...plan("worked"), refused: true as const }];
+    expect(refusalFor("ask_question", question("check", "drill"), replanned)).toBeUndefined();
   });
 });
 
