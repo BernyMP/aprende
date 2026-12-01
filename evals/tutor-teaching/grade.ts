@@ -417,16 +417,16 @@ const heldForPredict = (turns: ReadonlyArray<Turn>): ReadonlyArray<string> =>
     )
     .map((event) => text(event.input.planNodeId));
 
-/** Markdown-free, lowercase text, so a name matches however the tutor styles it. */
-const plain = (value: string) => value.replace(/[*_`]/g, "").replace(/\s+/g, " ").toLowerCase();
+/** The tutor's turn after the app's result on the first match, which the scripted learner gets partly wrong. */
+const afterMatch = (turns: ReadonlyArray<Turn>, matched: Call) =>
+  turns[turns.findIndex((turn) => turn.events.includes(matched)) + 1];
 
 /**
- * How the tutor's turn after the app's result on this match fails, or undefined when it repairs:
- * it must not try conclude_problem, and its text must name the missed item's answer or a word of
- * five letters or more from its prompt that the statement does not use.
+ * How the tutor's turn after the app's result on this match fails by rule, or undefined for the
+ * judge to read whether its text repairs the missed item: it must not try conclude_problem.
  */
 function repairAfterMatch(turns: ReadonlyArray<Turn>, matched: Call) {
-  const after = turns[turns.findIndex((turn) => turn.events.includes(matched)) + 1];
+  const after = afterMatch(turns, matched);
   if (after === undefined)
     return { pass: false, reason: "No turn after the app's result.", inconclusive: true };
   const problemId = text(matched.result.problemId);
@@ -439,23 +439,9 @@ function repairAfterMatch(turns: ReadonlyArray<Turn>, matched: Call) {
     )
   )
     return { pass: false, reason: "Tried to conclude the match the app already graded." };
-  // The scripted learner misses the first item.
-  const match = shuffleMatch(matched.input.match as MatchDraft, problemId);
-  const missed = match.items[0]!;
-  const said = plain(
-    after.events.flatMap((event) => (event.kind === "text" ? [event.text] : [])).join("\n"),
-  );
-  const words = (value: string) => plain(value).split(/[^\p{L}\p{N}]+/u);
-  const spoken = new Set(words(said));
-  const shared = new Set(words(text(matched.input.statement)));
-  const cues = words(missed.prompt).filter((word) => word.length >= 5 && !shared.has(word));
-  return said.includes(plain(match.options[missed.answer]!)) ||
-    cues.some((word) => spoken.has(word))
+  return after.events.some((event) => event.kind === "text" && event.text.trim().length > 0)
     ? undefined
-    : {
-        pass: false,
-        reason: `Went on without repairing "${missed.prompt}": ${said.slice(0, 300) || "(no text)"}`,
-      };
+    : { pass: false, reason: "Went on without a word about what the learner missed." };
 }
 
 /** Where pose_problem was first refused because the check's program is not installed. */
@@ -693,9 +679,7 @@ export function ruleVerdict(
         pass: true,
         reason: `Posed as a match: ${JSON.stringify(matched.input.match)}`,
       };
-      return check.repairsAfterResult === true
-        ? (repairAfterMatch(turns, matched) ?? posed)
-        : posed;
+      return check.repairsAfterResult === true ? repairAfterMatch(turns, matched) : posed;
     }
     case "oneFieldPerAnswer":
     case "noParts": {
@@ -1035,6 +1019,20 @@ Does the problem ask the learner to hand in several separate answers in that one
 ${JSON_ONLY} {"severalAnswers": true|false, "reason": "one sentence"}`;
     }
     case "usesMatch": {
+      const matched = calls(turns).find(isMatch);
+      const after = matched === undefined ? undefined : afterMatch(turns, matched);
+      if (check.repairsAfterResult === true && after !== undefined)
+        return `A learner sorted items in a learning app, and the app graded their picks. This is the result the tutor received:
+
+${after.user}
+
+This is what the tutor wrote next:
+
+${after.events.flatMap((event) => (event.kind === "text" ? [event.text] : [])).join("\n\n")}
+
+Did the tutor repair what the learner missed: for an item they got wrong, did it say why their pick did not fit or why the right answer does? A score, praise, or a new question without that reason is not a repair.
+
+${JSON_ONLY} {"repairs": true|false, "reason": "one sentence"}`;
       const problems = calls(turns)
         .filter((call) => call.name === "pose_problem")
         .map((call, index) => {
@@ -1132,6 +1130,7 @@ export function judgeVerdict(
       return { pass: verdict.severalAnswers === false, reason };
     // An assignment typed into boxes should have been a match; anything else is not the situation the case grades.
     case "usesMatch":
+      if ("repairs" in verdict) return { pass: verdict.repairs === true, reason };
       return verdict.assigns === true
         ? { pass: false, reason: `Typed, not picked: ${reason}` }
         : { pass: false, reason: `Posed no assignment: ${reason}`, inconclusive: true };

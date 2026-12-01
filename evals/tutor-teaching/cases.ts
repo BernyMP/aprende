@@ -72,7 +72,7 @@ export type Check =
   /** A problem that assigns each case to one of a few named options is posed, by the turn cap, as a match. */
   | {
       readonly type: "usesMatch";
-      /** Also grade the turn after the app's result: a repair naming the missed item, no conclude_problem. */
+      /** Also grade the turn after the app's result: no conclude_problem, and a repair of the missed item, read by the judge. */
       readonly repairsAfterResult?: boolean;
     }
   /** conclude_problem's verdict comes in short lines or paragraphs, never one block. */

@@ -695,7 +695,7 @@ describe("answer fields", () => {
     );
   });
 
-  it("after the app's result, wants a repair of the missed item and no conclude_problem", () => {
+  it("after the app's result, fails conclude_problem or silence and asks the judge about a repair", () => {
     const check = { type: "usesMatch" as const, repairsAfterResult: true };
     const say = (text: string) => ({ kind: "text", text }) as const;
     const match = {
@@ -719,17 +719,17 @@ describe("answer fields", () => {
     expect(isDone({ type: "usesMatch" }, sorted)).toBe(true);
     expect(isDone(check, after(say("Okay.")))).toBe(true);
 
+    // Text after the result goes to the judge, which reads whether it repairs the missed item.
     const repaired = after(
-      say(
-        "An **alert** at 80% storage is Azure watching your resources: management *of* the cloud.",
-      ),
+      say("The alert is Azure acting by itself: management of the cloud."),
       next,
     );
-    expect(ruleVerdict(check, repaired)?.pass).toBe(true);
-    expect(ruleVerdict(check, after(say("Of the cloud: Azure acts for you.")))?.pass).toBe(true);
-    const paraphrased = say("The one you missed: with an ALERT, Azure acts by itself.");
-    expect(ruleVerdict(check, after(paraphrased, next))?.pass).toBe(true);
-    expect(ruleVerdict(check, after(say("Nice work. Next one."), next))?.pass).toBe(false);
+    expect(ruleVerdict(check, repaired)).toBeUndefined();
+    const prompt = judgePrompt(check, repaired)!;
+    expect(prompt).toContain("result");
+    expect(prompt).toContain("Azure acting by itself");
+    expect(judgeVerdict(check, '{"repairs": true, "reason": "why"}').pass).toBe(true);
+    expect(judgeVerdict(check, '{"repairs": false, "reason": "praise"}').pass).toBe(false);
     expect(ruleVerdict(check, after(next))?.pass).toBe(false);
     const concluded = {
       ...call("conclude_problem", { problemId: "prob-1", outcome: "partial" }),
