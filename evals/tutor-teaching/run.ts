@@ -7,7 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { TUTOR_MCP_TOOL_NAMES } from "@aprende/contracts";
+import { learningAnswerMessageQuestionId, TUTOR_MCP_TOOL_NAMES } from "@aprende/contracts";
 import * as Context from "effect/Context";
 import { Tool } from "effect/ai";
 
@@ -33,6 +33,7 @@ import {
   type Turn,
   type TurnEvent,
 } from "./grade.ts";
+import type { StubAnswer } from "./stub-refusals.ts";
 import type { StubConfig } from "./stub-mcp.ts";
 
 const { values } = NodeUtil.parseArgs({
@@ -122,6 +123,7 @@ const stubConfig = (entry: TutorCase): StubConfig => ({
     ...(outlineOf(entry).needsOutline
       ? {
           finish_measuring: LEARN_TOOL_MESSAGES.finish_measuring_needs_outline,
+          finish_measuring_new: LEARN_TOOL_MESSAGES.finish_measuring_needs_outline,
           propose_outline: LEARN_TOOL_MESSAGES.propose_outline_first,
         }
       : {}),
@@ -375,6 +377,13 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
   try {
     let message = entry.persona.opening;
     while (turns.length < entry.maxTurns) {
+      // The stub's gates count a predict only once the learner's message answers it.
+      const answered = learningAnswerMessageQuestionId(message);
+      if (answered !== null)
+        NodeFS.appendFileSync(
+          stub.logFile,
+          `${JSON.stringify({ answered } satisfies StubAnswer)}\n`,
+        );
       const events = await tutorTurn(message);
       turns.push({ user: message, events });
       if (isDone(entry.check, turns)) break;

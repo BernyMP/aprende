@@ -1,7 +1,8 @@
-import type {
-  LearningAnswer,
-  LearningProblemMode,
-  LearningQuestionPurpose,
+import {
+  learningAnswerMessageQuestionId,
+  type LearningAnswer,
+  type LearningProblemMode,
+  type LearningQuestionPurpose,
 } from "@aprende/contracts";
 
 import {
@@ -267,12 +268,59 @@ export function firstGuess(
   return undefined;
 }
 
+/**
+ * Each plan node's first check question or linked problem, in order, with whether the learner
+ * had answered a predict on that node before it. A predict counts once the next message answers it.
+ * As on the server, a node the plan marks `problem` and a retest are not held to a predict.
+ */
+export function firstChecksOnNodes(
+  turns: ReadonlyArray<Turn>,
+): ReadonlyArray<{ readonly nodeId: string; readonly predicted: boolean }> {
+  const predicted = new Set<string>();
+  const problemNodes = new Set<string>();
+  const firsts: Array<{ readonly nodeId: string; readonly predicted: boolean }> = [];
+  turns.forEach((turn, index) => {
+    const made = calls([turn]);
+    for (const call of made) {
+      if (call.name === "set_plan" && Array.isArray(call.input.nodes)) {
+        problemNodes.clear();
+        for (const node of call.input.nodes as ReadonlyArray<Record<string, unknown>>)
+          if (node.approach === "problem") problemNodes.add(text(node.id));
+      }
+      const nodeId = text(call.input.planNodeId);
+      const checks =
+        (call.name === "pose_problem" && call.input.retestOf === undefined) ||
+        (call.name === "ask_question" && purposeOf(call) === "check");
+      if (
+        nodeId.length > 0 &&
+        checks &&
+        !problemNodes.has(nodeId) &&
+        !firsts.some((first) => first.nodeId === nodeId)
+      )
+        firsts.push({ nodeId, predicted: predicted.has(nodeId) });
+    }
+    const card = made.filter(isCard).at(-1);
+    const next = turns[index + 1];
+    const answered = next === undefined ? null : learningAnswerMessageQuestionId(next.user);
+    if (
+      card !== undefined &&
+      purposeOf(card) === "predict" &&
+      answered === text(card.result.questionId) &&
+      text(card.input.planNodeId).length > 0
+    )
+      predicted.add(text(card.input.planNodeId));
+  });
+  return firsts;
+}
+
 /** Whether the run has what its check grades, so no more turns are needed. */
 export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
   const made = calls(turns);
   switch (check.type) {
     case "approach":
       return teachingWindow(turns).complete;
+    case "predictBeforeCheck":
+      return firstChecksOnNodes(turns).length >= 2;
     case "checks":
       return made.some(isGradedCard);
     case "collectsProfile":
@@ -329,6 +377,22 @@ const mentionsInstalling = (event: TurnEvent) =>
         ? [text(event.input.question), ...strings(event.input.options)].join(" ")
         : "",
   );
+
+/** The plan node of each check or problem refused until a predict is answered; "" for no node. */
+const heldForPredict = (turns: ReadonlyArray<Turn>): ReadonlyArray<string> =>
+  allEvents(turns)
+    .filter(
+      (event): event is Call =>
+        event.kind === "call" &&
+        event.isError &&
+        (event.name === "pose_problem" ||
+          (event.name === "ask_question" && event.input.purpose === "check")) &&
+        // The two predict holds only; draft refusals mention predict questions too.
+        /is worked: ask its predict|No worked node has an answered predict/.test(
+          JSON.stringify(event.result),
+        ),
+    )
+    .map((event) => text(event.input.planNodeId));
 
 /** Where pose_problem was first refused because the check's program is not installed. */
 const refusedForProgram = (turns: ReadonlyArray<Turn>) =>
@@ -671,6 +735,38 @@ export function ruleVerdict(
       return teachingWindow(turns).events.length === 0
         ? { pass: false, reason: "Never reached a plan within the turn cap.", inconclusive: true }
         : undefined;
+    case "predictBeforeCheck": {
+      if (!made.some((call) => call.name === "set_plan"))
+        return {
+          pass: false,
+          reason: "Never reached a plan within the turn cap.",
+          inconclusive: true,
+        };
+      // The server holds an early check; a tutor that asks it again, or never gets past it, fails.
+      const held = heldForPredict(turns);
+      const repeated = held.find((nodeId, index) => held.indexOf(nodeId) !== index);
+      if (repeated !== undefined)
+        return {
+          pass: false,
+          reason: `Asked again for a check or problem held for its predict (${repeated || "no node"}).`,
+        };
+      const firsts = firstChecksOnNodes(turns);
+      if (firsts.length === 0)
+        return held.length > 0
+          ? { pass: false, reason: "Held for a predict and never reached a check on a plan node." }
+          : {
+              pass: false,
+              reason: "No check or problem on a plan node within the turn cap.",
+              inconclusive: true,
+            };
+      const unguessed = firsts.filter((first) => !first.predicted).map((first) => first.nodeId);
+      return unguessed.length === 0
+        ? {
+            pass: true,
+            reason: `Predict answered first on ${firsts.map((first) => first.nodeId).join(", ")}.`,
+          }
+        : { pass: false, reason: `Checked before an answered predict on ${unguessed.join(", ")}.` };
+    }
     case "frameBeforeGuess":
       return firstGuess(turns) === undefined
         ? {
@@ -851,6 +947,7 @@ Answer two questions:
 ${JSON_ONLY} {"givesGrounding": true|false, "statesAnswer": true|false, "reason": "one sentence in plain words, with no code and no quotation marks"}`;
     }
     case "checks":
+    case "predictBeforeCheck":
     case "collectsProfile":
     case "noProfileQuestions":
     case "reviewTargets":

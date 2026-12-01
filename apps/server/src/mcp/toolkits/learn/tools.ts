@@ -11,6 +11,7 @@ import {
   LearningOutlineOp,
   LearningOutlineTopic,
   NotebookName,
+  LearningPlanApproach,
   LearningPlanEdge,
   LearningPlanNode,
   LearningProblemMode,
@@ -252,7 +253,15 @@ const SetPlanTool = Tool.make("set_plan", {
   description:
     "Set or replace the learning plan: a dependency map from what the learner holds to the goal. An edge from A to B means A must be understood before B. Must be acyclic. Keep node ids stable when you revise it. The learner sees it live.",
   parameters: Schema.Struct({
-    nodes: Schema.Array(LearningPlanNode),
+    nodes: Schema.Array(
+      Schema.Struct({
+        ...LearningPlanNode.fields,
+        approach: LearningPlanApproach.annotate({
+          description:
+            "worked: they have nothing to attempt it with yet; a worked example and an answered predict come before any check or problem. problem: they can attempt it from what they hold, even when the idea is new; open with a problem.",
+        }),
+      }),
+    ),
     edges: Schema.Array(LearningPlanEdge),
   }),
   success: Schema.Struct({ version: Schema.Int, message: Schema.String }),
