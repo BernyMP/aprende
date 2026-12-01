@@ -231,13 +231,23 @@ describe("rankGraph", () => {
         entry("APIs", "Programs call each other through them.", "2026-01-03"),
         entry("Regions", "Datacenters near each other.", "2026-01-04"),
         entry("Management of the cloud", "What you do to keep it running.", "2026-01-05"),
+        entry("Availability", "Use two copies or more.", "2026-01-06"),
+        entry("S3 storage", "Object storage in the cloud.", "2026-01-07"),
+        entry("EC2", "Rented servers.", "2026-01-08"),
       ],
-      // Two or three capitals are an acronym and find entries as a longer word does.
+      // A capital then two or three capitals or digits, maybe a plural "s", is an acronym and finds
+      // entries as a longer word does.
       [
         ["VM sizes", ["VMs are IaaS", "Scale sets"]],
         ["API gateway", ["APIs"]],
         ["what is a VM", ["VMs are IaaS", "Management of the cloud", "Scale sets"]],
         ["vm sizes", []],
+        // An acronym matches as written, so "US" is not "use" and "OR" is not "or".
+        ["US regions", ["Regions"]],
+        ["IaaS OR PaaS", ["VMs are IaaS"]],
+        ["VMs sizes", ["VMs are IaaS", "Scale sets"]],
+        ["S3 buckets", ["S3 storage"]],
+        ["EC2 pricing", ["EC2"]],
       ],
     ],
   ] as const)("finds what a query is about in %s", (_, graph, rows) => {

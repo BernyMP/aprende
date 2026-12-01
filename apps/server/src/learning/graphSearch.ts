@@ -17,17 +17,26 @@ const words = (text: string) =>
     .split(NOT_A_WORD)
     .filter((word) => word.length > 0);
 
-// "VM", "API": every letter a capital, in the query as typed. "The" or "De" opening a sentence is not.
-const ACRONYM = /^\p{Lu}{2,3}$/u;
+/** Words as written, for acronyms, which match case and accents exactly. */
+const writtenWords = (text: string) =>
+  text
+    .normalize("NFC")
+    .split(NOT_A_WORD)
+    .filter((word) => word.length > 0);
+
+// "VM", "API", "S3", "EC2", "VMs" as typed; "The" or "De" opening a sentence is not one.
+const ACRONYM = /^\p{Lu}[\p{Lu}\p{N}]{1,2}s?$/u;
 
 /**
- * Folded query words, each marked when typed as an acronym. One-letter words ("a", "y") say little,
- * so they count only when nothing else is asked.
+ * Folded query words, each with its acronym as typed, less a plural "s", when it is one. One-letter
+ * words ("a", "y") say little, so they count only when nothing else is asked.
  */
 const queryWords = (query: string) => {
-  const all = new Map<string, boolean>();
-  for (const typed of query.normalize("NFC").split(NOT_A_WORD))
-    for (const word of words(typed)) all.set(word, all.get(word) === true || ACRONYM.test(typed));
+  const all = new Map<string, string | null>();
+  for (const typed of writtenWords(query)) {
+    const acronym = ACRONYM.test(typed) ? typed.replace(/s$/, "") : null;
+    for (const word of words(typed)) all.set(word, acronym ?? all.get(word) ?? null);
+  }
   const asked = [...all].map(([word, acronym]) => ({ word, acronym }));
   const longer = asked.filter(({ word }) => Array.from(word).length > 1);
   return longer.length > 0 ? longer : asked;
@@ -61,17 +70,26 @@ export function rankGraph<T extends Searchable>(
     entry,
     name: words(entry.name),
     statement: words(entry.statement),
+    writtenName: writtenWords(entry.name),
+    writtenStatement: writtenWords(entry.statement),
   }));
   const asked = queryWords(query);
-  const finds = (word: (typeof asked)[number]) => word.acronym || !isShort(word.word);
+  const finds = (word: (typeof asked)[number]) => word.acronym !== null || !isShort(word.word);
   const hasLong = asked.some(finds);
   const scoredWords = asked.map((word) => {
     const anchor = !hasLong || finds(word);
-    const matches = matcher(word.word, !anchor);
-    const hits = fields.map(({ name, statement }) => ({
-      inName: name.some(matches),
-      inStatement: statement.some(matches),
-    }));
+    const { acronym } = word;
+    const hits = fields.map((field) => {
+      if (acronym !== null) {
+        const matches = (fieldWord: string) => fieldWord.startsWith(acronym);
+        return {
+          inName: field.writtenName.some(matches),
+          inStatement: field.writtenStatement.some(matches),
+        };
+      }
+      const matches = matcher(word.word, !anchor);
+      return { inName: field.name.some(matches), inStatement: field.statement.some(matches) };
+    });
     const found = hits.filter((hit) => hit.inName || hit.inStatement).length;
     return { anchor, hits, common: found * 2 > fields.length };
   });
