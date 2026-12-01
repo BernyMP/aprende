@@ -1513,11 +1513,13 @@ export const layer = Layer.effect(
         // Two submits can race; only the one that graded it tells the tutor.
         if (row === undefined)
           return yield* fail("That problem was already submitted or replaced.");
-        // The grade stands when the send fails: the learner already sees it.
+        // The grade stands when the send fails, so the card shows it and the tutor is not told.
         yield* sendToTutor(
           input.threadId,
           "learning-solution",
           formatSolutionMessage(storedProblem(row), attempt, row.hints_used),
+        ).pipe(
+          Effect.ignore({ log: true, message: "Could not send a match result to the tutor." }),
         );
         return { problem: problemView(row) };
       }

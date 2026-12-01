@@ -99,7 +99,11 @@ const makeLayer = (
           } as never),
         sendToThread: (input) =>
           options?.sendFails === true
-            ? Effect.die("provider is down")
+            ? Effect.fail(
+                new ThreadManagementService.ThreadManagementThreadArchivedError({
+                  threadId: input.threadId,
+                }),
+              )
             : Ref.update(sent, (texts) => [...texts, input.text]).pipe(Effect.as({} as never)),
         dispatch: (command) =>
           options?.dispatched === undefined
@@ -486,13 +490,10 @@ it.effect("keeps the app's grade when the result cannot reach the tutor", () =>
     yield* Effect.gen(function* () {
       const learning = yield* LearningService.LearningService;
       const { problemId } = yield* learning.poseProblem(threadId, matchDraft);
-      const exit = yield* learning
-        .submitSolution({ threadId, problemId, gaveUp: true })
-        .pipe(Effect.exit);
-      assert.isTrue(Exit.isFailure(exit));
-      const problem = (yield* learning.getThreadState(threadId)).problems[0]!;
+      const { problem } = yield* learning.submitSolution({ threadId, problemId, gaveUp: true });
       assert.equal(problem.status, "concluded");
       assert.equal(problem.conclusion?.outcome, "missed");
+      assert.deepEqual((yield* learning.getThreadState(threadId)).problems[0], problem);
     }).pipe(Effect.provide(makeLayer(sent, { sendFails: true })));
   }),
 );
