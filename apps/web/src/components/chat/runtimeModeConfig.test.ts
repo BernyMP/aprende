@@ -18,13 +18,13 @@ describe("newLessonRuntimeMode", () => {
       "full-access",
     ],
     [
-      "keeps the policy's ceiling",
-      "auto-accept-edits",
+      "keeps a default the policy sets without locking it",
+      "approval-required",
       policy({ limits: { maxRuntimeMode: "auto-accept-edits" } }),
-      "auto-accept-edits",
+      "approval-required",
     ],
     [
-      "keeps a default the policy sets",
+      "keeps a default the policy locks",
       "approval-required",
       policy({ lockedSettings: ["defaultRuntimeMode"] }),
       "approval-required",

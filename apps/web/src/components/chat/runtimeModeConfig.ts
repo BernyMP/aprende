@@ -1,7 +1,5 @@
 import {
-  clampManagedRuntimeMode,
   DEFAULT_RUNTIME_MODE,
-  isManagedSettingPath,
   type ManagedPolicySummary,
   type RuntimeMode,
 } from "@aprende/contracts";
@@ -29,12 +27,12 @@ export function resolveCompatibleRuntimeMode(
 
 /**
  * The mode a new lesson starts in. Learners cannot see or reset the default, so one saved by an
- * earlier version is ignored; a default the policy sets, or its ceiling, still applies.
+ * earlier version is ignored; under a managed policy the server's default, already lowered to the
+ * policy's ceiling, still applies.
  */
 export function newLessonRuntimeMode(
   configured: RuntimeMode,
   managedPolicy: ManagedPolicySummary | undefined,
 ): RuntimeMode {
-  if (isManagedSettingPath(managedPolicy, "defaultRuntimeMode")) return configured;
-  return clampManagedRuntimeMode(managedPolicy, DEFAULT_RUNTIME_MODE) ?? configured;
+  return managedPolicy === undefined ? DEFAULT_RUNTIME_MODE : configured;
 }
