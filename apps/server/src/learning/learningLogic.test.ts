@@ -94,12 +94,19 @@ describe("worked nodes", () => {
 
   it("needs a worked node only for a strand stored as new", () => {
     const fresh = { name: "Recursion", level: "new" as const };
-    expect(planApproachProblem([problem], [fresh])).toContain("Recursion");
-    expect(planApproachProblem([problem, worked], [fresh])).toBeUndefined();
+    const none = new Set<string>();
+    expect(planApproachProblem([problem], [fresh], null, none)).toContain("Recursion");
+    expect(planApproachProblem([problem, worked], [fresh], null, none)).toBeUndefined();
     // Older assessments say a strand is new only in their text, so they never trip this.
     expect(
-      planApproachProblem([problem], [{ name: "Recursion", solid: "Not found" }]),
+      planApproachProblem([problem], [{ name: "Recursion", solid: "Not found" }], null, none),
     ).toBeUndefined();
+    // A revision is held until a worked node of the plan it replaces has its predict.
+    const previous = { nodes: [problem, worked] };
+    expect(planApproachProblem([problem], [fresh], previous, new Set([problem.id]))).toContain(
+      "Recursion",
+    );
+    expect(planApproachProblem([problem], [fresh], previous, new Set([worked.id]))).toBeUndefined();
   });
 });
 

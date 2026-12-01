@@ -271,20 +271,32 @@ export function firstGuess(
 /**
  * Each plan node's first check question or linked problem, in order, with whether the learner
  * had answered a predict on that node before it. A predict counts once the next message answers it.
+ * As on the server, a node the plan marks `problem` and a retest are not held to a predict.
  */
 export function firstChecksOnNodes(
   turns: ReadonlyArray<Turn>,
 ): ReadonlyArray<{ readonly nodeId: string; readonly predicted: boolean }> {
   const predicted = new Set<string>();
+  const problemNodes = new Set<string>();
   const firsts: Array<{ readonly nodeId: string; readonly predicted: boolean }> = [];
   turns.forEach((turn, index) => {
     const made = calls([turn]);
     for (const call of made) {
+      if (call.name === "set_plan" && Array.isArray(call.input.nodes)) {
+        problemNodes.clear();
+        for (const node of call.input.nodes as ReadonlyArray<Record<string, unknown>>)
+          if (node.approach === "problem") problemNodes.add(text(node.id));
+      }
       const nodeId = text(call.input.planNodeId);
       const checks =
-        call.name === "pose_problem" ||
+        (call.name === "pose_problem" && call.input.retestOf === undefined) ||
         (call.name === "ask_question" && purposeOf(call) === "check");
-      if (nodeId.length > 0 && checks && !firsts.some((first) => first.nodeId === nodeId))
+      if (
+        nodeId.length > 0 &&
+        checks &&
+        !problemNodes.has(nodeId) &&
+        !firsts.some((first) => first.nodeId === nodeId)
+      )
         firsts.push({ nodeId, predicted: predicted.has(nodeId) });
     }
     const card = made.filter(isCard).at(-1);

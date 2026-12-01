@@ -656,6 +656,16 @@ it.effect("needs a worked node in a plan over new ground", () =>
         nodes: [...allProblem.nodes, { id: "b", title: "B", approach: "worked" }],
         edges: [],
       });
+      // The worked node may move to problems once the learner has answered its predict.
+      assert.include(
+        (yield* learning.setPlan(threadId, allProblem).pipe(Effect.flip)).message,
+        "worked",
+      );
+      yield* answerOn(learning, "b", "dontKnow", "predict");
+      yield* learning.setPlan(threadId, {
+        nodes: [...allProblem.nodes, { id: "b", title: "B", approach: "problem" }],
+        edges: [],
+      });
 
       // Without new ground every node may open with a problem, ungated.
       yield* learning.finishMeasuring(threadId, { goal: "Understand plans", strands: [graphs] });

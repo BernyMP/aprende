@@ -610,17 +610,20 @@ export const layer = Layer.effect(
         Effect.map((rows) => (rows[0] === undefined ? null : decodePlan(rows[0].plan_json))),
       );
 
+    const readPredictedNodes = (threadId: ThreadId) =>
+      sql<QuestionRow>`SELECT * FROM learning_questions WHERE thread_id = ${threadId}`.pipe(
+        Effect.map((rows) => predictedPlanNodes(rows.map(questionView))),
+        Effect.mapError(dbError("Could not read the questions.")),
+      );
+
     // Read before a card replaces an open one, so a refused check never skips the learner's predict.
     const predictFirst = (
       threadId: ThreadId,
       plan: LearningPlan | null,
       planNodeId: string | undefined,
     ) =>
-      sql<QuestionRow>`SELECT * FROM learning_questions WHERE thread_id = ${threadId}`.pipe(
-        Effect.map((rows) =>
-          predictFirstProblem(plan, predictedPlanNodes(rows.map(questionView)), planNodeId),
-        ),
-        Effect.mapError(dbError("Could not read the questions.")),
+      readPredictedNodes(threadId).pipe(
+        Effect.map((predicted) => predictFirstProblem(plan, predicted, planNodeId)),
       );
 
     const readOutline = Effect.fn("LearningService.readOutline")(function* (projectId: ProjectId) {
@@ -896,11 +899,16 @@ export const layer = Layer.effect(
         `.pipe(Effect.mapError(dbError("Could not read the assessment.")));
         const strands =
           assessed[0] === undefined ? [] : decodeAssessment(assessed[0].assessment_json).strands;
-        const unworked = planApproachProblem(input.nodes, strands);
-        if (unworked !== undefined) return yield* fail(unworked);
         const previous = yield* readPlan(threadId).pipe(
           Effect.mapError(dbError("Could not read the plan.")),
         );
+        const unworked = planApproachProblem(
+          input.nodes,
+          strands,
+          previous,
+          yield* readPredictedNodes(threadId),
+        );
+        if (unworked !== undefined) return yield* fail(unworked);
         const plan: LearningPlan = {
           nodes: input.nodes,
           edges: input.edges,

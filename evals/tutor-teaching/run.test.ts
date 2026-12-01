@@ -251,6 +251,18 @@ describe("ruleVerdict", () => {
       { user: "go", events: [plan, call("pose_problem", { planNodeId: "a" })] },
     ];
     expect(ruleVerdict(check, problemFirst)?.pass).toBe(false);
+    // A node the plan marks `problem` and a retest are not held to a predict, as on the server.
+    const ungated = [
+      {
+        user: "go",
+        events: [
+          call("set_plan", { nodes: [{ id: "a", approach: "problem" }, { id: "b" }], edges: [] }),
+          call("pose_problem", { planNodeId: "a" }),
+          call("pose_problem", { planNodeId: "b", retestOf: "prob-1" }),
+        ],
+      },
+    ];
+    expect(ruleVerdict(check, ungated)).toMatchObject({ inconclusive: true });
 
     expect(ruleVerdict(check, [{ user: "go", events: [measure("q-1")] }])).toMatchObject({
       inconclusive: true,

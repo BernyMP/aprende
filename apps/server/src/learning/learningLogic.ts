@@ -186,13 +186,20 @@ export function planProblem(
 /** A plan node as set_plan takes it; nodes of plans saved before approaches carry none. */
 export type PlanNodeDraft = LearningPlanNode & { readonly approach: LearningPlanApproach };
 
-/** Why a plan leaves new ground without a worked node, or undefined. Only a stored `new` level counts. */
+/**
+ * Why a plan leaves new ground without a worked node, or undefined. Only a stored `new` level
+ * counts, and a revision is free once a worked node of the plan it replaces has its predict.
+ */
 export function planApproachProblem(
   nodes: ReadonlyArray<Pick<LearningPlanNode, "approach">>,
   strands: ReadonlyArray<LearningStrand>,
+  previous: { readonly nodes: ReadonlyArray<LearningPlanNode> } | null,
+  predicted: ReadonlySet<string>,
 ): string | undefined {
   const fresh = strands.filter((strand) => strand.level === "new");
   if (fresh.length === 0 || nodes.some((node) => node.approach === "worked")) return undefined;
+  if (previous?.nodes.some((node) => node.approach === "worked" && predicted.has(node.id)))
+    return undefined;
   return `Measuring found new ground (${fresh.map((strand) => strand.name).join(", ")}). Mark the nodes that teach it worked.`;
 }
 
