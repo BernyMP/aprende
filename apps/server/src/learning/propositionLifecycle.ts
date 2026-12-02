@@ -192,20 +192,22 @@ export function unmergeReviews(input: {
     | { readonly keep: false; readonly row: ReviewRow | null };
   readonly snapshots: ReadonlyArray<{ readonly id: string; readonly snapshot: MergeSnapshot }>;
 } {
-  // A later merge can replace the survivor's last review date, so the rows saved before each count too.
-  const reviewedSince = [
-    input.current,
-    ...input.later.map((merge) => merge.snapshot.survivorReviewBefore),
-  ].some((row) => {
+  const later = input.later.toSorted((left, right) =>
+    mergedBefore(left.snapshot, right.snapshot) ? -1 : 1,
+  );
+  // A merge can hand the survivor the merged idea's last review date, which is never after that
+  // merge. So the row held after each merge shows a review of the survivor only when it is dated
+  // after the merge that made it.
+  const merges = [input.undone, ...later.map((merge) => merge.snapshot)];
+  const rowsAfter = [...later.map((merge) => merge.snapshot.survivorReviewBefore), input.current];
+  const reviewedSince = rowsAfter.some((row, index) => {
     const lastReviewedAt = row?.lastReviewedAt ?? null;
-    return lastReviewedAt !== null && lastReviewedAt > input.undone.mergedAt;
+    return lastReviewedAt !== null && lastReviewedAt > merges[index]!.mergedAt;
   });
   if (reviewedSince) return { survivor: { keep: true }, snapshots: [] };
   let running = input.undone.survivorReviewBefore;
   const snapshots: Array<{ readonly id: string; readonly snapshot: MergeSnapshot }> = [];
-  for (const merge of input.later.toSorted((left, right) =>
-    mergedBefore(left.snapshot, right.snapshot) ? -1 : 1,
-  )) {
+  for (const merge of later) {
     snapshots.push({
       id: merge.id,
       snapshot: { ...merge.snapshot, survivorReviewBefore: running },

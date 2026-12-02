@@ -251,4 +251,26 @@ describe("unmergeReviews", () => {
       }),
     ).toEqual({ survivor: { keep: true }, snapshots: [] });
   });
+
+  it("does not take a later-merged idea's review for one of the survivor", () => {
+    // Never reviewed itself, the survivor took `first`'s review, then `second`'s newer date.
+    const first: ReviewRow = { ...before, stability: 60, lapses: 2 };
+    const second: ReviewRow = {
+      ...before,
+      stability: 3,
+      lastReviewedAt: "2026-11-06T00:00:00.000Z",
+    };
+    const laterMerge = snapshot("2026-11-07T00:00:00.000Z", 0, first);
+    expect(
+      unmergeReviews({
+        current: { ...second, lapses: 2 },
+        undone: snapshot("2026-11-05T00:00:00.000Z", 0, null),
+        later: [{ id: "second", snapshot: laterMerge, entry: { row: second, dueAtMs: 0 } }],
+        survivorDueAtMs: () => 1,
+      }),
+    ).toEqual({
+      survivor: { keep: false, row: second },
+      snapshots: [{ id: "second", snapshot: { ...laterMerge, survivorReviewBefore: null } }],
+    });
+  });
 });

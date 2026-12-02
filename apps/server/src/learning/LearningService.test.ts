@@ -2512,6 +2512,18 @@ it.effect("reads a merged idea as its survivor everywhere until it is unmerged",
         ...problemDraft,
         targets: [span, spanning],
       });
+      const matchPosed = yield* learning.poseProblem(thirdThread, {
+        ...matchDraft,
+        targets: [span, spanning, basis],
+        modelSolution: "1. Azure Arc\n2. Azure VMware Solution",
+        match: {
+          ...matchDraft.match,
+          items: [
+            { prompt: "Servers on-premises and in Google Cloud", answer: 0, target: span },
+            { prompt: "Everything on vSphere, moving to Azure", answer: 1, target: basis },
+          ],
+        },
+      });
       yield* TestClock.adjust("1 day");
       const spanReview = yield* storedReview(span);
       const dueBefore = new Map(
@@ -2568,6 +2580,22 @@ it.effect("reads a merged idea as its survivor everywhere until it is unmerged",
         ["Spanning set"],
       );
 
+      // A match item aimed at the merged-away idea fails its survivor.
+      const beforeMatch = (yield* storedReview(spanning))!;
+      const matchView = (yield* learning.getThreadState(thirdThread)).problems.at(-1)!;
+      yield* learning.submitSolution({
+        threadId: thirdThread,
+        problemId: matchPosed.problemId,
+        gaveUp: false,
+        picks: picksOf(matchView, ["Azure Migrate", "Azure VMware Solution"]),
+      });
+      assert.deepEqual(
+        (yield* learning.getThreadState(thirdThread)).problems.at(-1)?.conclusion?.failedTargets,
+        [spanning],
+      );
+      assert.equal((yield* storedReview(spanning))!.lapses, beforeMatch.lapses + 1);
+      assert.deepEqual(yield* storedReview(span), spanReview);
+
       // Its two targets are one idea now: the tutor reads one target, so it is not asked to name
       // failed ones, a miss lapses it as the sole target, and the merged-away idea keeps its review.
       yield* learning.submitSolution({ threadId, problemId, text: "Work.", gaveUp: false });
@@ -2575,7 +2603,8 @@ it.effect("reads a merged idea as its survivor everywhere until it is unmerged",
       assert.include(handedOver, `Targets: Spanning set (${spanning})\n`);
       assert.notInclude(handedOver, "failedTargets");
       const mergedReview = (yield* storedReview(spanning))!;
-      yield* TestClock.adjust("1 hour");
+      // Past the 12 hours in which the match's lapse would hold off another.
+      yield* TestClock.adjust("13 hours");
       yield* learning.concludeProblem(threadId, {
         problemId,
         outcome: "missed",

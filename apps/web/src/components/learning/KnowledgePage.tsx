@@ -227,7 +227,7 @@ function KnowledgeList(props: {
   const allDue = dueForReview(propositions, reviews);
   const propositionsById = new Map(propositions.map((entry) => [entry.id, entry]));
   const subjects = projects.filter((project) =>
-    sessions.some((session) => session.projectId === project.id),
+    propositions.some((proposition) => taughtInSubject(proposition, project.id, sessions)),
   );
   const subject = subjects.length > 1 ? knowledgeSubject(props.search.subject, subjects) : null;
   const due = allDue.filter((proposition) => taughtInSubject(proposition, subject, sessions));
