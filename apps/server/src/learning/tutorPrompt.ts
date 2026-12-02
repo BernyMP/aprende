@@ -1,3 +1,4 @@
+import type { LearnerGoalKind } from "@aprende/contracts";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
@@ -116,12 +117,19 @@ export const readTutorPrompt = Effect.fn("TutorPrompt.read")(function* ({
     : { prompt: trimmed, isDefault: false };
 });
 
-/** What the tutor runs on: the prompt in use, then the learner profile's section. */
+/**
+ * What the tutor runs on: the prompt in use, then the learner profile's section. A notebook's
+ * own goal kind stands in for the profile's in that notebook's sessions.
+ */
 export const readTutorInstructions = Effect.fn("TutorPrompt.readInstructions")(function* (
   location: TutorPromptLocation,
+  notebookGoalKind?: LearnerGoalKind,
 ) {
   const { prompt } = yield* readTutorPrompt(location);
-  const section = learnerProfileSection(yield* readLearnerProfile(location));
+  const profile = yield* readLearnerProfile(location);
+  const section = learnerProfileSection(
+    notebookGoalKind === undefined ? profile : { ...profile, goalKind: notebookGoalKind },
+  );
   return section.length === 0 ? prompt : `${prompt}\n\n${section}`;
 });
 

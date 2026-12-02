@@ -72,6 +72,7 @@ describe("V2 preview upgrade", () => {
         [90, "LearningProblemMatch"],
         [91, "LearningGraphScope"],
         [92, "LearningFsrs"],
+        [93, "LearningNotebookGoals"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -181,6 +182,7 @@ describe("V2 preview upgrade", () => {
         [90, "LearningProblemMatch"],
         [91, "LearningGraphScope"],
         [92, "LearningFsrs"],
+        [93, "LearningNotebookGoals"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

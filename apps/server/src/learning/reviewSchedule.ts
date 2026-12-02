@@ -38,6 +38,17 @@ const MAX_INTERVAL_DAYS = 180;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SPACED_MS = 12 * 60 * 60 * 1000;
 
+/** From this many days before a notebook's exam through the exam day, its reviews hold more. */
+export const EXAM_WINDOW_DAYS = 21;
+const EXAM_RETENTION = 0.95;
+
+/**
+ * How much the learner should still recall when an idea falls due: the cadence's, or the exam's
+ * while `examSoon`, for an idea in a notebook whose exam window is open.
+ */
+export const desiredRetention = (cadence: LearnerReturnCadence | undefined, examSoon: boolean) =>
+  examSoon ? Math.max(EXAM_RETENTION, cadenceOf(cadence).retention) : cadenceOf(cadence).retention;
+
 /**
  * `stability` is null until the first review. `difficulty` is null until the first graded one
  * (Again or Good), and `reps` counts those. `box` is Leitner's, still written for older builds.
@@ -85,18 +96,29 @@ export function migrateLeitner(
   };
 }
 
-/** When the wait started, the stability it decays with, and its length in days. */
-function scheduleOf(row: ReviewRow, createdAt: string, cadence: LearnerReturnCadence | undefined) {
-  const { retention, firstDays } = cadenceOf(cadence);
+/**
+ * When the wait started, the stability it decays with, and its length in days. Stability never
+ * depends on the retention asked for; the wait does, so an exam window shortens every wait,
+ * the cadence's first one too (but never below a day), and its end lengthens them again.
+ */
+function scheduleOf(
+  row: ReviewRow,
+  createdAt: string,
+  cadence: LearnerReturnCadence | undefined,
+  examSoon: boolean,
+) {
+  const { retention: cadenceRetention, firstDays } = cadenceOf(cadence);
+  const retention = desiredRetention(cadence, examSoon);
+  const firstStability = stabilityForInterval(firstDays, cadenceRetention);
+  const first =
+    retention === cadenceRetention
+      ? firstDays
+      : Math.max(1, intervalDays(firstStability, retention));
   if (row.stability === null || row.lastReviewedAt === null)
-    return {
-      from: Date.parse(createdAt),
-      stability: stabilityForInterval(firstDays, retention),
-      days: firstDays,
-    };
+    return { from: Date.parse(createdAt), stability: firstStability, days: first };
   // Only before a lapse, so a missed first review comes back on its FSRS interval and a later
   // Good can only push it out.
-  const floor = row.lapses === 0 && row.reps <= 1 ? firstDays : 1;
+  const floor = row.lapses === 0 && row.reps <= 1 ? first : 1;
   return {
     from: Date.parse(row.lastReviewedAt),
     stability: row.stability,
@@ -105,7 +127,7 @@ function scheduleOf(row: ReviewRow, createdAt: string, cadence: LearnerReturnCad
 }
 
 /**
- * Computed on read, so a new return cadence applies to every proposition at once. Reviews fall
+ * Computed on read, so a new return cadence or exam window applies to every proposition at once. Reviews fall
  * due at the start of the learner's day, so the hour they last studied does not matter. A row
  * reviewed under Leitner must go through `migrateLeitner` first, here and in `nextReview`.
  */
@@ -114,11 +136,18 @@ export function reviewView(input: {
   readonly createdAt: string;
   readonly row: ReviewRow;
   readonly cadence: LearnerReturnCadence | undefined;
+  /** It is in a notebook whose exam window is open. */
+  readonly examSoon?: boolean | undefined;
   readonly nowMs: number;
   readonly zone: DateTime.TimeZone;
 }): LearningReview {
   const { row } = input;
-  const { from, stability, days } = scheduleOf(row, input.createdAt, input.cadence);
+  const { from, stability, days } = scheduleOf(
+    row,
+    input.createdAt,
+    input.cadence,
+    input.examSoon === true,
+  );
   const snoozed =
     row.snoozedUntil === null ? Number.NEGATIVE_INFINITY : Date.parse(row.snoozedUntil);
   const dueAt = DateTime.toEpochMillis(
@@ -201,4 +230,25 @@ export function nextReview(input: {
   if (!input.due) return null;
   const { retention, firstDays } = cadenceOf(input.cadence);
   return reviewed({ stability: row.stability ?? stabilityForInterval(firstDays, retention) });
+}
+
+/** How a proposition stands for review, as the notebook shows it per topic. */
+export type ReviewFreshness = "due" | "fading" | "untested" | "fresh";
+
+/** A reviewed idea falling due within this many days is fading. */
+const FADING_DAYS = 3;
+
+export function reviewFreshness(input: {
+  readonly row: ReviewRow;
+  readonly view: LearningReview;
+  readonly retention: number;
+  readonly nowMs: number;
+}): ReviewFreshness {
+  if (input.view.due) return "due";
+  if (input.row.lastReviewedAt === null) return "untested";
+  // Below its target and not due only while snoozed.
+  return input.view.retrievability < input.retention ||
+    Date.parse(input.view.dueAt) - input.nowMs <= FADING_DAYS * DAY_MS
+    ? "fading"
+    : "fresh";
 }

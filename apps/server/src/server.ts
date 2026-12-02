@@ -34,6 +34,7 @@ import * as NodePtyAdapter from "./process/NodePtyAdapter.ts";
 import * as PracticeRuntimes from "./learning/PracticeRuntimes.ts";
 import * as PracticeTerminals from "./learning/PracticeTerminalService.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
+import * as TutorInstructions from "./learning/TutorInstructions.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as ResetCreditCoordinator from "./provider/resetCreditCoordinator.ts";
@@ -337,6 +338,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       ResetCreditCoordinator.layer,
       ProviderLatestVersions.layer,
       McpProviderSessions.layer,
+      TutorInstructions.layer.pipe(Layer.provide(layerPersistence)),
     ),
   ),
   Layer.provideMerge(layerWorkspace),

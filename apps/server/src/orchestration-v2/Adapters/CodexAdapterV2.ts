@@ -103,6 +103,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
+import * as TutorInstructions from "../../learning/TutorInstructions.ts";
 import { readTutorInstructions } from "../../learning/tutorPrompt.ts";
 import { expandHomePath } from "@aprende/provider-core/server/pathExpansion";
 import {
@@ -1568,6 +1569,11 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
     fileSystem,
     idAllocator,
     serverConfig,
+    // Optional so adapter test harnesses need no database; the server always provides it.
+    ...Option.match(yield* Effect.serviceOption(TutorInstructions.TutorInstructions), {
+      onNone: () => ({}),
+      onSome: (service) => ({ tutorInstructions: service.read }),
+    }),
     continuationRequests,
     ...hooks,
   });
@@ -1586,6 +1592,8 @@ export interface CodexAdapterV2Options {
   readonly fileSystem: FileSystem.FileSystem;
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
   readonly serverConfig: ServerConfig["Service"];
+  /** A session's tutor instructions; without it, the learner's prompt and profile alone. */
+  readonly tutorInstructions?: TutorInstructions.TutorInstructions["Service"]["read"];
   /** Omitting this leaves late completions projection-only. */
   readonly continuationRequests?: {
     readonly offer: (
@@ -1604,11 +1612,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const continuationRequests = adapterOptions.continuationRequests;
   const path = yield* Path.Path;
   // Read per thread start or resume, so a prompt edited in Settings applies to the next session.
-  const tutorInstructions = readTutorInstructions({
-    fileSystem,
-    path,
-    stateDir: serverConfig.stateDir,
-  });
+  const tutorInstructionsFor =
+    adapterOptions.tutorInstructions ??
+    (() => readTutorInstructions({ fileSystem, path, stateDir: serverConfig.stateDir }));
 
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
@@ -6961,7 +6967,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ensureInitialized.pipe(
               Effect.andThen(mcpSessions.read(threadInput.threadId)),
               Effect.flatMap((mcpSession) =>
-                tutorInstructions.pipe(
+                tutorInstructionsFor(threadInput.threadId).pipe(
                   Effect.flatMap((developerInstructions) =>
                     client.request(
                       "thread/start",
@@ -7004,7 +7010,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ...codexThreadRuntimeParams({
                   threadId: appThreadId,
                   mcpSession: yield* readMcpSession(appThreadId),
-                  developerInstructions: yield* tutorInstructions,
+                  developerInstructions: yield* tutorInstructionsFor(appThreadId),
                   ...(threadInput.modelSelection === undefined
                     ? {}
                     : { modelSelection: threadInput.modelSelection }),
@@ -7779,7 +7785,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ...codexThreadRuntimeParams({
                     threadId: threadInput.providerThread.appThreadId,
                     mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
-                    developerInstructions: yield* tutorInstructions,
+                    developerInstructions: yield* tutorInstructionsFor(
+                      threadInput.providerThread.appThreadId,
+                    ),
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
                   }),
@@ -7829,7 +7837,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ...codexThreadRuntimeParams({
                   threadId: threadInput.targetThreadId,
                   mcpSession: yield* mcpSessions.read(threadInput.targetThreadId),
-                  developerInstructions: yield* tutorInstructions,
+                  developerInstructions: yield* tutorInstructionsFor(threadInput.targetThreadId),
                   ...(threadInput.modelSelection === undefined
                     ? {}
                     : { modelSelection: threadInput.modelSelection }),

@@ -21,12 +21,14 @@ const view = (input: {
   readonly cadence?: LearnerReturnCadence | undefined;
   readonly zone?: DateTime.TimeZone | undefined;
   readonly at?: string;
+  readonly examSoon?: boolean;
 }) =>
   reviewView({
     propositionId: "p-1",
     createdAt: input.createdAt,
     row: input.row,
     cadence: input.cadence,
+    examSoon: input.examSoon,
     nowMs: Date.parse(input.at ?? now),
     zone: input.zone ?? utc,
   });
@@ -116,6 +118,31 @@ describe("reviewView", () => {
     expect(intervalDays(first.stability, 0.8)).toBeLessThan(8);
     expect(view({ createdAt: now, row: first, cadence: "occasionally" }).dueAt).toBe(
       "2026-11-16T00:00:00.000Z",
+    );
+  });
+
+  it("holds recall at 95% in an exam window, first wait included, never under a day", () => {
+    const taught = "2026-11-01T12:00:00.000Z";
+    const good = nextReview({
+      row: NEW_REVIEW,
+      createdAt: taught,
+      due: true,
+      outcome: "solved",
+      hintsUsed: 0,
+      isRetest: false,
+      recognition: false,
+      targetCount: 1,
+      cadence: "weekly",
+      now: "2026-11-02T12:00:00.000Z",
+    })!;
+    const dueAt = (row: ReviewRow, examSoon: boolean) =>
+      view({ createdAt: taught, row, cadence: "weekly", examSoon }).dueAt;
+    expect(dueAt(good, false)).toBe("2026-11-07T00:00:00.000Z");
+    expect(dueAt(good, true)).toBe("2026-11-03T00:00:00.000Z");
+    expect(dueAt(NEW_REVIEW, false)).toBe("2026-11-06T00:00:00.000Z");
+    expect(dueAt(NEW_REVIEW, true)).toBe("2026-11-02T00:00:00.000Z");
+    expect(view({ createdAt: taught, row: NEW_REVIEW, examSoon: true }).dueAt).toBe(
+      "2026-11-02T00:00:00.000Z",
     );
   });
 
@@ -390,8 +417,8 @@ describe("nextReview", () => {
         cadence,
         now: at(days),
       }) ?? row;
-    const dueOf = (row: ReviewRow, cadence: LearnerReturnCadence) =>
-      Date.parse(view({ createdAt: taught, row, cadence }).dueAt);
+    const dueOf = (row: ReviewRow, cadence: LearnerReturnCadence, examSoon = false) =>
+      Date.parse(view({ createdAt: taught, row, cadence, examSoon }).dueAt);
 
     it("after a missed first review, under an occasional cadence", () => {
       const missed = step(NEW_REVIEW, "occasionally", "missed", 10);
@@ -406,33 +433,61 @@ describe("nextReview", () => {
       expect(dueOf(solved, "weekly")).toBeGreaterThanOrEqual(dueOf(migrated, "weekly"));
     });
 
-    it.each(
-      cadences.flatMap((cadence) => {
-        const starts: Record<string, ReviewRow> = {
-          "never reviewed": NEW_REVIEW,
-          held: step(NEW_REVIEW, cadence, "partial", 15),
-          "good first": step(NEW_REVIEW, cadence, "solved", 1),
-          "missed first": step(NEW_REVIEW, cadence, "missed", 1),
-          "missed then good": step(step(NEW_REVIEW, cadence, "missed", 1), cadence, "solved", 2),
-          "good then missed": step(step(NEW_REVIEW, cadence, "solved", 1), cadence, "missed", 4),
-          ...Object.fromEntries(
-            [0, 1, 2, 3].map((box) => [
-              `Leitner box ${box}`,
-              migrateLeitner({ ...NEW_REVIEW, box, lastReviewedAt: at(1) }, cadence)!,
-            ]),
-          ),
-        };
-        return Object.entries(starts).flatMap(([start, row]) =>
-          [0.5, 1, 2, 4, 9, 30].map((after) => ({ cadence, start, row, after })),
-        );
-      }),
-    )("$cadence, $start, solved $after days later", ({ cadence, row, after }) => {
-      const last =
-        row.lastReviewedAt === null
-          ? 0
-          : (Date.parse(row.lastReviewedAt) - Date.parse(taught)) / DAY_MS;
-      const solved = step(row, cadence, "solved", last + after);
-      expect(dueOf(solved, cadence)).toBeGreaterThanOrEqual(dueOf(row, cadence));
+    const startsOf = (cadence: LearnerReturnCadence): Record<string, ReviewRow> => ({
+      "never reviewed": NEW_REVIEW,
+      held: step(NEW_REVIEW, cadence, "partial", 15),
+      "good first": step(NEW_REVIEW, cadence, "solved", 1),
+      "missed first": step(NEW_REVIEW, cadence, "missed", 1),
+      "missed then good": step(step(NEW_REVIEW, cadence, "missed", 1), cadence, "solved", 2),
+      "good then missed": step(step(NEW_REVIEW, cadence, "solved", 1), cadence, "missed", 4),
+      ...Object.fromEntries(
+        [0, 1, 2, 3].map((box) => [
+          `Leitner box ${box}`,
+          migrateLeitner({ ...NEW_REVIEW, box, lastReviewedAt: at(1) }, cadence)!,
+        ]),
+      ),
     });
+
+    // Both sides read under the retention in force when the learner answers, inside an exam
+    // window or not: the window moves every due date, the answer never moves one sooner.
+    it.each(
+      cadences.flatMap((cadence) =>
+        Object.entries(startsOf(cadence)).flatMap(([start, row]) =>
+          [0.5, 1, 2, 4, 9, 30].flatMap((after) =>
+            [false, true].map((examSoon) => ({ cadence, start, row, after, examSoon })),
+          ),
+        ),
+      ),
+    )(
+      "$cadence, $start, solved $after days later, exam window open: $examSoon",
+      ({ cadence, row, after, examSoon }) => {
+        const last =
+          row.lastReviewedAt === null
+            ? 0
+            : (Date.parse(row.lastReviewedAt) - Date.parse(taught)) / DAY_MS;
+        const solved = step(row, cadence, "solved", last + after);
+        expect(dueOf(solved, cadence, examSoon)).toBeGreaterThanOrEqual(
+          dueOf(row, cadence, examSoon),
+        );
+      },
+    );
+
+    it.each(
+      cadences.flatMap((cadence) =>
+        Object.entries(startsOf(cadence)).map(([start, row]) => ({ cadence, start, row })),
+      ),
+    )(
+      "$cadence, $start: an exam window brings it sooner, and its end never makes it due sooner",
+      ({ cadence, row }) => {
+        const inWindow = dueOf(row, cadence, true);
+        const after = dueOf(row, cadence, false);
+        expect(after).toBeGreaterThanOrEqual(inWindow);
+        // Never on the day it was taught or last reviewed.
+        const from = Date.parse(row.lastReviewedAt ?? taught);
+        expect(
+          inWindow - DateTime.toEpochMillis(DateTime.startOf(DateTime.makeUnsafe(from), "day")),
+        ).toBeGreaterThanOrEqual(DAY_MS);
+      },
+    );
   });
 });

@@ -36,6 +36,8 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { learnerProfileSection } from "./learnerProfile.ts";
 import * as LearningService from "./LearningService.ts";
 import * as PracticeRuntimes from "./PracticeRuntimes.ts";
+import { calendarDay } from "./notebookGoals.ts";
+import * as TutorInstructions from "./TutorInstructions.ts";
 import { readTutorInstructions } from "./tutorPrompt.ts";
 
 const threadId = ThreadId.make("thread-learning");
@@ -84,6 +86,8 @@ const makeLayer = (
     readonly projectUpdates?: Ref.Ref<ReadonlyArray<ProjectService.ProjectUpdateInput>>;
     /** Waiting for aprende's Python; succeeds unless given. */
     readonly python?: Effect.Effect<void, PracticeRuntimes.PracticeRuntimeError>;
+    /** A database that outlives this layer, to restart the service over it. */
+    readonly database?: typeof SqlitePersistence.layerMemory;
   },
 ) =>
   LearningService.layer.pipe(
@@ -160,7 +164,7 @@ const makeLayer = (
       ),
     ),
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "aprende-learning-" })),
-    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provideMerge(options?.database ?? SqlitePersistence.layerMemory),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
@@ -1930,4 +1934,261 @@ it.effect("keeps sessions outside any notebook out of outlines", () =>
       assert.isTrue(Exit.isFailure(proposed));
     }).pipe(Effect.provide(makeLayer(sent, { scratch: true })));
   }),
+);
+
+const insertThread = Effect.fn(function* (id: ThreadId, projectId: string) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+    thread_id: id,
+    project_id: projectId,
+    title: "Lesson",
+    default_provider: "claude",
+    runtime_mode: "auto",
+    interaction_mode: "default",
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-01-01T00:00:00.000Z",
+    deleted_at: null,
+    payload_json: "{}",
+  })}`;
+});
+
+it.effect("keeps a goal per notebook, changes only what a patch names, and clears to nothing", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    const scratchThread = ThreadId.make("thread-scratch");
+    const goneThread = ThreadId.make("thread-gone");
+    const algebra = ProjectId.make("algebra");
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const instructions = yield* TutorInstructions.TutorInstructions;
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertThread(threadId, "algebra");
+      yield* insertThread(otherThreadId, "chemistry");
+      const goalOf = (projectId: string) =>
+        learning.subscribeNotebook(ProjectId.make(projectId)).pipe(
+          Stream.runHead,
+          Effect.map((notebook) => Option.getOrThrow(notebook).goal),
+        );
+
+      const saved = yield* learning.setNotebookGoal(
+        { threadId },
+        { goalKind: "exam", goalText: "Pass the final", examDate: "2026-12-18" },
+      );
+      assert.deepEqual(saved, {
+        goalKind: "exam",
+        goalText: "Pass the final",
+        examDate: "2026-12-18",
+      });
+      yield* learning.setNotebookGoal(
+        { projectId: ProjectId.make("chemistry") },
+        { goalText: "Read papers" },
+      );
+      yield* learning.setNotebookGoal({ projectId: algebra }, { examDate: "2027-01-08" });
+      assert.deepEqual(yield* goalOf("algebra"), { ...saved, examDate: "2027-01-08" });
+      assert.deepEqual(yield* goalOf("chemistry"), { goalText: "Read papers" });
+
+      // The notebook's goal kind replaces the profile's in its sessions only.
+      const profile = yield* learning.updateProfile({ goalKind: "understanding" });
+      const examLine = "They are preparing for an exam.";
+      const understandingLine = "They want deep understanding.";
+      const inAlgebra = yield* instructions.read(threadId);
+      assert.include(inAlgebra, examLine);
+      assert.notInclude(inAlgebra, understandingLine);
+      assert.include(inAlgebra, learnerProfileSection({ ...profile, goalKind: "exam" }));
+      for (const elsewhere of [otherThreadId, null]) {
+        const text = yield* instructions.read(elsewhere);
+        assert.include(text, understandingLine);
+        assert.notInclude(text, examLine);
+      }
+
+      const cleared = yield* learning.setNotebookGoal(
+        { projectId: algebra },
+        { goalKind: null, goalText: null, examDate: null },
+      );
+      assert.deepEqual(cleared, {});
+      assert.deepEqual(yield* goalOf("algebra"), {});
+      const rows = yield* sql`SELECT project_id FROM learning_notebook_goals`;
+      assert.deepEqual(rows, [{ project_id: "chemistry" }]);
+      assert.include(yield* instructions.read(threadId), understandingLine);
+
+      for (const [notebook, patch, message] of [
+        [{ projectId: algebra }, {}, "at least one field"],
+        [{ threadId: scratchThread }, { goalText: "x" }, "not in one"],
+        [{ threadId: goneThread }, { goalText: "x" }, "Could not find"],
+      ] as const)
+        assert.include(
+          (yield* learning.setNotebookGoal(notebook, patch).pipe(Effect.flip)).message,
+          message,
+        );
+    }).pipe(
+      Effect.provide(
+        TutorInstructions.layer.pipe(
+          Layer.provideMerge(
+            makeLayer(sent, {
+              threadProjects: {
+                [threadId]: "algebra",
+                [otherThreadId]: "chemistry",
+                [scratchThread]: "scratch",
+                [goneThread]: "gone",
+              },
+              scratchProjects: ["scratch"],
+              deletedProjects: ["gone"],
+            }),
+          ),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect("holds a notebook's ideas to 95% recall from three weeks before its exam", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    const goneThread = ThreadId.make("thread-gone");
+    yield* TestClock.setTime(Date.parse("2026-11-20T12:00:00.000Z"));
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const sql = yield* SqlClient.SqlClient;
+      const idea = (key: string) => ({ key, name: key, statement: `${key} holds.` });
+      const [algebraOnly, shared] = (yield* learning.recordGraph(threadId, {
+        propositions: [idea("algebra-only"), idea("shared")],
+        chains: [],
+      })).propositions.map((entry) => entry.id) as [string, string];
+      const [chemistryOnly] = (yield* learning.recordGraph(otherThreadId, {
+        propositions: [
+          idea("chemistry-only"),
+          { key: "same", name: "shared", statement: "Same.", sameAs: shared },
+        ],
+        chains: [],
+      })).propositions.map((entry) => entry.id) as [string];
+      const [gone] = (yield* learning.recordGraph(goneThread, {
+        propositions: [idea("gone")],
+        chains: [],
+      })).propositions.map((entry) => entry.id) as [string];
+      const reviewedAt = DateTime.formatIso(yield* DateTime.now);
+      for (const id of [algebraOnly, shared, chemistryOnly, gone])
+        yield* sql`
+          INSERT INTO learning_reviews (proposition_id, box, stability, difficulty, reps, last_reviewed_at)
+          VALUES (${id}, 2, 10, 5, 2, ${reviewedAt})
+        `;
+      const dueDates = Effect.map(
+        learning.getKnowledge(),
+        ({ reviews }) => new Map(reviews.map((review) => [review.propositionId, review.dueAt])),
+      );
+      const today = calendarDay(Date.parse(reviewedAt), DateTime.zoneMakeLocal());
+      const inDays = (days: number) =>
+        DateTime.formatIsoDate(DateTime.add(DateTime.makeUnsafe(`${today}T00:00:00Z`), { days }));
+
+      const before = yield* dueDates;
+      // Ten days at the usual 90%.
+      assert.isTrue(before.get(shared)!.startsWith(inDays(10)));
+      yield* learning.setNotebookGoal(
+        { projectId: ProjectId.make("chemistry") },
+        { examDate: inDays(10) },
+      );
+      yield* learning.setNotebookGoal(
+        { projectId: ProjectId.make("algebra") },
+        { goalKind: "exam" },
+      );
+      yield* sql`
+        INSERT INTO learning_notebook_goals (project_id, exam_date, updated_at)
+        VALUES ('gone', ${inDays(10)}, ${reviewedAt})
+      `;
+      const during = yield* dueDates;
+      // The idea in both notebooks takes the exam's 95%; a deleted notebook's exam holds nothing.
+      for (const id of [shared, chemistryOnly]) {
+        assert.isTrue(during.get(id)! < before.get(id)!);
+        assert.isTrue(during.get(id)!.startsWith(inDays(4)));
+      }
+      for (const id of [algebraOnly, gone]) assert.equal(during.get(id), before.get(id));
+
+      // On the exam day the window still holds; the day after, every date is its usual one.
+      yield* TestClock.adjust("10 days");
+      assert.deepEqual(yield* dueDates, during);
+      yield* TestClock.adjust("1 day");
+      assert.deepEqual(yield* dueDates, before);
+    }).pipe(
+      Effect.provide(
+        makeLayer(sent, {
+          threadProjects: {
+            [threadId]: "algebra",
+            [otherThreadId]: "chemistry",
+            [goneThread]: "gone",
+          },
+          deletedProjects: ["gone"],
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect("briefs a lesson once, on its first outline read, across a restart", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+      const projectId = ProjectId.make("project-learning");
+      const setupThread = ThreadId.make("thread-setup");
+      const database = Layer.succeedContext(
+        yield* Layer.build(SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer))),
+      );
+      const briefingOf = Effect.fn(function* (id: ThreadId) {
+        const learning = yield* LearningService.LearningService;
+        return (yield* learning.tutorOutline(id, { deliverBriefing: true })).briefing;
+      });
+
+      yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        for (const id of [threadId, otherThreadId, setupThread]) yield* insertThread(id, projectId);
+        // Nothing to brief on before the notebook has an outline, and nothing is used up.
+        assert.isUndefined(yield* briefingOf(threadId));
+        yield* learning.editOutline({
+          projectId,
+          ops: [
+            { type: "add", title: "Spans" },
+            { type: "add", title: "Eigenvectors" },
+          ],
+        });
+        const [spans, eigen] = (yield* learning.tutorOutline(threadId)).topics;
+        yield* learning.setLessonTopic({ projectId, threadId: otherThreadId, topicId: spans!.id });
+        yield* learning.setLessonTopic({ projectId, threadId, topicId: eigen!.id });
+        yield* learning.recordGraph(otherThreadId, {
+          propositions: [{ key: "span", name: "Span", statement: "All combinations." }],
+          chains: [],
+        });
+        yield* learning.finishMeasuring(otherThreadId, {
+          goal: "Spans",
+          strands: [{ name: "Spans", level: "partial", breaksAt: "parallel vectors" }],
+        });
+        yield* learning.setNotebookGoal({ projectId }, { examDate: "2026-12-18" });
+
+        // Only a read that delivers it takes it.
+        assert.isUndefined((yield* learning.tutorOutline(threadId)).briefing);
+        const briefing = yield* briefingOf(threadId);
+        assert.isDefined(briefing);
+        for (const part of [
+          "Topic 2 of 2: “Eigenvectors”",
+          "Exam on 2026-12-18",
+          "breaks at parallel vectors",
+          "- “Span”",
+        ])
+          assert.include(briefing, part);
+        assert.isUndefined(yield* briefingOf(threadId));
+        // Each session gets its own.
+        assert.isDefined(yield* briefingOf(otherThreadId));
+      }).pipe(Effect.provide(makeLayer(sent, { database })));
+
+      // A new notebook's setup session names it and drafts its outline; it gets no briefing.
+      yield* Effect.gen(function* () {
+        assert.isUndefined(yield* briefingOf(setupThread));
+      }).pipe(
+        Effect.provide(makeLayer(sent, { database, notebook: { title: NEW_NOTEBOOK_TITLE } })),
+      );
+
+      // A restarted server does not repeat it, and a session that was not briefed still is.
+      yield* Effect.gen(function* () {
+        assert.isUndefined(yield* briefingOf(threadId));
+        assert.isDefined(yield* briefingOf(setupThread));
+      }).pipe(Effect.provide(makeLayer(sent, { database })));
+    }),
+  ),
 );

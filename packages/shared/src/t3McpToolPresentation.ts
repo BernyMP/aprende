@@ -378,6 +378,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   propose_outline: tool(["Suggest", "Suggesting", "Suggested", "an outline change"], "learning"),
   mark_topic_learned: tool(["Mark", "Marking", "Marked", "the topic learned"], "learning"),
   name_notebook: tool(["Name", "Naming", "Named", "the notebook"], "learning"),
+  set_notebook_goal: tool(["Save", "Saving", "Saved", "the notebook's goal"], "learning"),
 };
 
 export const T3_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(T3_MCP_TOOLS));

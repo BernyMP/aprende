@@ -32,10 +32,20 @@ export const LEARN_TOOL_MESSAGES = {
   mark_topic_learned: "The learner sees the topic marked learned in their notebook.",
   name_notebook: "The learner sees the new name now. Go on: measure where they stand.",
   get_outline_needs_name:
-    "The learner just created this notebook. Before measuring, find out what is still missing: what they want to learn, then what it is for. One short goal question per card, about one thing: ask which exam, then when, never both at once. Then name it with name_notebook.",
+    "The learner just created this notebook. Before measuring, find out what is still missing: what they want to learn, then what it is for. One short goal question per card, about one thing: ask which exam, then when, never both at once. Save the goal and any exam date they give with set_notebook_goal, then name it with name_notebook.",
   get_outline_needs_outline:
     "The outline is empty, so this session sets the notebook up. Find the goal and measure as usual. After finish_measuring, suggest an outline for the whole subject with propose_outline instead of planning.",
+  set_notebook_goal:
+    "Saved for this notebook; the learner sees it on the notebook page. A goalKind applies from the next session. Do not ask for these again.",
 } as const;
+
+/** What get_outline answers, with the nudge for a session that sets its notebook up. */
+export const outlineToolResult = (outline: LearningService.TutorOutline) => {
+  if (outline.needsName) return { ...outline, message: LEARN_TOOL_MESSAGES.get_outline_needs_name };
+  return outline.needsOutline
+    ? { ...outline, message: LEARN_TOOL_MESSAGES.get_outline_needs_outline }
+    : outline;
+};
 
 const toFailure = (error: LearningError) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
@@ -151,12 +161,10 @@ const handlers = {
     Effect.gen(function* () {
       const threadId = yield* callerThread("get_outline");
       const learning = yield* LearningService.LearningService;
-      const outline = yield* learning.tutorOutline(threadId).pipe(Effect.mapError(toFailure));
-      if (outline.needsName)
-        return { ...outline, message: LEARN_TOOL_MESSAGES.get_outline_needs_name };
-      return outline.needsOutline
-        ? { ...outline, message: LEARN_TOOL_MESSAGES.get_outline_needs_outline }
-        : outline;
+      const outline = yield* learning
+        .tutorOutline(threadId, { deliverBriefing: true })
+        .pipe(Effect.mapError(toFailure));
+      return outlineToolResult(outline);
     }),
   ),
   propose_outline: McpToolAccess.actsAsCaller((input) =>
@@ -188,6 +196,16 @@ const handlers = {
       const learning = yield* LearningService.LearningService;
       yield* learning.nameNotebook(threadId, input.name).pipe(Effect.mapError(toFailure));
       return { message: LEARN_TOOL_MESSAGES.name_notebook };
+    }),
+  ),
+  set_notebook_goal: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const threadId = yield* callerThread("set_notebook_goal");
+      const learning = yield* LearningService.LearningService;
+      const goal = yield* learning
+        .setNotebookGoal({ threadId }, input)
+        .pipe(Effect.mapError(toFailure));
+      return { goal, message: LEARN_TOOL_MESSAGES.set_notebook_goal };
     }),
   ),
 } satisfies McpToolAccess.Handlers<typeof LearnToolkit.tools>;

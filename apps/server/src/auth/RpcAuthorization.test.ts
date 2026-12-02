@@ -27,7 +27,7 @@ describe("RPC authorization scopes", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
 
-  it("keeps learner answers, practice, review and notebook outline changes, which start tutor turns, run code or change learning state, behind operate scope", () => {
+  it("keeps learner answers, practice, review, notebook outline and goal changes, which start tutor turns, run code or change learning state, behind operate scope", () => {
     for (const method of [
       WS_METHODS.learningAnswer,
       WS_METHODS.learningRevealHint,
@@ -37,6 +37,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.learningEditOutline,
       WS_METHODS.learningResolveProposal,
       WS_METHODS.learningSetLessonTopic,
+      WS_METHODS.learningSetNotebookGoal,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
     }
