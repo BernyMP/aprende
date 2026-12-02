@@ -238,9 +238,22 @@ const typingIn = (target: EventTarget | null) =>
 const mac = isMacPlatform(navigator.platform);
 const blockHiddenShortcut = (event: KeyboardEvent) => {
   if (!hiddenCanvasShortcut(event, mac)) return;
-  if (typingIn(event.target) && !(mac ? event.metaKey : event.ctrlKey)) return;
+  const mod = mac ? event.metaKey : event.ctrlKey;
+  if (typingIn(event.target) && !mod) return;
   event.preventDefault();
   event.stopPropagation();
+  // The command key's k is Excalidraw's link editor and the app's command palette: the app gets it.
+  if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k")
+    window.dispatchEvent(
+      new window.KeyboardEvent("keydown", {
+        key: event.key,
+        code: event.code,
+        metaKey: event.metaKey,
+        ctrlKey: event.ctrlKey,
+        repeat: event.repeat,
+        cancelable: true,
+      }),
+    );
 };
 
 /** Excalidraw's context menu offers links, locks, frames and the library, none of them kept. */

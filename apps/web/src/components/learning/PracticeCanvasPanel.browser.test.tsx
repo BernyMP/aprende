@@ -444,6 +444,13 @@ it("keeps help, search and the link editor shut after a style control was clicke
       expect(canvasPanel.app.state.showHyperlinkPopup).toBe(false);
     }
   }
+  // The app hears the command key's k, which opens its command palette.
+  const heard = vi.fn((_event: KeyboardEvent) => {});
+  window.addEventListener("keydown", heard);
+  using _listening = { [Symbol.dispose]: () => window.removeEventListener("keydown", heard) };
+  await userEvent.keyboard(`{${mod}>}k{/${mod}}`);
+  expect(heard.mock.calls.filter(([event]) => event.key === "k")).toHaveLength(1);
+  expect(canvasPanel.app.state.showHyperlinkPopup).toBe(false);
 });
 
 it("pastes text as plain text, and no picture, embed, link or file data", async () => {
