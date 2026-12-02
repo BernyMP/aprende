@@ -25,10 +25,16 @@ export function excalidrawFontsPlugin(): Plugin {
       server.middlewares.use(FONTS_ROUTE, (request, response, next) => {
         const relative = decodeURIComponent((request.url ?? "").split("?")[0] ?? "");
         const file = NodePath.join(fontsDir, relative);
-        if (!file.startsWith(fontsDir + NodePath.sep) || !NodeFS.existsSync(file)) return next();
+        if (
+          !file.startsWith(fontsDir + NodePath.sep) ||
+          !NodeFS.statSync(file, { throwIfNoEntry: false })?.isFile()
+        )
+          return next();
         response.setHeader("Content-Type", "font/woff2");
         response.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-        NodeFS.createReadStream(file).pipe(response);
+        NodeFS.createReadStream(file)
+          .on("error", (error) => next(error))
+          .pipe(response);
       });
     },
     async generateBundle() {
