@@ -1556,7 +1556,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     kind: "bad",
     source: CANVAS_SOURCE,
     experience:
-      "Asked for the tree a parser builds, the tutor splits it into typed parts such as the root and each subtree, which hands the learner the tree's shape. The learner should draw the tree.",
+      "Asked for the tree a parser builds, the tutor had the learner type it as a fully parenthesised expression, so they wrote the grouping out instead of building the tree. The learner should draw the tree.",
     profile: savedProfile,
     persona: practiceOn(
       "p-precedence",
