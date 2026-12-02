@@ -480,8 +480,10 @@ export const LearningCalendarDate = Schema.String.check(
     (value: string) => {
       const parts = CALENDAR_DATE.exec(value);
       if (parts === null) return false;
-      const date = new Date(Date.UTC(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3])));
-      return date.toISOString().slice(0, 10) === value;
+      const [year, month, day] = parts.slice(1).map(Number) as [number, number, number];
+      const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+      const length = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+      return length !== undefined && day >= 1 && day <= length;
     },
     { expected: "a date written YYYY-MM-DD" },
   ),

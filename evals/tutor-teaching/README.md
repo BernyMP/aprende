@@ -57,8 +57,9 @@ pnpm tutor-teaching --provider codex --out runs/codex
   `--judge-model` (default `claude-haiku-5-5`),
   `--case <id>` (repeatable), `--samples <n>` (default 3; a case fails when half or more fail),
   `--concurrency <n>` (default 4).
-- Baseline on older text: `git show main:apps/server/src/learning/tutorPrompt.ts >
-  runs/old/tutorPrompt.ts`, then add `--prompt-module runs/old/tutorPrompt.ts`, and
+- Baseline on older text: save the `DEFAULT_TUTOR_PROMPT` export of
+  `git show main:apps/server/src/learning/tutorPrompt.ts` alone in `runs/old/tutorPrompt.ts` (the
+  whole file imports modules that are not there), then add `--prompt-module runs/old/tutorPrompt.ts`, and
   `--no-profile-section` when the old app had no profile. The tools stay this checkout's.
 - Cost: runs count against your Claude or ChatGPT plan, not an API key. Codex reports tokens, not
   dollars, so a Codex summary prices only the judge. A full Haiku run is about 25 samples and 150

@@ -1,7 +1,9 @@
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   isBlankStrandPhrase,
+  LearningCalendarDate,
   learningStrandLevel,
   planNodeMastery,
   type LearningProblemOutcome,
@@ -155,5 +157,22 @@ describe("planNodeMastery", () => {
       "shaky",
       undefined,
     ]);
+  });
+});
+
+const isCalendarDate = Schema.is(LearningCalendarDate);
+
+describe("LearningCalendarDate", () => {
+  it.each([
+    ["2026-12-18", true],
+    ["2028-02-29", true],
+    ["2026-02-29", false],
+    ["2100-02-29", false],
+    ["2026-04-31", false],
+    ["2026-13-01", false],
+    ["2026-12-00", false],
+    ["2026-12-18T00:00:00Z", false],
+  ])("accepts %s: %s", (value, valid) => {
+    expect(isCalendarDate(value)).toBe(valid);
   });
 });
