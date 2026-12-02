@@ -139,6 +139,7 @@ function GoalForm(props: {
   const [examDate, setExamDate] = useState(goal.examDate ?? "");
   const [halfDate, setHalfDate] = useState(false);
   const kindId = useId();
+  const dateErrorId = useId();
   const kindLabel =
     goalKind === FROM_PROFILE ? "As in my profile" : GOAL_KIND_LABEL[goalKind as LearnerGoalKind];
 
@@ -222,6 +223,8 @@ function GoalForm(props: {
           name="examDate"
           size="sm"
           type="date"
+          aria-invalid={halfDate || undefined}
+          aria-describedby={halfDate ? dateErrorId : undefined}
           value={examDate}
           onChange={(event) => {
             setExamDate(event.target.value);
@@ -251,7 +254,7 @@ function GoalForm(props: {
         )}
       </span>
       {halfDate ? (
-        <p className="basis-full text-destructive" role="alert">
+        <p id={dateErrorId} className="basis-full text-destructive" role="alert">
           Finish the exam date or clear it.
         </p>
       ) : null}
