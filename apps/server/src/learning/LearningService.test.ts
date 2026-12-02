@@ -1060,6 +1060,23 @@ it.effect("keeps search and review to the lesson's notebook, and loses nothing o
         degree,
         discriminant,
       ]);
+
+      // Home counts each due idea once: a shared one where it was taught last, and ideas from
+      // quick questions or deleted notebooks apart.
+      yield* learning.snoozeReview({ propositionIds: [degree!], days: 7 });
+      const today = yield* learning.studyToday();
+      const ideasOf = (projectId: string) =>
+        today.notebooks
+          .find((notebook) => notebook.projectId === projectId)
+          ?.batch.map((entry) => entry.id);
+      assert.equal(today.notebooks.length, 2);
+      assert.sameMembers(ideasOf("algebra")!, [discriminant, linear, cubic]);
+      assert.sameMembers(ideasOf("chemistry")!, [chemical, quadratic]);
+      assert.deepEqual(
+        today.notebooks.map((notebook) => notebook.due),
+        today.notebooks.map((notebook) => notebook.batch.length),
+      );
+      assert.deepEqual(today.loose, { due: 2 });
     }).pipe(
       Effect.provide(
         makeLayer(sent, {
@@ -1359,6 +1376,11 @@ it.effect("moves Leitner reviews to FSRS on first read, keeping their due dates"
           INSERT INTO learning_reviews (proposition_id, box, last_reviewed_at, snoozed_until)
           VALUES (${id}, ${box}, ${box === 3 ? null : reviewedAt}, ${box === 3 ? "2027-01-01T00:00:00.000Z" : null})
         `;
+
+      // Home's read works the state out without saving it.
+      const changesBefore = yield* sql<{ n: number }>`SELECT total_changes() AS n`;
+      yield* learning.studyToday();
+      assert.deepEqual(yield* sql<{ n: number }>`SELECT total_changes() AS n`, changesBefore);
 
       // A read still answers when it cannot save the state it worked out.
       yield* sql`
