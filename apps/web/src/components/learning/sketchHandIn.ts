@@ -1,6 +1,6 @@
 import type { ChatImageAttachment } from "@aprende/contracts";
 
-import { type HandInWording, submitCanvas } from "./practiceCanvas.logic";
+import { type HandInWording, SKETCH_WORDING, submitCanvas } from "./practiceCanvas.logic";
 import {
   flushSketch,
   loadPracticeCanvasScene,
@@ -39,7 +39,7 @@ export async function handInSketch(
   const problem = await submitCanvas(
     {
       flush: () => flushSketch(file),
-      readSketch: () => readSketch(file, false),
+      readSketch: () => readSketch(file, false, noun),
       exportPng: async (contents) => (await loadPracticeCanvasScene()).sketchPng(contents),
       upload: (png) => uploadDrawing(file.environmentId, png),
       submit: options.submit,
@@ -54,7 +54,8 @@ const checks = new Map<string, Promise<boolean | null>>();
 
 /**
  * Whether a sketch holds a drawing, reading its file when no canvas has said yet: one read at a
- * time, shared by whoever asks. Null when the file could not be read.
+ * time, shared by whoever asks. Null when the file, or the code that reads it, could not be
+ * loaded; it never rejects.
  */
 export function checkSketchDrawn(file: SketchFile): Promise<boolean | null> {
   const known = sketchDrawn(file);
@@ -62,7 +63,7 @@ export function checkSketchDrawn(file: SketchFile): Promise<boolean | null> {
   const key = sketchKey(file);
   const running = checks.get(key);
   if (running !== undefined) return running;
-  const check = readSketch(file, true)
+  const check = readSketch(file, true, SKETCH_WORDING.noun)
     .then(async (read) => {
       if (read !== null && "error" in read) return null;
       const drawn =
@@ -71,6 +72,7 @@ export function checkSketchDrawn(file: SketchFile): Promise<boolean | null> {
       if (sketchDrawn(file) === undefined) noteSketchDrawn(file, drawn);
       return sketchDrawn(file) ?? drawn;
     })
+    .catch(() => null)
     .finally(() => checks.delete(key));
   checks.set(key, check);
   return check;

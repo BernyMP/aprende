@@ -11,6 +11,8 @@ const state = vi.hoisted(() => ({
   /** Every permission the card reads is refused. */
   denied: false,
   readSketch: undefined as undefined | ((file: unknown, unsaved: boolean) => Promise<unknown>),
+  /** The canvas's scene code, loaded on demand. */
+  loadScene: undefined as undefined | (() => Promise<unknown>),
 }));
 vi.mock(import("@effect/atom-react"), async (original) => {
   const real = await original();
@@ -34,11 +36,7 @@ vi.mock(import("./practiceCanvasSketch"), async (original) => ({
   flushSketch: async () => true,
   readSketch: ((file: unknown, unsaved: boolean) => state.readSketch!(file, unsaved)) as never,
   uploadDrawing: async () => ({ attachment: picture, release: () => {} }),
-  loadPracticeCanvasScene: async () =>
-    ({
-      sketchHasDrawing: (contents: string) => JSON.parse(contents).elements.length > 0,
-      sketchPng: async () => new Blob(["png"], { type: "image/png" }),
-    }) as never,
+  loadPracticeCanvasScene: (() => state.loadScene!()) as never,
 }));
 
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -50,6 +48,7 @@ import {
   sketchSubmitting,
 } from "./practiceCanvasSketch";
 import { QuestionCard } from "./QuestionCard";
+import { checkSketchDrawn } from "./sketchHandIn";
 
 const picture = {
   type: "image",
@@ -65,6 +64,10 @@ function setup() {
   state.command = command;
   state.denied = false;
   state.readSketch = async () => null;
+  state.loadScene = async () => ({
+    sketchHasDrawing: (contents: string) => JSON.parse(contents).elements.length > 0,
+    sketchPng: async () => new Blob(["png"], { type: "image/png" }),
+  });
   return { command };
 }
 
@@ -209,6 +212,59 @@ it("answers with a sketch alone, with words, or with words alone when nothing is
   );
   setSketchSubmitting(sketchOf("q-fast"), false);
 
+  // A read that comes back after the canvas saved a stroke does not undo what the canvas said.
+  state.readSketch = (_file, unsaved) =>
+    unsaved
+      ? new Promise((resolve) => {
+          readBack = resolve;
+        })
+      : Promise.resolve({ contents: drawnScene });
+  await using late = await render(card({ ...question, id: "q-late" }));
+  noteSketchDrawn(sketchOf("q-late"), true);
+  readBack(null);
+  await userEvent.click(late.getByRole("button", { name: "Answer" }));
+  await vi.waitFor(() =>
+    expect(command).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ questionId: "q-late", sketch: picture }),
+      }),
+    ),
+  );
+  expect(sketchDrawn(sketchOf("q-late"))).toBe(true);
+  setSketchSubmitting(sketchOf("q-late"), false);
+
+  // A read that failed is tried again at Answer, and a drawing it then finds goes.
+  let readable = false;
+  state.readSketch = async (_file, unsaved) =>
+    unsaved && !readable ? { error: "Could not read it." } : { contents: drawnScene };
+  await using again = await render(card({ ...question, id: "q-again" }));
+  expect(await checkSketchDrawn(sketchOf("q-again"))).toBeNull();
+  readable = true;
+  await userEvent.type(again.getByRole("textbox"), "Before the database.");
+  await userEvent.click(again.getByRole("button", { name: "Answer" }));
+  await vi.waitFor(() =>
+    expect(command).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ questionId: "q-again", sketch: picture }),
+      }),
+    ),
+  );
+  setSketchSubmitting(sketchOf("q-again"), false);
+
+  // Clicked twice while the first read is out, it answers once.
+  command.mockClear();
+  state.readSketch = () =>
+    new Promise((resolve) => {
+      readBack = resolve;
+    });
+  await using twice = await render(card({ ...question, id: "q-twice" }));
+  await userEvent.type(twice.getByRole("textbox"), "Before the database.");
+  await userEvent.click(twice.getByRole("button", { name: "Answer" }));
+  await userEvent.click(twice.getByRole("button", { name: "Answer" }), { force: true });
+  readBack(null);
+  await vi.waitFor(() => expect(command).toHaveBeenCalled());
+  expect(command).toHaveBeenCalledOnce();
+
   // A stroke the open canvas has not saved yet counts: the card saves it before it looks.
   state.readSketch = async (_file, unsaved) => (unsaved ? null : { contents: drawnScene });
   await using unsaved = await render(card({ ...question, id: "q-unsaved" }));
@@ -267,6 +323,25 @@ it("answers in words when the sketch cannot be read, unless its canvas is open",
     }),
   );
   await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+
+  // The canvas's code failing to load counts as a sketch that could not be read.
+  command.mockClear();
+  state.readSketch = async () => ({ contents: drawnScene });
+  state.loadScene = () => Promise.reject(new Error("chunk failed"));
+  await using unloaded = await render(card({ ...question, id: "q-unloaded" }));
+  await userEvent.type(unloaded.getByRole("textbox"), "Before the database.");
+  await userEvent.click(unloaded.getByRole("button", { name: "Answer" }));
+  await vi.waitFor(() =>
+    expect(command).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ questionId: "q-unloaded", text: "Before the database." }),
+      }),
+    ),
+  );
+  expect(command).toHaveBeenCalledWith(
+    expect.objectContaining({ input: expect.not.objectContaining({ sketch: picture }) }),
+  );
+  state.readSketch = async () => ({ error: "Could not read it." });
 
   // With its canvas open a sketch may be there, and it does not go missing without a word.
   command.mockClear();

@@ -90,7 +90,7 @@ describe("file save sessions", () => {
     expect(h.onPendingChange).toHaveBeenLastCalledWith("practice/main.py", true, true);
   });
 
-  it("saves the draft of a closed editor whose last write failed before reporting the folder", async () => {
+  it("saves the draft of a closed editor whose last write failed before reporting the file or folder", async () => {
     using h = setup();
     const inFolder = { ...target, relativePath: "practice/main.py" };
     const folder = { ...target, folder: "practice", files: ["main.py"] };
@@ -106,6 +106,7 @@ describe("file save sessions", () => {
     // Without write access the draft can't even be loaded, and it still counts as unsaved.
     h.state.writable = false;
     expect(await h.sessions.flushFolder(folder)).toBe(false);
+    expect(await h.sessions.flushFile(inFolder)).toBe(false);
     h.state.writable = true;
     h.confirm.mockImplementationOnce(() => {
       h.state.unsaved = null;
@@ -113,6 +114,15 @@ describe("file save sessions", () => {
     });
     expect(await h.sessions.flushFolder(folder)).toBe(true);
     expect(h.writes().at(-1)).toEqual([inFolder, "print(3)"]);
+
+    // One file's flush writes its closed editor's draft the same way.
+    h.state.unsaved = "print(4)";
+    h.confirm.mockImplementationOnce(() => {
+      h.state.unsaved = null;
+      return true;
+    });
+    expect(await h.sessions.flushFile(inFolder)).toBe(true);
+    expect(h.writes().at(-1)).toEqual([inFolder, "print(4)"]);
   });
 
   it("flushes on the last release and drops edits from retired editors", async () => {

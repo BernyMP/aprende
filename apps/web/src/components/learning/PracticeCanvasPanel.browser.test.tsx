@@ -755,7 +755,13 @@ it("keeps Excalidraw's chrome and an oversize save away from the drawing", async
   textarea.value = "x".repeat(1024 * 1024);
   textarea.dispatchEvent(new Event("input", { bubbles: true }));
   await userEvent.keyboard("{Escape}");
-  await expect.element(page.getByText(/too large to save/)).toBeVisible();
+  await expect
+    .element(
+      page.getByText(
+        "This drawing is too large to save. Undo or erase some of it; the last saved drawing is kept.",
+      ),
+    )
+    .toBeVisible();
   expect(h.saves).toHaveLength(opened);
   // The canvas tells a hand-in it holds work it could not save; giving up sends the file, and
   // says what was left out.
@@ -1395,6 +1401,14 @@ it("opens a question's sketch blank and gridless, and keeps it as it was once th
     expect((opened.app as unknown as { props: { gridModeEnabled: boolean } }).props).toMatchObject({
       gridModeEnabled: false,
     });
+    // A box too small to see is no drawing: its picture would show nothing.
+    const { convertToExcalidrawElements } = await import("@excalidraw/excalidraw");
+    const [made] = convertToExcalidrawElements([{ type: "rectangle", x: 50, y: 50 }]);
+    opened.app.updateScene({ elements: [{ ...made!, width: 0, height: 0 }] });
+    await vi.waitFor(() => expect(JSON.parse(h.saves.at(-1)!).elements).toHaveLength(1));
+    expect(sketchDrawn(sketchFile)).toBe(false);
+    opened.app.updateScene({ elements: [] });
+    await vi.waitFor(() => expect(JSON.parse(h.saves.at(-1)!).elements).toEqual([]));
     container.querySelector<HTMLElement>(".excalidraw")!.focus();
     await userEvent.keyboard("r");
     const interactive = container.querySelector<HTMLCanvasElement>("canvas.interactive")!;

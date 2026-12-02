@@ -171,8 +171,12 @@ async function openSketch(
   file: SketchFile,
   canvas: LearningProblemCanvasView,
   readOnly: boolean,
+  noun: string,
 ): Promise<OpenedSketch | { readonly error: string }> {
-  const [sketch, starter] = await Promise.all([readSketch(file, true), compileStarter(canvas)]);
+  const [sketch, starter] = await Promise.all([
+    readSketch(file, true, noun),
+    compileStarter(canvas),
+  ]);
   const reference = fixedReference(starter.elements, starter.fixedIds);
   if (sketch === null) {
     if (!readOnly && !sketchSubmitting(file))
@@ -233,7 +237,7 @@ function CanvasEditor(props: {
   useEffect(() => {
     let current = true;
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the canvas opens once per sketch file, with the spec and state it had then
-    void openSketch(file, props.canvas, props.viewOnly !== null).then((result) => {
+    void openSketch(file, props.canvas, props.viewOnly !== null, props.noun).then((result) => {
       if (current) setOpened(result);
     });
     return () => {
@@ -558,7 +562,7 @@ function Drawing(props: {
           }
         : tooLarge
           ? {
-              text: `This ${props.noun} is too large to save. Undo or erase some of it; the last saved one is kept.`,
+              text: `This ${props.noun} is too large to save. Undo or erase some of it; the last saved ${props.noun} is kept.`,
               alert: true,
             }
           : props.saveFailed

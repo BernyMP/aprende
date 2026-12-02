@@ -44,10 +44,22 @@ function sketchLabel(prompt: string): string {
     .trim();
   const rest = plain.replace(/^sketch(?::|\s)\s*/i, "");
   if (rest === "") return "Sketch";
-  if (rest === plain) return rest;
-  // A word in lowercase letters starts the label; `useEffect` or `f(x)` stays as written.
-  return rest.replace(/^[a-z]+(?=[\s.,:;!?]|$)/, (word) => word[0]!.toUpperCase() + word.slice(1));
+  // A lowercase word starts the label; `useEffect`, `f(x)` or a variable `x` stays as written.
+  const label =
+    rest === plain
+      ? rest
+      : rest.replace(
+          /^[a-z]{2,}(?=[\s.,:;!?]|$)/,
+          (word) => word[0]!.toUpperCase() + word.slice(1),
+        );
+  const points = Array.from(label);
+  if (points.length <= LABEL_MAX) return label;
+  const cut = points.slice(0, LABEL_MAX - 1).join("");
+  return `${cut.trimEnd()}…`;
 }
+
+/** The label is kept with the tab and closed views, and read whole in its tooltip. */
+const LABEL_MAX = 100;
 
 /** A canvas problem's sketch file: `relativePath` under the session folder `cwd`. */
 export interface SketchFile {
@@ -58,7 +70,6 @@ export interface SketchFile {
 
 export type SketchRead = { readonly contents: string } | { readonly error: string } | null;
 
-const TOO_LARGE = "Your drawing is over 1 MB, too large to open or send. Undo what made it grow.";
 /** The server reads a project file only up to this size. */
 const SKETCH_MAX_BYTES = 1024 * 1024;
 
@@ -143,8 +154,13 @@ export const sketchSubmitting = (file: SketchFile) =>
 /**
  * The sketch as saved, or null when there is none yet. `unsaved` includes edits still waiting to
  * be written, which is what the canvas reopens with; a submit reads only what the server reads.
+ * `noun` is what the learner calls it: a question's sketch, a problem's drawing.
  */
-export async function readSketch(file: SketchFile, unsaved: boolean): Promise<SketchRead> {
+export async function readSketch(
+  file: SketchFile,
+  unsaved: boolean,
+  noun: string,
+): Promise<SketchRead> {
   const pending = unsaved
     ? getOptimisticProjectFileQueryData(file.environmentId, file.cwd, file.relativePath)
     : null;
@@ -159,7 +175,9 @@ export async function readSketch(file: SketchFile, unsaved: boolean): Promise<Sk
   );
   if (result._tag !== "Success") return { error: formatEnvironmentQueryError(result.cause) };
   if (result.value.exists === false) return null;
-  return result.value.truncated ? { error: TOO_LARGE } : { contents: result.value.contents };
+  return result.value.truncated
+    ? { error: `Your ${noun} is over 1 MB, too large to open or send. Undo what made it grow.` }
+    : { contents: result.value.contents };
 }
 
 /**
