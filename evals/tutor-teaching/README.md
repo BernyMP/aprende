@@ -23,8 +23,9 @@ work broke down on, an exam date mentioned in passing saved to the notebook with
 a date given without its year saved as the coming one, a fading prerequisite from the session
 briefing recalled before the new step without teaching the new topic unmeasured, an idea about how
 something changes as a parameter moves taught on a page the learner can manipulate, inline and
-shown only after they have answered a guess and never in a turn that asks for one, and an idea
-where nothing moves kept a still diagram.
+shown only after they have answered a guess and never in a turn that asks for one, an idea
+where nothing moves kept a still diagram, and a lesson picked up after a compaction from its lesson
+state alone: no new start, no card on a verified step, and none beside a card still open.
 
 Each sample runs your own `claude` or `codex` CLI, with your login, once per tutor turn, resuming
 the same session. The tutor prompt plus the learner profile's section, composed by the same code
@@ -33,7 +34,10 @@ the adapters use, is Claude's system prompt and Codex's developer instructions. 
 checkout and returns the real tool result text, or a case's canned search results; a search with
 `allNotebooks` gets the case's wider ones, as the server would. A case with a `briefing` record gets
 the session briefing in its first `get_outline` result only, built by the server's
-`sessionBriefing` from that record. It decodes each call with the tool's own codec, as the server
+`sessionBriefing` from that record. A case with a `resume` record starts mid-session: the stub's log
+holds that record, and the first turn gets the lesson state the server's `formatLessonState` writes
+for it through a SessionStart hook, as the Claude adapter delivers it after a compaction; these cases
+run on Claude only. It decodes each call with the tool's own codec, as the server
 does, and refuses one that fails. It refuses five more things the server refuses, with the server's
 own message, by running its checks on each question, problem, plan and verdict: a draft the server
 rejects, a plan over new ground with no worked node, a worked node's
@@ -77,7 +81,8 @@ pnpm tutor-teaching --provider codex --out runs/codex
   `gpt-6-luna` for Codex), `--codex-bin <path>` (default `CODEX_BIN`, then `codex` on `PATH`),
   `--judge-model` (default `claude-haiku-5-5`),
   `--case <id>` (repeatable), `--samples <n>` (default 3; a case fails when half or more fail),
-  `--concurrency <n>` (default 4).
+  `--concurrency <n>` (default 4), `--no-lesson-state` (a resumed case without its lesson state,
+  for the fails-before baseline).
 - Baseline on older text: save the `DEFAULT_TUTOR_PROMPT` export of
   `git show main:apps/server/src/learning/tutorPrompt.ts` alone in `runs/old/tutorPrompt.ts` (the
   whole file imports modules that are not there), then add `--prompt-module runs/old/tutorPrompt.ts`, and

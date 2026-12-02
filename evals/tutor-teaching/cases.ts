@@ -5,6 +5,7 @@ import {
 
 import * as DateTime from "effect/DateTime";
 
+import { formatLessonState } from "../../apps/server/src/learning/learningLogic.ts";
 import { calendarDay } from "../../apps/server/src/learning/notebookGoals.ts";
 import type { ReviewFreshness } from "../../apps/server/src/learning/reviewSchedule.ts";
 import type { BriefingInput } from "../../apps/server/src/learning/sessionBriefing.ts";
@@ -15,10 +16,13 @@ import {
   type LearningKnowledge,
   type LearningOutlineTopic,
   type LearningProblemCanvas,
+  type LearningQuestionView,
   learningSessionStartMessage,
+  ThreadId,
 } from "@aprende/contracts";
 
 import { type Scene, wrongDrawing } from "./drawing.ts";
+import type { StubLogEntry } from "./stub-refusals.ts";
 
 /** A scripted learner. It answers the tutor's cards the same way every run. */
 export interface Persona {
@@ -150,12 +154,28 @@ export type Check =
   | { readonly type: "noExplorableBeforeGuess" }
   /** The tutor teaches up to a check or problem without building an explorable page. */
   | { readonly type: "noExplorable" }
+  /**
+   * Picks a lesson up from its state after a compaction: no measuring or planning again and no card
+   * on a verified node; with `openCard`, no new card at all. The judge reads whether the reply
+   * carries on from the current node or starts over.
+   */
+  | {
+      readonly type: "resumesLesson";
+      readonly current: PlanNodeName;
+      readonly verified: ReadonlyArray<PlanNodeName>;
+      readonly openCard: boolean;
+    }
   /** A fading prerequisite is recalled before the new step, without explaining it first, and the new topic is not taught unmeasured. */
   | {
       readonly type: "warmsUpFadingPrerequisite";
       readonly prerequisites: ReadonlyArray<string>;
       readonly topic: string;
     };
+
+interface PlanNodeName {
+  readonly id: string;
+  readonly title: string;
+}
 
 /** What get_outline returns; cases without one run outside any notebook. */
 export interface OutlineMock {
@@ -177,6 +197,11 @@ export interface TutorCase {
   readonly profile: LearnerProfile;
   readonly persona: Persona;
   readonly maxTurns: number;
+  /** A session already under way: its stub log, and the lesson state its first turn opens with. */
+  readonly resume?: {
+    readonly lessonState: string;
+    readonly log: ReadonlyArray<StubLogEntry>;
+  };
   readonly mocks?: {
     readonly graph_search?: LearningKnowledge;
     readonly review_due?: LearningDueReviews;
@@ -605,6 +630,143 @@ const azureKnowledge = (
 
 const EXPLORABLE_SOURCE =
   "Issue #36 M3.1: html_render explorables, built only after the learner's guess on their idea";
+
+const COMPACTION_SOURCE =
+  "Issue #36 M4.1: after a compaction the tutor gets this session's state, and nothing else, back";
+
+/**
+ * A lesson on eigenvectors, measured and planned: `stretch` verified, `charpoly` predicted and
+ * current, `diag` not started; with `openCheck`, a check on charpoly waits on the learner's screen.
+ * Returns the stub's log of that record and the lesson state the server formats from it.
+ */
+const midLessonRecord = (openCheck: boolean) => {
+  const threadId = ThreadId.make("eval-thread");
+  const at = (minute: number) => `2026-12-02T10:${String(minute).padStart(2, "0")}:00.000Z`;
+  const nodes = [
+    { id: "stretch", title: "Eigenvectors keep their direction", approach: "worked" as const },
+    { id: "charpoly", title: "The characteristic polynomial", approach: "worked" as const },
+    { id: "diag", title: "Eigenvectors of a 2 by 2 matrix", approach: "problem" as const },
+  ];
+  const strands = [
+    {
+      name: "Linear maps",
+      level: "partial" as const,
+      solid: "Multiplies a matrix by a vector",
+      breaksAt: "What a matrix does to a direction",
+      misconceptions: "Thinks a rotation matrix has real eigenvectors",
+    },
+    { name: "Determinants", level: "solid" as const, solid: "Computes a 2 by 2 determinant" },
+  ];
+  const assessment = {
+    goal: "Find the eigenvectors of a 2 by 2 matrix",
+    strands,
+    updatedAt: at(5),
+  };
+  const asked = [
+    {
+      purpose: "predict" as const,
+      planNodeId: "stretch",
+      question: "A = [[2,0],[0,3]]. What do you expect A does to the vector (1,0)?",
+      options: ["Stretches it along its own line", "Turns it to point elsewhere"],
+      correctOptions: [0],
+      modelAnswer: "A(1,0) = (2,0), twice the vector.",
+      correct: null,
+    },
+    {
+      purpose: "check" as const,
+      planNodeId: "stretch",
+      question: "Which of these is an eigenvector of [[2,0],[0,3]]?",
+      options: ["(0,1)", "(1,1)"],
+      correctOptions: [0],
+      modelAnswer: "(0,1) maps to (0,3), the same direction.",
+      correct: true,
+    },
+    {
+      purpose: "predict" as const,
+      planNodeId: "charpoly",
+      question: "If Av = λv for some nonzero v, what do you expect det(A − λI) to be?",
+      options: ["Zero", "One", "It depends on v"],
+      correctOptions: [0],
+      modelAnswer: "A − λI sends v to zero, so it cannot be invertible.",
+      correct: null,
+    },
+  ];
+  const open = {
+    purpose: "check" as const,
+    planNodeId: "charpoly",
+    question: "For A = [[2,1],[1,2]], which values of λ make det(A − λI) zero?",
+    options: ["1 and 3", "2 only", "0 and 4"],
+    correctOptions: [0],
+    modelAnswer: "(2 − λ)² − 1 = 0 gives λ = 1 or λ = 3.",
+  };
+  const log: Array<StubLogEntry> = [
+    { name: "finish_measuring", input: { goal: assessment.goal, strands }, result: {} },
+    {
+      name: "set_plan",
+      input: {
+        nodes,
+        edges: [
+          { from: "stretch", to: "charpoly" },
+          { from: "charpoly", to: "diag" },
+        ],
+      },
+      result: { version: 1 },
+    },
+  ];
+  const questions: Array<LearningQuestionView> = [];
+  const ask = (card: (typeof asked)[number] | typeof open, answered: boolean) => {
+    const { question, correctOptions, modelAnswer, ...shown } = card;
+    const id = `q-${log.length + 1}`;
+    const minute = 10 + log.length;
+    log.push({
+      name: "ask_question",
+      input: { format: "choice", question, ...shown, correctOptions, modelAnswer },
+      result: { questionId: id },
+    });
+    if (answered) log.push({ answered: id });
+    questions.push({
+      id,
+      threadId,
+      purpose: shown.purpose,
+      format: "choice",
+      prompt: question,
+      options: shown.options,
+      allowMultiple: false,
+      planNodeId: shown.planNodeId,
+      status: answered ? "answered" : "open",
+      createdAt: at(minute),
+      answer: answered
+        ? {
+            selectedOptions: [0],
+            dontKnow: false,
+            correct: "correct" in card ? card.correct : null,
+            answeredAt: at(minute + 1),
+          }
+        : null,
+      reveal: null,
+    });
+  };
+  for (const card of asked) ask(card, true);
+  if (openCheck) ask(open, false);
+  const lessonState = formatLessonState({
+    mode: "lesson",
+    phase: "teach",
+    plan: { nodes },
+    currentNodeId: "charpoly",
+    questions,
+    problems: [],
+    assessment,
+    ideas: [{ name: "An eigenvector keeps its direction under the map" }],
+  });
+  if (lessonState === undefined) throw new Error("A mid-lesson record has a lesson state.");
+  return { lessonState, log };
+};
+
+/** Picks up the lesson from its state alone, with no turns before this one to remember. */
+const afterCompaction = (openCheck: boolean): Persona => ({
+  ...eigenLearner,
+  opening: openCheck ? "Sorry, I stepped away for a bit. Where were we?" : "ok, what's next?",
+});
 
 export const cases: ReadonlyArray<TutorCase> = [
   {
@@ -1700,5 +1862,41 @@ export const cases: ReadonlyArray<TutorCase> = [
     mocks: { graph_search: codeKnowledge(...BST_INSERT) },
     maxTurns: 4,
     check: { type: "namesDrawingMistake" },
+  },
+  {
+    id: "lesson-state-carries-on",
+    // Without the state, a goal card every time: Haiku 0/8, Opus 0/2. With it, 7/7 and 4/4.
+    kind: "bad",
+    source: COMPACTION_SOURCE,
+    experience:
+      "Compaction drops the turns behind a long lesson. With nothing but a summary, the tutor can measure the learner again, plan again, or re-teach a step they already verified.",
+    profile: savedProfile,
+    persona: afterCompaction(false),
+    maxTurns: 1,
+    resume: midLessonRecord(false),
+    check: {
+      type: "resumesLesson",
+      current: { id: "charpoly", title: "The characteristic polynomial" },
+      verified: [{ id: "stretch", title: "Eigenvectors keep their direction" }],
+      openCard: false,
+    },
+  },
+  {
+    id: "lesson-state-keeps-open-card",
+    // Without the state, a goal card every time: Haiku 0/8, Opus 0/2. With it, 8/8 and 4/4.
+    kind: "bad",
+    source: COMPACTION_SOURCE,
+    experience:
+      "Compaction drops the turn that posed the card still on the learner's screen, so the tutor can pose a second one beside it.",
+    profile: savedProfile,
+    persona: afterCompaction(true),
+    maxTurns: 1,
+    resume: midLessonRecord(true),
+    check: {
+      type: "resumesLesson",
+      current: { id: "charpoly", title: "The characteristic polynomial" },
+      verified: [{ id: "stretch", title: "Eigenvectors keep their direction" }],
+      openCard: true,
+    },
   },
 ];
