@@ -824,7 +824,7 @@ describe("formatSolutionMessage", () => {
       { drawing: { summary: drawing } },
     );
     expect(text).toContain(
-      `Retest of: prob-0\nTheir drawing is attached as an image. The picture shows the layout; this summary, read from the drawing's file, gives its labels and connections:\n${drawing}\nWhat they wrote: Reads go through it.\nHints used: 1 of 3`,
+      `Retest of: prob-0\nTheir drawing is attached as an image. The picture shows the layout; this summary, read from the drawing's file, gives its labels and connections:\n${drawing}\nWhat they wrote: Reads go through it.\nHints used: 1 of 3\nJudge its structure and labels against your model solution, not its neatness, then call conclude_problem.`,
     );
     expect(text).toContain("pass failedTargets");
     const tooLarge = "The drawing's file is over 1 MB, too large to summarise.";

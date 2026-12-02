@@ -1,6 +1,5 @@
 import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
-import { Tool } from "effect/ai";
 
 import { LearnToolkit } from "./tools.ts";
 
@@ -8,16 +7,22 @@ const tool = LearnToolkit.tools.pose_problem;
 // McpHttpServer registers each tool with its JSON codec.
 const decode = Schema.decodeUnknownSync(Schema.toCodecJson(tool.parametersSchema));
 
-it("drops a canvas from pose_problem, so a tutor cannot pose a canvas problem", () => {
-  // McpServer ignores unknown arguments of a tool that is not strict.
-  expect(Tool.getStrictMode(tool)).not.toBe(true);
+it("passes a posed canvas on to the service", () => {
+  const canvas = {
+    background: "axes",
+    axes: { xLabel: "t (s)", xMin: 0, xMax: 10 },
+    elements: [
+      { id: "cache", kind: "box", label: "Cache", x: 2, y: 3, w: 4, h: 2, fixed: true },
+      { id: "retry", kind: "arrow", from: "cache", to: "cache" },
+    ],
+  };
   const decoded = decode({
     mode: "compose",
     statement: "Draw the request path.",
     targets: ["caching"],
     modelSolution: "Client, cache, server.",
     hints: ["Where does a read stop first?"],
-    canvas: { background: "blank", elements: [] },
+    canvas,
   });
-  expect(decoded).not.toHaveProperty("canvas");
+  expect(decoded.canvas).toEqual(canvas);
 });

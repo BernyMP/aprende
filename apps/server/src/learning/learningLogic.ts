@@ -912,7 +912,9 @@ export function formatSolutionMessage(
   lines.push(
     problem.parts.length > 0
       ? "Judge each part against your model solution, then call conclude_problem with a verdict that gives each part its own line."
-      : "Judge it against your model solution, then call conclude_problem.",
+      : problem.canvas !== null
+        ? "Judge its structure and labels against your model solution, not its neatness, then call conclude_problem."
+        : "Judge it against your model solution, then call conclude_problem.",
   );
   // Without it, a miss on several targets moves none of their reviews.
   if (

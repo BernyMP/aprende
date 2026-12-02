@@ -1,5 +1,7 @@
 import {
+  LEARNING_CANVAS_GRID_CELLS,
   LEARNING_CHECK_TIMEOUT_SECONDS,
+  LEARNING_MAX_CANVAS_ELEMENTS,
   LEARNING_MAX_MATCH_ITEMS,
   LEARNING_MAX_MATCH_OPTIONS,
   LEARNING_MAX_OPTIONS,
@@ -18,6 +20,7 @@ import {
   LearningPlanApproach,
   LearningPlanEdge,
   LearningPlanNode,
+  LearningProblemCanvas,
   LearningProblemMode,
   LearningProblemOutcome,
   LearningQuestionFormat,
@@ -90,7 +93,7 @@ const AskQuestionTool = Tool.make("ask_question", {
   .annotate(Tool.OpenWorld, false);
 
 const PoseProblemTool = Tool.make("pose_problem", {
-  description: `Show the learner one practice problem as a card, below everything you write this turn. Commit a complete model solution and graded hints first. The card gives one text box for one piece of work, a field per entry in parts, a pick per item in match, or with a workspace, starter files in a new folder the learner edits and runs. Their work and the hints they used arrive as their next message. Posing replaces an unanswered question or problem.`,
+  description: `Show the learner one practice problem as a card, below everything you write this turn. Commit a complete model solution and graded hints first. The card gives one text box for one piece of work, a field per entry in parts, a pick per item in match, a drawing on a canvas, or with a workspace, starter files in a new folder the learner edits and runs. Their work and the hints they used arrive as their next message. Posing replaces an unanswered question or problem.`,
   parameters: Schema.Struct({
     mode: LearningProblemMode.annotate({
       description:
@@ -128,7 +131,7 @@ const PoseProblemTool = Tool.make("pose_problem", {
     }),
     modelSolution: Text.annotate({
       description:
-        "A complete worked solution; with parts, a numbered list with the answer to each. Shown after you conclude.",
+        "A complete worked solution; with parts, a numbered list with the answer to each; with a canvas, the labels and connections to expect. Shown after you conclude.",
     }),
     hints: Schema.Array(Text).annotate({
       description:
@@ -164,6 +167,11 @@ const PoseProblemTool = Tool.make("pose_problem", {
             description: `Run in the folder by the learner and on submit, stopped after ${LEARNING_CHECK_TIMEOUT_SECONDS} s. Test the behavior asked for, like \`python3 -m unittest\`.`,
           }),
         ),
+      }),
+    ),
+    canvas: Schema.optional(
+      LearningProblemCanvas.annotate({
+        description: `When the learner must draw a structure: a tree, a flow, a labelled diagram, points or a rough curve on axes. Not for a definition (text), code (workspace), a pairing or sorting (match), or anything needing freehand precision. x, y, w and h count whole cells of a ${LEARNING_CANVAS_GRID_CELLS} by ${LEARNING_CANVAS_GRID_CELLS} grid from the top left. At most ${LEARNING_MAX_CANVAS_ELEMENTS} elements. An arrow joins the ids in from and to, the same id for a loop. fixed: they cannot move or delete it. axes only with background axes. Leave the answer out of the starter; a hand-in that only recolours, resizes or rotates is refused.`,
       }),
     ),
   }),
