@@ -24,17 +24,21 @@ function factLines(facts: WrapUpFacts): ReadonlyArray<readonly [string, string]>
   ]);
   const problems = counted([
     [facts.problems.solved, "solved"],
-    [facts.problems.partial, "partly"],
+    [facts.problems.partial, "partly solved"],
     [facts.problems.missed, "missed"],
+  ]);
+  const recalled = counted([
+    [facts.recalled.answered, "answered"],
+    [facts.recalled.dontKnow, "“I don't know”"],
   ]);
   const lines: Array<readonly [string, string]> = [];
   if (checks !== "") lines.push(["Checks", checks]);
-  if (facts.recalled > 0) lines.push(["In your own words", `${facts.recalled} answered`]);
+  if (recalled !== "") lines.push(["In your own words", recalled]);
   if (problems !== "") lines.push(["Problems", problems]);
   if (facts.nextReview !== null)
     lines.push([
       "Next review",
-      facts.nextReview.due ? "Due for review now" : shortDate(facts.nextReview.dueAt),
+      facts.nextReview.due ? "Due now" : shortDate(facts.nextReview.dueAt),
     ]);
   return lines;
 }

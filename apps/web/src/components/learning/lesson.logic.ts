@@ -29,8 +29,8 @@ export interface WrapUpFacts {
   readonly ideas: ReadonlyArray<LearningThreadIdea>;
   /** Choice checks; "I don't know" is missed. */
   readonly checks: { readonly correct: number; readonly missed: number };
-  /** Recall checks the learner answered in their own words; the app grades none of them. */
-  readonly recalled: number;
+  /** Recall checks, which the app does not grade: answered in the learner's words, or "I don't know". */
+  readonly recalled: { readonly answered: number; readonly dontKnow: number };
   readonly problems: { readonly solved: number; readonly partial: number; readonly missed: number };
   /** Whichever of this lesson's ideas comes back first. */
   readonly nextReview: Pick<LearningThreadIdea, "due" | "dueAt"> | null;
@@ -49,9 +49,8 @@ export function wrapUpFacts(state: LearningThreadState | null): WrapUpFacts | nu
   );
   const choice = answeredChecks.filter((question) => question.format === "choice");
   const correct = choice.filter((question) => question.answer!.correct === true).length;
-  const recalled = answeredChecks.filter(
-    (question) => question.format === "recall" && !question.answer!.dontKnow,
-  ).length;
+  const recall = answeredChecks.filter((question) => question.format === "recall");
+  const recallDontKnow = recall.filter((question) => question.answer!.dontKnow).length;
   const outcomes = state.problems.flatMap((problem) =>
     problem.status === "concluded" && problem.conclusion !== null
       ? [problem.conclusion.outcome]
@@ -62,12 +61,12 @@ export function wrapUpFacts(state: LearningThreadState | null): WrapUpFacts | nu
     topicTitle: state.topic.title,
     ideas: state.ideas,
     checks: { correct, missed: choice.length - correct },
-    recalled,
+    recalled: { answered: recall.length - recallDontKnow, dontKnow: recallDontKnow },
     problems: { solved: count("solved"), partial: count("partial"), missed: count("missed") },
     nextReview:
       state.ideas.toSorted((left, right) => Date.parse(left.dueAt) - Date.parse(right.dueAt))[0] ??
       null,
   };
-  const recorded = facts.ideas.length + choice.length + facts.recalled + outcomes.length > 0;
+  const recorded = facts.ideas.length + choice.length + recall.length + outcomes.length > 0;
   return recorded ? facts : null;
 }

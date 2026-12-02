@@ -122,7 +122,7 @@ describe("wrapUpFacts", () => {
     expect(facts).toMatchObject({
       topicTitle: "Spans",
       checks: { correct: 1, missed: 2 },
-      recalled: 1,
+      recalled: { answered: 1, dontKnow: 1 },
       problems: { solved: 2, partial: 1, missed: 1 },
       nextReview: { dueAt: "2026-12-04T00:00:00.000Z" },
     });
