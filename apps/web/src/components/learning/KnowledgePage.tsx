@@ -61,13 +61,13 @@ export type KnowledgeSearch = {
 
 const ALL_SUBJECTS = "all";
 const propositionElementId = (id: string) => `knowledge-${id}`;
+const DUE_TOGGLE_ID = "knowledge-due-toggle";
 const DELETED_TOGGLE_ID = "knowledge-deleted-toggle";
 // A write removes the control that started it; focus moves to what stays, not to the page body.
+// Without scrolling: a row still below the one being removed would be scrolled to and then jump.
 const focusElement = (id: string | undefined) => {
-  if (id !== undefined) document.getElementById(id)?.focus();
+  if (id !== undefined) document.getElementById(id)?.focus({ preventScroll: true });
 };
-// Twice the default, since Undo is the quick way back.
-const UNDO_TOAST_MS = 10_000;
 const SNOOZE_DAYS = 7;
 const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -179,7 +179,6 @@ function offerUndo(title: string, undo: () => void) {
   const toastId = toastManager.add({
     type: "success",
     title,
-    timeout: UNDO_TOAST_MS,
     actionProps: {
       children: "Undo",
       onClick: () => {
@@ -307,7 +306,7 @@ function KnowledgeList(props: {
         setMerging(null);
         setSelected(new Set());
       });
-      focusElement(propositionElementId(keepId));
+      document.getElementById(propositionElementId(keepId))?.focus();
     }
   };
 
@@ -353,6 +352,7 @@ function KnowledgeList(props: {
           </Select>
         ) : null}
         <Button
+          id={DUE_TOGGLE_ID}
           size="sm"
           variant={view === "due" ? "secondary" : "outline"}
           aria-pressed={view === "due"}
@@ -366,7 +366,11 @@ function KnowledgeList(props: {
             size="sm"
             variant={view === "deleted" ? "secondary" : "outline"}
             aria-pressed={view === "deleted"}
-            onClick={() => setView(view === "deleted" ? undefined : "deleted")}
+            onClick={() => {
+              // Leaving the view with nothing deleted removes this button.
+              if (view === "deleted" && deleted.length === 0) focusElement(DUE_TOGGLE_ID);
+              setView(view === "deleted" ? undefined : "deleted");
+            }}
           >
             Deleted ({deleted.length})
           </Button>
