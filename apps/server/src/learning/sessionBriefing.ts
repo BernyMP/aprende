@@ -1,5 +1,6 @@
 import {
   isBlankStrandPhrase,
+  isEmptyNotebookGoal,
   type LearnerGoalKind,
   type LearningNotebookGoal,
   type LearningProblemConclusion,
@@ -9,7 +10,7 @@ import {
 } from "@aprende/contracts";
 import { foldSearchQuery } from "@aprende/shared/paletteSearch";
 
-import { examLine, isEmptyGoal } from "./notebookGoals.ts";
+import { examLine } from "./notebookGoals.ts";
 import type { ReviewFreshness } from "./reviewSchedule.ts";
 
 /** The most a briefing may take in the tutor's context, in UTF-8 bytes. */
@@ -324,7 +325,7 @@ const bytes = (lines: ReadonlyArray<string>) => Buffer.byteLength(lines.join("\n
  */
 export function sessionBriefing(input: BriefingInput): string | undefined {
   if (
-    isEmptyGoal(input.goal) &&
+    isEmptyNotebookGoal(input.goal) &&
     input.assessments.length === 0 &&
     input.propositions.length === 0 &&
     input.misconceptions.length === 0

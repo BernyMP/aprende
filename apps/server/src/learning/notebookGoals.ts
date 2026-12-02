@@ -1,22 +1,19 @@
-import { LearningNotebookGoal, type LearningNotebookGoalPatch } from "@aprende/contracts";
+import {
+  calendarDaysBetween,
+  LearningNotebookGoal,
+  type LearningNotebookGoalPatch,
+} from "@aprende/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import { EXAM_WINDOW_DAYS } from "./reviewSchedule.ts";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 /** The learner's calendar day at `nowMs`, as YYYY-MM-DD. */
 export const calendarDay = (nowMs: number, zone: DateTime.TimeZone) =>
   DateTime.formatIsoDate(DateTime.makeZonedUnsafe(nowMs, { timeZone: zone }));
 
-const dayNumber = (date: string) => {
-  const [year, month, day] = date.split("-").map(Number);
-  return Date.UTC(year!, month! - 1, day!) / DAY_MS;
-};
-
 /** Whole days from `today` to `date`: 0 on the day itself, negative once it has passed. */
-const daysUntil = (date: string, today: string) => Math.round(dayNumber(date) - dayNumber(today));
+const daysUntil = (date: string, today: string) => calendarDaysBetween(today, date);
 
 /** Where an exam date stands on `today`, in the words the tutor reads. */
 export const examLine = (examDate: string, today: string) => {
@@ -53,9 +50,6 @@ export const applyGoalPatch = (
   }
   return next as LearningNotebookGoal;
 };
-
-export const isEmptyGoal = (goal: LearningNotebookGoal) =>
-  goal.goalKind === undefined && goal.goalText === undefined && goal.examDate === undefined;
 
 const decodeGoal = Schema.decodeUnknownOption(LearningNotebookGoal);
 

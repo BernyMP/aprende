@@ -505,6 +505,24 @@ export const LearningNotebookGoal = Schema.Struct({
 });
 export type LearningNotebookGoal = typeof LearningNotebookGoal.Type;
 
+export const isEmptyNotebookGoal = (goal: LearningNotebookGoal) =>
+  goal.goalKind === undefined && goal.goalText === undefined && goal.examDate === undefined;
+
+// Days since 1970-01-01, by Howard Hinnant's days_from_civil, so no Date and no zone.
+const dayNumber = (date: string) => {
+  const [year, month, day] = date.split("-").map(Number) as [number, number, number];
+  const y = month <= 2 ? year - 1 : year;
+  const era = Math.floor(y / 400);
+  const yearOfEra = y - era * 400;
+  const dayOfYear = Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1;
+  const dayOfEra =
+    yearOfEra * 365 + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100) + dayOfYear;
+  return era * 146_097 + dayOfEra - 719_468;
+};
+
+/** Whole days from one calendar date to another; negative when `to` comes first. */
+export const calendarDaysBetween = (from: string, to: string) => dayNumber(to) - dayNumber(from);
+
 /** A partial change: a missing field stays as it is, and null clears it. */
 export const LearningNotebookGoalPatch = Schema.Struct({
   goalKind: Schema.optional(Schema.NullOr(notebookGoalFields.goalKind)),

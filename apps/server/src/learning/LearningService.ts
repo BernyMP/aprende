@@ -16,6 +16,7 @@ import {
   LearningProblemWorkspace,
   MessageId,
   byLeastRetained,
+  isEmptyNotebookGoal,
   planNodeMastery,
   predictedPlanNodes,
   type LearningAnswerInput,
@@ -109,13 +110,7 @@ import {
   type WorkspaceDraft,
 } from "./learningLogic.ts";
 import { applyProfilePatch, readLearnerProfile, writeLearnerProfile } from "./learnerProfile.ts";
-import {
-  applyGoalPatch,
-  calendarDay,
-  examWindowOpen,
-  goalOfRow,
-  isEmptyGoal,
-} from "./notebookGoals.ts";
+import { applyGoalPatch, calendarDay, examWindowOpen, goalOfRow } from "./notebookGoals.ts";
 import * as PracticeRuntimes from "./PracticeRuntimes.ts";
 import {
   desiredRetention,
@@ -2052,7 +2047,7 @@ export const layer = Layer.effect(
           pending === null &&
           plan === null &&
           dismissed.length === 0,
-        ...(isEmptyGoal(goal) ? {} : { goal }),
+        ...(isEmptyNotebookGoal(goal) ? {} : { goal }),
       } satisfies TutorOutline;
       // A new notebook's setup session ends at its outline, so it has nothing to be briefed on.
       if (!firstRead || view.needsName || view.topics.length === 0) return view;
@@ -2264,7 +2259,7 @@ export const layer = Layer.effect(
         goalLock,
         Effect.gen(function* () {
           const next = applyGoalPatch(yield* readGoal(projectId), patch);
-          if (isEmptyGoal(next))
+          if (isEmptyNotebookGoal(next))
             yield* sql`DELETE FROM learning_notebook_goals WHERE project_id = ${projectId}`;
           else
             yield* sql`

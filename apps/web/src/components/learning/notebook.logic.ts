@@ -1,5 +1,6 @@
 import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/models";
 import {
+  calendarDaysBetween,
   isListedThreadLineage,
   type LearnerGoalKind,
   type LearningLessonTopic,
@@ -240,11 +241,6 @@ export function reviewSummary(reviews: ReadonlyArray<LearningTopicReview>): stri
   return parts.length === 0 ? null : parts.join(" · ");
 }
 
-const dayNumber = (date: string) => {
-  const [year, month, day] = date.split("-").map(Number);
-  return Date.UTC(year!, month! - 1, day!) / 86_400_000;
-};
-
 /** The learner's calendar day, YYYY-MM-DD. */
 export const localDay = (date: Date) =>
   [date.getFullYear(), date.getMonth() + 1, date.getDate()]
@@ -257,7 +253,7 @@ export type ExamState =
   | { readonly kind: "passed" };
 
 export function examState(examDate: string, today: string): ExamState {
-  const daysLeft = dayNumber(examDate) - dayNumber(today);
+  const daysLeft = calendarDaysBetween(today, examDate);
   return daysLeft > 0
     ? { kind: "upcoming", daysLeft }
     : daysLeft === 0

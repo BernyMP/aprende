@@ -1,4 +1,5 @@
 import {
+  isEmptyNotebookGoal,
   LEARNING_NOTEBOOK_GOAL_MAX_CHARS,
   type LearnerGoalKind,
   type LearningNotebookGoal,
@@ -12,9 +13,6 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { examState, GOAL_KIND_LABEL } from "./notebook.logic";
 
 const FROM_PROFILE = "profile";
-
-const isEmptyGoal = (goal: LearningNotebookGoal) =>
-  goal.goalKind === undefined && goal.goalText === undefined && goal.examDate === undefined;
 
 const longDate = (date: string) => {
   const [year, month, day] = date.split("-").map(Number);
@@ -51,7 +49,8 @@ export function NotebookGoalStrip(props: {
   const { goal } = props;
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
-  // Closing the form puts focus back on the button that opened it.
+  // Closing the form puts focus back on the button that opened it, once: a later remount, such as
+  // the tutor saving a goal, must not take focus.
   const [closedForm, setClosedForm] = useState(false);
   const close = () => {
     setEditing(false);
@@ -68,7 +67,7 @@ export function NotebookGoalStrip(props: {
     return (
       <GoalForm goal={goal} saving={saving} onSave={(patch) => void save(patch)} onCancel={close} />
     );
-  if (isEmptyGoal(goal))
+  if (isEmptyNotebookGoal(goal))
     return props.canEdit ? (
       <div className={STRIP_CLASS}>
         {/* Lines the label up with the page title above, past the button's padding. */}
@@ -77,6 +76,7 @@ export function NotebookGoalStrip(props: {
             size="xs"
             variant="ghost-muted"
             autoFocus={closedForm}
+            onBlur={() => setClosedForm(false)}
             onClick={() => setEditing(true)}
           >
             Set a goal or exam date
@@ -116,6 +116,7 @@ export function NotebookGoalStrip(props: {
             size="xs"
             variant="ghost-muted"
             autoFocus={closedForm}
+            onBlur={() => setClosedForm(false)}
             onClick={() => setEditing(true)}
           >
             {passed ? "Update" : "Edit"}
@@ -148,7 +149,11 @@ function GoalForm(props: {
       noValidate
       onKeyDown={(event) => {
         // The kind's list renders in a portal; its own Escape only closes the list.
-        if (event.key === "Escape" && event.currentTarget.contains(event.target as Node))
+        if (
+          event.key === "Escape" &&
+          !event.nativeEvent.isComposing &&
+          event.currentTarget.contains(event.target as Node)
+        )
           props.onCancel();
       }}
       onSubmit={(event) => {
@@ -233,7 +238,7 @@ function GoalForm(props: {
         <Button size="sm" type="button" variant="ghost" onClick={props.onCancel}>
           Cancel
         </Button>
-        {isEmptyGoal(goal) ? null : (
+        {isEmptyNotebookGoal(goal) ? null : (
           <Button
             size="sm"
             type="button"
