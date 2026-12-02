@@ -1,4 +1,5 @@
 import type { ChatImageAttachment } from "@aprende/contracts";
+import { routeArrow } from "@aprende/shared/canvasStarter";
 
 /** The fields of an Excalidraw element that a canvas problem reads; the rest passes through. */
 export interface CanvasElement {
@@ -75,10 +76,12 @@ function drifted(now: CanvasElement, starter: CanvasElement): boolean {
       !near(now.y, starter.y) ||
       !near(now.width, starter.width) ||
       !near(now.height, starter.height));
+  // A fixed arrow keeps what it joins; its shape follows the boxes it joins.
+  const joins = starter.startBinding != null || starter.endBinding != null;
   return (
     boxMoved ||
     !near(now.angle, starter.angle) ||
-    !samePoints(now, starter) ||
+    (!joins && !samePoints(now, starter)) ||
     (now.startBinding?.elementId ?? null) !== (starter.startBinding?.elementId ?? null) ||
     (now.endBinding?.elementId ?? null) !== (starter.endBinding?.elementId ?? null) ||
     textsNow.length !== textsThen.length ||
@@ -98,6 +101,61 @@ const holds = (holder: CanvasElement, element: CanvasElement) =>
     ? element.containerId === holder.id
     : bindsTo(element, new Set([holder.id])));
 
+const SHAPE_KINDS: Readonly<Record<string, "box" | "ellipse" | "diamond">> = {
+  ellipse: "ellipse",
+  diamond: "diamond",
+};
+const sameBox = (a: CanvasElement | undefined, b: CanvasElement | undefined) =>
+  a !== undefined &&
+  b !== undefined &&
+  near(a.x, b.x) &&
+  near(a.y, b.y) &&
+  near(a.width, b.width) &&
+  near(a.height, b.height);
+
+/**
+ * `arrow` laid out as in `before` while both its ends are where they were then, or else routed
+ * between the boxes of its ends now, as the starter draws arrows. `at` finds an element now.
+ */
+function placeArrow<E extends CanvasElement>(
+  arrow: E,
+  before: CanvasElement | undefined,
+  at: (id: string) => CanvasElement | undefined,
+  previous: ReadonlyMap<string, CanvasElement>,
+): E {
+  const ids = [arrow.startBinding?.elementId, arrow.endBinding?.elementId];
+  const ends = ids.map((id) => (id === undefined ? undefined : at(id)));
+  const [from, to] = ends;
+  const stayed = ids.every(
+    (id, index) => id === undefined || sameBox(ends[index], previous.get(id)),
+  );
+  if (before?.points !== undefined && stayed)
+    return {
+      ...arrow,
+      x: before.x,
+      y: before.y,
+      points: before.points,
+      width: before.width,
+      height: before.height,
+    };
+  if (from === undefined || to === undefined || from.isDeleted || to.isDeleted) return arrow;
+  const end = (element: CanvasElement) => ({
+    ...element,
+    kind: SHAPE_KINDS[element.type] ?? "box",
+  });
+  const { x, y, points } = routeArrow(end(from), from.id === to.id ? null : end(to));
+  const xs = points.map(([px]) => px);
+  const ys = points.map(([, py]) => py);
+  return {
+    ...arrow,
+    x,
+    y,
+    points,
+    width: Math.max(...xs) - Math.min(...xs),
+    height: Math.max(...ys) - Math.min(...ys),
+  };
+}
+
 /**
  * A copy of the scene to compare later scenes with. Excalidraw edits its element objects, an
  * arrow's points among them, in place.
@@ -114,10 +172,10 @@ export function snapshotScene<E extends CanvasElement>(elements: ReadonlyArray<E
 }
 
 /**
- * The scene with every fixed element back as the starter drew it, or null when none moved,
- * resized, turned, was relabelled or deleted. Arrows the learner bound to one stay bound; an arrow
- * that moving or deleting a fixed element dragged along or let go of goes back to how it was in
- * `previous`, a snapshot of the scene last kept.
+ * The scene with fixed elements back as the starter drew them, or null when none drifted. A
+ * fixed arrow keeps its ends and label; its shape follows them. An arrow a restore dragged or let
+ * go of gets its ends back and runs as in `previous`, the scene last kept, while its ends stay
+ * put, or else between where they are now.
  */
 export function keepFixedElements<E extends CanvasElement>(
   current: ReadonlyArray<E>,
@@ -164,8 +222,10 @@ export function keepFixedElements<E extends CanvasElement>(
     }
   }
   if (restored.size === 0) return null;
-  // An arrow on a fixed element that moving or deleting it moved or let go of.
+  // An arrow on a fixed element that moving or deleting it moved or let go of keeps its ends;
+  // where it runs follows where they are now.
   const moved = new Set(restored.keys());
+  const at = (id: string) => restored.get(id) ?? byId.get(id);
   for (const element of current) {
     const before = previous.get(element.id);
     if (
@@ -176,8 +236,24 @@ export function keepFixedElements<E extends CanvasElement>(
       (samePoints(element, before) && sameBindings(element, before))
     )
       continue;
-    restored.set(element.id, bump(before, element));
+    // Only to what is still there: a box deleted in the same gesture stays let go of.
+    const end = <B extends { readonly elementId: string }>(then: B | null | undefined) =>
+      then != null && at(then.elementId)?.isDeleted === false ? then : null;
+    const rebound = {
+      ...element,
+      startBinding: end(before.startBinding) ?? element.startBinding ?? null,
+      endBinding: end(before.endBinding) ?? element.endBinding ?? null,
+    };
+    restored.set(element.id, bump(placeArrow(rebound, before, at, previous), element));
   }
+  // A fixed arrow put back runs between where its ends are now.
+  for (const [id, element] of restored)
+    if (
+      reference.has(id) &&
+      !element.isDeleted &&
+      (element.startBinding != null || element.endBinding != null)
+    )
+      restored.set(id, placeArrow(element, previous.get(id), at, previous));
   const kept = current.map((element) => restored.get(element.id) ?? element);
   for (const [id, element] of restored) if (!byId.has(id)) kept.push(element);
   // Both ends of each binding that the restore made or broke agree.

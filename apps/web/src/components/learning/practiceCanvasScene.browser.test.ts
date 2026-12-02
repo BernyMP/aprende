@@ -55,6 +55,15 @@ it("compiles a starter that the server reads as untouched, before and after it i
     expect(summary.text).not.toContain("time");
   }
 
+  for (const background of ["blank", "grid"] as const) {
+    const plain = { ...canvas, background, axes: undefined };
+    const summary = summarizeCanvasScene(
+      JSON.parse(serializeScene((await compileStarter(plain)).elements, {})),
+      plain,
+    )!;
+    expect(summary.changed, `${background}: ${summary.text}`).toBe(false);
+  }
+
   // Reopening the saved sketch leaves every fixed element where the rule wants it.
   const reference = fixedReference((await compileStarter(canvas)).elements, fixedIds);
   expect([...reference.keys()]).toEqual(expect.arrayContaining(["box", "label:box", "check"]));

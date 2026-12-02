@@ -87,22 +87,38 @@ function edgePoint(box: Box, kind: LearningCanvasElement["kind"], direction: Poi
   ];
 }
 
-function arrowPoints(from: LearningCanvasElement, to: LearningCanvasElement) {
-  const fromBox = starterElementBox(from)!;
-  if (from.id === to.id) {
+/** A box an arrow joins, and the shape whose edge the arrow stops at. */
+export interface ArrowEnd extends Box {
+  readonly kind: LearningCanvasElement["kind"];
+}
+
+/**
+ * Where the starter draws an arrow from one box to another, or round `from` and back when `to` is
+ * null: its start, and its points relative to that start.
+ */
+export function routeArrow(from: ArrowEnd, to: ArrowEnd | null) {
+  const { start, rest } = arrowPoints(from, to);
+  const points: ReadonlyArray<Point> = [
+    [0, 0],
+    ...rest.map(([x, y]): Point => [x - start[0], y - start[1]]),
+  ];
+  return { x: start[0], y: start[1], points };
+}
+
+function arrowPoints(from: ArrowEnd, to: ArrowEnd | null) {
+  if (to === null) {
     // Up from the top's right quarter, round, and back in at the right side's top quarter.
-    const start: Point = [fromBox.x + fromBox.width * 0.75, fromBox.y - ARROW_GAP_PX];
-    const end: Point = [fromBox.x + fromBox.width + ARROW_GAP_PX, fromBox.y + fromBox.height / 4];
-    const out = fromBox.x + fromBox.width + LOOP_REACH_PX;
-    const top = fromBox.y - LOOP_REACH_PX;
+    const start: Point = [from.x + from.width * 0.75, from.y - ARROW_GAP_PX];
+    const end: Point = [from.x + from.width + ARROW_GAP_PX, from.y + from.height / 4];
+    const out = from.x + from.width + LOOP_REACH_PX;
+    const top = from.y - LOOP_REACH_PX;
     return { start, rest: [[start[0], top], [out, top], [out, end[1]], end] as const };
   }
-  const toBox = starterElementBox(to)!;
-  const [fx, fy] = centre(fromBox);
-  const [tx, ty] = centre(toBox);
+  const [fx, fy] = centre(from);
+  const [tx, ty] = centre(to);
   const direction: Point = fx === tx && fy === ty ? [1, 0] : [tx - fx, ty - fy];
-  const start = edgePoint(fromBox, from.kind, direction);
-  const end = edgePoint(toBox, to.kind, [-direction[0], -direction[1]]);
+  const start = edgePoint(from, from.kind, direction);
+  const end = edgePoint(to, to.kind, [-direction[0], -direction[1]]);
   return { start, rest: [end] as const };
 }
 
@@ -115,13 +131,17 @@ function starterElement(
     const from = element.from === undefined ? undefined : byId.get(element.from);
     const to = element.to === undefined ? undefined : byId.get(element.to);
     if (from === undefined || to === undefined) return null;
-    const { start, rest } = arrowPoints(from, to);
+    const end = (element: LearningCanvasElement) => ({
+      ...starterElementBox(element)!,
+      kind: element.kind,
+    });
+    const { x, y, points } = routeArrow(end(from), from.id === to.id ? null : end(to));
     return {
       type: "arrow",
       id: element.id,
-      x: start[0],
-      y: start[1],
-      points: [[0, 0], ...rest.map(([x, y]): Point => [x - start[0], y - start[1]])],
+      x,
+      y,
+      points,
       start: { id: from.id },
       end: { id: to.id },
       ...label,

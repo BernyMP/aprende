@@ -72,6 +72,23 @@ const sceneVersion = (elements: ReadonlyArray<CanvasElement>) =>
 const find = (elements: ReadonlyArray<CanvasElement> | null, id: string) =>
   elements?.find((entry) => entry.id === id);
 
+/** That `line` runs from just outside `from` to just outside `to`, as the starter draws arrows. */
+function expectJoins(line: CanvasElement | undefined, from: CanvasElement, to: CanvasElement) {
+  const ends = [line!.points![0]!, line!.points!.at(-1)!].map(([x, y]) => [
+    line!.x + x,
+    line!.y + y,
+  ]);
+  const touches = (box: CanvasElement, [x, y]: ReadonlyArray<number>) =>
+    x! >= box.x - 7 &&
+    x! <= box.x + box.width + 7 &&
+    y! >= box.y - 7 &&
+    y! <= box.y + box.height + 7;
+  expect(touches(from, ends[0]!), `starts at ${ends[0]}`).toBe(true);
+  expect(touches(to, ends[1]!), `ends at ${ends[1]}`).toBe(true);
+  expect(line!.width).toBeCloseTo(Math.abs(ends[1]![0]! - ends[0]![0]!));
+  expect(line!.height).toBeCloseTo(Math.abs(ends[1]![1]! - ends[0]![1]!));
+}
+
 describe("keepFixedElements", () => {
   it("leaves a scene alone while its fixed elements are where the starter put them", () => {
     expect(keep(starter)).toBeNull();
@@ -129,26 +146,13 @@ describe("keepFixedElements", () => {
           boundElements: [{ id: "note", type: "text" }],
         }),
       ],
-      [
-        "arrow bent",
-        "ab",
-        edit(scene, "ab", {
-          points: [
-            [0, 0],
-            [188, 40],
-          ],
-        }),
-      ],
       ["arrow unbound", "ab", edit(scene, "ab", { endBinding: null })],
       ["arrow rebound", "ab", edit(scene, "ab", { endBinding: { elementId: "mine" } })],
     ];
     for (const [name, id, current] of cases) {
       const kept = keepFixedElements(current, ref, new Map(), () => 7);
-      expect(find(kept, id), name).toMatchObject({
-        ...find(scene, id),
-        version: 2,
-        versionNonce: 7,
-      });
+      const { width: _width, height: _height, ...placed } = find(scene, id)!;
+      expect(find(kept, id), name).toMatchObject({ ...placed, version: 2, versionNonce: 7 });
       // A box that took the fixed text in lets it go.
       expect(find(kept, "mine")?.boundElements ?? [], name).toEqual([]);
     }
@@ -220,6 +224,49 @@ describe("keepFixedElements", () => {
         { id: "ab", type: "arrow" },
       ]),
     );
+    // Deleted along with the other box, the arrow keeps no end on that one.
+    const both = edit(edit(deleted, "b", { isDeleted: true }), "ab", { endBinding: null });
+    expect(find(keep(both, starter), "ab")).toMatchObject({
+      startBinding: { elementId: "a" },
+      endBinding: null,
+    });
+  });
+
+  it("lets a fixed arrow bend and follow the boxes it joins", () => {
+    const ref = fixedReference(starter, new Set(["ab"]));
+    const bent = edit(starter, "ab", {
+      points: [
+        [0, 0],
+        [94, 60],
+        [188, 0],
+      ],
+    });
+    const followed = edit(edit(starter, "b", { y: 340 }), "ab", {
+      points: [
+        [0, 0],
+        [188, 300],
+      ],
+    });
+    for (const current of [bent, followed])
+      expect(keepFixedElements(current, ref, new Map(), () => 7)).toBeNull();
+  });
+
+  it("routes an arrow again between where its ends are once a fixed element is back", () => {
+    // Selecting everything and dragging it 300 px down: the fixed box goes back, the other stays.
+    const down = (element: CanvasElement) => ({ ...element, y: element.y + 300 });
+    const dragged = starter.map(down);
+    expectJoins(
+      find(keep(dragged, starter), "ab"),
+      find(keep(dragged, starter), "a")!,
+      down(find(starter, "b")!),
+    );
+
+    // A fixed arrow put back while one of its boxes is elsewhere runs to where that box is now.
+    const ref = fixedReference(starter, new Set(["ab"]));
+    const moved = edit(edit(starter, "b", { y: 340 }), "ab", { isDeleted: true });
+    const kept = keepFixedElements(moved, ref, new Map(), () => 7);
+    expect(find(kept, "ab")).toMatchObject({ isDeleted: false, startBinding: { elementId: "a" } });
+    expectJoins(find(kept, "ab"), find(starter, "a")!, find(moved, "b")!);
   });
 
   it("compares with a snapshot that Excalidraw's edits in place do not reach", () => {
