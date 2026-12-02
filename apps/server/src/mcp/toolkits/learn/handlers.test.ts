@@ -1,0 +1,86 @@
+import { EnvironmentId, ProviderInstanceId, ThreadId } from "@aprende/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { McpSchema, McpServer } from "effect/ai";
+
+import * as LearningService from "../../../learning/LearningService.ts";
+import * as McpHttpServer from "../../McpHttpServer.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import * as LearnHandlers from "./handlers.ts";
+import { LearnToolkit } from "./tools.ts";
+
+const threadId = ThreadId.make("thread-learn-handlers");
+const invocation: McpInvocationContext.McpInvocationScope = {
+  environmentId: EnvironmentId.make("environment-learn-handlers"),
+  requestNamespace: "session-learn-handlers",
+  thread: {
+    threadId,
+    providerSessionId: "session-learn-handlers",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  },
+  client: undefined,
+  capabilities: new Set(["orchestration"] as const),
+  issuedAt: 1,
+};
+const client = McpSchema.McpServerClient.of({
+  clientId: 1,
+  clientCapabilities: {},
+  clientInfo: { name: "learn-handlers-test", version: "1.0.0" },
+  protocolVersion: "2025-06-18",
+  initializePayload: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "learn-handlers-test", version: "1.0.0" },
+  },
+  getClient: Effect.die("unused"),
+});
+
+const note = 'Text sizes itself to its words, so its size was dropped: w from "t".';
+
+const layer = McpHttpServer.toolkitRegistration(LearnToolkit, LearnHandlers.layer).pipe(
+  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provide(
+    Layer.mergeAll(
+      McpToolAccessTestkit.liveThreadsLayer,
+      Layer.mock(LearningService.LearningService)({
+        poseProblem: () => Effect.succeed({ problemId: "prob-1", note }),
+      }),
+      NodeServices.layer,
+      NodeCrypto.layer,
+    ),
+  ),
+);
+
+it.effect("tells the tutor in pose_problem's reply what the server dropped from its draft", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const result = yield* server
+      .callTool({
+        name: "pose_problem",
+        arguments: {
+          mode: "compose",
+          statement: "Label the box.",
+          targets: ["caching"],
+          modelSolution: "A cache.",
+          hints: ["Where does a read stop first?"],
+          canvas: {
+            background: "blank",
+            elements: [{ id: "t", kind: "text", label: "Hi", x: 0, y: 0, w: 2 }],
+          },
+        },
+      })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    const text = result.content[0];
+    expect(result.isError).not.toBe(true);
+    const { message } = JSON.parse(text?.type === "text" ? text.text : "{}");
+    expect(message).toContain(note);
+    expect(message).toContain(LearnHandlers.LEARN_TOOL_MESSAGES.pose_problem);
+  }).pipe(Effect.provide(layer)),
+);

@@ -493,6 +493,9 @@ const isGridCell = (value: number | undefined, from: number) =>
   value >= from &&
   value < LEARNING_CANVAS_GRID_CELLS + from;
 
+const droppedSize = (element: { readonly id: string; readonly w?: number; readonly h?: number }) =>
+  `${(["w", "h"] as const).filter((side) => element[side] !== undefined).join(" and ")} from "${element.id}"`;
+
 /**
  * The draft with what changes nothing dropped rather than refused: empty axes on a background that
  * is not axes, and a size on text, which sizes to its words. `note` tells the tutor a size went.
@@ -529,7 +532,7 @@ export function problemAsMeant(draft: ProblemDraft): {
     note:
       sized.length === 0
         ? undefined
-        : `Text sizes itself to its words, so w and h were dropped from ${sized.map((element) => `"${element.id}"`).join(", ")}.`,
+        : `Text sizes itself to its words, so its size was dropped: ${sized.map(droppedSize).join(", ")}.`,
   };
 }
 

@@ -7,7 +7,10 @@
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 
-import { notebookGoalSavedMessage } from "../../apps/server/src/mcp/toolkits/learn/handlers.ts";
+import {
+  notebookGoalSavedMessage,
+  poseProblemMessage,
+} from "../../apps/server/src/mcp/toolkits/learn/handlers.ts";
 import {
   decodeToolInput,
   parseStubLog,
@@ -81,11 +84,7 @@ const resultFor = (
   const number = log.length + 1;
   if (name === "ask_question") return { questionId: `q-${number}`, message: config.results[name] };
   if (name === "pose_problem")
-    return {
-      problemId: `prob-${number}`,
-      message:
-        note === undefined ? config.results[name] : `${note} ${String(config.results[name])}`,
-    };
+    return { problemId: `prob-${number}`, message: poseProblemMessage(note) };
   if (name === "set_plan")
     return { version: 1, message: config.results[variantOf(name, input, log)] };
   if (name === "set_notebook_goal") {

@@ -655,9 +655,10 @@ describe("problemDraftProblem", () => {
   });
 });
 
-it("drops empty axes off an axes background and a size from text, and says when it dropped a size", () => {
+it("drops empty axes from a background that is not axes and a size from text, naming the size it dropped", () => {
   const axes = { xLabel: "t (s)", xMin: 0, xMax: 10 };
   const text = { id: "t", kind: "text" as const, label: "Hi", x: 0, y: 0 };
+  const wide = { ...text, id: "u" };
   const box = { id: "b", kind: "box" as const, x: 4, y: 4, w: 2, h: 1 };
   const draft = {
     mode: "compose" as const,
@@ -665,11 +666,17 @@ it("drops empty axes off an axes background and a size from text, and says when 
     targets: ["p"],
     modelSolution: "A rise.",
     hints: ["h"],
-    canvas: { background: "axes" as const, axes, elements: [{ ...text, w: 2, h: 1 }, box] },
+    canvas: {
+      background: "axes" as const,
+      axes,
+      elements: [{ ...text, w: 2, h: 1 }, { ...wide, w: 3 }, box],
+    },
   };
   const onAxes = problemAsMeant(draft);
-  expect(onAxes.draft.canvas).toEqual({ background: "axes", axes, elements: [text, box] });
-  expect(onAxes.note).toContain('"t"');
+  expect(onAxes.draft.canvas).toEqual({ background: "axes", axes, elements: [text, wide, box] });
+  expect(onAxes.note).toContain('w and h from "t"');
+  expect(onAxes.note).toContain('w from "u"');
+  expect(onAxes.note).not.toContain('h from "u"');
   const grid = (fields: object) =>
     problemAsMeant({ ...draft, canvas: { background: "grid", elements: [box], ...fields } });
   expect(grid({ axes: {} })).toEqual({
