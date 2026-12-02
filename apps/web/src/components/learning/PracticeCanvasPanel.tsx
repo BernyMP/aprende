@@ -23,7 +23,6 @@ import {
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useRenderedAppearance } from "~/hooks/useTheme";
-import { isEditableFocused } from "~/lib/editableFocus";
 import { isMacPlatform } from "~/lib/utils";
 import type { PracticeCanvasSurface } from "~/rightPanelStore";
 import { changeFileSaveSession, useFileSaveSession } from "../files/fileSaveSessions";
@@ -216,16 +215,22 @@ const allowPaste: NonNullable<ExcalidrawProps["onPaste"]> = (data) =>
     (element) => element.link || ["image", "embeddable", "iframe"].includes(element.type),
   );
 
+/** The text editor and the colour field; the style panel's radios and sliders keep focus too. */
+const typingIn = (target: EventTarget | null) =>
+  target instanceof HTMLTextAreaElement ||
+  (target instanceof HTMLInputElement && target.type === "text");
+
 const mac = isMacPlatform(navigator.platform);
 const blockHiddenShortcut = (event: KeyboardEvent) => {
-  if (isEditableFocused(event.target) || !hiddenCanvasShortcut(event, mac)) return;
+  if (!hiddenCanvasShortcut(event, mac)) return;
+  if (typingIn(event.target) && !(mac ? event.metaKey : event.ctrlKey)) return;
   event.preventDefault();
   event.stopPropagation();
 };
 
-/** Excalidraw's menu offers links, locks, frames and the library; the keys cover the rest. */
+/** Excalidraw's context menu offers links, locks, frames and the library, none of them kept. */
 const blockContextMenu = (event: MouseEvent) => {
-  if (isEditableFocused(event.target)) return;
+  if (typingIn(event.target)) return;
   event.preventDefault();
   event.stopPropagation();
 };

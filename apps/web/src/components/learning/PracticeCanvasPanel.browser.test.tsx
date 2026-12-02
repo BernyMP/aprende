@@ -73,6 +73,7 @@ interface App {
     readonly scrollX: number;
     readonly scrollY: number;
     readonly openDialog: unknown;
+    readonly openSidebar: unknown;
     readonly activeTool: { readonly type: string };
     readonly editingTextElement: unknown;
     readonly multiElement: unknown;
@@ -159,13 +160,25 @@ it("saves text still being typed when the page hides and when the canvas closes"
   await userEvent.keyboard("t");
   await canvasPanel.click(600, 500);
   await vi.waitFor(() => expect(canvasPanel.app.state.editingTextElement).not.toBeNull());
-  await userEvent.keyboard("my answer");
+  // Typing keeps the characters the canvas otherwise keeps from Excalidraw.
+  await userEvent.keyboard("my answer?");
+  // But not the command key's: save would open the browser's own dialog.
+  const save = new KeyboardEvent("keydown", {
+    key: "s",
+    code: "KeyS",
+    metaKey: true,
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  document.activeElement!.dispatchEvent(save);
+  expect(save.defaultPrevented).toBe(true);
   window.dispatchEvent(new Event("pagehide"));
-  expect(h.saves.at(-1)).toContain("my answer");
+  expect(h.saves.at(-1)).toContain("my answer?");
 
   await userEvent.keyboard(" in words");
   await canvasPanel.screen.unmount();
-  expect(h.saves.at(-1)).toContain("my answer in words");
+  expect(h.saves.at(-1)).toContain("my answer? in words");
 });
 
 it("saves an arrow still being drawn point by point when the canvas closes", async () => {
@@ -305,6 +318,24 @@ it("adds no link by key or style panel, and opens none a saved sketch carries", 
   // A view-only canvas opens an element's link on a click anywhere on it.
   await canvasPanel.click(480, 80);
   expect(open).not.toHaveBeenCalled();
+});
+
+it("keeps help, search and the link editor shut after a style control was clicked", async () => {
+  await using canvasPanel = await mount();
+  await canvasPanel.click(480, 80);
+  for (const control of ['[data-testid="strokeWidth-bold"]', '[data-testid="opacity"]']) {
+    const element = await vi.waitFor(() =>
+      canvasPanel.screen.container.querySelector<HTMLInputElement>(control)!,
+    );
+    await userEvent.click(element.type === "radio" ? element.closest("label")! : element);
+    expect(document.activeElement?.tagName).toBe("INPUT");
+    for (const keys of ["?", "{Control>}k{/Control}", "{Meta>}k{/Meta}", "{Meta>}f{/Meta}"]) {
+      await userEvent.keyboard(keys);
+      expect(canvasPanel.app.state.openDialog).toBeNull();
+      expect(canvasPanel.app.state.openSidebar).toBeNull();
+      expect(canvasPanel.app.state.showHyperlinkPopup).toBe(false);
+    }
+  }
 });
 
 it("pastes text as plain text, and no picture, embed, link or file data", async () => {

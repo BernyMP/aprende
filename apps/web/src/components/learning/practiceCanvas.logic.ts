@@ -217,16 +217,20 @@ interface CanvasKey {
  */
 export function hiddenCanvasShortcut(event: CanvasKey, mac: boolean): boolean {
   const mod = mac ? event.metaKey : event.ctrlKey;
-  const key = event.key.toLowerCase();
-  if (!mod && !event.altKey)
-    return key === "?" || (!event.shiftKey && ["k", "f", "h", "l", "6", "9", "q"].includes(key));
-  if (mod && !event.altKey)
+  // Excalidraw ignores alt beside the command key; on a Mac, Option also changes the character.
+  const key =
+    mod && event.altKey && event.code.startsWith("Key")
+      ? event.code.slice(3).toLowerCase()
+      : event.key.toLowerCase();
+  if (mod)
     return (
       ["k", "s"].includes(key) ||
       event.code === "Quote" ||
       (event.shiftKey ? ["e", "l"] : ["f"]).includes(key)
     );
-  return !mod && ["Slash", "KeyZ", "KeyR", "KeyS"].includes(event.code);
+  if (!event.altKey)
+    return key === "?" || (!event.shiftKey && ["k", "f", "h", "l", "6", "9", "q"].includes(key));
+  return ["Slash", "KeyZ", "KeyR", "KeyS"].includes(event.code);
 }
 
 const EXPORT_MAX_PX = 2000;

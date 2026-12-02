@@ -104,8 +104,11 @@ export function serializeScene(elements: ReadonlyArray<ExcalidrawElement>, files
     type: "excalidraw",
     version: 2,
     source: window.location.origin,
+    // No element keeps a link, however one got onto the canvas.
     elements: drawn.map((element) =>
-      "lastCommittedPoint" in element ? { ...element, lastCommittedPoint: null } : element,
+      "lastCommittedPoint" in element
+        ? { ...element, link: null, lastCommittedPoint: null }
+        : { ...element, link: null },
     ),
     appState: {},
     files: Object.fromEntries(

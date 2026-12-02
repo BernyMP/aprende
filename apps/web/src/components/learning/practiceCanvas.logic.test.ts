@@ -271,6 +271,10 @@ describe("hiddenCanvasShortcut", () => {
     ["stats", press("÷", "Slash", ["alt"]), true],
     ["zen", press("Ω", "KeyZ", ["alt"]), true],
     ["view mode", press("®", "KeyR", ["alt"]), true],
+    // Alt beside the command key: Excalidraw still opens the link editor and search.
+    ["link, alt held", press("k", "KeyK", ["meta", "alt"]), true],
+    ["link, alt changing the key", press("˚", "KeyK", ["meta", "alt"]), true],
+    ["search, alt held", press("ƒ", "KeyF", ["meta", "alt"]), true],
     // The drawing's own keys.
     ["rectangle", press("r", "KeyR"), false],
     ["text", press("t", "KeyT"), false],
@@ -285,6 +289,7 @@ describe("hiddenCanvasShortcut", () => {
 
   it("reads ctrl as the command key off a Mac", () => {
     expect(hiddenCanvasShortcut(press("f", "KeyF", ["ctrl"]), false)).toBe(true);
+    expect(hiddenCanvasShortcut(press("k", "KeyK", ["ctrl", "alt"]), false)).toBe(true);
     expect(hiddenCanvasShortcut(press("d", "KeyD", ["ctrl"]), false)).toBe(false);
     expect(hiddenCanvasShortcut(press("d", "KeyD", ["meta"]), true)).toBe(false);
   });

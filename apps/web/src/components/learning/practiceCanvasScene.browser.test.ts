@@ -36,6 +36,9 @@ it("compiles a starter that the server reads as untouched, before and after it i
   context.font = "28px Nunito";
   expect(note.width).toBeCloseTo(context.measureText("Requests arrive here").width, 0);
   const saved = serializeScene(elements, {});
+  // No element keeps a link into a saved sketch, however it got one.
+  const linked = elements.map((element) => ({ ...element, link: "https://example.com/" }));
+  expect(JSON.parse(serializeScene(linked, {})).elements).toEqual(JSON.parse(saved).elements);
   // One line: indenting a long freehand stroke doubles its size.
   expect(saved).not.toContain("\n");
   const reopened = parseScene(saved);
