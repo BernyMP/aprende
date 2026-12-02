@@ -6,12 +6,14 @@ import type {
 } from "@aprende/contracts";
 import { lazy, Suspense } from "react";
 import { LessonCompanion } from "../learning/LessonCompanion";
+import { loadPracticeCanvasPanel } from "../learning/practiceCanvasSketch";
 import SideChatPane from "./SideChatPane";
 import type { DraftId } from "../../composerDraftStore";
 import { type RightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 const PracticeTerminalPanel = lazy(() => import("../learning/PracticeTerminalPanel"));
+const PracticeCanvasPanel = lazy(loadPracticeCanvasPanel);
 
 interface RightPanelFileProps {
   readonly projectName: string | null;
@@ -62,6 +64,18 @@ export function RightPanelSurfaceContent(props: {
           />
         </Suspense>
       );
+    case "practice-canvas":
+      // Excalidraw keeps a frame loop while mounted, so a hidden canvas is not kept mounted.
+      return visible ? (
+        <Suspense fallback={null}>
+          <PracticeCanvasPanel
+            key={surface.id}
+            environmentId={props.environmentId}
+            canvas={surface}
+            cwd={props.files.workspaceRoot}
+          />
+        </Suspense>
+      ) : null;
     case "files":
     case "file": {
       const files = props.files;

@@ -1,4 +1,6 @@
 import {
+  type ChatImageAttachment,
+  type EnvironmentId,
   LEARNING_CHECK_TIMEOUT_SECONDS,
   type LearningCheckOutcome,
   type LearningCheckRun,
@@ -7,20 +9,32 @@ import {
   type ScopedThreadRef,
 } from "@aprende/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { FolderOpenIcon, PlayIcon, SquareTerminalIcon } from "lucide-react";
+import { FolderOpenIcon, PencilLineIcon, PlayIcon, SquareTerminalIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { useAssetUrls } from "~/assets/assetUrls";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { projectEnvironment } from "~/state/projects";
+import { formatEnvironmentQueryError } from "~/state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
+import { buildExpandedImagePreview, type ExpandedImagePreview } from "../chat/ExpandedImagePreview";
+import { AttachmentImage } from "../media/AttachmentImage";
 import { flushFileSaveFolder } from "../files/fileSaveSessions";
 import { toastManager } from "../ui/toast";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { MatchGraded, MatchOpen } from "./MatchProblem";
+import { submitCanvas } from "./practiceCanvas.logic";
+import {
+  flushSketch,
+  loadPracticeCanvasScene,
+  readSketch,
+  uploadDrawing,
+} from "./practiceCanvasSketch";
 import type { MatchPick } from "./ProblemCard.logic";
 import { LabelMarkdown } from "./QuestionCard";
 import { waitingCardProps } from "./waitingCardFocus";
@@ -56,6 +70,7 @@ export function ProblemCard(props: {
   readonly markdownCwd: string | undefined;
   /** Set on the newest concluded problem when the learner can ask for another. */
   readonly onNextProblem: (() => Promise<void>) | undefined;
+  readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
   const { problem } = props;
   // Set when a match is submitted with focus in this card: the open card, Submit included, goes
@@ -109,12 +124,18 @@ export function ProblemCard(props: {
         />
       ) : problem.status === "submitted" ? (
         <div className="mt-3 flex flex-col gap-3 text-sm">
-          <SubmittedWork problem={problem} />
+          <SubmittedWork
+            problem={problem}
+            environmentId={props.threadRef.environmentId}
+            onImageExpand={props.onImageExpand}
+          />
           <p className="text-muted-foreground">Waiting for the tutor's verdict.</p>
         </div>
       ) : problem.status === "concluded" ? (
         <ConcludedProblem
           problem={problem}
+          environmentId={props.threadRef.environmentId}
+          onImageExpand={props.onImageExpand}
           markdownCwd={props.markdownCwd}
           onNextProblem={props.onNextProblem}
           takeOutcomeFocus={takeOutcomeFocus}
@@ -364,6 +385,14 @@ function OpenProblem(props: {
   const submitSolution = useAtomCommand(serverEnvironment.submitLearningSolution, {
     label: "submit your work",
   });
+  const submitDrawing = useAtomCommand(serverEnvironment.submitLearningSolution, {
+    label: "submit your drawing",
+    reportFailure: false,
+  });
+  const canDraw = useAtomValue(
+    projectEnvironment.writeFile.permissionAtom(props.threadRef.environmentId),
+  );
+  const [canvasError, setCanvasError] = useState<string | null>(null);
   const setDraft = (patch: Partial<WorkDraft> | ((current: WorkDraft) => Partial<WorkDraft>)) => {
     // The stored draft, not this render's, so changes made in one tick all land.
     const current = workDrafts.get(problem.id) ?? draft;
@@ -381,19 +410,49 @@ function OpenProblem(props: {
   };
 
   const coding = problem.workspace !== null;
-  const { match } = problem;
+  const { match, canvas } = problem;
   const hasParts = problem.parts.length > 0;
   const answers = problem.parts.map((_, index) => draft.answers[index] ?? "");
   const picks = match?.items.map((_, index) => draft.picks[index]) ?? [];
   const unanswered = picks.filter((pick) => pick === undefined).length;
   const hasWork =
-    match !== null
-      ? unanswered === 0
-      : hasParts
-        ? answers.some((answer) => answer.trim().length > 0)
-        : draft.text.trim().length > 0;
+    canvas !== null
+      ? true
+      : match !== null
+        ? unanswered === 0
+        : hasParts
+          ? answers.some((answer) => answer.trim().length > 0)
+          : draft.text.trim().length > 0;
+  const submitCanvasWork = async (gaveUp: boolean) => {
+    if (canvas === null) return;
+    const { environmentId } = props.threadRef;
+    if (props.markdownCwd === undefined) {
+      setCanvasError("Open the notebook's folder to hand in a drawing.");
+      return;
+    }
+    const sketch = { environmentId, cwd: props.markdownCwd, relativePath: canvas.sketch };
+    setCanvasError(null);
+    setPending(true);
+    const problemText = await submitCanvas(gaveUp, {
+      flush: () => flushSketch(sketch),
+      readSketch: () => readSketch(sketch, false),
+      exportPng: async (contents) => (await loadPracticeCanvasScene()).sketchPng(contents),
+      upload: (png) => uploadDrawing(environmentId, png),
+      submit: async (canvasImage: ChatImageAttachment | undefined) => {
+        const result = await submitDrawing({
+          environmentId,
+          input: { ...target, gaveUp, ...(canvasImage === undefined ? {} : { canvasImage }) },
+        });
+        return result._tag === "Success" ? null : formatEnvironmentQueryError(result.cause);
+      },
+    });
+    setPending(false);
+    setCanvasError(problemText);
+  };
+
   const submit = async (gaveUp: boolean) => {
     if (pending) return;
+    if (canvas !== null) return submitCanvasWork(gaveUp);
     // Before Submit disables and drops focus; the graded view can arrive before the result.
     if (
       match !== null &&
@@ -440,7 +499,26 @@ function OpenProblem(props: {
       }}
     >
       <HintList hints={problem.hints} markdownCwd={props.markdownCwd} />
-      {coding ? null : match !== null ? (
+      {canvas !== null ? (
+        <div>
+          <Button
+            size="sm"
+            type="button"
+            variant="outline"
+            data-answer-control
+            disabled={canDraw === false}
+            onClick={() =>
+              useRightPanelStore.getState().openPracticeCanvas(props.threadRef, {
+                threadId: props.threadRef.threadId,
+                problemId: problem.id,
+              })
+            }
+          >
+            <PencilLineIcon />
+            Open canvas
+          </Button>
+        </div>
+      ) : coding ? null : match !== null ? (
         <MatchOpen
           problemId={problem.id}
           match={match}
@@ -470,8 +548,15 @@ function OpenProblem(props: {
         <Button size="sm" type="submit" disabled={(!coding && !hasWork) || pending}>
           {pending && (problem.workspace?.checkCommand ?? null) !== null
             ? "Running the check…"
-            : "Submit"}
+            : pending && canvas !== null
+              ? "Sending your drawing…"
+              : "Submit"}
         </Button>
+        {canvasError !== null ? (
+          <p role="alert" className="basis-full text-destructive text-sm">
+            {canvasError}
+          </p>
+        ) : null}
         {unanswered > 0 ? (
           <span className="text-muted-foreground text-xs">Answer {unanswered} more to submit</span>
         ) : null}
@@ -500,11 +585,22 @@ function OpenProblem(props: {
   );
 }
 
-function SubmittedWork(props: { readonly problem: LearningProblemView }) {
+function SubmittedWork(props: {
+  readonly problem: LearningProblemView;
+  readonly environmentId: EnvironmentId;
+  readonly onImageExpand: ((preview: ExpandedImagePreview) => void) | undefined;
+}) {
   const attempt = props.problem.attempt;
   if (attempt === null) return null;
   return (
     <>
+      {attempt.drawing !== undefined ? (
+        <SubmittedDrawing
+          drawing={attempt.drawing}
+          environmentId={props.environmentId}
+          onImageExpand={props.onImageExpand}
+        />
+      ) : null}
       <Parts problem={props.problem} answers={attempt.answers ?? []} />
       {props.problem.match !== null ? (
         <MatchGraded
@@ -533,8 +629,49 @@ function SubmittedWork(props: { readonly problem: LearningProblemView }) {
   );
 }
 
+/** The picture of a handed-in drawing, never a live canvas; light on white, so dark mode inverts it. */
+function SubmittedDrawing(props: {
+  readonly drawing: ChatImageAttachment;
+  readonly environmentId: EnvironmentId;
+  readonly onImageExpand: ((preview: ExpandedImagePreview) => void) | undefined;
+}) {
+  const { drawing, onImageExpand } = props;
+  const [url] = useAssetUrls(props.environmentId, [
+    { _tag: "attachment", attachmentId: drawing.id },
+  ]);
+  if (!url) return null;
+  const image = (
+    <AttachmentImage
+      name={drawing.name}
+      mimeType={drawing.mimeType}
+      src={url}
+      alt="Your drawing"
+      decoding="async"
+      loading="lazy"
+      className="block h-auto max-h-80 w-auto max-w-full dark:hue-rotate-180 dark:invert"
+    />
+  );
+  return onImageExpand === undefined ? (
+    <div className="w-fit overflow-hidden rounded-lg border">{image}</div>
+  ) : (
+    <button
+      type="button"
+      className="w-fit cursor-zoom-in overflow-hidden rounded-lg border"
+      aria-label="Show your drawing larger"
+      onClick={() => {
+        const preview = buildExpandedImagePreview([{ ...drawing, previewUrl: url }], drawing.id);
+        if (preview) onImageExpand(preview);
+      }}
+    >
+      {image}
+    </button>
+  );
+}
+
 function ConcludedProblem(props: {
   readonly problem: LearningProblemView;
+  readonly environmentId: EnvironmentId;
+  readonly onImageExpand: ((preview: ExpandedImagePreview) => void) | undefined;
   readonly markdownCwd: string | undefined;
   readonly onNextProblem: (() => Promise<void>) | undefined;
   /** Whether the card held focus at submit; clears it. */
@@ -588,7 +725,11 @@ function ConcludedProblem(props: {
           {retest}
         </div>
       ) : null}
-      <SubmittedWork problem={problem} />
+      <SubmittedWork
+        problem={problem}
+        environmentId={props.environmentId}
+        onImageExpand={props.onImageExpand}
+      />
       {graded ? null : (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center gap-2">

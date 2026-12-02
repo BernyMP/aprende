@@ -38,6 +38,7 @@ export function LearningTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
           threadRef={ctx.threadRef}
           markdownCwd={ctx.markdownCwd}
           onNextProblem={canAskNext ? () => send("Next problem.") : undefined}
+          onImageExpand={ctx.onImageExpand}
         />
       </div>
     );

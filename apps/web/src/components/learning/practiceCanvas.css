@@ -1,0 +1,35 @@
+/* Excalidraw renders its own DOM; these rules strip it to a drawing surface in the app's palette.
+   Loaded only with the lazy canvas panel. */
+
+[data-practice-canvas] .excalidraw,
+[data-practice-canvas] .excalidraw.theme--dark {
+  --color-primary: var(--primary);
+  --color-primary-darker: color-mix(in oklab, var(--primary) 85%, black);
+  --color-primary-darkest: color-mix(in oklab, var(--primary) 70%, black);
+  --color-primary-light: color-mix(in oklab, var(--primary) 16%, var(--card));
+  --color-surface-primary-container: color-mix(in oklab, var(--primary) 16%, var(--card));
+  --color-on-primary-container: var(--primary);
+  --color-brand-hover: var(--color-primary-darker);
+  --color-brand-active: var(--color-primary-darkest);
+  --focus-highlight-color: color-mix(in oklab, var(--primary) 30%, transparent);
+  --island-bg-color: var(--popover);
+  --popup-bg-color: var(--popover);
+  --input-bg-color: var(--card);
+  --text-primary-color: var(--foreground);
+  --color-on-surface: var(--foreground);
+  font-family: inherit;
+}
+
+/* What drawing an answer does not need: the file menu, library, help, and the tools past the
+   shapes the starter uses, the pen and the eraser. */
+[data-practice-canvas] .main-menu-trigger,
+[data-practice-canvas] .sidebar-trigger,
+[data-practice-canvas] .help-icon,
+[data-practice-canvas] .App-toolbar__extra-tools-trigger,
+[data-practice-canvas] .App-toolbar__divider,
+[data-practice-canvas] [data-testid="toolbar-lock"],
+[data-practice-canvas] label:has(> [data-testid="toolbar-hand"]),
+[data-practice-canvas] label:has(> [data-testid="toolbar-line"]),
+[data-practice-canvas] label:has(> [data-testid="toolbar-image"]) {
+  display: none !important;
+}

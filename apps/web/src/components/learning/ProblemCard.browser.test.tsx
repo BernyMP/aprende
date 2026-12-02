@@ -14,7 +14,21 @@ vi.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: (() => (call: { readonly input: unknown }) => state.command!(call)) as never,
 }));
 
+vi.mock(import("~/assets/assetUrls"), async (original) => ({
+  ...(await original()),
+  useAssetUrls: ((_environmentId: unknown, resources: ReadonlyArray<unknown>) =>
+    resources.map(() => "data:image/png;base64,iVBORw0KGgo=")) as never,
+}));
+// The card loads the drawing's code only to picture it on submit.
+vi.mock(import("./practiceCanvasSketch"), () => ({
+  flushSketch: async () => true,
+  readSketch: async () => null,
+  uploadDrawing: async () => ({ error: "not in this test" }),
+  loadPracticeCanvasScene: async () => ({}) as never,
+}));
+
 import { ProblemCard } from "./ProblemCard";
+import { offerFirstFocus, withdrawFirstFocus } from "./waitingCardFocus";
 
 function setup() {
   const command = vi.fn(async (_call: { readonly input: unknown }) => ({ _tag: "Success" }));
@@ -264,4 +278,70 @@ it.each([
     await expect
       .element(screen.getByRole("group", { name: "Partly there 1 of 2 right." }))
       .toHaveFocus();
+});
+
+const canvasProblem: LearningProblemView = {
+  ...problem,
+  statement: "Draw the request's path from the browser to the database.",
+  match: null,
+  canvas: {
+    background: "grid",
+    elements: [{ id: "browser", kind: "box", label: "Browser", x: 2, y: 2, fixed: true }],
+    sketch: ".aprende/canvas/prob-draw.excalidraw",
+  },
+};
+
+const canvasCard = (view: LearningProblemView) => (
+  <ProblemCard
+    problem={view}
+    threadRef={{ environmentId: EnvironmentId.make("environment"), threadId: problem.threadId }}
+    markdownCwd="/notebook"
+    onNextProblem={undefined}
+  />
+);
+
+it("answers a canvas problem from the canvas, with first focus on Open canvas", async () => {
+  setup();
+  offerFirstFocus(problem.threadId);
+  using _offer = { [Symbol.dispose]: withdrawFirstFocus };
+  await using screen = await render(canvasCard({ ...canvasProblem, id: "draw-open" }));
+
+  await expect.element(screen.getByRole("button", { name: "Open canvas" })).toHaveFocus();
+  await expect.element(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
+  await expect.element(screen.getByRole("button", { name: "Give up" })).toBeVisible();
+  expect(screen.container.querySelector("textarea")).toBeNull();
+
+  // With nothing drawn yet, Submit says so in the card and hands nothing in.
+  await userEvent.click(screen.getByRole("button", { name: "Submit" }));
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Open the canvas and draw your answer first.");
+  expect(state.command).not.toHaveBeenCalled();
+});
+
+it("shows a handed-in drawing as a picture, not a canvas", async () => {
+  setup();
+  await using screen = await render(
+    canvasCard({
+      ...canvasProblem,
+      id: "draw-done",
+      status: "concluded",
+      attempt: {
+        gaveUp: false,
+        submittedAt: "2026-12-01T00:01:00.000Z",
+        drawing: {
+          type: "image",
+          id: "drawing-1",
+          name: "drawing.png",
+          mimeType: "image/png",
+          sizeBytes: 8,
+        },
+      },
+      conclusion: { outcome: "solved", verdict: "The path is right.", retest: false } as never,
+    }),
+  );
+
+  await expect.element(screen.getByRole("img", { name: "Your drawing" })).toBeVisible();
+  expect(screen.container.querySelector("canvas")).toBeNull();
+  await expect.element(screen.getByRole("button", { name: "Open canvas" })).not.toBeInTheDocument();
 });
