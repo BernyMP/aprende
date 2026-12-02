@@ -10,7 +10,7 @@ export function usePracticeSession() {
 
   return (
     project: EnvironmentProject,
-    propositions: ReadonlyArray<LearningProposition>,
+    propositions: ReadonlyArray<Pick<LearningProposition, "id" | "name" | "statement">>,
     kind: PracticeKind = "practice",
   ): Promise<boolean> => {
     const label = kind === "review" ? "Review" : "Practice";

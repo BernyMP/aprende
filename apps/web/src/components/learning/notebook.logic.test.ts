@@ -6,6 +6,7 @@ import { ThreadId } from "@aprende/contracts";
 import {
   describeOutlineOp,
   examState,
+  lessonToOffer,
   listedQuickQuestions,
   NEW_NOTEBOOK_MESSAGE,
   neighborPlacement,
@@ -63,26 +64,30 @@ describe("notebookNextStep", () => {
       topicOfLesson: links,
       startedTopicIds: new Set(links.values()),
     });
-    return next.kind === "resume"
-      ? `resume ${next.lesson.id}`
-      : next.kind === "start"
-        ? `start ${next.topic.id}`
-        : next.kind;
+    const label =
+      next.kind === "resume"
+        ? `resume ${next.lesson.id}`
+        : next.kind === "start"
+          ? `start ${next.topic.id}`
+          : next.kind;
+    return { label, onHome: lessonToOffer(next) !== null };
   };
 
+  // Home's Today offers only a lesson on a named topic; the card keeps every other step.
   it.each([
-    ["nothing yet", {}, "firstLesson"],
-    ["lessons but no topics", { lessons: ["new", "old"] }, "resume new"],
-    ["suggested topics waiting", { hasProposal: true, lessons: ["new"] }, "review"],
-    ["a topic not started", { topics: [topic("a", "learned"), topic("b")] }, "start b"],
+    ["nothing yet", {}, "firstLesson", false],
+    ["lessons but no topics", { lessons: ["new", "old"] }, "resume new", false],
+    ["suggested topics waiting", { hasProposal: true, lessons: ["new"] }, "review", false],
+    ["a topic not started", { topics: [topic("a", "learned"), topic("b")] }, "start b", true],
     [
       "a topic in progress",
       { topics: [topic("a"), topic("b")], lessons: ["loose", "l-b"], links: { "l-b": "b" } },
       "resume l-b",
+      true,
     ],
-    ["every topic done", { topics: [topic("a", "learned"), topic("b", "known")] }, "done"],
-  ] as const)("offers one next step with %s", (_name, input, expected) => {
-    expect(step(input)).toBe(expected);
+    ["every topic done", { topics: [topic("a", "learned"), topic("b", "known")] }, "done", false],
+  ] as const)("offers one next step with %s", (_name, input, label, onHome) => {
+    expect(step(input)).toEqual({ label, onHome });
   });
 });
 

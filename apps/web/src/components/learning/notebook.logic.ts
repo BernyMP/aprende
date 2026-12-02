@@ -145,6 +145,17 @@ export function notebookNextStep(notebook: {
   return lesson === undefined ? { kind: "start", topic } : { kind: "resume", lesson, topic };
 }
 
+/** The lesson Home's Today offers: one on a named topic, to continue or start. */
+export function lessonToOffer(
+  step: NotebookNextStep,
+):
+  | Extract<NotebookNextStep, { kind: "start" }>
+  | (Extract<NotebookNextStep, { kind: "resume" }> & { readonly topic: LearningOutlineTopic })
+  | null {
+  if (step.kind === "start") return step;
+  return step.kind === "resume" && step.topic !== null ? { ...step, topic: step.topic } : null;
+}
+
 export function buildLessonMessage(topic: LearningOutlineTopic, notebook: string): string {
   const lines = [`I want to learn “${topic.title}” next, in my ${notebook} notebook.`];
   if (topic.summary) lines.push("", topic.summary);

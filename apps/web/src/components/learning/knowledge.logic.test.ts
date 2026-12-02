@@ -1,10 +1,13 @@
-import { ProjectId, ThreadId } from "@aprende/contracts";
+import { ProjectId, ThreadId, type LearningStudyToday } from "@aprende/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildPracticeMessage,
   defaultPracticeProjectId,
   propositionMatches,
+  reviewDueLabel,
+  reviewMinutes,
+  todaysStudy,
 } from "./knowledge.logic";
 
 describe("propositionMatches", () => {
@@ -73,5 +76,63 @@ describe("defaultPracticeProjectId", () => {
     expect(
       defaultPracticeProjectId([{ sourceThreadIds: [ThreadId.make("t-deleted")] }], sessions),
     ).toBeNull();
+  });
+});
+
+describe("todaysStudy", () => {
+  const notebook = (id: string) => ({ id: ProjectId.make(id) });
+  const idea = (id: string) => ({ id, name: id, statement: id });
+  const study = (overrides: Partial<LearningStudyToday> = {}): LearningStudyToday => ({
+    notebooks: [],
+    loose: { due: 0 },
+    secondsPerIdea: 90,
+    studiedDays: 3,
+    ...overrides,
+  });
+
+  it("shows nothing when nothing is due and no lesson is next, whatever was studied", () => {
+    expect(todaysStudy(study(), [notebook("maths")], false)).toBeNull();
+  });
+
+  it("shows a next lesson alone", () => {
+    expect(todaysStudy(study(), [notebook("maths")], true)).toEqual({ rows: [], otherDue: 0 });
+  });
+
+  it("orders rows as Home orders notebooks, and counts a notebook Home does not show as other", () => {
+    const result = todaysStudy(
+      study({
+        notebooks: [
+          { projectId: ProjectId.make("physics"), due: 2, batch: [idea("a"), idea("b")] },
+          { projectId: ProjectId.make("archived"), due: 4, batch: [idea("c")] },
+          { projectId: ProjectId.make("maths"), due: 1, batch: [idea("d")] },
+        ],
+        loose: { due: 3 },
+      }),
+      [notebook("maths"), notebook("music"), notebook("physics")],
+      false,
+    );
+    expect(result?.rows.map((row) => [row.notebook.id, row.due])).toEqual([
+      ["maths", 1],
+      ["physics", 2],
+    ]);
+    expect(result?.otherDue).toBe(7);
+  });
+});
+
+describe("review estimate", () => {
+  it.each([
+    { due: 1, label: "1 idea to review", minutes: 2 },
+    { due: 3, label: "3 ideas to review", minutes: 5 },
+    { due: 10, label: "10 ideas to review", minutes: 15 },
+    // One session takes ten, so the estimate does too.
+    { due: 24, label: "10 of 24 ideas to review", minutes: 15 },
+  ])("$due due at 90 s each: $label, about $minutes min", ({ due, label, minutes }) => {
+    expect(reviewDueLabel(due)).toBe(label);
+    expect(reviewMinutes(due, 90)).toBe(minutes);
+  });
+
+  it("rounds up to a whole minute, and says at least one", () => {
+    expect(reviewMinutes(1, 30)).toBe(1);
+    expect(reviewMinutes(3, 30)).toBe(2);
   });
 });

@@ -1,9 +1,10 @@
-import type {
-  EnvironmentId,
-  LearningKnowledgeView,
-  LearningProposition,
-  LearningReview,
-  ProjectId,
+import {
+  LEARNING_REVIEW_BATCH_SIZE,
+  type EnvironmentId,
+  type LearningKnowledgeView,
+  type LearningProposition,
+  type LearningReview,
+  type ProjectId,
 } from "@aprende/contracts";
 import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
 import { useAtomValue } from "@effect/atom-react";
@@ -27,7 +28,6 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SidebarInset } from "../ui/sidebar";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import {
-  REVIEW_BATCH_SIZE,
   defaultPracticeProjectId,
   dueForReview,
   propositionMatches,
@@ -136,7 +136,7 @@ function KnowledgeList(props: {
   };
 
   const selection = propositions.filter((proposition) => selected.has(proposition.id));
-  const reviewBatch = due.slice(0, REVIEW_BATCH_SIZE);
+  const reviewBatch = due.slice(0, LEARNING_REVIEW_BATCH_SIZE);
 
   const setDueOnly = (dueOnly: boolean) =>
     void navigate({ to: "/knowledge", search: dueOnly ? { view: "due" } : {}, replace: true });
