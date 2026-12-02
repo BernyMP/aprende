@@ -8,6 +8,8 @@ export const HTML_RENDER_MAX_HEIGHT = 2000;
 // page that grows with its frame, since vh units are rejected at publish.
 export const HTML_RENDER_MAX_FIT_HEIGHT = 20_000;
 export const HTML_RENDER_MAX_TITLE_LENGTH = 200;
+/** A page animates only this long after the reader's last input, or after it loads. */
+export const HTML_RENDER_IDLE_MS = 10_000;
 
 export interface HtmlRenderReference {
   readonly attachmentId: string;
@@ -230,6 +232,11 @@ export const HTML_RENDER_LAYOUT_GUIDE = [
   "T3 adds an overridable 8px html gutter for selection rings and shadows. Use fluid widths within it.",
   "A box that needs its own background gets 16px padding and var(--radius) corners. Give charts fixed pixel heights.",
   "Let content set the height. Do not use vh units or height:100% on html or body. Both are rejected or loop.",
+  "A page may be interactive: sliders, points to drag, a trace to step through.",
+  "Inline its script and style; the script is plain JavaScript with SVG or canvas. Load nothing from a CDN or any URL: the reader may be offline.",
+  "Its first state must already show the idea, before any input.",
+  `Animate only in response to input; the app pauses animation ${HTML_RENDER_IDLE_MS / 1000} seconds after the last input.`,
+  "Give every control a visible label, and make controls work at 360px wide with the theme variables.",
 ].join(" ");
 
 const HOST_CONTEXT_CHANGED_METHOD = "ui/notifications/host-context-changed";
@@ -362,6 +369,12 @@ function rootRule(theme: HtmlRenderTheme): string {
   return `:root{color-scheme:${theme.appearance};${declarations}}`;
 }
 
+// A frame requested while running always paints, so a first draw survives a late first paint.
+// Frames requested while idle are held until the next trusted input, and painted once when more
+// than HELD_FRAMES_MAX pile up; intervals skip their ticks. Page ids stay valid: cancel and clear go through the same maps.
+const HELD_FRAMES_MAX = 256;
+const IDLE_GUARD_SCRIPT = `(function(){var w=window,d=document,T=w.setTimeout,U=w.clearTimeout,R=w.requestAnimationFrame,C=w.cancelAnimationFrame,S=w.setInterval,z=false,t,n=0,h=0,W=w.innerWidth,A={},B={},P=[],Q=[];function f(i){B[i]=R.call(w,function(s){var c=A[i];delete A[i];delete B[i];if(c)c(s);});}function y(){z=true;P=d.getAnimations?d.getAnimations().filter(function(x){return x.playState==="running"&&x.effect&&x.effect.getComputedTiming().endTime===Infinity;}):[];P.forEach(function(x){x.pause();});Q=[].filter.call(d.querySelectorAll("svg"),function(s){return s.pauseAnimations&&!s.animationsPaused();});Q.forEach(function(s){s.pauseAnimations();});}function a(){U(t);t=T(y,${HTML_RENDER_IDLE_MS});if(!z)return;z=false;h=0;P.forEach(function(x){if(x.playState==="paused")x.play();});Q.forEach(function(s){s.unpauseAnimations();});for(var i in A)if(!B[i])f(i);}w.requestAnimationFrame=function(c){if(typeof c!=="function")return R.call(w,c);var i=++n,k;A[i]=c;if(!z)f(i);else if(++h>${HELD_FRAMES_MAX}){h=0;for(k in A)if(!B[k])f(k);}return i;};w.cancelAnimationFrame=function(i){if(B[i])C.call(w,B[i]);delete A[i];delete B[i];};w.setInterval=function(c){var g=[].slice.call(arguments);if(typeof c==="function")g[0]=function(){if(!z)c.apply(this,arguments);};return S.apply(w,g);};["pointerdown","pointermove","keydown","wheel","touchstart","input"].forEach(function(e){w.addEventListener(e,function(v){if(v.isTrusted)a();},{capture:true,passive:true});});w.addEventListener("resize",function(v){if(v.isTrusted&&w.innerWidth!==W){W=w.innerWidth;a();}});w.addEventListener("load",function(v){if(v.isTrusted)a();});d.addEventListener("visibilitychange",function(v){if(v.isTrusted&&!d.hidden)a();});a();})();`;
+
 // Apply overridable theme CSS before paint and strip the fragment before routing; framed navigation uses the client.
 // Forward shortcuts after page handlers; text fields retain their keys.
 const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("t3-theme"),n=0;if(!s)return;var b=${JSON.stringify(BASE_CSS)};function a(t){if(!t||typeof t!=="object"||!t.variables||typeof t.variables!=="object")return;var c=":root{color-scheme:"+(t.appearance==="light"?"light":"dark")+";";for(var k in t.variables){if(/^--[a-z0-9-]+$/.test(k))c+=k+":"+String(t.variables[k]).replace(/[;{}<>]/g,"")+";";}s.textContent=c+"}"+b;}try{var m=/[#&]${THEME_FRAGMENT_KEY}=([^&]*)/.exec(location.hash);if(m){a(JSON.parse(decodeURIComponent(m[1])));history.replaceState(history.state,"",location.pathname+location.search);}}catch(e){}window.addEventListener("message",function(e){var d=e.data,p=d&&d.params;if(d&&d.jsonrpc==="2.0"&&d.method===${JSON.stringify(HOST_CONTEXT_CHANGED_METHOD)}&&p&&p.styles)a({appearance:p.theme,variables:p.styles.variables});});document.addEventListener("click",function(e){var l=e.isTrusted?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null,u;if(!l)return;try{u=new URL(l.getAttribute("href"),document.baseURI);}catch(x){return;}if(!/^https?:$/.test(u.protocol)||u.href.split("#")[0]===location.href.split("#")[0])return;if(window.parent!==window){e.preventDefault();window.parent.postMessage({jsonrpc:"2.0",id:"t3-link-"+(++n),method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:u.href,metaKey:e.metaKey,ctrlKey:e.ctrlKey}},"*");}else{l.setAttribute("target","_blank");l.setAttribute("rel","noopener");}},true);if(window.parent!==window){var h,o,z=function(){var r=document.documentElement,v=Math.ceil(r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height);if(v===h)return;h=v;window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(SIZE_CHANGED_METHOD)},params:{height:v}},"*");};if(window.ResizeObserver){o=new ResizeObserver(z);o.observe(document.documentElement);}document.addEventListener("DOMContentLoaded",function(){if(o&&document.body)o.observe(document.body);z();});window.addEventListener("load",z);window.addEventListener("click",function(e){var t=e.composedPath()[0],u;if(!e.isTrusted||e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||!t||t.tagName!=="IMG"||t.closest("a[href],button"))return;u=t.currentSrc||t.src;if(u)setTimeout(function(){if(!e.defaultPrevented)window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(OPEN_IMAGE_METHOD)},params:{src:u,name:t.alt||t.title||""}},"*");});});var K=[],B=[],C=${JSON.stringify(EVENT_CODE_SHORTCUT_KEYS)};window.addEventListener("message",function(e){var d=e.data,p=d&&d.params;if(e.source===window.parent&&d&&d.jsonrpc==="2.0"&&d.method===${JSON.stringify(SHORTCUTS_METHOD)}&&p&&Array.isArray(p.shortcuts)&&Array.isArray(p.blocked)){K=p.shortcuts;B=p.blocked;}});window.addEventListener("keydown",function(e){var t=e.composedPath()[0],c=e.code||"",l=e.key.toLowerCase(),x=/^[a-z]$/.test(l)?[l]:[l,/^Key[A-Z]$/.test(c)?c.slice(3).toLowerCase():"",C.hasOwnProperty(c)?C[c]:""],f,m=function(s){return s&&s.metaKey===e.metaKey&&s.ctrlKey===e.ctrlKey&&s.shiftKey===e.shiftKey&&s.altKey===e.altKey&&x.indexOf(s.key)>-1;};if(!e.isTrusted||e.isComposing||e.getModifierState("AltGraph")&&!/^[a-z0-9]$/i.test(e.key)||t&&(t.isContentEditable||/^(?:INPUT|TEXTAREA|SELECT)$/.test(t.tagName))||!K.some(m)||B.some(m))return;f=function(v){window.removeEventListener("keydown",f);if(v!==e||e.defaultPrevented)return;e.preventDefault();window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(KEY_DOWN_METHOD)},params:{key:e.key,code:e.code,metaKey:e.metaKey,ctrlKey:e.ctrlKey,shiftKey:e.shiftKey,altKey:e.altKey,repeat:e.repeat}},"*");};window.addEventListener("keydown",f);setTimeout(function(){window.removeEventListener("keydown",f);});},true);}})();`;
@@ -376,7 +389,7 @@ function bootstrapMarkup(markup: string): string {
       ? ""
       : '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<style id="t3-theme">${defaultCss}</style>`,
-    `<script>${BOOTSTRAP_SCRIPT}</script>`,
+    `<script>${IDLE_GUARD_SCRIPT}${BOOTSTRAP_SCRIPT}</script>`,
   ].join("");
 }
 
