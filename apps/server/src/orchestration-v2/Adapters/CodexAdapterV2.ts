@@ -1569,11 +1569,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
     fileSystem,
     idAllocator,
     serverConfig,
-    // Optional so adapter test harnesses need no database; the server always provides it.
-    ...Option.match(yield* Effect.serviceOption(TutorInstructions.TutorInstructions), {
-      onNone: () => ({}),
-      onSome: (service) => ({ tutorInstructions: service.read }),
-    }),
+    ...(yield* TutorInstructions.adapterOption),
     continuationRequests,
     ...hooks,
   });

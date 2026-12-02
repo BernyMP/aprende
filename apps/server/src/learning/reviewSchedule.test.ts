@@ -4,10 +4,12 @@ import * as DateTime from "effect/DateTime";
 
 import { initialState, intervalDays, nextState } from "./fsrs.ts";
 import {
+  desiredRetention,
   migrateLeitner,
   NEW_REVIEW,
   nextReview,
   type ReviewRow,
+  reviewFreshness,
   reviewView,
 } from "./reviewSchedule.ts";
 
@@ -489,5 +491,61 @@ describe("nextReview", () => {
         ).toBeGreaterThanOrEqual(DAY_MS);
       },
     );
+  });
+});
+
+describe("reviewFreshness", () => {
+  const taught = "2026-11-01T12:00:00.000Z";
+  const cadences = ["daily", "fewTimesAWeek", "weekly", "occasionally"] as const;
+  const freshness = (
+    row: ReviewRow,
+    cadence: LearnerReturnCadence,
+    examSoon: boolean,
+    at: string,
+  ) =>
+    reviewFreshness({
+      row,
+      view: view({ createdAt: taught, row, cadence, examSoon, at }),
+      retention: desiredRetention(cadence, examSoon),
+      nowMs: Date.parse(at),
+    });
+  const solvedAt = (row: ReviewRow, cadence: LearnerReturnCadence, at: string) =>
+    nextReview({
+      row,
+      createdAt: taught,
+      due: true,
+      outcome: "solved",
+      hintsUsed: 0,
+      isRetest: false,
+      recognition: false,
+      targetCount: 1,
+      cadence,
+      now: at,
+    })!;
+  const later = (from: string, days: number) =>
+    DateTime.formatIso(DateTime.makeUnsafe(Date.parse(from) + days * DAY_MS));
+
+  it.each(cadences.flatMap((cadence) => [false, true].map((examSoon) => ({ cadence, examSoon }))))(
+    "$cadence, exam window open: $examSoon: fresh when just answered, fading in the last third of the wait, then due",
+    ({ cadence, examSoon }) => {
+      for (const start of [NEW_REVIEW, solvedAt(NEW_REVIEW, cadence, later(taught, 1))]) {
+        const answered = later(taught, 3);
+        const row = solvedAt(start, cadence, answered);
+        expect(freshness(row, cadence, examSoon, answered)).toBe("fresh");
+        const dueAt = view({ createdAt: taught, row, cadence, examSoon, at: answered }).dueAt;
+        const wait = Date.parse(dueAt) - Date.parse(answered);
+        const at = (fraction: number) => later(answered, (fraction * wait) / DAY_MS);
+        expect(freshness(row, cadence, examSoon, at(0.6))).toBe("fresh");
+        expect(freshness(row, cadence, examSoon, at(0.7))).toBe("fading");
+        expect(freshness(row, cadence, examSoon, dueAt)).toBe("due");
+      }
+    },
+  );
+
+  it("is untested until a first review, and fading while a snooze holds it past its wait", () => {
+    expect(freshness(NEW_REVIEW, "weekly", false, taught)).toBe("untested");
+    const row = solvedAt(NEW_REVIEW, "weekly", later(taught, 1));
+    const snoozed = { ...row, snoozedUntil: later(taught, 90) };
+    expect(freshness(snoozed, "weekly", false, later(taught, 60))).toBe("fading");
   });
 });

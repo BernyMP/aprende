@@ -167,6 +167,8 @@ export interface TutorOutline {
    * no suggestion waiting, and the session has neither planned nor had its outline dismissed.
    */
   readonly needsOutline: boolean;
+  /** The notebook's goal and exam date, when any is saved. */
+  readonly goal?: LearningNotebookGoal;
   /** What earlier sessions recorded, on the session's first outline read only. */
   readonly briefing?: string;
 }
@@ -291,8 +293,8 @@ export class LearningService extends Context.Service<
       input: LearningSetLessonTopicInput,
     ) => Effect.Effect<void, LearningError>;
     /**
-     * `deliverBriefing` adds the session briefing the first time it is asked for in a lesson
-     * on a notebook with an outline, and never again in that session.
+     * With `deliverBriefing`, a session's first outline read carries its briefing when it is a
+     * lesson on a notebook with an outline; no later read in that session ever does.
      */
     readonly tutorOutline: (
       threadId: ThreadId,
@@ -655,7 +657,9 @@ export const layer = Layer.effect(
     const changed = (threadId: ThreadId) => PubSub.publish(changes, threadId);
     const profileLock = yield* Semaphore.make(1);
     const goalLock = yield* Semaphore.make(1);
-    // The server runs on the learner's machine, so its zone is the learner's day.
+    // The server runs on the learner's machine, so its zone is the learner's day. A browser on
+    // another machine in another zone counts days in its own zone, so near midnight its exam
+    // countdown can differ by a day from the window the server holds reviews to.
     const zone = DateTime.zoneMakeLocal();
 
     const reviewColumns = sql.literal(
@@ -1984,6 +1988,15 @@ export const layer = Layer.effect(
       "LearningService.tutorOutline",
     )(function* (threadId, options) {
       const projectId = yield* threadProjectId(threadId);
+      // Claimed before the reply reaches the tutor, so an interrupted turn loses its briefing.
+      const firstRead =
+        options?.deliverBriefing === true &&
+        (yield* sql`
+          INSERT INTO learning_session_briefings (thread_id, delivered_at)
+          VALUES (${threadId}, ${yield* nowIso})
+          ON CONFLICT (thread_id) DO NOTHING
+          RETURNING thread_id
+        `.pipe(Effect.mapError(dbError("Could not read the outline.")))).length > 0;
       if (yield* managedFolders.isScratchProject(projectId))
         return {
           inNotebook: false,
@@ -2010,6 +2023,7 @@ export const layer = Layer.effect(
         JOIN orchestration_v2_projection_threads t ON t.thread_id = l.thread_id
         WHERE l.project_id = ${projectId} AND t.project_id = l.project_id AND t.deleted_at IS NULL
       `.pipe(Effect.mapError(read));
+      const goal = yield* readGoal(projectId).pipe(Effect.mapError(read));
       const view = {
         inNotebook: true,
         notebook: Option.isSome(project) ? project.value.title : null,
@@ -2025,28 +2039,20 @@ export const layer = Layer.effect(
           pending === null &&
           plan === null &&
           dismissed.length === 0,
+        ...(isEmptyGoal(goal) ? {} : { goal }),
       } satisfies TutorOutline;
       // A new notebook's setup session ends at its outline, so it has nothing to be briefed on.
-      if (
-        options?.deliverBriefing !== true ||
-        view.needsName ||
-        view.topics.length === 0 ||
-        (yield* sql`SELECT 1 FROM learning_session_briefings WHERE thread_id = ${threadId}`.pipe(
-          Effect.mapError(read),
-        )).length > 0
-      )
-        return view;
+      if (!firstRead || view.needsName || view.topics.length === 0) return view;
+      // A record that cannot be read costs the session its briefing, never its outline.
       const briefing = yield* briefingFor(threadId, projectId, view).pipe(
-        Effect.mapError(dbError("Could not read what earlier sessions recorded.")),
+        Effect.asSome,
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not build the session briefing.", cause).pipe(
+            Effect.as(Option.none<string>()),
+          ),
+        ),
       );
-      // Claimed after building, so two outline reads at once deliver it to one of them.
-      const claimed = yield* sql`
-        INSERT INTO learning_session_briefings (thread_id, delivered_at)
-        VALUES (${threadId}, ${yield* nowIso})
-        ON CONFLICT (thread_id) DO NOTHING
-        RETURNING thread_id
-      `.pipe(Effect.mapError(dbError("Could not save the briefing.")));
-      return claimed.length === 0 ? view : { ...view, briefing };
+      return Option.isSome(briefing) ? { ...view, briefing: briefing.value } : view;
     });
 
     const briefingFor = Effect.fn("LearningService.briefingFor")(function* (
@@ -2055,10 +2061,11 @@ export const layer = Layer.effect(
       outline: TutorOutline,
     ) {
       const topicOf = yield* topicOfLessons(projectId);
+      // Earlier sessions only: this one's record is already in the tutor's context.
       const assessments = (yield* sql<{ thread_id: string; assessment_json: string }>`
         SELECT a.thread_id, a.assessment_json FROM learning_assessments a
         JOIN orchestration_v2_projection_threads t ON t.thread_id = a.thread_id
-        WHERE t.project_id = ${projectId} AND t.deleted_at IS NULL
+        WHERE t.project_id = ${projectId} AND t.deleted_at IS NULL AND a.thread_id != ${threadId}
       `).map((row) => {
         const assessment = decodeAssessment(row.assessment_json);
         return {
@@ -2075,7 +2082,8 @@ export const layer = Layer.effect(
       }>`
         SELECT p.thread_id, p.targets_json, p.conclusion_json FROM learning_problems p
         JOIN orchestration_v2_projection_threads t ON t.thread_id = p.thread_id
-        WHERE t.project_id = ${projectId} AND p.conclusion_json IS NOT NULL
+        WHERE t.project_id = ${projectId} AND t.deleted_at IS NULL
+          AND p.thread_id != ${threadId} AND p.conclusion_json IS NOT NULL
       `).map((row) => ({
         threadId: row.thread_id,
         targets: decodeTargets(row.targets_json),
@@ -2089,9 +2097,9 @@ export const layer = Layer.effect(
         notebook: outline.notebook ?? "",
         topics: outline.topics,
         lessonTopicId: outline.lessonTopicId,
-        goal: yield* readGoal(projectId),
+        goal: outline.goal ?? {},
         today: calendarDay(nowMs, zone),
-        assessments: assessments.filter((entry) => entry.threadId !== threadId),
+        assessments,
         propositions: graph.flatMap(({ view }) => {
           const state = review.get(view.id);
           if (state === undefined) return [];
@@ -2105,9 +2113,7 @@ export const layer = Layer.effect(
                 return index === undefined ? [] : [index];
               }),
               retrievability: state.view.retrievability,
-              retention: state.retention,
-              due: state.view.due,
-              reviewed: state.row.lastReviewedAt !== null,
+              freshness: reviewFreshness({ ...state, nowMs }),
             },
           ];
         }),
@@ -2262,6 +2268,8 @@ export const layer = Layer.effect(
         }),
       ).pipe(Effect.mapError(dbError("Could not save the notebook's goal.")));
       yield* notebookChanged(projectId);
+      // The exam window moves the review of ideas other notebooks share.
+      if (patch.examDate !== undefined) yield* PubSub.publish(notebookChanges, null);
       return goal;
     });
 

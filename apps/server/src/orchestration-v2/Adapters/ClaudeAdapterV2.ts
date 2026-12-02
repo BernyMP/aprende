@@ -12325,11 +12325,7 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       environment: claudeEnvironment,
       attachmentsDir: serverConfig.attachmentsDir,
       stateDir: serverConfig.stateDir,
-      // Optional so adapter test harnesses need no database; the server always provides it.
-      ...Option.match(yield* Effect.serviceOption(TutorInstructions.TutorInstructions), {
-        onNone: () => ({}),
-        onSome: (service) => ({ tutorInstructions: service.read }),
-      }),
+      ...(yield* TutorInstructions.adapterOption),
       fileSystem,
       path,
       random,

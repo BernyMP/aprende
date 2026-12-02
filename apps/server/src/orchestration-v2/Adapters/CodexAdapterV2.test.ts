@@ -48,6 +48,7 @@ import { toolOutputImages } from "@aprende/shared/toolOutput";
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -74,6 +75,9 @@ import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
 import { learnerProfileSection } from "../../learning/learnerProfile.ts";
+import * as ServerConfig from "../../config.ts";
+import * as TutorInstructions from "../../learning/TutorInstructions.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { DEFAULT_TUTOR_PROMPT } from "../../learning/tutorPrompt.ts";
 import { TUTOR_MCP_TOOL_NAMES } from "@aprende/contracts";
 import { withCodexReplayChildMetadata } from "./CodexAdapterV2.testkit.ts";
@@ -1226,6 +1230,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         fileSystem,
         idAllocator,
         serverConfig,
+        ...(yield* TutorInstructions.adapterOption),
         continuationRequests: {
           offer: (request) =>
             Effect.sync(() => {
@@ -1572,6 +1577,65 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("teaches a notebook's session to the notebook's goal kind", () =>
+    Effect.gen(function* () {
+      const scenario = "notebook-goal-kind";
+      const sql = yield* SqlClient.SqlClient;
+      const now = "2026-11-05T00:00:00.000Z";
+      yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+        thread_id: `thread-${scenario}`,
+        project_id: "algebra",
+        title: "Lesson",
+        default_provider: "codex",
+        runtime_mode: "auto",
+        interaction_mode: "default",
+        created_at: now,
+        updated_at: now,
+        deleted_at: null,
+        payload_json: "{}",
+      })}`;
+      yield* sql`
+        INSERT INTO learning_notebook_goals (project_id, goal_kind, updated_at)
+        VALUES ('algebra', 'exam', ${now})
+      `;
+      const instructions: Array<unknown> = [];
+      yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario,
+          entries: codexReplayPreamble({
+            nativeThreadId: "notebook-goal-thread",
+            nativeTurnId: "unused",
+            prompt: "unused",
+          }).slice(0, 5),
+        }),
+        () => Effect.void,
+        (method, params) =>
+          Effect.sync(() => {
+            if (method === "thread/start" && Predicate.isObject(params))
+              instructions.push(params.developerInstructions);
+          }),
+      );
+      assert.lengthOf(instructions, 1);
+      assert.include(instructions[0], "They are preparing for an exam.");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        TutorInstructions.layer.pipe(
+          Layer.provideMerge(SqlitePersistence.layerMemory),
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-codex-tutor-" })),
+          Layer.provideMerge(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              McpProviderSessions.layer,
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
+          ),
         ),
       ),
     ),

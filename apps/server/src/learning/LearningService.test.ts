@@ -1983,7 +1983,17 @@ it.effect("keeps a goal per notebook, changes only what a patch names, and clear
         { projectId: ProjectId.make("chemistry") },
         { goalText: "Read papers" },
       );
+      // An exam date moves the review of ideas other notebooks share, so they hear of it too.
+      const chemistryShown = yield* Deferred.make<void>();
+      const chemistry = yield* learning.subscribeNotebook(ProjectId.make("chemistry")).pipe(
+        Stream.tap(() => Deferred.succeed(chemistryShown, undefined)),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.await(chemistryShown);
       yield* learning.setNotebookGoal({ projectId: algebra }, { examDate: "2027-01-08" });
+      assert.lengthOf(yield* Fiber.join(chemistry), 2);
       assert.deepEqual(yield* goalOf("algebra"), { ...saved, examDate: "2027-01-08" });
       assert.deepEqual(yield* goalOf("chemistry"), { goalText: "Read papers" });
 
@@ -2122,12 +2132,15 @@ it.effect("holds a notebook's ideas to 95% recall from three weeks before its ex
   }),
 );
 
-it.effect("briefs a lesson once, on its first outline read, across a restart", () =>
+it.effect("briefs a session on its first outline read or never, across a restart", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const sent = yield* Ref.make<ReadonlyArray<string>>([]);
       const projectId = ProjectId.make("project-learning");
       const setupThread = ThreadId.make("thread-setup");
+      const earlyThread = ThreadId.make("thread-early");
+      const thirdThread = ThreadId.make("thread-third");
+      const lateThread = ThreadId.make("thread-late");
       const database = Layer.succeedContext(
         yield* Layer.build(SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer))),
       );
@@ -2135,12 +2148,35 @@ it.effect("briefs a lesson once, on its first outline read, across a restart", (
         const learning = yield* LearningService.LearningService;
         return (yield* learning.tutorOutline(id, { deliverBriefing: true })).briefing;
       });
+      const misconceptionOn = Effect.fn(function* (id: ThreadId, target: string) {
+        const learning = yield* LearningService.LearningService;
+        const { problemId } = yield* learning.poseProblem(id, {
+          ...problemDraft,
+          targets: [target],
+        });
+        yield* learning.submitSolution({ threadId: id, problemId, text: "Work.", gaveUp: false });
+        yield* learning.concludeProblem(id, {
+          problemId,
+          outcome: "missed",
+          verdict: "Thinks a span is a line.",
+          retest: false,
+          missType: "misconception",
+        });
+      });
 
       yield* Effect.gen(function* () {
         const learning = yield* LearningService.LearningService;
-        for (const id of [threadId, otherThreadId, setupThread]) yield* insertThread(id, projectId);
-        // Nothing to brief on before the notebook has an outline, and nothing is used up.
-        assert.isUndefined(yield* briefingOf(threadId));
+        for (const id of [
+          threadId,
+          otherThreadId,
+          setupThread,
+          earlyThread,
+          thirdThread,
+          lateThread,
+        ])
+          yield* insertThread(id, projectId);
+        // A first read with nothing to brief on uses the session's turn.
+        assert.isUndefined(yield* briefingOf(earlyThread));
         yield* learning.editOutline({
           projectId,
           ops: [
@@ -2151,15 +2187,20 @@ it.effect("briefs a lesson once, on its first outline read, across a restart", (
         const [spans, eigen] = (yield* learning.tutorOutline(threadId)).topics;
         yield* learning.setLessonTopic({ projectId, threadId: otherThreadId, topicId: spans!.id });
         yield* learning.setLessonTopic({ projectId, threadId, topicId: eigen!.id });
-        yield* learning.recordGraph(otherThreadId, {
+        const [span] = (yield* learning.recordGraph(otherThreadId, {
           propositions: [{ key: "span", name: "Span", statement: "All combinations." }],
           chains: [],
-        });
+        })).propositions;
         yield* learning.finishMeasuring(otherThreadId, {
           goal: "Spans",
           strands: [{ name: "Spans", level: "partial", breaksAt: "parallel vectors" }],
         });
+        // Seen in two earlier sessions, and in this one, which does not count.
+        for (const id of [otherThreadId, thirdThread, threadId])
+          yield* misconceptionOn(id, span!.id);
+        assert.isUndefined((yield* learning.tutorOutline(threadId)).goal);
         yield* learning.setNotebookGoal({ projectId }, { examDate: "2026-12-18" });
+        assert.deepEqual((yield* learning.tutorOutline(threadId)).goal, { examDate: "2026-12-18" });
 
         // Only a read that delivers it takes it.
         assert.isUndefined((yield* learning.tutorOutline(threadId)).briefing);
@@ -2168,11 +2209,13 @@ it.effect("briefs a lesson once, on its first outline read, across a restart", (
         for (const part of [
           "Topic 2 of 2: “Eigenvectors”",
           "Exam on 2026-12-18",
-          "breaks at parallel vectors",
+          "breaks at “parallel vectors”",
           "- “Span”",
+          "- “Span”, 2 sessions: “Thinks a span is a line.”",
         ])
           assert.include(briefing, part);
         assert.isUndefined(yield* briefingOf(threadId));
+        assert.isUndefined(yield* briefingOf(earlyThread));
         // Each session gets its own.
         assert.isDefined(yield* briefingOf(otherThreadId));
       }).pipe(Effect.provide(makeLayer(sent, { database })));
@@ -2184,10 +2227,17 @@ it.effect("briefs a lesson once, on its first outline read, across a restart", (
         Effect.provide(makeLayer(sent, { database, notebook: { title: NEW_NOTEBOOK_TITLE } })),
       );
 
-      // A restarted server does not repeat it, and a session that was not briefed still is.
+      // A restarted server repeats none, not even to the setup session once it is named.
       yield* Effect.gen(function* () {
         assert.isUndefined(yield* briefingOf(threadId));
-        assert.isDefined(yield* briefingOf(setupThread));
+        assert.isUndefined(yield* briefingOf(setupThread));
+        // A record that cannot be read costs the briefing, never the outline.
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO learning_assessments (thread_id, assessment_json) VALUES (${thirdThread}, '{')`;
+        const learning = yield* LearningService.LearningService;
+        const late = yield* learning.tutorOutline(lateThread, { deliverBriefing: true });
+        assert.equal(late.topics.length, 2);
+        assert.isUndefined(late.briefing);
       }).pipe(Effect.provide(makeLayer(sent, { database })));
     }),
   ),

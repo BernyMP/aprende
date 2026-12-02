@@ -3,6 +3,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -44,3 +45,13 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(TutorInstructions, make);
+
+/** An adapter's `tutorInstructions` option. Optional so adapter test harnesses need no database. */
+export const adapterOption = Effect.serviceOption(TutorInstructions).pipe(
+  Effect.map(
+    Option.match({
+      onNone: () => ({}),
+      onSome: (service) => ({ tutorInstructions: service.read }),
+    }),
+  ),
+);

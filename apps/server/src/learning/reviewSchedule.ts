@@ -232,23 +232,27 @@ export function nextReview(input: {
   return reviewed({ stability: row.stability ?? stabilityForInterval(firstDays, retention) });
 }
 
-/** How a proposition stands for review, as the notebook shows it per topic. */
+/** How a proposition stands for review: the notebook's topic label and the session briefing. */
 export type ReviewFreshness = "due" | "fading" | "untested" | "fresh";
 
-/** A reviewed idea falling due within this many days is fading. */
-const FADING_DAYS = 3;
+/** The share of a wait after which a reviewed idea is fading. */
+const FADING_FROM = 2 / 3;
 
+/**
+ * Due when its review is due; untested until its first review; fading in the last third of the
+ * wait since its last review, or below its target recall while a snooze holds it; else fresh.
+ * So an idea just answered is fresh, whatever the cadence or an exam window asks.
+ */
 export function reviewFreshness(input: {
   readonly row: ReviewRow;
   readonly view: LearningReview;
   readonly retention: number;
   readonly nowMs: number;
 }): ReviewFreshness {
-  if (input.view.due) return "due";
-  if (input.row.lastReviewedAt === null) return "untested";
-  // Below its target and not due only while snoozed.
-  return input.view.retrievability < input.retention ||
-    Date.parse(input.view.dueAt) - input.nowMs <= FADING_DAYS * DAY_MS
-    ? "fading"
-    : "fresh";
+  const { row, view } = input;
+  if (view.due) return "due";
+  if (row.lastReviewedAt === null) return "untested";
+  const from = Date.parse(row.lastReviewedAt);
+  const elapsed = (input.nowMs - from) / (Date.parse(view.dueAt) - from);
+  return elapsed >= FADING_FROM || view.retrievability < input.retention ? "fading" : "fresh";
 }

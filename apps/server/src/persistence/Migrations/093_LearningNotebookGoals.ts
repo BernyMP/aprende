@@ -22,4 +22,9 @@ export default Effect.gen(function* () {
       delivered_at TEXT NOT NULL
     )
   `;
+  // Sessions from before briefings existed are past their first outline read.
+  yield* sql`
+    INSERT INTO learning_session_briefings (thread_id, delivered_at)
+    SELECT thread_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM orchestration_v2_projection_threads
+  `;
 });

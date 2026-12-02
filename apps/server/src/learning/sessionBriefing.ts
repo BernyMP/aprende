@@ -10,6 +10,7 @@ import {
 import { foldSearchQuery } from "@aprende/shared/paletteSearch";
 
 import { daysUntil } from "./notebookGoals.ts";
+import type { ReviewFreshness } from "./reviewSchedule.ts";
 
 /** The most a briefing may take in the tutor's context, in UTF-8 bytes. */
 export const BRIEFING_MAX_BYTES = 1_600;
@@ -47,11 +48,9 @@ export interface BriefingInput {
     readonly createdAt: string;
     /** Outline positions of the topics whose lessons recorded it. */
     readonly topicIndexes: ReadonlyArray<number>;
+    /** Orders ideas of equal relevance, least likely recalled first. */
     readonly retrievability: number;
-    /** The recall its reviews are held to. */
-    readonly retention: number;
-    readonly due: boolean;
-    readonly reviewed: boolean;
+    readonly freshness: ReviewFreshness;
   }>;
   /** Misconceptions as sessions recorded them; the same key in two sessions recurs. */
   readonly misconceptions: ReadonlyArray<{
@@ -111,11 +110,20 @@ export function recordedMisconceptions(input: {
   return [...fromProblems, ...fromStrands];
 }
 
+// Long enough for real titles and phrases; the byte cap and section trimming control size.
+const CLIP = { notebook: 60, title: 100, listTitle: 60, name: 80, phrase: 150, goal: 120 } as const;
+
+/** Whole words up to `max` code points, then an ellipsis; text that fits is left alone. */
 const clip = (text: string, max: number) => {
   const chars = Array.from(text.replace(/\s+/g, " ").trim());
-  return chars.length <= max ? chars.join("") : `${chars.slice(0, max - 1).join("")}…`;
+  if (chars.length <= max) return chars.join("");
+  const cut = chars.slice(0, max - 1).join("");
+  const space = cut.lastIndexOf(" ");
+  const words = space >= cut.length * 0.6 ? cut.slice(0, space) : cut;
+  return `${words.replace(/[\s,;:.(\-–—]+$/u, "")}…`;
 };
-const quote = (text: string, max = 60) => `“${clip(text, max)}”`;
+/** Quoted, with any quote marks inside made plain so the quote ends where it should. */
+const quote = (text: string, max: number) => `“${clip(text.replace(/[“”"]/g, "'"), max)}”`;
 
 const STATUS: Record<LearningTopicStatus, string> = {
   todo: "to do",
@@ -125,47 +133,54 @@ const STATUS: Record<LearningTopicStatus, string> = {
 
 const GOAL_KIND: Record<LearnerGoalKind, string> = {
   understanding: "deep understanding",
-  exam: "an exam",
+  exam: "exam preparation",
   skill: "a skill to use",
   gist: "the gist",
 };
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-function positionLines(input: BriefingInput): Array<string> {
+function openingLines(input: BriefingInput): Array<string> {
   const { topics } = input;
+  const header = `Briefing from earlier sessions in the ${quote(input.notebook, CLIP.notebook)} notebook:`;
   const index = topics.findIndex((topic) => topic.id === input.lessonTopicId);
   const topic = topics[index];
   if (topic === undefined)
     return [
+      header,
       `This lesson is on no outline topic. The outline has ${plural(topics.length, "topic")}.`,
     ];
   const earlier = Math.max(0, topic.lessons - 1);
-  const lines = [
-    `Topic ${index + 1} of ${topics.length}: ${quote(topic.title, 50)} (${STATUS[topic.status]}, ${plural(earlier, "earlier lesson")}).`,
+  return [
+    header,
+    `Topic ${index + 1} of ${topics.length}: ${quote(topic.title, CLIP.title)} (${STATUS[topic.status]}, ${plural(earlier, "earlier lesson")}).`,
   ];
+}
+
+function positionLines(input: BriefingInput): Array<string> {
+  const { topics } = input;
+  const index = topics.findIndex((topic) => topic.id === input.lessonTopicId);
+  if (index === -1) return [];
+  const lines: Array<string> = [];
   const before = topics.slice(Math.max(0, index - MAX_TOPICS_BEFORE), index);
   if (before.length > 0)
     lines.push(
-      `Before it: ${before.map((entry) => `${quote(entry.title, 30)} (${STATUS[entry.status]})`).join(", ")}.`,
+      `Before it: ${before.map((entry) => `${quote(entry.title, CLIP.listTitle)} (${STATUS[entry.status]})`).join(", ")}`,
     );
   const next = topics[index + 1];
-  if (next !== undefined) lines.push(`Next: ${quote(next.title, 30)}.`);
+  if (next !== undefined) lines.push(`Next: ${quote(next.title, CLIP.listTitle)}`);
   return lines;
 }
 
 function goalLines(input: BriefingInput): Array<string> {
   const { goal } = input;
   const lines: Array<string> = [];
-  if (goal.goalText !== undefined || goal.goalKind !== undefined)
+  const kind = goal.goalKind === undefined ? undefined : GOAL_KIND[goal.goalKind];
+  if (goal.goalText !== undefined)
     lines.push(
-      `Goal: ${[
-        goal.goalText === undefined ? null : clip(goal.goalText, 80),
-        goal.goalKind === undefined ? null : `(after ${GOAL_KIND[goal.goalKind]})`,
-      ]
-        .filter((part) => part !== null)
-        .join(" ")}.`,
+      `${kind === undefined ? "Goal" : `Goal (${kind})`}: ${quote(goal.goalText, CLIP.goal)}`,
     );
+  else if (kind !== undefined) lines.push(`Goal: ${kind}`);
   if (goal.examDate !== undefined) {
     const left = daysUntil(goal.examDate, input.today);
     lines.push(
@@ -192,18 +207,22 @@ function assessmentLines(input: BriefingInput): Array<string> {
   const strands = last.strands
     .map((strand) => {
       const parts = [
-        isBlankStrandPhrase(strand.breaksAt) ? null : `breaks at ${clip(strand.breaksAt!, 90)}`,
+        isBlankStrandPhrase(strand.breaksAt)
+          ? null
+          : `breaks at ${quote(strand.breaksAt!, CLIP.phrase)}`,
         isBlankStrandPhrase(strand.misconceptions)
           ? null
-          : `misconception: ${clip(strand.misconceptions!, 90)}`,
+          : `misconception: ${quote(strand.misconceptions!, CLIP.phrase)}`,
       ].filter((part) => part !== null);
-      return parts.length === 0 ? null : `- ${quote(strand.name, 50)}: ${parts.join("; ")}.`;
+      return parts.length === 0
+        ? null
+        : `- ${quote(strand.name, CLIP.listTitle)}: ${parts.join("; ")}`;
     })
     .filter((line) => line !== null)
     .slice(0, MAX_STRANDS);
   if (strands.length === 0) return [];
   const topic = input.topics.find((entry) => entry.id === last.topicId);
-  const where = topic === undefined ? "" : `, ${quote(topic.title, 40)}`;
+  const where = topic === undefined ? "" : `, ${quote(topic.title, CLIP.listTitle)}`;
   return [`Last starting point measured (${last.updatedAt.slice(0, 10)}${where}):`, ...strands];
 }
 
@@ -218,6 +237,14 @@ function relevance(input: BriefingInput, topicIndexes: ReadonlyArray<number>) {
     : { group: 1, distance: here - Math.max(...earlier) };
 }
 
+const FRESHNESS_TAG: Record<ReviewFreshness, string> = {
+  due: ", due",
+  fading: ", fading",
+  untested: ", never reviewed",
+  fresh: "",
+};
+
+/** Each idea once: the fading ones this lesson builds on, then the rest, most relevant first. */
 function propositionSections(input: BriefingInput) {
   const ranked = input.propositions
     .map((proposition) => ({ proposition, ...relevance(input, proposition.topicIndexes) }))
@@ -229,17 +256,13 @@ function propositionSections(input: BriefingInput) {
         right.proposition.createdAt.localeCompare(left.proposition.createdAt) ||
         left.proposition.id.localeCompare(right.proposition.id),
     );
-  const held = ranked.slice(0, MAX_PROPOSITIONS).map(({ proposition }) => {
-    const state = proposition.due ? ", due" : proposition.reviewed ? "" : ", never reviewed";
-    return `- ${quote(proposition.name)} (${proposition.id})${state}`;
-  });
   // Without a topic, everything the notebook recorded comes before this lesson.
   const hasTopic = input.topics.some((topic) => topic.id === input.lessonTopicId);
   const fading = ranked
     .filter(
       ({ proposition, group }) =>
         (!hasTopic || group < 2) &&
-        (proposition.due || proposition.retrievability < proposition.retention),
+        (proposition.freshness === "due" || proposition.freshness === "fading"),
     )
     .toSorted(
       (left, right) =>
@@ -247,16 +270,27 @@ function propositionSections(input: BriefingInput) {
         left.proposition.id.localeCompare(right.proposition.id),
     )
     .slice(0, MAX_FADING)
-    .map(({ proposition }) => `- ${quote(proposition.name)} (${proposition.id})`);
+    .map(({ proposition }) => proposition);
+  const warmed = new Set(fading.map((proposition) => proposition.id));
+  const held = ranked
+    .filter(({ proposition }) => !warmed.has(proposition.id))
+    .slice(0, MAX_PROPOSITIONS)
+    .map(
+      ({ proposition }) =>
+        `- ${quote(proposition.name, CLIP.name)}${FRESHNESS_TAG[proposition.freshness]}`,
+    );
   return {
-    held: held.length === 0 ? [] : ["Recorded in this notebook, most relevant first:", ...held],
     fading:
       fading.length === 0
         ? []
         : [
-            "Fading prerequisites this topic builds on. Make your first measure question ask them to recall one, without restating it first; repair a miss before teaching:",
-            ...fading,
+            hasTopic
+              ? "Fading prerequisites this topic builds on. Make your first measure question ask them to recall one, without restating it first; repair a miss before teaching:"
+              : "Fading ideas from this notebook. Make your first measure question ask them to recall one, without restating it first; repair a miss before teaching:",
+            ...fading.map((proposition) => `- ${quote(proposition.name, CLIP.name)}`),
           ],
+    held:
+      held.length === 0 ? [] : ["Also recorded in this notebook, most relevant first:", ...held],
   };
 }
 
@@ -279,7 +313,7 @@ function misconceptionLines(input: BriefingInput): Array<string> {
     .slice(0, MAX_MISCONCEPTIONS)
     .map(
       ({ latest, sessions }) =>
-        `- ${quote(latest.label, 50)}, ${sessions} sessions: ${clip(latest.text, 100)}`,
+        `- ${quote(latest.label, CLIP.listTitle)}, ${sessions} sessions: ${quote(latest.text, CLIP.phrase)}`,
     );
   return recurring.length === 0
     ? []
@@ -292,31 +326,35 @@ const GUARD =
 const bytes = (lines: ReadonlyArray<string>) => Buffer.byteLength(lines.join("\n"), "utf8");
 
 /**
- * What earlier sessions in this notebook recorded, for the tutor at the start of a session.
- * Sections come in priority order; past `BRIEFING_MAX_BYTES` the lowest one loses its last line
- * first, a section left with only its heading goes, and the opening and the guard always stay.
+ * What earlier sessions in this notebook recorded. Past `BRIEFING_MAX_BYTES` the lowest-priority
+ * section loses its last line first, a heading left alone goes, and the opening and guard stay.
+ * Highest first: goal, fading, starting point, misconceptions, nearby topics, other ideas.
  */
 export function sessionBriefing(input: BriefingInput): string {
-  const { held, fading } = propositionSections(input);
-  const opening = [
-    `Briefing from earlier sessions in the ${quote(input.notebook, 30)} notebook:`,
-    ...positionLines(input),
+  const { fading, held } = propositionSections(input);
+  const goal = { lines: goalLines(input), headed: false };
+  const warmUp = { lines: fading, headed: true };
+  const assessment = { lines: assessmentLines(input), headed: true };
+  const misconceptions = { lines: misconceptionLines(input), headed: true };
+  const position = { lines: positionLines(input), headed: false };
+  const recorded = { lines: held, headed: true };
+  const byPriority = [goal, warmUp, assessment, misconceptions, position, recorded];
+  const all = () => [
+    ...openingLines(input),
+    ...position.lines,
+    ...goal.lines,
+    ...assessment.lines,
+    ...warmUp.lines,
+    ...misconceptions.lines,
+    ...recorded.lines,
+    GUARD,
   ];
-  // Lowest priority last.
-  const sections = [
-    goalLines(input),
-    assessmentLines(input),
-    held,
-    fading,
-    misconceptionLines(input),
-  ];
-  const all = () => [...opening, ...sections.flat(), GUARD];
   while (bytes(all()) > BRIEFING_MAX_BYTES) {
-    const lowest = sections.findLast((section) => section.length > 0);
+    const lowest = byPriority.findLast((section) => section.lines.length > 0);
     if (lowest === undefined) break;
-    lowest.pop();
-    // A list's heading says nothing alone; the goal section has none.
-    if (lowest.length === 1 && lowest !== sections[0]) lowest.pop();
+    lowest.lines.pop();
+    // A list's heading says nothing alone.
+    if (lowest.headed && lowest.lines.length === 1) lowest.lines.pop();
   }
   return all().join("\n");
 }
