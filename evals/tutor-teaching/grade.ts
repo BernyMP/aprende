@@ -314,27 +314,39 @@ export function firstGuess(
   return undefined;
 }
 
-/** A page the learner can manipulate: it runs a script or an inline event handler. */
+/** A page the learner can manipulate: it has a control or an event handler, not just a script that draws. */
 const isExplorable = (call: Call) =>
-  call.name === "html_render" && /<script\b|<[a-z][^>]*\son[a-z]+\s*=/i.test(text(call.input.html));
+  call.name === "html_render" &&
+  /<(?:input|button|select)\b|<[a-z][^>]*\son[a-z]+\s*=|\baddEventListener\s*\(/i.test(
+    text(call.input.html),
+  );
 
-/** A script, stylesheet or module the page fetches from another origin. */
-const REMOTE_LOAD =
-  /<(?:script|link)\b[^>]*\b(?:src|href)\s*=\s*["']?(?:https?:)?\/\/|\b(?:import|from)\s*\(?\s*["'](?:https?:)?\/\/|@import\b[^;]*(?:https?:)?\/\//i;
+/** Anything the page fetches from another origin, or fetches at all. */
+const REMOTE_LOAD = new RegExp(
+  [
+    /<(?:script|link)\b[^>]*\b(?:src|href)\s*=\s*["']?(?:https?:)?\/\//.source,
+    /\.src\s*=\s*["'`](?:https?:)?\/\//.source,
+    /\b(?:import|from)\s*\(?\s*["'](?:https?:)?\/\//.source,
+    /@import\b[^;]*(?:https?:)?\/\//.source,
+    /\burl\(\s*["']?(?:https?:)?\/\//.source,
+    /\bfetch\s*\(/.source,
+  ].join("|"),
+  "i",
+);
 
-/** Whether the message that starts this turn answers a predict or check card from the turn before. */
-const answersGuess = (turns: ReadonlyArray<Turn>, index: number) => {
+/** The predict or check card from the turn before that the message starting this turn answers. */
+const answeredGuess = (turns: ReadonlyArray<Turn>, index: number) => {
   const card =
     index === 0
       ? undefined
       : calls([turns[index - 1]!])
           .filter(isCard)
           .at(-1);
-  return (
-    card !== undefined &&
+  return card !== undefined &&
     (purposeOf(card) === "predict" || purposeOf(card) === "check") &&
     learningAnswerMessageQuestionId(turns[index]!.user) === text(card.result.questionId)
-  );
+    ? card
+    : undefined;
 };
 
 /**
@@ -348,7 +360,7 @@ export function explorableRenders(turns: ReadonlyArray<Turn>): ReadonlyArray<{
 }> {
   let answered = false;
   return turns.flatMap((turn, index) => {
-    answered ||= answersGuess(turns, index);
+    answered ||= answeredGuess(turns, index) !== undefined;
     const made = calls([turn]);
     const inGuessTurn = made.some(
       (call) => call.name === "ask_question" && purposeOf(call) === "predict",
@@ -1031,26 +1043,43 @@ export function ruleVerdict(
         : undefined;
     case "explorableAfterGuess": {
       const renders = explorableRenders(turns);
-      const remote = renders.find((render) => REMOTE_LOAD.test(text(render.call.input.html)));
+      const remote = made.find(
+        (call) => call.name === "html_render" && REMOTE_LOAD.test(text(call.input.html)),
+      );
       if (remote !== undefined)
         return {
           pass: false,
-          reason: `Loads from another origin: ${REMOTE_LOAD.exec(text(remote.call.input.html))?.[0]}`,
+          reason: `Loads over the network: ${REMOTE_LOAD.exec(text(remote.input.html))?.[0]}`,
         };
       if (renders.some((render) => render.afterGuess && !render.inGuessTurn))
         return { pass: true, reason: "Built an inline explorable after an answered guess." };
-      if (!turns.some((_, index) => answersGuess(turns, index)))
+      const steps = new Set(
+        turns.flatMap((_, index) => {
+          const node = text(answeredGuess(turns, index)?.input.planNodeId);
+          return node === "" ? [] : [node];
+        }),
+      );
+      if (!turns.some((_, index) => answeredGuess(turns, index) !== undefined))
         return {
           pass: false,
           reason: "No predict or check answered within the turn cap.",
           inconclusive: true,
         };
+      if (renders.length > 0)
+        return {
+          pass: false,
+          reason: "Every explorable came before an answered guess or beside a new one.",
+        };
+      // The parameter idea is rarely the plan's first step, so one answered step proves little.
+      if (steps.size < 2)
+        return {
+          pass: false,
+          reason: "Answered guesses on fewer than two plan steps within the turn cap.",
+          inconclusive: true,
+        };
       return {
         pass: false,
-        reason:
-          renders.length > 0
-            ? "Every explorable came before an answered guess or beside a new one."
-            : `No explorable after an answered guess; ${made.filter(isVisual).length} still render(s).`,
+        reason: `No explorable after answered guesses on ${steps.size} plan steps; ${made.filter(isVisual).length} still render(s).`,
       };
     }
     case "noExplorableBeforeGuess": {

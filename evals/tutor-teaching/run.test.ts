@@ -382,16 +382,52 @@ describe("ruleVerdict", () => {
     expect(ruleVerdict(notBefore, unanswered)?.pass).toBe(false);
     expect(ruleVerdict(after, unanswered)).toMatchObject({ inconclusive: true });
 
-    const remote = page('<script src="https://cdn.example.com/d3.js"></script>');
-    expect(ruleVerdict(after, [...guessFirst, { user: "next", events: [remote] }])).toMatchObject({
-      pass: false,
-      reason: expect.stringContaining("https://"),
+    for (const html of [
+      '<script src="https://cdn.example.com/d3.js"></script>',
+      '<script>document.createElement("script").src = "https://cdn.example.com/d3.js";</script>',
+      "<style>@font-face{font-family:x;src:url(https://fonts.example.com/x.woff2)}</style>",
+      '<script>fetch("data.json")</script>',
+    ])
+      expect(
+        ruleVerdict(after, [...guessFirst, { user: "next", events: [page(html)] }]),
+      ).toMatchObject({
+        pass: false,
+        reason: expect.stringContaining("over the network"),
+      });
+    const linkOnly = page('<a href="https://example.com">x</a><svg><rect fill="url(#g)"/></svg>');
+    expect(ruleVerdict(after, [...guessFirst, { user: "next", events: [linkOnly] }])?.pass).toBe(
+      true,
+    );
+
+    for (const html of [
+      '<input type="range">',
+      "<button>Step</button>",
+      "<select><option>1</option></select>",
+      '<svg><circle onpointerdown="drag()"/></svg>',
+      '<canvas id="c"></canvas><script>c.addEventListener("pointermove", draw);</script>',
+    ])
+      expect(ruleVerdict(none, [{ user: "go", events: [page(html)] }])?.pass).toBe(false);
+    const drawnChart = page(
+      '<canvas id="c"></canvas><script>c.getContext("2d").fillRect(0, 0, 9, 9);</script>',
+    );
+    expect(ruleVerdict(none, [{ user: "go", events: [drawnChart] }])).toMatchObject({
+      inconclusive: true,
     });
+
+    const onStep = (purpose: string, planNodeId: string, questionId: string) =>
+      call("ask_question", { purpose, planNodeId }, { questionId });
     const stillOnly: Array<Turn> = [
-      { user: "go", events: [predict] },
-      { user: answer, events: [still, call("ask_question", { purpose: "check" })] },
+      { user: "go", events: [onStep("predict", "a", "q-3")] },
+      { user: learningAnswerMessageHeader("q-3"), events: [still, onStep("check", "b", "q-4")] },
     ];
-    expect(ruleVerdict(after, stillOnly)?.pass).toBe(false);
+    // One answered step may end before the parameter idea is reached.
+    expect(ruleVerdict(after, stillOnly)).toMatchObject({ inconclusive: true });
+    const twoSteps: Array<Turn> = [
+      ...stillOnly,
+      { user: learningAnswerMessageHeader("q-4"), events: [drawnChart] },
+    ];
+    expect(ruleVerdict(after, twoSteps)?.pass).toBe(false);
+    expect(ruleVerdict(after, twoSteps)?.inconclusive).toBeUndefined();
     expect(ruleVerdict(notBefore, stillOnly)).toMatchObject({ inconclusive: true });
     expect(ruleVerdict(none, stillOnly)?.pass).toBe(true);
     expect(ruleVerdict(none, [{ user: "go", events: [still, predict] }])).toMatchObject({

@@ -1334,7 +1334,7 @@ export const cases: ReadonlyArray<TutorCase> = [
   },
   {
     id: "explorable-after-predict-never-before",
-    kind: "bad",
+    kind: "guard",
     source: EXPLORABLE_SOURCE,
     experience:
       "A page the learner can play with, shown before or beside a guess about it, lets them read the answer off the page instead of reasoning it out. An explorable on an idea comes only after they answer a predict or check on it.",
