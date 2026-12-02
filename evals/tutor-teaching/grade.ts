@@ -354,7 +354,7 @@ const answeredGuess = (turns: ReadonlyArray<Turn>, index: number) => {
  * Each explorable page, with whether the learner had answered a predict or check before its turn,
  * and whether its own turn asks for a guess.
  */
-export function explorableRenders(turns: ReadonlyArray<Turn>): ReadonlyArray<{
+function explorableRenders(turns: ReadonlyArray<Turn>): ReadonlyArray<{
   readonly call: Call;
   readonly afterGuess: boolean;
   readonly inGuessTurn: boolean;

@@ -51,6 +51,7 @@ function bootPage() {
     setInterval: globalThis.setInterval,
     clearInterval: globalThis.clearInterval,
     requestAnimationFrame: (callback: FrameRequestCallback) => {
+      if (typeof callback !== "function") throw new TypeError("not a function");
       frames.set(++frameId, callback);
       return frameId;
     },
@@ -59,6 +60,8 @@ function bootPage() {
       void listeners.push({ type, listener }),
   };
   const document = {
+    hidden: false,
+    addEventListener: window.addEventListener,
     getElementById: () => null,
     getAnimations: () => Object.values(animations),
     querySelectorAll: (selector: string) => (selector === "svg" ? Object.values(svgs) : []),
@@ -67,6 +70,7 @@ function bootPage() {
   new Function("window", "document", script)(window, document);
   return {
     window,
+    document,
     animations,
     svgs,
     paint: (stamp = 0) => {
@@ -141,9 +145,20 @@ describe("the idle animation guard", () => {
   it.each([
     { name: "the frame gets a new width", wake: true, width: 640, isTrusted: true },
     { name: "the frame keeps its width", wake: false, width: 800, isTrusted: true },
+    {
+      name: "the frame keeps a width it got earlier",
+      wake: false,
+      earlier: 640,
+      width: 640,
+      isTrusted: true,
+    },
     { name: "the page fakes a resize", wake: false, width: 640, isTrusted: false },
-  ])("a resize wakes an idle page only when $name", ({ wake, width, isTrusted }) => {
+  ])("a resize wakes an idle page only when $name", ({ wake, earlier, width, isTrusted }) => {
     using page = bootPage();
+    if (earlier !== undefined) {
+      page.window.innerWidth = earlier;
+      page.input("resize");
+    }
     vi.advanceTimersByTime(HTML_RENDER_IDLE_MS);
     const redraw = vi.fn();
     page.window.requestAnimationFrame(redraw);
@@ -154,15 +169,50 @@ describe("the idle animation guard", () => {
     expect(redraw).toHaveBeenCalledTimes(wake ? 1 : 0);
   });
 
-  it("counts the page finishing loading as input", () => {
+  it.each([
+    {
+      name: "wakes when it finishes loading",
+      wake: true,
+      event: "load",
+      isTrusted: true,
+      hidden: false,
+    },
+    {
+      name: "stays idle when it fakes a load",
+      wake: false,
+      event: "load",
+      isTrusted: false,
+      hidden: false,
+    },
+    {
+      name: "wakes when it comes into view",
+      wake: true,
+      event: "visibilitychange",
+      isTrusted: true,
+      hidden: false,
+    },
+    {
+      name: "stays idle when it goes out of view",
+      wake: false,
+      event: "visibilitychange",
+      isTrusted: true,
+      hidden: true,
+    },
+  ])("an idle page $name", ({ wake, event, isTrusted, hidden }) => {
     using page = bootPage();
-    vi.advanceTimersByTime(HTML_RENDER_IDLE_MS - 1);
-    page.input("load");
-    vi.advanceTimersByTime(HTML_RENDER_IDLE_MS - 1);
-    const settled = vi.fn();
-    page.window.requestAnimationFrame(settled);
+    vi.advanceTimersByTime(HTML_RENDER_IDLE_MS);
+    const draw = vi.fn();
+    page.window.requestAnimationFrame(draw);
+
+    page.document.hidden = hidden;
+    page.input(event, isTrusted);
     page.paint();
-    expect(settled).toHaveBeenCalledOnce();
+    expect(draw).toHaveBeenCalledTimes(wake ? 1 : 0);
+  });
+
+  it("leaves a call without a function to the browser, which throws", () => {
+    using page = bootPage();
+    expect(() => page.window.requestAnimationFrame("draw()" as never)).toThrow(TypeError);
   });
 
   it("cancels frames and clears intervals handed out while running or idle", () => {
@@ -187,11 +237,14 @@ describe("the idle animation guard", () => {
     expect(ran).toEqual(["kept"]);
   });
 
-  it("holds a bounded number of frames while idle, keeping the newest", () => {
+  it("paints frames that pile up while idle instead of holding them all, and loses none", () => {
     using page = bootPage();
     vi.advanceTimersByTime(HTML_RENDER_IDLE_MS);
     const ran: Array<number> = [];
     for (let i = 0; i < 2000; i++) page.window.requestAnimationFrame(() => ran.push(i));
+    page.paint();
+    expect(ran.length).toBeGreaterThan(0);
+    expect(ran.length).toBeLessThan(2000);
 
     let redraws = 0;
     let redrawId = 0;
@@ -199,11 +252,12 @@ describe("the idle animation guard", () => {
       page.window.cancelAnimationFrame(redrawId);
       redrawId = page.window.requestAnimationFrame(() => (redraws += 1));
     }
+    page.paint();
+    expect(redraws).toBe(0);
 
     page.input("pointerdown");
     page.paint();
-    expect(ran.length).toBeLessThan(2000);
-    expect(ran.at(-1)).toBe(1999);
+    expect(ran).toHaveLength(2000);
     expect(redraws).toBe(1);
   });
 

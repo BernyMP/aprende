@@ -1313,6 +1313,8 @@ export const cases: ReadonlyArray<TutorCase> = [
       lessonTopic: ["core azure services", "compute", "storage", "networking", "virtual machine"],
     },
   },
+  // Still red: the rule lives in the html_render description, because the same wording in the
+  // teaching loop cost Haiku two lesson-flow cases. Opus 0/6 before, 3/7 after; Haiku 0/3, 0/10.
   {
     id: "explorable-for-parameter-idea",
     kind: "bad",

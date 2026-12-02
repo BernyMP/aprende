@@ -22,8 +22,8 @@ work broke down on, an exam date mentioned in passing saved to the notebook with
 a date given without its year saved as the coming one, a fading prerequisite from the session
 briefing recalled before the new step without teaching the new topic unmeasured, an idea about how
 something changes as a parameter moves taught on a page the learner can manipulate, inline and
-shown only after they answer the question that opens its step, and an idea where nothing moves
-kept a still diagram.
+shown only after they have answered a guess and never in a turn that asks for one, and an idea
+where nothing moves kept a still diagram.
 
 Each sample runs your own `claude` or `codex` CLI, with your login, once per tutor turn, resuming
 the same session. The tutor prompt plus the learner profile's section, composed by the same code
