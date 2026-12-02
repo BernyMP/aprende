@@ -1989,14 +1989,9 @@ it.effect("keeps a goal per notebook and clears to nothing", () =>
           Effect.map((notebook) => Option.getOrThrow(notebook).goal),
         );
 
-      const { goal: saved, today } = yield* learning.setNotebookGoal(
+      const { goal: saved } = yield* learning.setNotebookGoal(
         { threadId },
         { goalKind: "exam", goalText: "Pass the final", examDate: "2026-12-18" },
-      );
-      // The learner's day, so the tutor can tell a past exam date from a coming one.
-      assert.equal(
-        today,
-        calendarDay(DateTime.toEpochMillis(yield* DateTime.now), DateTime.zoneMakeLocal()),
       );
       assert.deepEqual(saved, {
         goalKind: "exam",

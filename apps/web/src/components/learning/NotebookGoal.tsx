@@ -60,7 +60,7 @@ export function NotebookGoalStrip(props: {
     setSaving(true);
     const saved = await props.onSave(patch);
     setSaving(false);
-    if (saved) close();
+    if (saved && editing) close();
   };
 
   if (editing)
@@ -153,6 +153,8 @@ function GoalForm(props: {
         if (
           event.key === "Escape" &&
           !event.nativeEvent.isComposing &&
+          // WebKit ends a composition with a keydown that is no longer composing.
+          event.nativeEvent.keyCode !== 229 &&
           event.currentTarget.contains(event.target as Node)
         )
           props.onCancel();
