@@ -2,6 +2,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  ChatAttachmentId,
+  type ChatImageAttachment,
   type LearningProblemView,
   type OrchestrationV2ServerCommand,
   NEW_NOTEBOOK_TITLE,
@@ -27,12 +29,15 @@ import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { createAttachmentId, createPendingAttachmentId } from "../attachmentStore.ts";
 import { ServerConfig } from "../config.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import { learnerProfileSection } from "./learnerProfile.ts";
 import * as LearningService from "./LearningService.ts";
 import * as PracticeRuntimes from "./PracticeRuntimes.ts";
@@ -70,6 +75,9 @@ const makeLayer = (
   sent: Ref.Ref<ReadonlyArray<string>>,
   options?: {
     readonly sendFails?: boolean;
+    /** How a send fails; one before dispatch proves the tutor never got it. */
+    readonly sendError?: Orchestrator.OrchestratorV2Error;
+    readonly sentAttachments?: Ref.Ref<ReadonlyArray<ReadonlyArray<ChatImageAttachment>>>;
     /** The session's folder, where practice folders go. */
     readonly root?: string;
     /** A worktree an older release recorded for the session. */
@@ -108,13 +116,25 @@ const makeLayer = (
             worktreePath: options?.worktreePath ?? null,
           } as never),
         sendToThread: (input) =>
-          options?.sendFails === true
-            ? Effect.fail(
-                new ThreadManagementService.ThreadManagementThreadArchivedError({
-                  threadId: input.threadId,
-                }),
-              )
-            : Ref.update(sent, (texts) => [...texts, input.text]).pipe(Effect.as({} as never)),
+          options?.sendError !== undefined
+            ? Effect.fail(options.sendError)
+            : options?.sendFails === true
+              ? Effect.fail(
+                  new ThreadManagementService.ThreadManagementThreadArchivedError({
+                    threadId: input.threadId,
+                  }),
+                )
+              : Ref.update(sent, (texts) => [...texts, input.text]).pipe(
+                  Effect.andThen(
+                    options?.sentAttachments === undefined
+                      ? Effect.void
+                      : Ref.update(options.sentAttachments, (all) => [
+                          ...all,
+                          input.attachments as ReadonlyArray<ChatImageAttachment>,
+                        ]),
+                  ),
+                  Effect.as({} as never),
+                ),
         dispatch: (command) =>
           options?.dispatched === undefined
             ? Effect.die("no dispatch expected")
@@ -168,6 +188,7 @@ const makeLayer = (
         ),
       ),
     ),
+    Layer.provideMerge(DocumentText.layer),
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "aprende-learning-" })),
     Layer.provideMerge(options?.database ?? SqlitePersistence.layerMemory),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -1771,6 +1792,209 @@ it.effect("runs the check once more on submit and hands the tutor the folder and
         .pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(empty));
     }).pipe(Effect.provide(makeLayer(sent, { root, spawn })));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+const canvasProblem = {
+  ...problemDraft,
+  statement: "Put a cache where it saves the database the most reads.",
+  targets: ["read-through cache"],
+  canvas: {
+    background: "grid" as const,
+    elements: [
+      { id: "server", kind: "box" as const, label: "Server", x: 2, y: 2, fixed: true },
+      { id: "db", kind: "box" as const, label: "Database", x: 14, y: 2 },
+      { id: "query", kind: "arrow" as const, from: "server", to: "db" },
+    ],
+  },
+};
+
+const sceneElement = (id: string, type: string, fields: Record<string, unknown> = {}) => ({
+  id,
+  type,
+  x: 0,
+  y: 0,
+  isDeleted: false,
+  ...fields,
+});
+const labelled = (id: string, type: string, label: string) => [
+  sceneElement(id, type, { boundElements: [{ id: `${id}-label`, type: "text" }] }),
+  sceneElement(`${id}-label`, "text", { text: label, containerId: id }),
+];
+const starterScene = [
+  ...labelled("server", "rectangle", "Server"),
+  ...labelled("db", "rectangle", "Database"),
+  sceneElement("query", "arrow", {
+    startBinding: { elementId: "server" },
+    endBinding: { elementId: "db" },
+  }),
+];
+const sceneFile = (elements: ReadonlyArray<unknown>, padding = 0) =>
+  JSON.stringify({ type: "excalidraw", version: 2, elements, appState: {}, files: {} }) +
+  " ".repeat(padding);
+const drawnScene = sceneFile([...starterScene, ...labelled("cache", "ellipse", "Cache")]);
+
+/** A drawing uploaded the way the client uploads one, waiting to be claimed by a message. */
+const stageDrawing = Effect.fn("test.stageDrawing")(function* (
+  options: { readonly mimeType?: string; readonly id?: string } = {},
+) {
+  const config = yield* ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const id = options.id ?? createPendingAttachmentId();
+  const bytes = new Uint8Array([137, 80, 78, 71]);
+  yield* fileSystem.makeDirectory(config.attachmentsDir, { recursive: true });
+  yield* fileSystem.writeFile(path.join(config.attachmentsDir, `${id}.png`), bytes);
+  return {
+    type: "image",
+    id: ChatAttachmentId.make(id),
+    name: "drawing.png",
+    mimeType: options.mimeType ?? "image/png",
+    sizeBytes: bytes.byteLength,
+  } satisfies ChatImageAttachment;
+});
+
+const attachmentFiles = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  return (yield* fileSystem.readDirectory((yield* ServerConfig).attachmentsDir)).toSorted();
+});
+
+it.effect("makes a canvas problem's folder at pose time and removes it when the save fails", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "aprende-canvas-" });
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      yield* learning.poseProblem(threadId, canvasProblem);
+      const canvas = (yield* learning.getThreadState(threadId)).problems[0]!.canvas!;
+      assert.match(canvas.sketch, /^practice\/read-through-cache-[0-9a-f]{8}\/sketch\.excalidraw$/);
+      assert.deepEqual(
+        { ...canvas, sketch: undefined },
+        { ...canvasProblem.canvas, sketch: undefined },
+      );
+      // The learner's client writes the sketch; the server only makes its folder.
+      const folder = path.join(root, path.dirname(canvas.sketch));
+      assert.deepEqual(yield* fileSystem.readDirectory(folder), []);
+
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TRIGGER refuse_problems BEFORE INSERT ON learning_problems
+        BEGIN SELECT RAISE(ABORT, 'refused'); END`;
+      const refused = yield* learning.poseProblem(otherThreadId, canvasProblem).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(refused));
+      assert.deepEqual(yield* fileSystem.readDirectory(path.join(root, "practice")), [
+        path.basename(folder),
+      ]);
+    }).pipe(Effect.provide(makeLayer(sent, { root })));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("hands the tutor the learner's drawing and a summary of it, once there is one", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "aprende-canvas-" });
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    const sentAttachments = yield* Ref.make<ReadonlyArray<ReadonlyArray<ChatImageAttachment>>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const { problemId } = yield* learning.poseProblem(threadId, canvasProblem);
+      const sketch = path.join(
+        root,
+        (yield* learning.getThreadState(threadId)).problems[0]!.canvas!.sketch,
+      );
+      const drawing = yield* stageDrawing();
+      const submit = (input: {
+        readonly canvasImage?: ChatImageAttachment;
+        readonly text?: string;
+      }) => learning.submitSolution({ threadId, problemId, gaveUp: false, ...input });
+      const refusal = (input: Parameters<typeof submit>[0]) =>
+        Effect.flip(submit(input)).pipe(Effect.map((error) => error.message));
+      const untouched = Effect.gen(function* () {
+        const problem = (yield* learning.getThreadState(threadId)).problems[0]!;
+        assert.equal(problem.status, "open");
+        assert.isNull(problem.attempt);
+        assert.deepEqual(yield* attachmentFiles, [`${drawing.id}.png`]);
+      });
+
+      assert.include(yield* refusal({ text: "A cache." }), "Draw your answer");
+      assert.include(yield* refusal({ canvasImage: drawing }), "nothing to grade");
+      yield* untouched;
+      yield* fileSystem.writeFileString(sketch, sceneFile(starterScene));
+      assert.include(yield* refusal({ canvasImage: drawing }), "nothing to grade");
+      yield* fileSystem.writeFileString(sketch, "{ not json");
+      assert.include(yield* refusal({ canvasImage: drawing }), "nothing to grade");
+      yield* fileSystem.writeFileString(
+        sketch,
+        sceneFile([...starterScene, ...labelled("cache", "ellipse", "Cache")], 1024 * 1024),
+      );
+      assert.include(yield* refusal({ canvasImage: drawing }), "1 MB");
+      yield* untouched;
+      yield* fileSystem.writeFileString(sketch, drawnScene);
+      assert.include(
+        yield* refusal({ canvasImage: { ...drawing, mimeType: "image/jpeg" } }),
+        "PNG",
+      );
+      const elsewhere = yield* stageDrawing({ id: createAttachmentId(otherThreadId)! });
+      assert.include(yield* refusal({ canvasImage: elsewhere }), "PNG");
+      yield* fileSystem.remove(
+        path.join((yield* ServerConfig).attachmentsDir, `${elsewhere.id}.png`),
+      );
+      yield* untouched;
+
+      const { problem } = yield* submit({ canvasImage: drawing, text: "Reads stop at the cache." });
+      assert.equal(problem.status, "submitted");
+      assert.equal(problem.attempt?.text, "Reads stop at the cache.");
+      const [text] = yield* Ref.get(sent);
+      assert.equal(learningSolutionMessageProblemId(text!), problemId);
+      assert.include(
+        text!,
+        'Take layout from the picture and exact text from this summary of it:\n2 boxes, 1 ellipse, 1 arrow\nFrom the starter:\n- box "Server"\n- box "Database"\n- arrow "Server" -> "Database"\nAdded by the learner:\n- ellipse "Cache"\nWhat they wrote: Reads stop at the cache.',
+      );
+      const [[claimed]] = (yield* Ref.get(sentAttachments)) as [[ChatImageAttachment]];
+      assert.equal(claimed.mimeType, "image/png");
+      assert.isTrue(claimed.id.startsWith(`${threadId}-`));
+      assert.deepEqual(
+        yield* attachmentFiles,
+        [`${claimed.id}.png`, `${drawing.id}.png`].toSorted(),
+      );
+    }).pipe(Effect.provide(makeLayer(sent, { root, sentAttachments })));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([
+  ["releases the drawing when the tutor provably never got it", true],
+  ["keeps the drawing when the tutor may have got it", false],
+] as const)("%s, and reopens the problem", ([, provable]) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "aprende-canvas-" });
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    const options = provable
+      ? {
+          sendError: new Orchestrator.OrchestratorCommandRejectedError({
+            commandId: "learning-solution-1" as never,
+            commandType: "message.dispatch",
+          }),
+        }
+      : { sendFails: true };
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const { problemId } = yield* learning.poseProblem(threadId, canvasProblem);
+      const canvas = (yield* learning.getThreadState(threadId)).problems[0]!.canvas!;
+      yield* fileSystem.writeFileString(path.join(root, canvas.sketch), drawnScene);
+      const drawing = yield* stageDrawing();
+      const failed = yield* learning
+        .submitSolution({ threadId, problemId, gaveUp: false, canvasImage: drawing })
+        .pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(failed));
+      const problem = (yield* learning.getThreadState(threadId)).problems[0]!;
+      assert.equal(problem.status, "open");
+      assert.isNull(problem.attempt);
+      assert.equal((yield* attachmentFiles).length, provable ? 1 : 2);
+    }).pipe(Effect.provide(makeLayer(sent, { root, ...options })));
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 

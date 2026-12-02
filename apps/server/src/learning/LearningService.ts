@@ -1,5 +1,6 @@
 import {
   CommandId,
+  LEARNING_MAX_CANVAS_SCENE_BYTES,
   LEARNING_CHECK_MAX_OUTPUT_BYTES,
   LEARNING_CHECK_TIMEOUT_SECONDS,
   LearningAnswer,
@@ -12,6 +13,7 @@ import {
   ProjectIconColor,
   LearningPlan,
   LearningProblemAttempt,
+  LearningProblemCanvasView,
   LearningProblemConclusion,
   LearningProblemTarget,
   LearningProblemWorkspace,
@@ -20,6 +22,7 @@ import {
   isEmptyNotebookGoal,
   planNodeMastery,
   predictedPlanNodes,
+  type ChatImageAttachment,
   type LearningAnswerInput,
   type LearningAnswerResult,
   type LearnerProfilePatch,
@@ -62,6 +65,7 @@ import {
   ProjectId,
   type ThreadId,
 } from "@aprende/contracts";
+import { summarizeCanvasScene } from "@aprende/shared/canvasScene";
 import * as HostProcess from "@aprende/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -79,10 +83,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 
 import { ServerConfig } from "../config.ts";
+import * as AttachmentClaims from "../orchestration-v2/AttachmentClaims.ts";
+import { dispatchWasNotAccepted } from "../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import { forgetRemovedThreadWorktree } from "../workspace/threadWorktree.ts";
 import { inNotebookScope, type NotebookScope, rankGraph } from "./graphSearch.ts";
 import {
@@ -402,6 +409,7 @@ interface ProblemRow {
   readonly conclusion_json: string | null;
   readonly workspace_json: string | null;
   readonly match_json: string | null;
+  readonly canvas_json: string | null;
   readonly created_at: string;
 }
 
@@ -508,6 +516,9 @@ const decodeConclusion = Schema.decodeUnknownSync(Schema.fromJsonString(Learning
 const encodeConclusion = Schema.encodeSync(Schema.fromJsonString(LearningProblemConclusion));
 const decodeWorkspace = Schema.decodeUnknownSync(Schema.fromJsonString(LearningProblemWorkspace));
 const encodeWorkspace = Schema.encodeSync(Schema.fromJsonString(LearningProblemWorkspace));
+const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+const decodeCanvas = Schema.decodeUnknownSync(Schema.fromJsonString(LearningProblemCanvasView));
+const encodeCanvas = Schema.encodeSync(Schema.fromJsonString(LearningProblemCanvasView));
 /** A match in the order the learner sees, shuffled once when it is posed. */
 const MatchJson = Schema.fromJsonString(
   Schema.Struct({
@@ -584,6 +595,7 @@ const storedProblem = (row: ProblemRow): StoredProblem => ({
   planNodeId: row.plan_node_id,
   workspace: row.workspace_json === null ? null : decodeWorkspace(row.workspace_json),
   match: row.match_json === null ? null : decodeMatch(row.match_json),
+  canvas: row.canvas_json === null ? null : decodeCanvas(row.canvas_json),
 });
 
 const problemView = (row: ProblemRow): LearningProblemView => {
@@ -626,6 +638,7 @@ const problemView = (row: ProblemRow): LearningProblemView => {
               correct: results?.[index] ?? null,
             })),
           } satisfies LearningProblemMatch),
+    canvas: problem.canvas,
   };
 };
 
@@ -684,6 +697,9 @@ export const layer = Layer.effect(
     const runtimes = yield* PracticeRuntimes.PracticeRuntimes;
     const serverConfig = yield* ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
+    const claimContext = yield* Effect.context<
+      FileSystem.FileSystem | ServerConfig | DocumentText.DocumentText
+    >();
     const path = yield* Path.Path;
     const changes = yield* PubSub.unbounded<ThreadId>();
     // null reaches every notebook: a review changed, and an idea can be in several.
@@ -1146,15 +1162,29 @@ export const layer = Layer.effect(
         { discard: true },
       );
 
+    const releaseClaims = (claimed: AttachmentClaims.ClaimedAttachments) =>
+      AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths).pipe(
+        Effect.provide(claimContext),
+      );
+
+    /**
+     * Claimed attachments go with the message. They are released when it fails before the tutor
+     * could have got it, and kept when it may have, since the tutor's copy is the claimed one.
+     */
     const sendToTutor = Effect.fn("LearningService.sendToTutor")(function* (
       threadId: ThreadId,
       idPrefix: string,
       text: string,
+      claimed: AttachmentClaims.ClaimedAttachments = { attachments: [], claimedPaths: [] },
     ) {
-      const shell = yield* threads
-        .getThreadShell(threadId)
-        .pipe(Effect.mapError(dbError("Could not find the session.")));
-      if (shell === null) return yield* fail("Could not find the session.");
+      const shell = yield* threads.getThreadShell(threadId).pipe(
+        Effect.mapError(dbError("Could not find the session.")),
+        Effect.tapError(() => releaseClaims(claimed)),
+      );
+      if (shell === null) {
+        yield* releaseClaims(claimed);
+        return yield* fail("Could not find the session.");
+      }
       const sendId = yield* newId(idPrefix);
       yield* threads
         .sendToThread({
@@ -1163,12 +1193,17 @@ export const layer = Layer.effect(
           threadId,
           messageId: MessageId.make(sendId),
           text,
-          attachments: [],
+          attachments: claimed.attachments,
           mode: "queue",
           createdBy: "user",
           creationSource: "web",
         })
-        .pipe(Effect.mapError(dbError("Could not send it to the tutor.")));
+        .pipe(
+          Effect.tapError((error) =>
+            dispatchWasNotAccepted(error) ? releaseClaims(claimed) : Effect.void,
+          ),
+          Effect.mapError(dbError("Could not send it to the tutor.")),
+        );
     });
 
     const askQuestion: LearningService["Service"]["askQuestion"] = Effect.fn(
@@ -1565,11 +1600,12 @@ export const layer = Layer.effect(
       return project.value.workspaceRoot;
     });
 
-    const createWorkspace = Effect.fn("LearningService.createWorkspace")(function* (
+    /** A new practice folder, with `files` written into it; none of it may exist yet. */
+    const createPracticeFolder = Effect.fn("LearningService.createPracticeFolder")(function* (
       threadId: ThreadId,
       problemId: string,
       name: string,
-      draft: WorkspaceDraft,
+      files: WorkspaceDraft["files"],
     ) {
       const root = yield* sessionRoot(threadId);
       const folder = `practice/${practiceFolderName(name, problemId)}`;
@@ -1583,12 +1619,27 @@ export const layer = Layer.effect(
           return yield* fail(`${folder} must stay inside the session folder.`);
         // Neither the folder nor its files may exist yet, so nothing of the learner's is overwritten.
         yield* fileSystem.makeDirectory(absolute);
-        for (const file of draft.files) {
+        for (const file of files) {
           const target = path.join(absolute, ...file.path.split("/"));
           yield* fileSystem.makeDirectory(path.dirname(target), { recursive: true });
           yield* fileSystem.writeFileString(target, file.contents, { flag: "wx" });
         }
       }).pipe(Effect.mapError(dbError(`Could not create the practice folder ${folder}.`)));
+      return { folder, absolute };
+    });
+
+    const createWorkspace = Effect.fn("LearningService.createWorkspace")(function* (
+      threadId: ThreadId,
+      problemId: string,
+      name: string,
+      draft: WorkspaceDraft,
+    ) {
+      const { folder, absolute } = yield* createPracticeFolder(
+        threadId,
+        problemId,
+        name,
+        draft.files,
+      );
       const workspace: LearningProblemWorkspace = {
         folder,
         files: draft.files.map((file) => file.path),
@@ -1745,6 +1796,11 @@ export const layer = Layer.effect(
               draft.workspace.name ?? targets[0]!.name,
               draft.workspace,
             );
+      const canvasFolder =
+        draft.canvas === undefined
+          ? null
+          : yield* createPracticeFolder(threadId, problemId, targets[0]!.name, []);
+      const createdFolder = created?.absolute ?? canvasFolder?.absolute ?? null;
       yield* sql
         .withTransaction(
           skipOpenItems(threadId).pipe(
@@ -1772,6 +1828,13 @@ export const layer = Layer.effect(
                   draft.match === undefined
                     ? null
                     : encodeMatch(shuffleMatch(draft.match, problemId)),
+                canvas_json:
+                  draft.canvas === undefined || canvasFolder === null
+                    ? null
+                    : encodeCanvas({
+                        ...draft.canvas,
+                        sketch: `${canvasFolder.folder}/sketch.excalidraw`,
+                      }),
                 created_at: createdAt,
               })}`,
             ),
@@ -1780,9 +1843,9 @@ export const layer = Layer.effect(
         .pipe(
           Effect.mapError(dbError("Could not save the problem.")),
           Effect.onError(() =>
-            created === null
+            createdFolder === null
               ? Effect.void
-              : fileSystem.remove(created.absolute, { recursive: true }).pipe(Effect.ignore),
+              : fileSystem.remove(createdFolder, { recursive: true }).pipe(Effect.ignore),
           ),
         );
       yield* changed(threadId);
@@ -1909,6 +1972,57 @@ export const layer = Layer.effect(
       return settled;
     });
 
+    /** The summary of a canvas problem's drawing, or why there is nothing to hand in. */
+    const readDrawing = Effect.fn("LearningService.readDrawing")(function* (
+      threadId: ThreadId,
+      canvas: LearningProblemCanvasView,
+    ) {
+      const nothing = {
+        problem: "There is nothing to grade yet: draw your answer on the canvas first.",
+      } as const;
+      const file = path.join(yield* sessionRoot(threadId), ...canvas.sketch.split("/"));
+      const info = yield* fileSystem.stat(file).pipe(Effect.option);
+      if (Option.isNone(info)) return nothing;
+      if (Number(info.value.size) > LEARNING_MAX_CANVAS_SCENE_BYTES)
+        return {
+          problem: "Your drawing is over 1 MB, too large to send. Remove an image and try again.",
+        };
+      const scene = Option.flatMap(
+        yield* fileSystem.readFileString(file).pipe(Effect.option),
+        decodeJson,
+      );
+      const summary = Option.isNone(scene) ? null : summarizeCanvasScene(scene.value, canvas);
+      return summary === null || !summary.changed ? nothing : { summary: summary.text };
+    });
+
+    /**
+     * Claims a canvas problem's drawing for the message to the tutor. On a give-up it is optional,
+     * and a drawing with nothing to grade is left out instead of refused.
+     */
+    const claimDrawing = Effect.fn("LearningService.claimDrawing")(function* (
+      input: LearningSubmitSolutionInput,
+      canvas: LearningProblemCanvasView,
+    ) {
+      const image: ChatImageAttachment | undefined = input.canvasImage;
+      if (image === undefined) return undefined;
+      // Only a fresh upload is claimed; any other id could be another session's attachment.
+      if (
+        !AttachmentClaims.attachmentIsPendingUpload(image) ||
+        image.mimeType.toLowerCase() !== "image/png"
+      )
+        return yield* fail("Send the drawing as a new PNG upload.");
+      const drawing = yield* readDrawing(input.threadId, canvas);
+      if ("problem" in drawing) return input.gaveUp ? undefined : yield* fail(drawing.problem);
+      const claimed = yield* AttachmentClaims.claimPendingAttachments({
+        threadId: input.threadId,
+        attachments: [image],
+      }).pipe(
+        Effect.provide(claimContext),
+        Effect.mapError((error) => fail(error.message, error)),
+      );
+      return { summary: drawing.summary, claimed };
+    });
+
     const submitSolution: LearningService["Service"]["submitSolution"] = Effect.fn(
       "LearningService.submitSolution",
     )(function* (input) {
@@ -1919,6 +2033,7 @@ export const layer = Layer.effect(
       const { workspace, parts, match } = stored;
       const problem = solutionProblem(input, {
         hasWorkspace: workspace !== null,
+        hasCanvas: stored.canvas !== null,
         partCount: parts.length,
         match:
           match === null
@@ -1980,6 +2095,10 @@ export const layer = Layer.effect(
         );
         return { problem: problemView(row) };
       }
+      // Claimed before the row moves, so a failed claim leaves the problem as it was.
+      const drawing =
+        stored.canvas === null ? undefined : yield* claimDrawing(input, stored.canvas);
+      const releaseDrawing = drawing === undefined ? Effect.void : releaseClaims(drawing.claimed);
       const checkCommand = workspace?.checkCommand ?? null;
       const check =
         workspace === null || checkCommand === null || input.gaveUp
@@ -2004,10 +2123,16 @@ export const layer = Layer.effect(
         UPDATE learning_problems SET status = 'submitted', attempt_json = ${encodeAttempt(attempt)}
         WHERE problem_id = ${input.problemId} AND thread_id = ${input.threadId} AND status = 'open'
         RETURNING *
-      `.pipe(Effect.mapError(dbError("Could not save your work.")));
+      `.pipe(
+        Effect.mapError(dbError("Could not save your work.")),
+        Effect.onError(() => releaseDrawing),
+      );
       const row = claimed[0];
       // Two submits can race; only the one that flipped the row sends the message.
-      if (row === undefined) return yield* fail("That problem was already submitted or replaced.");
+      if (row === undefined) {
+        yield* releaseDrawing;
+        return yield* fail("That problem was already submitted or replaced.");
+      }
       const reopen = sql`
         UPDATE learning_problems SET status = 'open', attempt_json = NULL
         WHERE problem_id = ${row.problem_id} AND status = 'submitted'
@@ -2015,11 +2140,16 @@ export const layer = Layer.effect(
       yield* Effect.gen(function* () {
         const [problem] = yield* withCurrentTargets([storedProblem(row)]).pipe(
           Effect.mapError(dbError("Could not send it to the tutor.")),
+          Effect.tapError(() => releaseDrawing),
         );
         yield* sendToTutor(
           input.threadId,
           "learning-solution",
-          formatSolutionMessage(problem!, attempt, row.hints_used, check),
+          formatSolutionMessage(problem!, attempt, row.hints_used, {
+            check,
+            drawing: drawing?.summary,
+          }),
+          drawing?.claimed,
         );
       }).pipe(Effect.onError(() => reopen));
       yield* changed(input.threadId);
