@@ -5,11 +5,11 @@ import {
 } from "@aprende/contracts";
 import { use } from "react";
 
-import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { Button } from "../ui/button";
 
 import { TimelineRowCtx, type TimelineRow } from "../chat/timelineRowContext";
+import { showLessonMap } from "./LessonCompanion";
 import { OutlineProposalCard } from "./OutlineProposalCard";
 import { PlanMap, PlanStatus } from "./PlanMap";
 import { ProblemCard } from "./ProblemCard";
@@ -100,11 +100,7 @@ function PlanRow(props: {
         <div className="flex flex-wrap items-baseline gap-x-2">
           <PlanStatus plan={plan} currentNodeId={currentNodeId} mastery={mastery} />
           {inPanel ? (
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              onClick={() => requestWorkspaceFocus({ area: "panel" })}
-            >
+            <Button size="xs" variant="ghost-muted" onClick={showLessonMap}>
               See the map
             </Button>
           ) : null}

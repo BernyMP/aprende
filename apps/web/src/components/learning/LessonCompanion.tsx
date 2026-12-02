@@ -7,6 +7,7 @@ import { FolderIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { observeResize } from "~/lib/observeResize";
+import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { Button } from "../ui/button";
 import { ideaReviewText } from "./lesson.logic";
@@ -17,6 +18,14 @@ import { useLearningThread, useLessonHasPlan } from "./useLearningThread";
 const EYEBROW = "font-medium text-muted-foreground text-xs uppercase tracking-wide";
 // Widths settle to this step, so dragging the panel's edge re-lays the map now and then, not per pixel.
 const WIDTH_STEP = 16;
+
+const LESSON_PANEL = "[data-lesson-panel]";
+
+/** Moves focus to the Lesson panel, scrolled to the top, where the map leads. */
+export function showLessonMap() {
+  document.querySelector(LESSON_PANEL)?.scrollTo({ top: 0 });
+  requestWorkspaceFocus({ area: "panel", selector: LESSON_PANEL });
+}
 
 /** The lesson beside the conversation: the path, what it recorded, where it started. */
 export function LessonCompanion(props: {
@@ -29,9 +38,10 @@ export function LessonCompanion(props: {
   return (
     <div
       data-workspace-focus-default
+      data-lesson-panel
       tabIndex={0}
       aria-label="Lesson"
-      className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto outline-none"
+      className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       <div className="flex flex-col gap-6 px-4 py-4 text-sm">
         <PlanSection state={state} />
