@@ -628,6 +628,11 @@ describe("problemDraftProblem", () => {
       "80",
     ],
     [
+      "refuses axes on a blank background",
+      { ...base, canvas: { ...canvas([]), axes: { xLabel: "t" } } },
+      'background "axes"',
+    ],
+    [
       "refuses an axis range that runs backwards",
       { ...base, canvas: { background: "axes", axes: { yMin: 5, yMax: 1 }, elements: [] } },
       "below",
@@ -650,24 +655,29 @@ describe("problemDraftProblem", () => {
   });
 });
 
-it("keeps axes only on an axes background and drops a size from text", () => {
+it("drops empty axes off an axes background and a size from text, and says when it dropped a size", () => {
   const axes = { xLabel: "t (s)", xMin: 0, xMax: 10 };
   const text = { id: "t", kind: "text" as const, label: "Hi", x: 0, y: 0 };
+  const box = { id: "b", kind: "box" as const, x: 4, y: 4, w: 2, h: 1 };
   const draft = {
     mode: "compose" as const,
     statement: "Sketch it.",
     targets: ["p"],
     modelSolution: "A rise.",
     hints: ["h"],
-    canvas: { background: "axes" as const, axes, elements: [{ ...text, w: 2, h: 1 }] },
+    canvas: { background: "axes" as const, axes, elements: [{ ...text, w: 2, h: 1 }, box] },
   };
-  expect(problemAsMeant(draft).canvas).toEqual({ background: "axes", axes, elements: [text] });
-  expect(
-    problemAsMeant({ ...draft, canvas: { ...draft.canvas, background: "grid" } }).canvas,
-  ).toEqual({
-    background: "grid",
-    elements: [text],
+  const onAxes = problemAsMeant(draft);
+  expect(onAxes.draft.canvas).toEqual({ background: "axes", axes, elements: [text, box] });
+  expect(onAxes.note).toContain('"t"');
+  const grid = (fields: object) =>
+    problemAsMeant({ ...draft, canvas: { background: "grid", elements: [box], ...fields } });
+  expect(grid({ axes: {} })).toEqual({
+    draft: { ...draft, canvas: { background: "grid", elements: [box] } },
+    note: undefined,
   });
+  // Axes with content on a grid are a mistake to repair, so they stay for the draft check to refuse.
+  expect(problemDraftProblem(grid({ axes }).draft, null)).toContain('background "axes"');
 });
 
 describe("solutionProblem", () => {

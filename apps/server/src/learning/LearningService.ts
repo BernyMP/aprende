@@ -226,7 +226,10 @@ export class LearningService extends Context.Service<
     readonly poseProblem: (
       threadId: ThreadId,
       draft: ProblemDraft,
-    ) => Effect.Effect<{ readonly problemId: string }, LearningError>;
+    ) => Effect.Effect<
+      { readonly problemId: string; readonly note?: string | undefined },
+      LearningError
+    >;
     readonly concludeProblem: (
       threadId: ThreadId,
       input: ConcludeProblemInput,
@@ -1737,7 +1740,7 @@ export const layer = Layer.effect(
     const poseProblem: LearningService["Service"]["poseProblem"] = Effect.fn(
       "LearningService.poseProblem",
     )(function* (threadId, posed) {
-      const draft = problemAsMeant(posed);
+      const { draft, note } = problemAsMeant(posed);
       const plan = yield* readPlan(threadId).pipe(
         Effect.mapError(dbError("Could not read the plan.")),
       );
@@ -1853,7 +1856,7 @@ export const layer = Layer.effect(
           ),
         );
       yield* changed(threadId);
-      return { problemId };
+      return { problemId, note };
     });
 
     const revealHint: LearningService["Service"]["revealHint"] = Effect.fn(

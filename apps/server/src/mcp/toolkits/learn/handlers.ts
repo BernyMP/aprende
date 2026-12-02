@@ -81,12 +81,15 @@ const handlers = {
     Effect.gen(function* () {
       const threadId = yield* callerThread("pose_problem");
       const learning = yield* LearningService.LearningService;
-      const { problemId } = yield* learning
+      const { problemId, note } = yield* learning
         .poseProblem(threadId, input)
         .pipe(Effect.mapError(toFailure));
       return {
         problemId,
-        message: LEARN_TOOL_MESSAGES.pose_problem,
+        message:
+          note === undefined
+            ? LEARN_TOOL_MESSAGES.pose_problem
+            : `${note} ${LEARN_TOOL_MESSAGES.pose_problem}`,
       };
     }),
   ),

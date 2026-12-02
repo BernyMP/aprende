@@ -1899,15 +1899,16 @@ it.effect("makes a canvas problem's folder at pose time, keeping it only once sa
     yield* Effect.gen(function* () {
       const learning = yield* LearningService.LearningService;
       const note = { id: "note", kind: "text" as const, label: "Reads", x: 2, y: 6 };
-      // Axes on a grid and a size on text are dropped, not refused: neither changes the drawing.
-      const { problemId } = yield* learning.poseProblem(threadId, {
+      // Empty axes on a grid and a size on text are dropped, not refused, and the tutor is told.
+      const { problemId, note: dropped } = yield* learning.poseProblem(threadId, {
         ...canvasProblem,
         canvas: {
           ...canvasProblem.canvas,
-          axes: { xMin: 0, xMax: 24 },
+          axes: {},
           elements: [...canvasProblem.canvas.elements, { ...note, w: 3, h: 1 }],
         },
       });
+      assert.include(dropped, "sizes itself to its words");
       const canvas = (yield* learning.getThreadState(threadId)).problems[0]!.canvas!;
       assert.match(canvas.sketch, /^practice\/read-through-cache-[0-9a-f]{8}\/sketch\.excalidraw$/);
       assert.deepEqual(

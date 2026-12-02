@@ -494,28 +494,42 @@ const isGridCell = (value: number | undefined, from: number) =>
   value < LEARNING_CANVAS_GRID_CELLS + from;
 
 /**
- * The draft with what its canvas cannot show dropped rather than refused, since neither changes the
- * drawing: axes on a background that is not axes, and a size on text, which sizes to its words.
+ * The draft with what changes nothing dropped rather than refused: empty axes on a background that
+ * is not axes, and a size on text, which sizes to its words. `note` tells the tutor a size went.
  */
-export function problemAsMeant(draft: ProblemDraft): ProblemDraft {
+export function problemAsMeant(draft: ProblemDraft): {
+  readonly draft: ProblemDraft;
+  readonly note: string | undefined;
+} {
   const { canvas } = draft;
-  if (canvas === undefined) return draft;
+  if (canvas === undefined) return { draft, note: undefined };
   const { axes, elements, ...rest } = canvas;
+  const keepAxes =
+    axes !== undefined && (canvas.background === "axes" || Object.keys(axes).length > 0);
+  const sized = (elements ?? []).filter(
+    (element) => element.kind === "text" && (element.w !== undefined || element.h !== undefined),
+  );
   return {
-    ...draft,
-    canvas: {
-      ...rest,
-      ...(axes !== undefined && canvas.background === "axes" ? { axes } : {}),
-      ...(elements === undefined
-        ? {}
-        : {
-            elements: elements.map((element) => {
-              if (element.kind !== "text") return element;
-              const { w: _w, h: _h, ...text } = element;
-              return text;
+    draft: {
+      ...draft,
+      canvas: {
+        ...rest,
+        ...(keepAxes ? { axes } : {}),
+        ...(elements === undefined
+          ? {}
+          : {
+              elements: elements.map((element) => {
+                if (element.kind !== "text") return element;
+                const { w: _w, h: _h, ...text } = element;
+                return text;
+              }),
             }),
-          }),
+      },
     },
+    note:
+      sized.length === 0
+        ? undefined
+        : `Text sizes itself to its words, so w and h were dropped from ${sized.map((element) => `"${element.id}"`).join(", ")}.`,
   };
 }
 
@@ -524,6 +538,7 @@ function canvasDraftProblem(canvas: LearningProblemCanvas): string | undefined {
   const { axes } = canvas;
   const elements = canvas.elements ?? [];
   if (axes !== undefined) {
+    if (canvas.background !== "axes") return 'axes only applies to background "axes".';
     if (
       [axes.xLabel, axes.yLabel].some(
         (label) => (label?.length ?? 0) > LEARNING_MAX_CANVAS_LABEL_CHARS,
