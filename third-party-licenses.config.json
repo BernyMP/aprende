@@ -144,7 +144,7 @@
         {
           "licenseId": "OFL-1.1",
           "preamble": [
-            "Unmodified fonts served with the drawing canvas: Assistant, Cascadia Code, Excalifont, Lilita One, Nunito, Virgil and Xiaolai, each under the SIL Open Font License 1.1 by its authors."
+            "Subset WOFF2 builds as shipped in Excalidraw's package, served with the drawing canvas: Assistant, Cascadia Code, Excalifont, Lilita One, Nunito, Virgil and Xiaolai, each under the SIL Open Font License 1.1 by its authors."
           ],
           "copyrights": [
             "Assistant: Copyright 2020 The Assistant Project Authors (https://github.com/hafontia/Assistant). Copyright 2010 The Source Sans Pro Authors (https://github.com/adobe-fonts/source-sans-pro), with Reserved Font Name 'Source'.",
@@ -158,8 +158,85 @@
         },
         {
           "licenseId": "MIT",
-          "preamble": ["Unmodified Comic Shanns font, served with the drawing canvas."],
+          "preamble": [
+            "Comic Shanns, a subset WOFF2 build as shipped in Excalidraw's package, served with the drawing canvas."
+          ],
           "copyrights": ["Copyright (c) 2018 Shannon Miwa"]
+        }
+      ]
+    },
+    {
+      "name": "harfbuzzjs",
+      "version": "0.3.6",
+      "bundles": ["web"],
+      "license": "MIT AND Apache-2.0 AND MIT-Modern-Variant",
+      "sourceUrl": "https://github.com/harfbuzz/harfbuzzjs",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "preamble": [
+            "HarfBuzz's font subsetter, built to WebAssembly by harfbuzzjs and bundled inside @excalidraw/excalidraw 0.18.1, which subsets the canvas fonts. From the LICENSE file in the harfbuzzjs 0.3.6 npm package: Apache license for Zephyr libc implementations (zephyr-string.c), emmalloc.cpp (from emscripten project) and MIT for rest of the project."
+          ],
+          "copyrights": ["Copyright (c) 2019 Ebrahim Byagowi"]
+        },
+        {
+          "licenseId": "Apache-2.0",
+          "preamble": ["zephyr-string.c (Zephyr libc) and emmalloc.cpp (from Emscripten)."]
+        },
+        {
+          "licenseId": "MIT-Modern-Variant",
+          "preamble": [
+            "HarfBuzz, compiled into the module. Copyright lines from HarfBuzz's COPYING file (https://github.com/harfbuzz/harfbuzz/blob/main/COPYING); for full copyright notices consult the individual files in HarfBuzz."
+          ],
+          "copyrights": [
+            "Copyright © 2010-2022 Google, Inc.",
+            "Copyright © 2015-2020 Ebrahim Byagowi",
+            "Copyright © 2019,2020 Facebook, Inc.",
+            "Copyright © 2012,2015 Mozilla Foundation",
+            "Copyright © 2011 Codethink Limited",
+            "Copyright © 2008,2010 Nokia Corporation and/or its subsidiary(-ies)",
+            "Copyright © 2009 Keith Stribley",
+            "Copyright © 2011 Martin Hosken and SIL International",
+            "Copyright © 2007 Chris Wilson",
+            "Copyright © 2005,2006,2020,2021,2022,2023 Behdad Esfahbod",
+            "Copyright © 2004,2007,2008,2009,2010,2013,2021,2022,2023 Red Hat, Inc.",
+            "Copyright © 1998-2005 David Turner and Werner Lemberg",
+            "Copyright © 2016 Igalia S.L.",
+            "Copyright © 2022 Matthias Clasen",
+            "Copyright © 2018,2021 Khaled Hosny",
+            "Copyright © 2018,2019,2020 Adobe, Inc",
+            "Copyright © 2013-2015 Alexei Podtelezhnikov"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fonteditor-core",
+      "version": "2.4.1",
+      "bundles": ["web"],
+      "license": "MIT",
+      "sourceUrl": "https://github.com/kekee000/fonteditor-core",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "preamble": [
+            "fonteditor-core's WOFF2 code, with its WebAssembly build of Google's woff2, bundled inside @excalidraw/excalidraw 0.18.1, which writes the canvas fonts as WOFF2. From the LICENSE file in the fonteditor-core 2.4.1 npm package."
+          ],
+          "copyrights": ["Copyright (c) 2014 ecomfe"]
+        },
+        {
+          "licenseId": "MIT",
+          "preamble": [
+            "Google's woff2, compiled into the module. From its LICENSE file (https://github.com/google/woff2/blob/master/LICENSE)."
+          ],
+          "copyrights": ["Copyright (c) 2013-2017 by the WOFF2 Authors."]
+        },
+        {
+          "licenseId": "MIT",
+          "preamble": [
+            "Brotli, which woff2 compresses with, compiled into the module. From its LICENSE file (https://github.com/google/brotli/blob/master/LICENSE)."
+          ],
+          "copyrights": ["Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors."]
         }
       ]
     }
