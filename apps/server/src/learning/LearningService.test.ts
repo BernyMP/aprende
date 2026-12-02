@@ -2125,42 +2125,40 @@ it.effect.each([
 );
 
 it.effect.each([
-  ["claims the drawing", "claiming"],
-  ["sends it", "sending"],
-] as const)(
-  "an interrupt while a canvas submit %s leaves the problem open and the drawing released",
-  ([, at]) =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "aprende-canvas-" });
-      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
-      const reached = yield* Deferred.make<void>();
-      const resume = yield* Deferred.make<void>();
-      const pause = Deferred.succeed(reached, undefined).pipe(
-        Effect.andThen(Deferred.await(resume)),
-      );
-      yield* Effect.gen(function* () {
-        const learning = yield* LearningService.LearningService;
-        const { problemId } = yield* learning.poseProblem(threadId, canvasProblem);
-        const canvas = (yield* learning.getThreadState(threadId)).problems[0]!.canvas!;
-        yield* fileSystem.writeFileString(path.join(root, canvas.sketch), drawnScene);
-        const drawing = yield* stageDrawing();
-        const submitting = yield* learning
-          .submitSolution({ threadId, problemId, gaveUp: false, canvasImage: drawing })
-          .pipe(Effect.forkChild);
-        yield* Deferred.await(reached);
-        // Sent without waiting, so the claim, which cannot be interrupted, can then finish.
-        submitting.interruptUnsafe();
-        yield* Deferred.succeed(resume, undefined);
-        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(submitting)));
-        const problem = (yield* learning.getThreadState(threadId)).problems[0]!;
-        assert.equal(problem.status, "open");
-        assert.isNull(problem.attempt);
-        assert.deepEqual(yield* attachmentFiles, [`${drawing.id}.png`]);
-        assert.deepEqual(yield* Ref.get(sent), []);
-      }).pipe(Effect.provide(makeLayer(sent, { root, [at]: pause })));
-    }).pipe(Effect.provide(NodeServices.layer)),
+  ["claims the drawing", "claiming", 0],
+  ["sends it, when the tutor may already hold the copy,", "sending", 1],
+] as const)("an interrupt while a canvas submit %s leaves the problem open", ([, at, copiesKept]) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "aprende-canvas-" });
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    const reached = yield* Deferred.make<void>();
+    const resume = yield* Deferred.make<void>();
+    const pause = Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(resume)));
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const { problemId } = yield* learning.poseProblem(threadId, canvasProblem);
+      const canvas = (yield* learning.getThreadState(threadId)).problems[0]!.canvas!;
+      yield* fileSystem.writeFileString(path.join(root, canvas.sketch), drawnScene);
+      const drawing = yield* stageDrawing();
+      const submitting = yield* learning
+        .submitSolution({ threadId, problemId, gaveUp: false, canvasImage: drawing })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(reached);
+      // Sent without waiting, so the claim, which cannot be interrupted, can then finish.
+      submitting.interruptUnsafe();
+      yield* Deferred.succeed(resume, undefined);
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(submitting)));
+      const problem = (yield* learning.getThreadState(threadId)).problems[0]!;
+      assert.equal(problem.status, "open");
+      assert.isNull(problem.attempt);
+      const files = yield* attachmentFiles;
+      assert.include(files, `${drawing.id}.png`);
+      assert.lengthOf(files, 1 + copiesKept);
+      assert.deepEqual(yield* Ref.get(sent), []);
+    }).pipe(Effect.provide(makeLayer(sent, { root, [at]: pause })));
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("applies the tutor's outline changes only once the learner accepts them", () =>

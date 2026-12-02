@@ -2139,7 +2139,7 @@ export const layer = Layer.effect(
       const drawing =
         stored.canvas === null ? undefined : yield* prepareDrawing(input, stored.canvas);
       // Claim to save cannot be interrupted, or a claimed copy could be left that nothing releases.
-      // An interrupt that arrives meanwhile lands in the send, which reopens and releases.
+      // An interrupt that arrives meanwhile lands before the send, which reopens and releases.
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           // Claimed before the row moves, so a failed claim leaves the problem as it was.
@@ -2177,12 +2177,14 @@ export const layer = Layer.effect(
             UPDATE learning_problems SET status = 'open', attempt_json = NULL
             WHERE problem_id = ${row.problem_id} AND status = 'submitted'
           `.pipe(Effect.ignore);
+          let dispatching = false;
           yield* restore(
             Effect.gen(function* () {
               const [problem] = yield* withCurrentTargets([storedProblem(row)]).pipe(
                 Effect.mapError(dbError("Could not send it to the tutor.")),
                 Effect.tapError(() => release),
               );
+              dispatching = true;
               yield* sendToTutor(
                 input.threadId,
                 "learning-solution",
@@ -2194,9 +2196,12 @@ export const layer = Layer.effect(
               );
             }),
           ).pipe(
-            // Interrupted, it reopens as if never sent, so the learner submits again.
+            // Interrupted, it reopens so the learner submits again. Once the send has started the
+            // tutor may already hold the picture, so the copy is released only before that.
             Effect.onError((cause) =>
-              Cause.hasInterruptsOnly(cause) ? Effect.andThen(reopen, release) : reopen,
+              Cause.hasInterruptsOnly(cause) && !dispatching
+                ? Effect.andThen(reopen, release)
+                : reopen,
             ),
           );
           yield* changed(input.threadId);
