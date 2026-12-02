@@ -36,6 +36,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.learningEditOutline]: AuthOrchestrationOperateScope,
   [WS_METHODS.learningResolveProposal]: AuthOrchestrationOperateScope,
   [WS_METHODS.learningSetLessonTopic]: AuthOrchestrationOperateScope,
+  [WS_METHODS.learningSetSessionMode]: AuthOrchestrationOperateScope,
   [WS_METHODS.learningSetNotebookGoal]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // Force stop kills agent processes, as Stop on a terminal does.

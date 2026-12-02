@@ -652,7 +652,23 @@ export const LearningSetLessonTopicInput = Schema.Struct({
 });
 export type LearningSetLessonTopicInput = typeof LearningSetLessonTopicInput.Type;
 
-/** Derived: no assessment yet is `measure`, an assessment without a plan is `plan`, then `teach`. */
+/**
+ * What a session is for, chosen when it starts and never changed. `lesson` measures, plans and
+ * teaches; `drill` and `teachback` work on ideas the learner holds. No row means `lesson`.
+ */
+export const LearningSessionMode = Schema.Literals(["lesson", "drill", "teachback"]);
+export type LearningSessionMode = typeof LearningSessionMode.Type;
+
+export const LearningSetSessionModeInput = Schema.Struct({
+  threadId: ThreadId,
+  mode: LearningSessionMode,
+});
+export type LearningSetSessionModeInput = typeof LearningSetSessionModeInput.Type;
+
+/**
+ * Derived: no assessment yet is `measure`, an assessment without a plan is `plan`, then `teach`.
+ * A drill or teach-back never measures or plans, so it is `teach` throughout.
+ */
 export const LearningPhase = Schema.Literals(["measure", "plan", "teach"]);
 export type LearningPhase = typeof LearningPhase.Type;
 

@@ -185,6 +185,7 @@ import {
   LearningOutline,
   LearningResolveProposalInput,
   LearningSetLessonTopicInput,
+  LearningSetSessionModeInput,
   LearningSubscribeNotebookInput,
 } from "./learning.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
@@ -272,6 +273,7 @@ export const WS_METHODS = {
   learningEditOutline: "learning.editOutline",
   learningResolveProposal: "learning.resolveProposal",
   learningSetLessonTopic: "learning.setLessonTopic",
+  learningSetSessionMode: "learning.setSessionMode",
   learningSetNotebookGoal: "learning.setNotebookGoal",
 
   subscribeServerConfig: "subscribeServerConfig",
@@ -895,6 +897,11 @@ const WsLearningSetLessonTopicRpc = Rpc.make(WS_METHODS.learningSetLessonTopic, 
   error: LearningRpcError,
 });
 
+const WsLearningSetSessionModeRpc = Rpc.make(WS_METHODS.learningSetSessionMode, {
+  payload: LearningSetSessionModeInput,
+  error: LearningRpcError,
+});
+
 const WsLearningSetNotebookGoalRpc = Rpc.make(WS_METHODS.learningSetNotebookGoal, {
   payload: LearningSetNotebookGoalInput,
   success: LearningNotebookGoal,
@@ -973,6 +980,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsLearningSetNotebookGoalRpc,
   WsLearningResolveProposalRpc,
   WsLearningSetLessonTopicRpc,
+  WsLearningSetSessionModeRpc,
   WsServerReportClientActivityRpc,
   WsProjectsListEntriesRpc,
   WsProjectsListIgnoredFilesRpc,

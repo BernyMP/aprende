@@ -1743,6 +1743,7 @@ export function makeClaudeQueryOptions(input: {
   readonly appendSystemPromptFileText?: string;
   /** The learner's tutor prompt; defaults to the bundled one. */
   readonly tutorPrompt?: string;
+  readonly hooks?: ClaudeQueryOptions["hooks"];
   // Flag settings, because a user's settings.json env beats the process env in Claude Code.
   readonly toolSearchOverride?: "true";
 }): ClaudeAgentSdkQueryOptions {
@@ -1856,6 +1857,7 @@ export function makeClaudeQueryOptions(input: {
       : {}),
     ...(input.environment === undefined ? {} : { env: input.environment }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+    ...(input.hooks === undefined ? {} : { hooks: input.hooks }),
     systemPrompt: [input.tutorPrompt ?? DEFAULT_TUTOR_PROMPT, ...launchAppendSystemPrompt].join(
       "\n\n",
     ),
@@ -1870,6 +1872,30 @@ export function makeClaudeQueryOptions(input: {
     additionalDirectories.length === 0 ? options : { ...options, additionalDirectories };
   return input.cwd === null ? withDirectories : { ...withDirectories, cwd: input.cwd };
 }
+
+/**
+ * Claude Code runs SessionStart hooks with source `compact` right after it compacts, and adds
+ * their context to what follows the summary: the tutor gets the lesson state once per compaction
+ * and the learner's message stays as they wrote it.
+ */
+const lessonStateHooks = (
+  read: () => Promise<string | undefined>,
+): NonNullable<ClaudeQueryOptions["hooks"]> => ({
+  SessionStart: [
+    {
+      matcher: "compact",
+      hooks: [
+        async (input) => {
+          if (input.hook_event_name !== "SessionStart" || input.source !== "compact") return {};
+          const additionalContext = await read();
+          return additionalContext === undefined
+            ? {}
+            : { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext } };
+        },
+      ],
+    },
+  ],
+});
 
 /**
  * Checks the append launch arguments the way the Claude CLI would and reads
@@ -4838,6 +4864,8 @@ export interface ClaudeAdapterV2Options {
   readonly stateDir?: string;
   /** A session's tutor instructions; when set, it replaces reading them from `stateDir`. */
   readonly tutorInstructions?: TutorInstructions.TutorInstructions["Service"]["read"];
+  /** Where a session stands, handed to its tutor after each compaction; none without it. */
+  readonly lessonState?: TutorInstructions.TutorInstructions["Service"]["lessonState"];
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly random: SecureRandom.SecureRandom["Service"];
@@ -10850,6 +10878,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     path,
                     stateDir: adapterOptions.stateDir,
                   });
+          const lessonState = adapterOptions.lessonState;
           const closedExistingNativeThreadId = existing !== null ? existing.nativeThreadId : null;
           if (existing !== null) {
             yield* existing.query.close.pipe(Effect.ignore);
@@ -10909,6 +10938,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(tutorPrompt === undefined ? {} : { tutorPrompt }),
+            ...(lessonState === undefined
+              ? {}
+              : { hooks: lessonStateHooks(() => runPromise(lessonState(turnInput.threadId))) }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
           });
           const resolvedTurnCwd = yield* fileSystem

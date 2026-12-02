@@ -1508,6 +1508,131 @@ describe("ClaudeAdapterV2 resumeThread", () => {
   );
 });
 
+describe("ClaudeAdapterV2 lesson state after compaction", () => {
+  it.effect("hands the tutor its lesson state once per compaction, leaving the message alone", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const lessonThread = ThreadId.make("thread-claude-lesson-state");
+        const quickThread = ThreadId.make("thread-claude-quick-question");
+        const reads: Array<ThreadId> = [];
+        const opened: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOptions> = [];
+        const offered: Array<unknown> = [];
+        const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+          instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          settings: DEFAULT_CLAUDE_SETTINGS,
+          environment: {},
+          attachmentsDir: yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "t3-claude-lesson-state-",
+          }),
+          fileSystem,
+          path: yield* Path.Path,
+          random: yield* SecureRandom.SecureRandom,
+          idAllocator: yield* IdAllocator.IdAllocatorV2,
+          lessonState: (threadId) =>
+            Effect.sync(() => {
+              reads.push(threadId);
+              return threadId === lessonThread ? `[Lesson state] read ${reads.length}` : undefined;
+            }),
+          queryRunner: {
+            allocateSessionId: Effect.succeed("native-thread-claude-lesson-state"),
+            open: (input) =>
+              Effect.sync(() => {
+                opened.push(input.options);
+                return {
+                  messages: Stream.never,
+                  offer: (message) => Effect.sync(() => void offered.push(message.message.content)),
+                  setModel: () => Effect.void,
+                  applyFlagSettings: () => Effect.void,
+                  setPermissionMode: () => Effect.void,
+                  backgroundTasks: () => Effect.succeed(false),
+                  mcpServerStatus: Effect.succeed([]),
+                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
+                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
+                  listPermissionRules: Effect.die("unexpected permission rules read"),
+                  stopTask: () => Effect.void,
+                  interrupt: Effect.void,
+                  close: Effect.void,
+                };
+              }),
+            forkSession: () => Effect.die("unused"),
+            subagentLaunchToolUseId: () => Effect.succeed(null),
+            assertComplete: Effect.void,
+          },
+        });
+        const startTurn = Effect.fnUntraced(function* (threadId: ThreadId, text: string) {
+          const runtime = yield* adapter.openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make(`provider-session-${threadId}`),
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+          });
+          const providerThread = yield* runtime.ensureThread({
+            threadId,
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+          });
+          yield* runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId,
+              providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make(`attempt-${threadId}`),
+              text,
+              attachments: [],
+            }),
+          );
+          const matcher = opened.at(-1)?.hooks?.SessionStart?.[0];
+          assert.equal(matcher?.matcher, "compact");
+          return (source: "startup" | "resume" | "compact") =>
+            Effect.promise(() =>
+              matcher!.hooks[0]!(
+                {
+                  hook_event_name: "SessionStart",
+                  source,
+                  session_id: "s",
+                  transcript_path: "",
+                  cwd: "",
+                },
+                undefined,
+                { signal: new AbortController().signal },
+              ),
+            );
+        });
+
+        const sessionStart = yield* startTurn(lessonThread, "ok, what's next?");
+        // The test model's effort prefix aside, Claude gets the learner's words as they wrote them.
+        assert.deepEqual(offered, ["Ultrathink:\nok, what's next?"]);
+        assert.deepEqual(yield* sessionStart("startup"), {});
+        assert.deepEqual(yield* sessionStart("resume"), {});
+        assert.deepEqual(reads, []);
+        // Read when Claude Code compacts, so a later compaction gets the state as it is then.
+        for (const read of [1, 2])
+          assert.deepEqual(yield* sessionStart("compact"), {
+            hookSpecificOutput: {
+              hookEventName: "SessionStart",
+              additionalContext: `[Lesson state] read ${read}`,
+            },
+          });
+
+        const quickStart = yield* startTurn(quickThread, "what is a monad?");
+        assert.deepEqual(yield* quickStart("compact"), {});
+        assert.deepEqual(reads, [lessonThread, lessonThread, quickThread]);
+        assert.lengthOf(offered, 2);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    ),
+  );
+});
+
 describe("ClaudeAdapterV2 resume compaction", () => {
   it.effect("resolves and cancels the SDK resume dialog through structured runtime input", () =>
     Effect.scoped(

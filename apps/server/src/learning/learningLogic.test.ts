@@ -1,8 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   type LearningCanvasElement,
+  type LearningProblemView,
+  type LearningQuestionView,
   learningAnswerMessageQuestionId,
   learningSolutionMessageProblemId,
+  ThreadId,
 } from "@aprende/contracts";
 
 import {
@@ -11,6 +14,7 @@ import {
   checkProgram,
   conclusionProblem,
   formatAnswerMessage,
+  formatLessonState,
   formatSolutionMessage,
   gradeAnswer,
   gradeMatch,
@@ -21,6 +25,9 @@ import {
   problemAsMeant,
   problemDraftProblem,
   questionDraftProblem,
+  LESSON_STATE_MAX_BYTES,
+  sessionModeRefusedTools,
+  sessionToolProblem,
   shuffleMatch,
   shuffleOptions,
   solutionProblem,
@@ -132,45 +139,102 @@ describe("questionDraftProblem", () => {
   const plan = new Set(["n1"]);
 
   it.each([
-    ["accepts a valid check", base, plan, undefined],
-    ["needs a committed answer when graded", { ...base, correctOptions: [] }, plan, "committed"],
-    ["needs an explanation when graded", { ...base, explanation: undefined }, plan, "explanation"],
-    ["refuses grading a goal question", { ...base, purpose: "goal" as const }, plan, "not graded"],
+    ["accepts a valid check", base, plan, "lesson", undefined],
+    [
+      "needs a committed answer when graded",
+      { ...base, correctOptions: [] },
+      plan,
+      "lesson",
+      "committed",
+    ],
+    [
+      "needs an explanation when graded",
+      { ...base, explanation: undefined },
+      plan,
+      "lesson",
+      "explanation",
+    ],
+    [
+      "refuses grading a goal question",
+      { ...base, purpose: "goal" as const },
+      plan,
+      "lesson",
+      "not graded",
+    ],
     [
       "needs the plan node once a plan exists",
       { ...base, planNodeId: undefined },
       plan,
+      "lesson",
       "planNodeId",
     ],
-    ["refuses an unknown plan node", { ...base, planNodeId: "zz" }, plan, "not a node"],
-    ["refuses teaching before a plan exists", { ...base, planNodeId: undefined }, null, "set_plan"],
+    ["refuses an unknown plan node", { ...base, planNodeId: "zz" }, plan, "lesson", "not a node"],
+    [
+      "refuses teaching before a plan exists",
+      { ...base, planNodeId: undefined },
+      null,
+      "lesson",
+      "set_plan",
+    ],
     [
       "refuses a plan node before a plan exists",
       { ...base, purpose: "measure" as const },
       null,
+      "lesson",
       "planNodeId needs a plan",
     ],
     [
       "measures before a plan exists",
       { ...base, purpose: "measure" as const, planNodeId: undefined },
       null,
+      "lesson",
       undefined,
     ],
     [
       "needs allowMultiple for several answers",
       { ...base, correctOptions: [0, 1] },
       plan,
+      "lesson",
       "allowMultiple",
     ],
-    ["refuses duplicate options", { ...base, options: ["A", "A"] }, plan, "same"],
+    ["refuses duplicate options", { ...base, options: ["A", "A"] }, plan, "lesson", "same"],
     [
       "needs a model answer for graded recall",
       { ...base, format: "recall" as const, options: undefined, correctOptions: undefined },
       plan,
+      "lesson",
       "modelAnswer",
     ],
-  ] as const)("%s", (_name, draft, nodes, expected) => {
-    const problem = questionDraftProblem(draft, nodes);
+    [
+      "drills a check on no plan and no node",
+      { ...base, planNodeId: undefined },
+      null,
+      "drill",
+      undefined,
+    ],
+    [
+      "asks a teach-back check on no plan and no node",
+      { ...base, planNodeId: undefined },
+      null,
+      "teachback",
+      undefined,
+    ],
+    [
+      "still refuses a node a drill names without a plan",
+      base,
+      null,
+      "drill",
+      "leave out planNodeId",
+    ],
+    [
+      "still refuses a teach-back's predict, which has no plan",
+      { ...base, purpose: "predict" as const, planNodeId: undefined },
+      null,
+      "teachback",
+      "no plan to predict on",
+    ],
+  ] as const)("%s", (_name, draft, nodes, mode, expected) => {
+    const problem = questionDraftProblem(draft, nodes, mode);
     if (expected === undefined) expect(problem).toBeUndefined();
     else expect(problem).toContain(expected);
   });
@@ -1004,5 +1068,261 @@ describe("applyOutlineOps", () => {
     const result = applyOutlineOps(full, [{ type: "add", title: "one more" }], counter());
     expect(result.topics).toHaveLength(60);
     expect(result.skipped).toHaveLength(1);
+  });
+});
+
+describe("session modes", () => {
+  const learnTools = [
+    "ask_question",
+    "pose_problem",
+    "conclude_problem",
+    "finish_measuring",
+    "set_plan",
+    "graph_search",
+    "graph_record",
+    "review_due",
+    "set_profile",
+    "get_outline",
+    "propose_outline",
+    "mark_topic_learned",
+    "name_notebook",
+    "set_notebook_goal",
+  ];
+  const lessonOnly = [
+    "finish_measuring",
+    "set_plan",
+    "propose_outline",
+    "mark_topic_learned",
+    "name_notebook",
+  ];
+
+  it("lets a lesson use every learn tool", () => {
+    for (const tool of learnTools) expect(sessionToolProblem("lesson", tool)).toBeUndefined();
+  });
+
+  it.each([
+    ["drill", "rapid drill"],
+    ["teachback", "teach-back"],
+  ] as const)(
+    "refuses in a %s only the tools that measure, plan or change the notebook",
+    (mode, purpose) => {
+      for (const tool of learnTools) {
+        const problem = sessionToolProblem(mode, tool);
+        if (lessonOnly.includes(tool)) {
+          expect(problem).toContain(purpose);
+          expect(problem).toContain(`${tool} is not available`);
+        } else expect(problem).toBeUndefined();
+      }
+      expect(sessionModeRefusedTools(mode)).toEqual(lessonOnly);
+    },
+  );
+});
+
+describe("formatLessonState", () => {
+  const threadId = ThreadId.make("thread-state");
+  const at = (minute: number) => `2026-12-02T10:${String(minute).padStart(2, "0")}:00.000Z`;
+  const question = (fields: Partial<LearningQuestionView>): LearningQuestionView => ({
+    id: "q",
+    threadId,
+    purpose: "check",
+    format: "choice",
+    prompt: "Which is true?",
+    options: ["A", "B"],
+    allowMultiple: false,
+    planNodeId: null,
+    status: "open",
+    createdAt: at(0),
+    answer: null,
+    reveal: null,
+    ...fields,
+  });
+  const answer = (correct: boolean | null, minute: number) => ({
+    selectedOptions: [0],
+    dontKnow: false,
+    correct,
+    answeredAt: at(minute),
+  });
+  const problem = (fields: Partial<LearningProblemView>): LearningProblemView => ({
+    id: "p",
+    threadId,
+    mode: "recall",
+    statement: "Find the eigenvalues.",
+    parts: [],
+    targets: [],
+    retestOf: null,
+    planNodeId: null,
+    status: "open",
+    hints: [],
+    hintCount: 2,
+    hintsUsed: 0,
+    createdAt: at(0),
+    attempt: null,
+    conclusion: null,
+    modelSolution: null,
+    workspace: null,
+    match: null,
+    canvas: null,
+    ...fields,
+  });
+  const empty = {
+    mode: "lesson" as const,
+    phase: "measure" as const,
+    plan: null,
+    currentNodeId: null,
+    questions: [],
+    problems: [],
+    assessment: null,
+    ideas: [],
+  };
+  // What earlier cards committed, and the hints the learner saw, must never reach the tutor again.
+  const secrets = ["COMMITTED", "EXPLAINED", "SOLUTION", "HINT"];
+  const midLesson = {
+    ...empty,
+    phase: "teach" as const,
+    plan: {
+      nodes: [
+        { id: "stretch", title: "Eigenvectors keep their direction", approach: "worked" as const },
+        { id: "charpoly", title: "The characteristic polynomial", approach: "worked" as const },
+        { id: "diag", title: "Diagonalising a matrix", approach: "problem" as const },
+      ],
+    },
+    currentNodeId: "charpoly",
+    questions: [
+      question({
+        id: "q1",
+        purpose: "predict",
+        planNodeId: "stretch",
+        status: "answered",
+        answer: answer(null, 1),
+        createdAt: at(1),
+      }),
+      question({
+        id: "q2",
+        planNodeId: "stretch",
+        status: "answered",
+        answer: answer(true, 3),
+        createdAt: at(2),
+        reveal: { correctOptions: [0], modelAnswer: "COMMITTED", explanation: "EXPLAINED" },
+      }),
+      question({
+        id: "q3",
+        purpose: "predict",
+        planNodeId: "charpoly",
+        status: "answered",
+        answer: answer(null, 5),
+        createdAt: at(4),
+      }),
+    ],
+    problems: [
+      problem({
+        id: "p1",
+        planNodeId: "stretch",
+        status: "concluded",
+        targets: [{ name: "Eigenvector", propositionId: "prop-eigenvector" }],
+        hints: ["HINT"],
+        hintsUsed: 1,
+        modelSolution: "SOLUTION",
+        createdAt: at(2),
+        conclusion: {
+          outcome: "partial",
+          verdict: "Took any vector a matrix scales to be an eigenvector of every matrix.",
+          missType: "misconception",
+          retest: false,
+          concludedAt: at(3),
+        },
+      }),
+    ],
+    assessment: {
+      goal: "Diagonalise 2x2 matrices",
+      strands: [
+        {
+          name: "Linear maps",
+          level: "partial" as const,
+          misconceptions: "Thinks rotation matrices have real eigenvectors",
+        },
+      ],
+      updatedAt: at(0),
+    },
+    ideas: [{ name: "An eigenvector keeps its direction" }, { name: "Eigenvalues scale" }],
+  };
+
+  it("says nothing for a lesson with nothing recorded, and what a drill refuses before it starts", () => {
+    expect(formatLessonState(empty)).toBeUndefined();
+    expect(formatLessonState({ ...empty, mode: "drill", phase: "teach" })).toBe(
+      [
+        "[Lesson state]",
+        "The conversation before this point was compacted. This is where this session stands, from the app's record.",
+        "Mode: drill. This mode refuses finish_measuring, set_plan, propose_outline, mark_topic_learned, name_notebook.",
+      ].join("\n"),
+    );
+  });
+
+  it("gives the phase, each plan node's mastery, misconceptions and ideas, and no answer", () => {
+    const text = formatLessonState(midLesson);
+    expect(text).toBe(
+      [
+        "[Lesson state]",
+        "The conversation before this point was compacted. This is where this session stands, from the app's record.",
+        "Mode: lesson.",
+        "Phase: teach.",
+        "Plan:",
+        '- stretch "Eigenvectors keep their direction": shaky, needs repair',
+        '- charpoly "The characteristic polynomial": predicted, not checked yet (current)',
+        '- diag "Diagonalising a matrix": not started',
+        "Recent misconceptions:",
+        "- Linear maps: Thinks rotation matrices have real eigenvectors",
+        "- Eigenvector: Took any vector a matrix scales to be an eigenvector of every matrix.",
+        "Ideas recorded in this session: An eigenvector keeps its direction; Eigenvalues scale.",
+      ].join("\n"),
+    );
+    for (const secret of secrets) expect(text).not.toContain(secret);
+  });
+
+  it("names an open question and holds back a second card, with no committed answer", () => {
+    const text = formatLessonState({
+      ...midLesson,
+      questions: [
+        ...midLesson.questions,
+        question({ id: "q4", planNodeId: "charpoly", createdAt: at(6), prompt: "Which\nroots?" }),
+      ],
+    });
+    expect(text).toContain(
+      'Open card: check question q4 on charpoly, on the learner\'s screen now: "Which roots?"\nWhile it is open, pose no new question or problem unless the learner asks to move on, and do not remind them of it.',
+    );
+    for (const secret of secrets) expect(text).not.toContain(secret);
+  });
+
+  it("names an open problem, and a handed-in one waiting for a verdict", () => {
+    const text = formatLessonState({
+      ...midLesson,
+      problems: [
+        ...midLesson.problems,
+        problem({ id: "p2", planNodeId: "charpoly", status: "submitted", createdAt: at(6) }),
+        problem({ id: "p3", createdAt: at(7), hints: ["HINT"], hintCount: 1 }),
+      ],
+    });
+    expect(text).toContain(
+      'Open card: problem p3, on the learner\'s screen now: "Find the eigenvalues."\nWhile it is open, pose no new question or problem unless the learner asks to move on, and do not remind them of it.\nProblem p2 on charpoly was handed in and waits for your verdict with conclude_problem.',
+    );
+    for (const secret of secrets) expect(text).not.toContain(secret);
+  });
+
+  it("stays under its cap, dropping the oldest ideas and misconceptions, then later plan nodes, and says so", () => {
+    const nodes = Array.from({ length: 40 }, (_, index) => ({
+      id: `node-${index}`,
+      title: `Step ${index} ${"of a long derivation ".repeat(8)}`,
+    }));
+    const text = formatLessonState({
+      ...midLesson,
+      plan: { nodes },
+      currentNodeId: "node-39",
+      ideas: Array.from({ length: 60 }, (_, index) => ({ name: `Idea number ${index}` })),
+    })!;
+    expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(LESSON_STATE_MAX_BYTES);
+    expect(text).toContain('- node-0 "Step 0');
+    expect(text).toContain('- node-39 "Step 39');
+    expect(text).toMatch(/- and \d+ more nodes/);
+    expect(text).not.toContain("Idea number 0;");
+    expect(text).not.toContain("Recent misconceptions");
   });
 });

@@ -4,10 +4,12 @@ import { assert, it } from "@effect/vitest";
 import {
   ChatAttachmentId,
   type ChatImageAttachment,
+  EnvironmentId,
   type LearningProblemView,
   type OrchestrationV2ServerCommand,
   NEW_NOTEBOOK_TITLE,
   ProjectId,
+  ProviderInstanceId,
   ThreadId,
   learningAnswerMessageQuestionId,
   learningSolutionMessageProblemId,
@@ -26,6 +28,7 @@ import * as Ref from "effect/Ref";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { McpSchema, McpServer } from "effect/ai";
 import { ChildProcessSpawner } from "effect/process";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -33,6 +36,11 @@ import { starterElementBox } from "@aprende/shared/canvasScene";
 
 import { createAttachmentId, createPendingAttachmentId } from "../attachmentStore.ts";
 import { ServerConfig } from "../config.ts";
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpToolAccessTestkit from "../mcp/McpToolAccess.testkit.ts";
+import * as LearnHandlers from "../mcp/toolkits/learn/handlers.ts";
+import { LearnToolkit } from "../mcp/toolkits/learn/tools.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -105,6 +113,8 @@ const makeLayer = (
     readonly sending?: Effect.Effect<void>;
     /** Whether the session is gone once an attachment has been claimed. */
     readonly sessionGoneAfterClaim?: boolean;
+    /** Sessions that have had a turn. */
+    readonly startedThreads?: ReadonlyArray<string>;
   },
 ) => {
   let claimed = false;
@@ -148,6 +158,8 @@ const makeLayer = (
               : ({
                   projectId: ProjectId.make(options?.threadProjects?.[id] ?? "project-learning"),
                   worktreePath: options?.worktreePath ?? null,
+                  latestRunId: options?.startedThreads?.includes(id) === true ? "run-1" : null,
+                  activeRunId: null,
                 } as never),
           ),
         sendToThread: (input) =>
@@ -3142,4 +3154,133 @@ it.effect("reads a merged idea as its survivor everywhere until it is unmerged",
       );
     }).pipe(Effect.provide(makeLayer(sent)));
   }),
+);
+
+it.effect("chooses a session's mode once, before its first turn, and never changes it", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      yield* learning.setSessionMode({ threadId, mode: "drill" });
+      yield* learning.setSessionMode({ threadId, mode: "drill" });
+      const changed = yield* learning
+        .setSessionMode({ threadId, mode: "teachback" })
+        .pipe(Effect.flip);
+      assert.include(changed.message, "This session is a drill");
+      // A drill never measures, so it is not left in the measuring phase.
+      assert.equal((yield* learning.getThreadState(threadId)).phase, "teach");
+
+      const late = yield* learning
+        .setSessionMode({ threadId: otherThreadId, mode: "drill" })
+        .pipe(Effect.flip);
+      assert.include(late.message, "has started as a lesson");
+      yield* learning.setSessionMode({ threadId: otherThreadId, mode: "lesson" });
+      assert.equal((yield* learning.getThreadState(otherThreadId)).phase, "measure");
+    }).pipe(Effect.provide(makeLayer(sent, { startedThreads: [otherThreadId] })));
+  }),
+);
+
+it.effect("refuses through the learn tools what a session's mode does not use", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    const drill = ThreadId.make("thread-drill");
+    const teachback = ThreadId.make("thread-teachback");
+    const client = McpSchema.McpServerClient.of({
+      clientId: 1,
+      clientCapabilities: {},
+      clientInfo: { name: "learn-modes-test", version: "1.0.0" },
+      protocolVersion: "2025-06-18",
+      initializePayload: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "learn-modes-test", version: "1.0.0" },
+      },
+      getClient: Effect.die("unused"),
+    });
+    const call = (caller: ThreadId, name: string, args: Record<string, unknown>) =>
+      Effect.gen(function* () {
+        const server = yield* McpServer.McpServer;
+        const result = yield* server.callTool({ name, arguments: args }).pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            environmentId: EnvironmentId.make("environment-learn-modes"),
+            requestNamespace: "session-learn-modes",
+            thread: {
+              threadId: caller,
+              providerSessionId: "session-learn-modes",
+              // The provider liveThreadsLayer's shells run on.
+              providerInstanceId: ProviderInstanceId.make("codex"),
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration"] as const),
+            issuedAt: 1,
+          }),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+        const content = result.content[0];
+        return {
+          refused: result.isError === true,
+          text: content?.type === "text" ? content.text : "",
+        };
+      });
+    const plan = { nodes: [{ id: "a", title: "A", approach: "problem" }], edges: [] };
+    const planlessCheck = { ...measureQuestion, purpose: "check" };
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      yield* learning.setSessionMode({ threadId: drill, mode: "drill" });
+      yield* learning.setSessionMode({ threadId: teachback, mode: "teachback" });
+
+      for (const [caller, purpose] of [
+        [drill, "rapid drill"],
+        [teachback, "teach-back"],
+      ] as const) {
+        const refused = yield* call(caller, "set_plan", plan);
+        assert.isTrue(refused.refused);
+        assert.include(refused.text, purpose);
+        assert.include(refused.text, "set_plan is not available");
+        assert.isFalse((yield* call(caller, "ask_question", planlessCheck)).refused);
+      }
+      assert.isFalse((yield* call(threadId, "set_plan", plan)).refused);
+      assert.isTrue((yield* call(threadId, "ask_question", planlessCheck)).refused);
+    }).pipe(
+      Effect.provide(
+        McpHttpServer.toolkitRegistration(LearnToolkit, LearnHandlers.layer).pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provideMerge(makeLayer(sent)),
+          Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect(
+  "hands the tutor its session's state with no committed answer, solution or unasked hint",
+  () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+      const drill = ThreadId.make("thread-drill-state");
+      yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        const instructions = yield* TutorInstructions.TutorInstructions;
+        assert.isUndefined(yield* instructions.lessonState(threadId));
+
+        const { questionId } = yield* learning.askQuestion(threadId, measureQuestion);
+        const asked = yield* instructions.lessonState(threadId);
+        assert.include(
+          asked,
+          `Open card: measure question ${questionId}, on the learner's screen now: "${measureQuestion.question}"`,
+        );
+        assert.notInclude(asked, measureQuestion.explanation);
+
+        const { problemId } = yield* learning.poseProblem(threadId, problemDraft);
+        const posed = yield* instructions.lessonState(threadId);
+        assert.include(posed, `Open card: problem ${problemId}`);
+        for (const hidden of [problemDraft.modelSolution, ...problemDraft.hints])
+          assert.notInclude(posed, hidden);
+        assert.notInclude(posed, questionId);
+
+        yield* learning.setSessionMode({ threadId: drill, mode: "drill" });
+        assert.include(yield* instructions.lessonState(drill), "Mode: drill. This mode refuses");
+      }).pipe(Effect.provide(TutorInstructions.layer.pipe(Layer.provideMerge(makeLayer(sent)))));
+    }),
 );

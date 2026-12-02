@@ -1590,6 +1590,8 @@ export interface CodexAdapterV2Options {
   readonly serverConfig: ServerConfig["Service"];
   /** A session's tutor instructions; without it, the learner's prompt and profile alone. */
   readonly tutorInstructions?: TutorInstructions.TutorInstructions["Service"]["read"];
+  /** Where a session stands, handed to its tutor after each compaction; none without it. */
+  readonly lessonState?: TutorInstructions.TutorInstructions["Service"]["lessonState"];
   /** Omitting this leaves late completions projection-only. */
   readonly continuationRequests?: {
     readonly offer: (
@@ -1632,18 +1634,34 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           settings: adapterOptions.settings,
           environment: adapterOptions.environment,
         });
+        // Each root native thread's app thread and the context its latest turn started with.
         const additionalContextByThread = yield* Ref.make(
           new Map<
             string,
-            NonNullable<CodexTurnStartParamsWithCollaborationMode["additionalContext"]>
+            {
+              readonly appThreadId: ThreadId;
+              readonly context: CodexTurnStartParamsWithCollaborationMode["additionalContext"];
+            }
           >(),
         );
         // Codex drops client developer messages during compaction but only
-        // resends additionalContext when it changes.
+        // resends additionalContext when it changes. The lesson state is read now,
+        // and quoted like app context because it holds what the learner typed.
         const restoreAdditionalContext = Effect.fn("CodexAdapterV2.restoreAdditionalContext")(
           function* (threadId: string) {
-            const context = (yield* Ref.get(additionalContextByThread)).get(threadId);
-            if (!context) return;
+            const stored = (yield* Ref.get(additionalContextByThread)).get(threadId);
+            if (!stored) return;
+            const lessonState =
+              adapterOptions.lessonState === undefined
+                ? undefined
+                : yield* adapterOptions.lessonState(stored.appThreadId);
+            const context = {
+              ...stored.context,
+              ...(lessonState === undefined
+                ? {}
+                : { lesson_state: { kind: "untrusted" as const, value: lessonState } }),
+            };
+            if (Object.keys(context).length === 0) return;
             yield* client.request("thread/inject_items", {
               threadId,
               items: Object.entries(context).map(([key, entry]) =>
@@ -6666,13 +6684,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               updated.set(threadId, turnInput);
               return updated;
             });
-            yield* Ref.update(additionalContextByThread, (current) => {
-              const next = new Map(current);
-              if (turnStartParams.additionalContext)
-                next.set(threadId, turnStartParams.additionalContext);
-              else next.delete(threadId);
-              return next;
-            });
+            yield* Ref.update(additionalContextByThread, (current) =>
+              new Map(current).set(threadId, {
+                appThreadId: turnInput.threadId,
+                context: turnStartParams.additionalContext,
+              }),
+            );
             // Completion can remove the old context while turn/start is in flight.
             const previousTurns = new Map([
               ...(yield* Ref.get(settledTurns)),

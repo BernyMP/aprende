@@ -114,7 +114,8 @@ export function refusalFor(
     }
     case "ask_question":
       return (
-        questionDraftProblem(input as unknown as QuestionDraft, planNodeIds) ??
+        // Every case is a lesson, which refuses no tool.
+        questionDraftProblem(input as unknown as QuestionDraft, planNodeIds, "lesson") ??
         (input.purpose === "check" ? predictFirstProblem(plan, predicted, planNodeId) : undefined)
       );
     case "pose_problem": {
