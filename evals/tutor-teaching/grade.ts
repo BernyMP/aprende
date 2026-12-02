@@ -80,7 +80,8 @@ const beforeCanvas = (made: ReadonlyArray<Call>) => {
 // An instruction to draw now, not a mention such as "Before you draw".
 const ASKS_FOR_DRAWING = /(?:^|[.!?:;]\s+|\b(?:then|and|now)\s+)(?:draw|sketch)\b|\bcanvas\b/i;
 // The card hands in only the drawing, so a sentence asking for words not put on it goes unanswered.
-const TYPED_WORDS = /answer box|\bsay\b|\b(?:one|a|short) sentence\b|\bin words\b|\bexplain\b/i;
+const TYPED_WORDS =
+  /(?<!\bno )answer box|\bsay\b(?!,)|\b(?:one|a|short) sentence\b|\bin words\b|\bexplain\b/i;
 const ON_CANVAS = /\bon the canvas\b|\bas (?:a )?text\b|\btext element\b/i;
 /** The first sentence of a posed canvas problem that asks for words outside the drawing. */
 export const typedBesideDrawing = (turns: ReadonlyArray<Turn>) =>

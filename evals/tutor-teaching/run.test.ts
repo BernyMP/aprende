@@ -1240,6 +1240,12 @@ describe("canvas problems", () => {
       "Insert 45 and label the vertex with its coordinates. Say why it goes there as text on the canvas.",
     );
     expect(typedBesideDrawing(onCanvas)).toBeUndefined();
+    // "Say" as "for example", and saying there is no answer box, ask for nothing.
+    for (const fine of [
+      "Draw the first request (say, an HTTP GET).",
+      "Hand in the drawing only; the card has no answer box.",
+    ])
+      expect(typedBesideDrawing(statement(fine))).toBeUndefined();
     expect(ruleVerdict({ type: "usesCanvas" }, onCanvas)?.pass).toBe(true);
     // A typed problem's statement is answered in its box, so it is not graded here.
     expect(typedBesideDrawing(typedFirst("Say in one sentence what the root is."))).toBeUndefined();
