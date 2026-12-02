@@ -149,7 +149,7 @@ function CanvasEditor(props: {
       cwd: file.cwd,
       relativePath: file.relativePath,
     };
-    return () => writeSketch(target);
+    return () => void writeSketch(target);
   }, [file.environmentId, file.cwd, file.relativePath]);
   useFileSaveSession(file, onSaveChange);
 
@@ -298,6 +298,8 @@ function Drawing(props: {
   const shut = useRef(false);
   const surface = useRef<HTMLDivElement>(null);
   const [tooLarge, setTooLarge] = useState(false);
+  /** As `tooLarge`, as of now rather than the last render. */
+  const unsaved = useRef(false);
   const [initialData] = useState(() => ({
     elements: opened.elements,
     files: opened.files,
@@ -328,6 +330,7 @@ function Drawing(props: {
     scene.version = getSceneVersion(elements);
     const contents = serializeScene(elements, files);
     const over = sketchTooLarge(contents);
+    unsaved.current = over;
     setTooLarge(over);
     if (over) return;
     scene.previous = snapshotScene(elements);
@@ -378,7 +381,10 @@ function Drawing(props: {
   useLayoutEffect(() => {
     const release = holdSketchWriter(
       { environmentId: file.environmentId, cwd: file.cwd, relativePath: file.relativePath },
-      () => saveNow(true),
+      () => {
+        saveNow(true);
+        return !unsaved.current;
+      },
     );
     const node = surface.current;
     return () => {
@@ -456,9 +462,19 @@ function Drawing(props: {
 
   const notice =
     props.viewOnly !== null
-      ? { text: props.viewOnly, alert: false }
+      ? {
+          text: tooLarge
+            ? `${props.viewOnly} What was too large to save was not handed in.`
+            : props.viewOnly,
+          alert: false,
+        }
       : props.submitting
-        ? { text: "Sending your drawing…", alert: false }
+        ? {
+            text: tooLarge
+              ? "Sending your last saved drawing; what was too large to save is not sent."
+              : "Sending your drawing…",
+            alert: false,
+          }
         : tooLarge
           ? {
               text: "This drawing is too large to save. Undo or erase some of it; the last saved drawing is kept.",

@@ -34,6 +34,7 @@ import {
   loadPracticeCanvasScene,
   readSketch,
   setSketchSubmitting,
+  writeSketch,
   uploadDrawing,
 } from "./practiceCanvasSketch";
 import type { MatchPick } from "./ProblemCard.logic";
@@ -440,9 +441,16 @@ function OpenProblem(props: {
       return result._tag === "Success" ? null : formatEnvironmentQueryError(result.cause);
     };
     const sketch = cwd === undefined ? null : { environmentId, cwd, relativePath: canvas.sketch };
+    // The file holds an older drawing than the canvas shows. Giving up sends that one, and says so.
+    if (sketch !== null && !writeSketch(sketch) && !gaveUp) {
+      setCanvasError(
+        "Your drawing is too large to hand in. Undo or erase some of it, then submit again.",
+      );
+      return;
+    }
     setCanvasError(null);
     setPending(true);
-    // The canvas stays view only from here until the result is known, and after a success.
+    // The canvas stays view only until the result is known; after that, as the problem stands.
     if (sketch !== null) setSketchSubmitting(sketch, true);
     const problemText = await (
       sketch === null
@@ -456,7 +464,7 @@ function OpenProblem(props: {
           })
     ).catch(() => "Your drawing was not sent. Submit it again.");
     setPending(false);
-    if (problemText !== null && sketch !== null) setSketchSubmitting(sketch, false);
+    if (sketch !== null) setSketchSubmitting(sketch, false);
     setCanvasError(problemText);
   };
 

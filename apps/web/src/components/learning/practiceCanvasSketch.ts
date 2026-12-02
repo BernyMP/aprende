@@ -39,11 +39,14 @@ export function sketchTooLarge(contents: string): boolean {
 const sketchKey = (file: SketchFile) =>
   `${file.environmentId}\u0000${file.cwd}\u0000${file.relativePath}`;
 
-/** An open canvas's way to save its drawing as it is right now. */
-const sketchWriters = new Map<string, () => void>();
+/**
+ * An open canvas's way to save its drawing as it is right now; false when the drawing on screen is
+ * too large to save, so the file holds an older one.
+ */
+const sketchWriters = new Map<string, () => boolean>();
 
 /** Lets `flushSketch` save the open canvas's drawing before it writes; returns the release. */
-export function holdSketchWriter(file: SketchFile, write: () => void): () => void {
+export function holdSketchWriter(file: SketchFile, write: () => boolean): () => void {
   const key = sketchKey(file);
   sketchWriters.set(key, write);
   return () => {
@@ -51,9 +54,12 @@ export function holdSketchWriter(file: SketchFile, write: () => void): () => voi
   };
 }
 
-/** Saves the open canvas's drawing as it is right now, if a canvas has it open. */
-export function writeSketch(file: SketchFile): void {
-  sketchWriters.get(sketchKey(file))?.();
+/**
+ * Saves the open canvas's drawing as it is right now, if a canvas has it open; false when what it
+ * shows is too large to save.
+ */
+export function writeSketch(file: SketchFile): boolean {
+  return sketchWriters.get(sketchKey(file))?.() ?? true;
 }
 
 const useSubmittingStore = create<{ readonly sketches: ReadonlySet<string> }>(() => ({

@@ -35,7 +35,12 @@ vi.mock(import("./practiceCanvasSketch"), async (original) => ({
   readSketch: async () => h.sketch,
 }));
 
-import { flushSketch, loadPracticeCanvasPanel, setSketchSubmitting } from "./practiceCanvasSketch";
+import {
+  flushSketch,
+  loadPracticeCanvasPanel,
+  setSketchSubmitting,
+  writeSketch,
+} from "./practiceCanvasSketch";
 
 // As the app loads it, so Excalidraw finds its fonts in the app's folder.
 const { default: PracticeCanvasPanel } = await loadPracticeCanvasPanel();
@@ -134,21 +139,19 @@ async function mount(
   const container = document.createElement("div");
   container.style.cssText = `width:${width}px;height:700px;position:fixed;top:0;left:0`;
   await using stack = new AsyncDisposableStack();
-  const screen = stack.use(
-    await render(
-      <PracticeCanvasPanel
-        environmentId={environmentId}
-        canvas={{
-          id: "practice-canvas:p1",
-          kind: "practice-canvas",
-          threadId: ThreadId.make("t"),
-          problemId: "p1",
-        }}
-        cwd="/notebook"
-      />,
-      { container },
-    ),
+  const panel = () => (
+    <PracticeCanvasPanel
+      environmentId={environmentId}
+      canvas={{
+        id: "practice-canvas:p1",
+        kind: "practice-canvas",
+        threadId: ThreadId.make("t"),
+        problemId: "p1",
+      }}
+      cwd="/notebook"
+    />
   );
+  const screen = stack.use(await render(panel(), { container }));
   await vi.waitFor(() => expect(container.querySelector("canvas.interactive")).not.toBeNull());
   const interactive = container.querySelector<HTMLCanvasElement>("canvas.interactive")!;
   const app = appOf(interactive);
@@ -170,6 +173,8 @@ async function mount(
     app,
     find,
     lastSaved,
+    /** Draws the panel again, as when the problem it reads changes. */
+    rerender: () => screen.rerender(panel()),
     click: (x: number, y: number) => userEvent.click(interactive, { position: at(x, y) }),
     hover: (x: number, y: number) => userEvent.hover(interactive, { position: at(x, y) }),
     /** One step of a mouse gesture, without the waits a real one takes. */
@@ -615,6 +620,7 @@ it("keeps Excalidraw's chrome and an oversize save away from the drawing", async
   }
   await using canvasPanel = await mount();
   const opened = h.saves.length;
+  expect(writeSketch(sketch)).toBe(true);
   const { container } = canvasPanel.screen;
   // The file menu, the library, help, the spare tools and the tool lock are drawn, then hidden by
   // the canvas's stylesheet.
@@ -656,6 +662,25 @@ it("keeps Excalidraw's chrome and an oversize save away from the drawing", async
   await userEvent.keyboard("{Escape}");
   await expect.element(page.getByText(/too large to save/)).toBeVisible();
   expect(h.saves).toHaveLength(opened);
+  // The canvas tells a hand-in it holds work it could not save; giving up sends the file, and
+  // says what was left out.
+  expect(writeSketch(sketch)).toBe(false);
+  setSketchSubmitting(sketch, true);
+  using _sent = { [Symbol.dispose]: () => setSketchSubmitting(sketch, false) };
+  await expect
+    .element(
+      page.getByText("Sending your last saved drawing; what was too large to save is not sent."),
+    )
+    .toBeVisible();
+  h.problem = { ...(h.problem as object), status: "concluded", attempt: { gaveUp: true } };
+  await canvasPanel.rerender();
+  await expect
+    .element(
+      page.getByText(
+        "View only: you gave up on this problem. What was too large to save was not handed in.",
+      ),
+    )
+    .toBeVisible();
 });
 
 /** The containers of what the canvas shuts; dialogs mount on the page's body. */

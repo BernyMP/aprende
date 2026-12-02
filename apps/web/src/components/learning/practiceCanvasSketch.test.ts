@@ -59,7 +59,7 @@ describe("readSketch", () => {
 
 it("saves the open canvas's drawing before writing it", async () => {
   h.order.length = 0;
-  const release = holdSketchWriter(file, () => void h.order.push("save"));
+  const release = holdSketchWriter(file, () => h.order.push("save") > 0);
   expect(await flushSketch(file)).toBe(true);
   release();
   await flushSketch(file);

@@ -39,7 +39,7 @@ vi.mock(import("./practiceCanvasSketch"), async (original) => ({
   loadPracticeCanvasScene: async () => ({}) as never,
 }));
 
-import { sketchSubmitting } from "./practiceCanvasSketch";
+import { holdSketchWriter, sketchSubmitting } from "./practiceCanvasSketch";
 import { ProblemCard } from "./ProblemCard";
 import { offerFirstFocus, withdrawFirstFocus } from "./waitingCardFocus";
 
@@ -347,6 +347,45 @@ it("answers a canvas problem from the canvas, with first focus on Open canvas", 
     .toHaveTextContent("Open the canvas and draw your answer first.");
   expect(sketchSubmitting(sketch)).toBe(false);
   expect(state.command).not.toHaveBeenCalled();
+});
+
+it("refuses to hand in a drawing too large to save, and gives up with the one last saved", async () => {
+  const { command } = setup();
+  await using screen = await render(canvasCard({ ...canvasProblem, id: "draw-large" }));
+  const sketch = {
+    environmentId: EnvironmentId.make("environment"),
+    cwd: "/notebook",
+    relativePath: canvasProblem.canvas!.sketch,
+  };
+  // The open canvas shows a drawing over the size it can save.
+  const marked: Array<boolean> = [];
+  using _canvas = {
+    [Symbol.dispose]: holdSketchWriter(sketch, () => {
+      marked.push(sketchSubmitting(sketch));
+      return false;
+    }),
+  };
+
+  await userEvent.click(screen.getByRole("button", { name: "Submit" }));
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent(
+      "Your drawing is too large to hand in. Undo or erase some of it, then submit again.",
+    );
+  // Never view only, and nothing handed in.
+  expect(marked).toEqual([false]);
+  expect(sketchSubmitting(sketch)).toBe(false);
+  expect(command).not.toHaveBeenCalled();
+
+  // Giving up hands in what the file holds; once that settles the canvas follows the problem.
+  await userEvent.click(screen.getByRole("button", { name: "Give up" }));
+  await vi.waitFor(() =>
+    expect(command).toHaveBeenCalledWith({
+      environmentId: "environment",
+      input: { threadId: problem.threadId, problemId: "draw-large", gaveUp: true },
+    }),
+  );
+  await vi.waitFor(() => expect(sketchSubmitting(sketch)).toBe(false));
 });
 
 it("keeps the canvas closed without write access, and gives up without a folder", async () => {
