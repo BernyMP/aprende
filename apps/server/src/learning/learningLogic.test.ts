@@ -824,7 +824,7 @@ describe("formatSolutionMessage", () => {
       { drawing: { summary: drawing } },
     );
     expect(text).toContain(
-      `Retest of: prob-0\nTheir drawing is attached as an image. The picture shows the layout; this summary, read from the drawing's file, gives its labels and connections:\n${drawing}\nWhat they wrote: Reads go through it.\nHints used: 1 of 3\nJudge its structure and labels against your model solution, not its neatness, then call conclude_problem.`,
+      `Retest of: prob-0\nTheir drawing is attached as an image. The picture shows the layout; this summary, read from the drawing itself, gives its labels and connections:\n${drawing}\nWhat they wrote: Reads go through it.\nHints used: 1 of 3\nJudge its structure and labels against your model solution, not its neatness, then call conclude_problem.`,
     );
     expect(text).toContain("pass failedTargets");
     const tooLarge = "The drawing's file is over 1 MB, too large to summarise.";
@@ -837,7 +837,7 @@ describe("formatSolutionMessage", () => {
       [
         { gaveUp: true },
         { summary: drawing },
-        `They gave up. No picture of their drawing so far was sent. This summary, read from the drawing's file, gives its labels and connections, not where things are or what a freehand stroke shows:\n${drawing}`,
+        `They gave up. No picture of their drawing so far was sent. This summary, read from the drawing itself, gives its labels and connections, not where things are or what a freehand stroke shows:\n${drawing}`,
       ],
       [
         { drawing: picture, gaveUp: true },
@@ -859,6 +859,10 @@ describe("formatSolutionMessage", () => {
       expect(message).toContain(expected);
       expect(message.includes("pass failedTargets")).toBe(
         summary !== undefined || "text" in attempt,
+      );
+      // Nothing was drawn, so there is no structure to judge.
+      expect(message.includes("not its neatness, then call conclude_problem.")).toBe(
+        summary !== undefined,
       );
     }
   });

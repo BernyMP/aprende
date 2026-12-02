@@ -867,8 +867,8 @@ export function formatSolutionMessage(
       lines.push(
         `${gaveUp}${picture} ${
           attempt.drawing === undefined
-            ? "This summary, read from the drawing's file, gives its labels and connections, not where things are or what a freehand stroke shows:"
-            : "The picture shows the layout; this summary, read from the drawing's file, gives its labels and connections:"
+            ? "This summary, read from the drawing itself, gives its labels and connections, not where things are or what a freehand stroke shows:"
+            : "The picture shows the layout; this summary, read from the drawing itself, gives its labels and connections:"
         }`,
         drawing.summary,
       );
@@ -912,7 +912,7 @@ export function formatSolutionMessage(
   lines.push(
     problem.parts.length > 0
       ? "Judge each part against your model solution, then call conclude_problem with a verdict that gives each part its own line."
-      : problem.canvas !== null
+      : drawing !== undefined
         ? "Judge its structure and labels against your model solution, not its neatness, then call conclude_problem."
         : "Judge it against your model solution, then call conclude_problem.",
   );
