@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  type LearningCanvasElement,
   learningAnswerMessageQuestionId,
   learningSolutionMessageProblemId,
 } from "@aprende/contracts";
@@ -367,6 +368,11 @@ const services = (count: number, answers: ReadonlyArray<number>) => ({
 });
 
 describe("problemDraftProblem", () => {
+  const canvas = (elements: ReadonlyArray<LearningCanvasElement>) => ({
+    background: "blank" as const,
+    elements,
+  });
+  const box = (id: string, x = 1, y = 1) => ({ id, kind: "box" as const, x, y });
   const base = {
     mode: "compose" as const,
     statement: "Order these tasks.",
@@ -486,6 +492,155 @@ describe("problemDraftProblem", () => {
       { ...base, parts: ["a", "b"], match: services(2, [0, 1]) },
       "no parts or workspace",
     ],
+    [
+      "accepts a canvas of shapes, text and arrows",
+      {
+        ...base,
+        canvas: canvas([
+          box("client"),
+          { ...box("server", 8), label: "Server", w: 4, h: 2, fixed: true },
+          { id: "note", kind: "text", label: "Draw the cache", x: 0, y: 23 },
+          { id: "call", kind: "arrow", from: "client", to: "server", label: "HTTP" },
+        ]),
+      },
+      undefined,
+    ],
+    [
+      "accepts a canvas that gives no elements",
+      { ...base, canvas: { background: "grid" } },
+      undefined,
+    ],
+    [
+      "accepts a self-loop and a box that reaches the grid's edge",
+      {
+        ...base,
+        canvas: canvas([
+          // A box is 4 by 2 cells unless it says otherwise.
+          box("idle", 20, 22),
+          { id: "tick", kind: "arrow", from: "idle", to: "idle" },
+        ]),
+      },
+      undefined,
+    ],
+    [
+      "refuses an arrow that points at an arrow",
+      {
+        ...base,
+        canvas: canvas([
+          box("a"),
+          box("b", 8),
+          { id: "ab", kind: "arrow", from: "a", to: "b" },
+          { id: "back", kind: "arrow", from: "b", to: "ab" },
+        ]),
+      },
+      'points at "ab"',
+    ],
+    [
+      "refuses a width of zero",
+      { ...base, canvas: canvas([{ ...box("a"), w: 0 }]) },
+      "w and h must be whole grid cells",
+    ],
+    [
+      "refuses a negative height",
+      { ...base, canvas: canvas([{ ...box("a"), h: -2 }]) },
+      "w and h must be whole grid cells",
+    ],
+    [
+      "refuses a box that runs off the grid",
+      { ...base, canvas: canvas([box("a", 21)]) },
+      "runs off",
+    ],
+    [
+      "refuses a size that runs off the grid",
+      { ...base, canvas: canvas([{ ...box("a", 0, 20), h: 5 }]) },
+      "runs off",
+    ],
+    [
+      "refuses an axis bound that is not a number",
+      {
+        ...base,
+        canvas: {
+          background: "axes",
+          axes: { xMin: -Infinity, xMax: Infinity },
+          elements: [],
+        },
+      },
+      "xMin below xMax",
+    ],
+    [
+      "accepts axes on an axes background",
+      {
+        ...base,
+        canvas: { background: "axes", axes: { xLabel: "t (s)", xMin: 0, xMax: 10 }, elements: [] },
+      },
+      undefined,
+    ],
+    [
+      "refuses a canvas with parts",
+      { ...base, parts: ["a", "b"], canvas: canvas([]) },
+      "no parts, workspace or match",
+    ],
+    [
+      "refuses a canvas with a workspace",
+      { ...base, workspace: { files: [file("main.py")] }, canvas: canvas([]) },
+      "no parts, workspace or match",
+    ],
+    [
+      "refuses a canvas with a match",
+      { ...base, match: services(2, [0, 1]), canvas: canvas([]) },
+      "no parts, workspace or match",
+    ],
+    [
+      "takes at most forty starter elements",
+      { ...base, canvas: canvas(Array.from({ length: 41 }, (_, i) => box(`b${i}`))) },
+      "at most 40",
+    ],
+    [
+      "refuses two elements with one id",
+      { ...base, canvas: canvas([box("a"), box("a", 5)]) },
+      'share the id "a"',
+    ],
+    [
+      "refuses an arrow to an element that is not there",
+      { ...base, canvas: canvas([box("a"), { id: "ab", kind: "arrow", from: "a", to: "zz" }]) },
+      '"zz"',
+    ],
+    [
+      "refuses an arrow without both ends",
+      { ...base, canvas: canvas([box("a"), { id: "ab", kind: "arrow", from: "a" }]) },
+      "from and to",
+    ],
+    [
+      "refuses an id that cannot name an element",
+      { ...base, canvas: canvas([box("the client")]) },
+      "letters, digits",
+    ],
+    ["refuses a position off the grid", { ...base, canvas: canvas([box("a", 24)]) }, "0 to 23"],
+    [
+      "refuses text without its words",
+      { ...base, canvas: canvas([{ id: "t", kind: "text", x: 0, y: 0 }]) },
+      "needs a label",
+    ],
+    [
+      "refuses a size on text",
+      { ...base, canvas: canvas([{ id: "t", kind: "text", label: "Hi", x: 0, y: 0, w: 2 }]) },
+      "w and h",
+    ],
+    [
+      "refuses a label that is a sentence",
+      { ...base, canvas: canvas([{ ...box("a"), label: "x".repeat(81) }]) },
+      "80",
+    ],
+    [
+      "refuses axes on a blank background",
+      { ...base, canvas: { ...canvas([]), axes: { xLabel: "t" } } },
+      'background "axes"',
+    ],
+    [
+      "refuses an axis range that runs backwards",
+      { ...base, canvas: { background: "axes", axes: { yMin: 5, yMax: 1 }, elements: [] } },
+      "below",
+    ],
   ] as const)("%s", (_name, draft, expected) => {
     const problem = problemDraftProblem(draft, null);
     if (expected === undefined) expect(problem).toBeUndefined();
@@ -505,7 +660,15 @@ describe("problemDraftProblem", () => {
 });
 
 describe("solutionProblem", () => {
-  const parts = { hasWorkspace: false, partCount: 2 };
+  const parts = { hasWorkspace: false, hasCanvas: false, partCount: 2 };
+  const drawing = { ...parts, partCount: 0, hasCanvas: true };
+  const canvasImage = {
+    type: "image" as const,
+    id: "pending-1",
+    name: "drawing.png",
+    mimeType: "image/png",
+    sizeBytes: 10,
+  };
   const match = { ...parts, partCount: 0, match: { optionCount: 3, itemCount: 2 } };
   it.each([
     ["needs text for one piece of work", { gaveUp: false }, { ...parts, partCount: 0 }, "Write"],
@@ -519,6 +682,15 @@ describe("solutionProblem", () => {
     ["needs a pick per item", { gaveUp: false, picks: [1] }, match, "each item"],
     ["refuses a pick past the options", { gaveUp: false, picks: [1, 3] }, match, "not exist"],
     ["lets them give up on a match", { gaveUp: true }, match, undefined],
+    ["needs the drawing", { gaveUp: false, text: "See above." }, drawing, "Draw"],
+    ["takes a drawing without words", { gaveUp: false, canvasImage }, drawing, undefined],
+    ["lets them give up without a drawing", { gaveUp: true }, drawing, undefined],
+    [
+      "refuses a drawing for a problem without a canvas",
+      { gaveUp: false, text: "3", canvasImage },
+      { ...parts, partCount: 0 },
+      "no drawing",
+    ],
   ] as const)("%s", (_name, input, problem, expected) => {
     const refusal = solutionProblem(input, { match: null, ...problem });
     if (expected === undefined) expect(refusal).toBeUndefined();
@@ -541,6 +713,7 @@ describe("formatSolutionMessage", () => {
     planNodeId: null,
     workspace: null,
     match: null,
+    canvas: null,
   };
 
   it("names the problem and carries the work and hints", () => {
@@ -582,7 +755,7 @@ describe("formatSolutionMessage", () => {
         submittedAt: "2026-11-04T00:00:00.000Z",
       },
       0,
-      { exitCode: 1, timedOut: false, output: "FAILED ```x```\n", truncated: true },
+      { check: { exitCode: 1, timedOut: false, output: "FAILED ```x```\n", truncated: true } },
     );
     expect(text).not.toContain("Their work:");
     expect(text).toContain(
@@ -626,6 +799,69 @@ describe("formatSolutionMessage", () => {
       formatSolutionMessage(parts, { answers: ["", ""], gaveUp: true, submittedAt }, 0),
     ).toContain("They gave up without an attempt.");
   });
+  it("says whether a picture of the drawing came with its summary, and what they wrote", () => {
+    const drawn = {
+      ...problem,
+      canvas: {
+        background: "blank" as const,
+        elements: [],
+        sketch: "practice/c-1/sketch.excalidraw",
+      },
+    };
+    const drawing = '2 boxes\nAdded by the learner:\n- box "Cache"';
+    const submittedAt = "2026-11-04T00:00:00.000Z";
+    const picture = {
+      type: "image" as const,
+      id: "thread-1-a" as never,
+      name: "drawing.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+    };
+    const text = formatSolutionMessage(
+      drawn,
+      { text: "Reads go through it.", drawing: picture, gaveUp: false, submittedAt },
+      1,
+      { drawing: { summary: drawing } },
+    );
+    expect(text).toContain(
+      `Retest of: prob-0\nTheir drawing is attached as an image. The picture shows the layout; this summary, read from the drawing's file, gives its labels and connections:\n${drawing}\nWhat they wrote: Reads go through it.\nHints used: 1 of 3`,
+    );
+    expect(text).toContain("pass failedTargets");
+    const tooLarge = "The drawing's file is over 1 MB, too large to summarise.";
+    const cases = [
+      [
+        { drawing: picture, gaveUp: true },
+        { summary: drawing },
+        "They gave up. Their drawing so far is attached as an image. The picture shows the layout;",
+      ],
+      [
+        { gaveUp: true },
+        { summary: drawing },
+        `They gave up. No picture of their drawing so far was sent. This summary, read from the drawing's file, gives its labels and connections, not where things are or what a freehand stroke shows:\n${drawing}`,
+      ],
+      [
+        { drawing: picture, gaveUp: true },
+        { tooLarge: true },
+        `They gave up. Their drawing so far is attached as an image. ${tooLarge}`,
+      ],
+      [
+        { gaveUp: true },
+        { tooLarge: true },
+        `They gave up. No picture of their drawing so far was sent. ${tooLarge}`,
+      ],
+      [{ gaveUp: true }, undefined, "They gave up without an attempt."],
+      [{ text: "Cache", gaveUp: true }, undefined, "They gave up.\nWhat they wrote so far: Cache"],
+    ] as const;
+    for (const [attempt, summary, expected] of cases) {
+      const message = formatSolutionMessage(drawn, { ...attempt, submittedAt }, 0, {
+        drawing: summary,
+      });
+      expect(message).toContain(expected);
+      expect(message.includes("pass failedTargets")).toBe(
+        summary !== undefined || "text" in attempt,
+      );
+    }
+  });
 });
 
 describe("formatSolutionMessage for a match", () => {
@@ -647,6 +883,7 @@ describe("formatSolutionMessage for a match", () => {
         { prompt: "The Azure portal", answer: 0 },
       ],
     },
+    canvas: null,
   };
   const submittedAt = "2026-12-01T00:00:00.000Z";
 

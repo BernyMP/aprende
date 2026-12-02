@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { IsoDateTime, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ChatImageAttachment } from "./chatAttachment.ts";
 
 export const LEARNING_MAX_OPTIONS = 6;
 
@@ -209,6 +210,71 @@ export const LearningCheckRun = Schema.Struct({
 });
 export type LearningCheckRun = typeof LearningCheckRun.Type;
 
+/**
+ * Caps on a canvas problem's starter drawing and on the scene the learner hands in. Positions
+ * and sizes count cells of a coarse grid from the top left.
+ */
+export const LEARNING_MAX_CANVAS_ELEMENTS = 40;
+export const LEARNING_CANVAS_GRID_CELLS = 24;
+export const LEARNING_MAX_CANVAS_LABEL_CHARS = 80;
+export const LEARNING_MAX_CANVAS_SCENE_BYTES = 1024 * 1024;
+
+export const LearningCanvasElementKind = Schema.Literals([
+  "box",
+  "ellipse",
+  "diamond",
+  "text",
+  "arrow",
+]);
+export type LearningCanvasElementKind = typeof LearningCanvasElementKind.Type;
+
+/**
+ * One starter element. Shapes and text sit at `x`, `y`; shapes may give `w`, `h`. An arrow joins
+ * `from` to `to` by element id. A fixed element is one the learner cannot move or delete.
+ */
+export const LearningCanvasElement = Schema.Struct({
+  id: Schema.String,
+  kind: LearningCanvasElementKind,
+  label: Schema.optional(Schema.String),
+  x: Schema.optional(Schema.Int),
+  y: Schema.optional(Schema.Int),
+  w: Schema.optional(Schema.Int),
+  h: Schema.optional(Schema.Int),
+  from: Schema.optional(Schema.String),
+  to: Schema.optional(Schema.String),
+  fixed: Schema.optional(Schema.Boolean),
+});
+export type LearningCanvasElement = typeof LearningCanvasElement.Type;
+
+export const LearningCanvasAxes = Schema.Struct({
+  xLabel: Schema.optional(Schema.String),
+  yLabel: Schema.optional(Schema.String),
+  xMin: Schema.optional(Schema.Finite),
+  xMax: Schema.optional(Schema.Finite),
+  yMin: Schema.optional(Schema.Finite),
+  yMax: Schema.optional(Schema.Finite),
+});
+export type LearningCanvasAxes = typeof LearningCanvasAxes.Type;
+
+/** What a canvas problem starts the learner's drawing with; no elements is an empty canvas. */
+export const LearningProblemCanvas = Schema.Struct({
+  background: Schema.Literals(["blank", "grid", "axes"]),
+  axes: Schema.optional(LearningCanvasAxes),
+  elements: Schema.optional(Schema.Array(LearningCanvasElement)),
+});
+export type LearningProblemCanvas = typeof LearningProblemCanvas.Type;
+
+/**
+ * A canvas problem as the learner sees it. `sketch` is the learner's `.excalidraw` file, relative
+ * to the session's folder with `/`; the client writes it, compiling the starter on first open.
+ */
+export const LearningProblemCanvasView = Schema.Struct({
+  ...LearningProblemCanvas.fields,
+  elements: Schema.Array(LearningCanvasElement),
+  sketch: Schema.String,
+});
+export type LearningProblemCanvasView = typeof LearningProblemCanvasView.Type;
+
 /** A problem with several separate answers lists them as parts; each gets its own answer field. */
 export const LEARNING_MAX_PROBLEM_PARTS = 8;
 export const LEARNING_MAX_PROBLEM_PART_CHARS = 300;
@@ -242,6 +308,8 @@ export const LearningProblemAttempt = Schema.Struct({
   picks: Schema.optional(Schema.Array(Schema.NullOr(Schema.Int))),
   /** How the check ran on submit. */
   check: Schema.optional(LearningCheckOutcome),
+  /** For a canvas problem: the picture of the drawing the tutor was sent, the learner's own. */
+  drawing: Schema.optional(ChatImageAttachment),
   gaveUp: Schema.Boolean,
   submittedAt: IsoDateTime,
 });
@@ -281,6 +349,7 @@ export const LearningProblemView = Schema.Struct({
   modelSolution: Schema.NullOr(Schema.String),
   workspace: Schema.NullOr(LearningProblemWorkspace),
   match: Schema.NullOr(LearningProblemMatch),
+  canvas: Schema.NullOr(LearningProblemCanvasView),
 });
 export type LearningProblemView = typeof LearningProblemView.Type;
 
@@ -672,6 +741,11 @@ export const LearningSubmitSolutionInput = Schema.Struct({
   picks: Schema.optional(
     Schema.Array(Schema.NullOr(Schema.Int)).check(Schema.isMaxLength(LEARNING_MAX_MATCH_ITEMS)),
   ),
+  /**
+   * For a canvas problem: the learner's drawing as a pending PNG upload. Optional on a give-up,
+   * which also drops one that cannot be used instead of refusing.
+   */
+  canvasImage: Schema.optional(ChatImageAttachment),
   gaveUp: Schema.Boolean,
 });
 export type LearningSubmitSolutionInput = typeof LearningSubmitSolutionInput.Type;

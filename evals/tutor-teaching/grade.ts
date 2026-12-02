@@ -205,6 +205,7 @@ function answerProblem(persona: Persona, call: Call, mocks: Mocks): string {
     retestOf: text(call.input.retestOf) || null,
     planNodeId: text(call.input.planNodeId) || null,
     workspace: null,
+    canvas: null,
   };
   const scripted = persona.problems;
   if (match !== null && scripted !== "giveUp") {

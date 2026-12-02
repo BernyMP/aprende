@@ -47,6 +47,7 @@ const problem: LearningProblemView = {
       { prompt: "An alert at 80% storage", answer: null, correct: null },
     ],
   },
+  canvas: null,
 };
 
 // The card shows the answer grid when it is wide enough, and one item at a time when not.
