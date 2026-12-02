@@ -77,6 +77,7 @@ overrides:
   dbus-next: 0.10.2
   node-pty: 1.2.0-beta.15
   app-builder-lib: 26.16.1
+  "@excalidraw/excalidraw": 0.18.1
   # Keep jsdom's optional peer consistent so Vite+ has one test-runner instance.
   "@exodus/bytes>@noble/hashes": "1.8.0"
   # The dbus-next patch drops usocket from the package, but pnpm resolves from the
@@ -144,6 +145,9 @@ patchedDependencies:
   dbus-next@0.10.2: patches/dbus-next@0.10.2.patch
   node-pty@1.2.0-beta.15: patches/node-pty@1.2.0-beta.15.patch
   app-builder-lib@26.16.1: patches/app-builder-lib@26.16.1.patch
+  # Ends the laser-pointer trail's animation-frame loop when nobody else is drawing; unpatched it
+  # runs every frame for as long as the canvas is open.
+  "@excalidraw/excalidraw@0.18.1": patches/@excalidraw__excalidraw@0.18.1.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
