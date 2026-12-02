@@ -1155,7 +1155,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     waitingCard != null && !isComposerApprovalState && activePendingProgress === null;
   const waitingCardPlaceholder = cardWaits ? `Stuck? Ask about this ${waitingCard}…` : null;
   // The card is where the learner answers; the composer stays usable for a side question.
-  const stepsBackForCard = cardWaits && prompt.trim().length === 0;
+  const stepsBackForCard = cardWaits && !composerSendState.hasSendableContent;
   const showComposerTopDrawer =
     pendingUserInputs.length > 0 ||
     (!isComposerCollapsedMobile && showPlanFollowUpPrompt && activeProposedPlan !== null);

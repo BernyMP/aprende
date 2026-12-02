@@ -205,34 +205,59 @@ it("returning to the window focuses the waiting card, or the composer when it ho
   await expect.element(composer).toHaveFocus();
 });
 
-it("a waiting card the timeline scrolls into view after opening takes first focus", async () => {
-  await using _viewport = await desktopViewport();
-  const fixture = lessonThread("open", "late-card", 12);
-  const learning = fixture.learning!;
-  // The record arrives after the timeline has opened at its end, as it does over a real socket.
-  const thread = { ...fixture, learning: { ...learning, questions: [] } };
-  using _environment = installFakeEnvironment([thread]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  // The app's root and styles, so the timeline scrolls inside the viewport as it does there.
-  const container = Object.assign(document.createElement("div"), { id: "root" });
-  await using _app = await render(<AppRoot router={router} />, {
-    container,
-    // AppRoot brings its own router.
-    router: false,
-  });
-  await expect.element(page.getByText("Teach me graphs.")).toBeVisible();
-  await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
+it.each([
+  { learner: "has done nothing", focus: "the card" },
+  { learner: "pressed a key that types nothing", focus: "the composer" },
+  { learner: "left a draft earlier", focus: "the composer" },
+] as const)(
+  "a card that scrolls into view after a lesson opens gives first focus to $focus when the learner $learner",
+  async ({ learner, focus }) => {
+    await using _viewport = await desktopViewport();
+    const fixture = lessonThread("open", `late-${learner.replaceAll(" ", "-")}`, 12);
+    const learning = fixture.learning!;
+    // The record arrives after the timeline has opened at its end, as it does over a real socket.
+    const thread = { ...fixture, learning: { ...learning, questions: [] } };
+    using _environment = installFakeEnvironment([thread]);
+    if (learner === "left a draft earlier")
+      useComposerDraftStore.getState().setPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id), "Why?");
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    // The app's root and styles, so the timeline scrolls inside the viewport as it does there.
+    const container = Object.assign(document.createElement("div"), { id: "root" });
+    await using _app = await render(<AppRoot router={router} />, {
+      container,
+      // AppRoot brings its own router.
+      router: false,
+    });
+    const composer = page.getByTestId("composer-editor");
+    const answer = page.getByRole("radio", { name: /A must come before B/ });
+    await expect.element(page.getByText("Teach me graphs.")).toBeVisible();
+    await expect.element(composer).toHaveFocus();
+    if (learner === "pressed a key that types nothing") await userEvent.keyboard("{Shift}");
 
-  await pushLearning(learning);
-  await expect.element(page.getByRole("radio", { name: /A must come before B/ })).toHaveFocus();
-});
+    await pushLearning(learning);
+    if (focus === "the card") {
+      await expect.element(answer).toHaveFocus();
+      return;
+    }
+    // Once the card is where it could claim focus, one more scroll gives it the chance.
+    await expect
+      .poll(() => {
+        const rect = answer.element().getBoundingClientRect();
+        const form = document.querySelector("[data-chat-composer-form]")!;
+        return rect.top >= 0 && rect.bottom <= form.getBoundingClientRect().top;
+      })
+      .toBe(true);
+    document.dispatchEvent(new Event("scroll"));
+    await expect.element(composer).toHaveFocus();
+  },
+);
 
 const PLAN = {
   nodes: [{ id: "edges", title: "Edges" }],

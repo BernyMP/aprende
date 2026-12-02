@@ -60,16 +60,17 @@ const retake = () => {
   if (offeredThreadId !== null) takeOfferedFocus(offeredThreadId);
 };
 
-const withdraw = () => {
+/** Ends the offer: the learner acted, the card took focus, or the thread closed. */
+export const withdrawFirstFocus = () => {
   offeredThreadId = null;
-  for (const type of LEARNER_ACTIONS) window.removeEventListener(type, withdraw, true);
+  for (const type of LEARNER_ACTIONS) window.removeEventListener(type, withdrawFirstFocus, true);
   window.removeEventListener("scroll", retake, true);
 };
 
 export function offerFirstFocus(threadId: string) {
-  withdraw();
+  withdrawFirstFocus();
   offeredThreadId = threadId;
-  for (const type of LEARNER_ACTIONS) window.addEventListener(type, withdraw, true);
+  for (const type of LEARNER_ACTIONS) window.addEventListener(type, withdrawFirstFocus, true);
   window.addEventListener("scroll", retake, true);
 }
 
@@ -80,7 +81,7 @@ export function takeOfferedFocus(threadId: string) {
   if (active !== null && active !== document.body && !isEmptyComposerFocused(active)) return;
   const control = waitingCardControl(threadId);
   if (control === null) return;
-  withdraw();
+  withdrawFirstFocus();
   control.focus({ preventScroll: true });
 }
 

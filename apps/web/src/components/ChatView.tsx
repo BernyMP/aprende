@@ -222,6 +222,7 @@ import {
   offerFirstFocus,
   takeOfferedFocus,
   waitingCardOnReturn,
+  withdrawFirstFocus,
 } from "./learning/waitingCardFocus";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import { RevertConfirmHost } from "./chat/ChatOverlayHosts";
@@ -1752,6 +1753,7 @@ export default function ChatView(props: ChatViewProps) {
     });
     return () => {
       window.cancelAnimationFrame(frame);
+      withdrawFirstFocus();
     };
   }, [activeThread?.id, embedded, focusFirstTargetStable]);
 
