@@ -45,6 +45,9 @@ it("compiles a starter that the server reads as untouched, before and after it i
   // Compiled in the shape a saved sketch reopens in, so the fixed-element check compares like
   // with like.
   expect(reopened.elements).toEqual(elements);
+  // JSON without a list of elements is no drawing, rather than an empty one.
+  for (const unreadable of ["{}", "[]", "null", '"text"', '{"elements":{}}'])
+    expect(() => parseScene(unreadable), unreadable).toThrow();
 
   for (const scene of [JSON.parse(saved), JSON.parse(serializeScene(reopened.elements, {}))]) {
     const summary = summarizeCanvasScene(scene, canvas)!;
