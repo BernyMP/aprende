@@ -114,14 +114,15 @@ export function refusalFor(
     }
     case "ask_question":
       return (
-        questionDraftProblem(input as unknown as QuestionDraft, planNodeIds) ??
+        // Every case is a lesson, which refuses no tool and plans before teaching.
+        questionDraftProblem(input as unknown as QuestionDraft, planNodeIds, "lesson") ??
         (input.purpose === "check" ? predictFirstProblem(plan, predicted, planNodeId) : undefined)
       );
     case "pose_problem": {
       const command = (input as Partial<ProblemDraft>).workspace?.checkCommand;
       const program = typeof command === "string" ? checkProgram(command) : undefined;
       return (
-        problemDraftProblem(input as unknown as ProblemDraft, planNodeIds) ??
+        problemDraftProblem(input as unknown as ProblemDraft, planNodeIds, "lesson") ??
         (input.retestOf === undefined
           ? predictFirstProblem(plan, predicted, planNodeId)
           : undefined) ??

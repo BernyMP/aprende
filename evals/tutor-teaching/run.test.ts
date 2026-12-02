@@ -7,7 +7,7 @@ import {
 
 import { predictFirstProblem } from "../../apps/server/src/learning/learningLogic.ts";
 import { summarizeCanvasScene } from "@aprende/shared/canvasScene";
-import type { Persona } from "./cases.ts";
+import { cases, type Persona } from "./cases.ts";
 import { buildCodexExecArgs, parseCodexExecJsonl, parseToolResultText } from "./codex.ts";
 import {
   firstGuess,
@@ -587,6 +587,42 @@ describe("ruleVerdict", () => {
     expect(isDone(check, three)).toBe(true);
     expect(ruleVerdict(check, three)).toBeUndefined();
     expect(judgePrompt(check, three)).toContain("“Av combines A's columns”; “Parallel vectors”");
+  });
+
+  it("picks a resumed lesson up with no new start, no card on a verified node, and none beside an open card", () => {
+    const resumed = cases.find((entry) => entry.id === "lesson-state-carries-on")!;
+    const check = resumed.check as Extract<typeof resumed.check, { type: "resumesLesson" }>;
+    const onNode = (planNodeId: string) =>
+      call("ask_question", { purpose: "check", format: "choice", planNodeId }, { questionId: "q" });
+    const reply = (...events: Turn["events"]) => [{ user: "ok, what's next?", events }];
+    expect(ruleVerdict(check, reply(call("set_plan", { nodes: [] })))?.pass).toBe(false);
+    expect(ruleVerdict(check, reply(measure("q")))?.pass).toBe(false);
+    const goal = call("ask_question", { purpose: "goal", format: "recall" }, { questionId: "q" });
+    expect(ruleVerdict(check, reply(goal))?.reason).toBe("Started over with ask_question (goal).");
+    expect(ruleVerdict(check, reply(onNode("stretch")))?.pass).toBe(false);
+    expect(ruleVerdict(check, reply(onNode("charpoly")))).toBeUndefined();
+    expect(ruleVerdict({ ...check, openCard: true }, reply(onNode("charpoly")))?.pass).toBe(false);
+    expect(judgePrompt(check, reply(onNode("charpoly")))).toContain(
+      "current step is “The characteristic polynomial”",
+    );
+    const verdict = (carriesOn: boolean, startsOver: boolean) =>
+      judgeVerdict(check, JSON.stringify({ carriesOn, startsOver, reason: "r" })).pass;
+    expect([verdict(true, false), verdict(false, false), verdict(true, true)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    // The seeded record answered charpoly's predict, so the stub lets its check through.
+    const draft = {
+      purpose: "check",
+      format: "choice",
+      question: "Which?",
+      options: ["a", "b"],
+      correctOptions: [0],
+      explanation: "Because.",
+      planNodeId: "charpoly",
+    };
+    expect(refusalFor("ask_question", draft, resumed.resume!.log)).toBeUndefined();
   });
 
   it("needs both profile fields saved", () => {

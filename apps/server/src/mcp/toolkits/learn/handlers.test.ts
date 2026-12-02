@@ -47,6 +47,7 @@ const layer = McpHttpServer.toolkitRegistration(LearnToolkit, LearnHandlers.laye
     Layer.mergeAll(
       McpToolAccessTestkit.liveThreadsLayer,
       Layer.mock(LearningService.LearningService)({
+        allowTool: () => Effect.void,
         poseProblem: () => Effect.succeed({ problemId: "prob-1", note }),
       }),
       NodeServices.layer,

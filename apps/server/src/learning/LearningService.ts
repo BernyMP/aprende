@@ -16,7 +16,6 @@ import {
   LearningProblemCanvasView,
   ChatImageAttachment,
   LearningProblemConclusion,
-  LearningProblemTarget,
   LearningProblemWorkspace,
   MessageId,
   byLeastRetained,
@@ -36,19 +35,17 @@ import {
   type LearningOutlineProposal,
   type LearningResolveProposalInput,
   type LearningSetLessonTopicInput,
+  type LearningSetSessionModeInput,
   type LearningKnowledge,
   type LearningKnowledgeView,
   type LearningMissType,
   type LearningNotebookGoal,
   type LearningNotebookGoalPatch,
-  type LearningProblemMatch,
   type LearningProblemOutcome,
   type LearningProblemResult,
-  type LearningProblemView,
   type LearningPlanEdge,
   type LearningPlanNodeMastery,
   type LearningProposition,
-  type LearningQuestionView,
   type LearningRevealHintInput,
   type LearningReview,
   type LearningRunCheckInput,
@@ -111,6 +108,8 @@ import {
   problemAsMeant,
   problemDraftProblem,
   questionDraftProblem,
+  MODE_NAME,
+  sessionToolProblem,
   shuffleMatch,
   shuffleOptions,
   solutionProblem,
@@ -118,8 +117,6 @@ import {
   type PlanNodeDraft,
   type ProblemDraft,
   type QuestionDraft,
-  type StoredProblem,
-  type StoredQuestion,
   type StrandDraft,
   type WorkspaceDraft,
 } from "./learningLogic.ts";
@@ -130,7 +127,6 @@ import {
   canonicalChains,
   decodeMergeSnapshot,
   encodeMergeSnapshot,
-  makeLifecycle,
   mergedBefore,
   mergeReviews,
   type Lifecycle,
@@ -148,6 +144,23 @@ import {
 } from "./reviewSchedule.ts";
 import { recordedMisconceptions, sessionBriefing } from "./sessionBriefing.ts";
 import { assignDueToNotebooks, secondsPerIdea, studiedDays } from "./studyToday.ts";
+import {
+  decodeAssessment,
+  decodeConclusion,
+  decodeStrings,
+  decodeTargets,
+  IntsJson,
+  makeThreadRecord,
+  MatchJson,
+  type ProblemRow,
+  problemView,
+  type QuestionRow,
+  questionView,
+  StringsJson,
+  storedProblem,
+  storedQuestion,
+  TargetsJson,
+} from "./threadRecord.ts";
 import { DEFAULT_TUTOR_PROMPT, readTutorPrompt, writeTutorPrompt } from "./tutorPrompt.ts";
 
 export interface GraphRecordInput {
@@ -338,6 +351,15 @@ export class LearningService extends Context.Service<
     readonly resolveProposal: (
       input: LearningResolveProposalInput,
     ) => Effect.Effect<void, LearningError>;
+    /**
+     * Chooses what the session is for, once and before its first turn: the same mode again does
+     * nothing, and any other change is refused.
+     */
+    readonly setSessionMode: (
+      input: LearningSetSessionModeInput,
+    ) => Effect.Effect<void, LearningError>;
+    /** Refuses a learn tool the session's mode does not use; every learn tool asks first. */
+    readonly allowTool: (threadId: ThreadId, tool: string) => Effect.Effect<void, LearningError>;
     readonly setLessonTopic: (
       input: LearningSetLessonTopicInput,
     ) => Effect.Effect<void, LearningError>;
@@ -378,44 +400,6 @@ export class LearningService extends Context.Service<
     >;
   }
 >()("aprende/learning/LearningService") {}
-
-interface QuestionRow {
-  readonly question_id: string;
-  readonly thread_id: string;
-  readonly purpose: string;
-  readonly format: string;
-  readonly prompt: string;
-  readonly options_json: string;
-  readonly correct_options_json: string;
-  readonly allow_multiple: number;
-  readonly model_answer: string | null;
-  readonly explanation: string | null;
-  readonly plan_node_id: string | null;
-  readonly status: string;
-  readonly answer_json: string | null;
-  readonly created_at: string;
-}
-
-interface ProblemRow {
-  readonly problem_id: string;
-  readonly thread_id: string;
-  readonly mode: string;
-  readonly statement: string;
-  readonly parts_json: string | null;
-  readonly targets_json: string;
-  readonly model_solution: string;
-  readonly hints_json: string;
-  readonly hints_used: number;
-  readonly retest_of: string | null;
-  readonly plan_node_id: string | null;
-  readonly status: string;
-  readonly attempt_json: string | null;
-  readonly conclusion_json: string | null;
-  readonly workspace_json: string | null;
-  readonly match_json: string | null;
-  readonly canvas_json: string | null;
-  readonly created_at: string;
-}
 
 interface PropositionRow {
   readonly proposition_id: string;
@@ -499,29 +483,16 @@ const proposalView = (row: ProposalRow): LearningOutlineProposal => ({
   createdAt: row.created_at,
 });
 
-const StringsJson = Schema.fromJsonString(Schema.Array(Schema.String));
-const IntsJson = Schema.fromJsonString(Schema.Array(Schema.Int));
-const decodeStrings = Schema.decodeUnknownSync(StringsJson);
 const encodeStrings = Schema.encodeSync(StringsJson);
-const decodeInts = Schema.decodeUnknownSync(IntsJson);
 const encodeInts = Schema.encodeSync(IntsJson);
-const decodeAnswer = Schema.decodeUnknownSync(Schema.fromJsonString(LearningAnswer));
 const encodeAnswer = Schema.encodeSync(Schema.fromJsonString(LearningAnswer));
-const decodePlan = Schema.decodeUnknownSync(Schema.fromJsonString(LearningPlan));
 const encodePlan = Schema.encodeSync(Schema.fromJsonString(LearningPlan));
-const decodeAssessment = Schema.decodeUnknownSync(Schema.fromJsonString(LearningAssessment));
 const encodeAssessment = Schema.encodeSync(Schema.fromJsonString(LearningAssessment));
-const TargetsJson = Schema.fromJsonString(Schema.Array(LearningProblemTarget));
-const decodeTargets = Schema.decodeUnknownSync(TargetsJson);
 const encodeTargets = Schema.encodeSync(TargetsJson);
-const decodeAttempt = Schema.decodeUnknownSync(Schema.fromJsonString(LearningProblemAttempt));
 const encodeAttempt = Schema.encodeSync(Schema.fromJsonString(LearningProblemAttempt));
-const decodeConclusion = Schema.decodeUnknownSync(Schema.fromJsonString(LearningProblemConclusion));
 const encodeConclusion = Schema.encodeSync(Schema.fromJsonString(LearningProblemConclusion));
-const decodeWorkspace = Schema.decodeUnknownSync(Schema.fromJsonString(LearningProblemWorkspace));
 const encodeWorkspace = Schema.encodeSync(Schema.fromJsonString(LearningProblemWorkspace));
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
-const decodeCanvas = Schema.decodeUnknownSync(Schema.fromJsonString(LearningProblemCanvasView));
 const encodeCanvas = Schema.encodeSync(Schema.fromJsonString(LearningProblemCanvasView));
 const isImageAttachment = Schema.is(ChatImageAttachment);
 /** A fresh PNG upload, or undefined: any other id could be another session's attachment. */
@@ -531,20 +502,6 @@ const freshPng = (image: ChatImageAttachment | undefined) =>
   image.mimeType.toLowerCase() === "image/png"
     ? image
     : undefined;
-/** A match in the order the learner sees, shuffled once when it is posed. */
-const MatchJson = Schema.fromJsonString(
-  Schema.Struct({
-    options: Schema.Array(Schema.String),
-    items: Schema.Array(
-      Schema.Struct({
-        prompt: Schema.String,
-        answer: Schema.Int,
-        target: Schema.optional(Schema.String),
-      }),
-    ),
-  }),
-);
-const decodeMatch = Schema.decodeUnknownSync(MatchJson);
 const encodeMatch = Schema.encodeSync(MatchJson);
 
 /** Why a plan step keeps its lesson's topic from being marked learned. */
@@ -556,103 +513,6 @@ const MASTERY_REASON: Record<Exclude<LearningPlanNodeMastery, "verified" | "answ
 
 const fail = (message: string, cause?: unknown) =>
   new LearningError(cause === undefined ? { message } : { message, cause });
-
-const storedQuestion = (row: QuestionRow): StoredQuestion => ({
-  id: row.question_id,
-  purpose: row.purpose as StoredQuestion["purpose"],
-  format: row.format as StoredQuestion["format"],
-  prompt: row.prompt,
-  options: decodeStrings(row.options_json),
-  correctOptions: decodeInts(row.correct_options_json),
-  allowMultiple: row.allow_multiple === 1,
-  modelAnswer: row.model_answer,
-  explanation: row.explanation,
-});
-
-const questionView = (row: QuestionRow): LearningQuestionView => {
-  const question = storedQuestion(row);
-  const answer = row.answer_json === null ? null : decodeAnswer(row.answer_json);
-  return {
-    id: question.id,
-    threadId: row.thread_id as ThreadId,
-    purpose: question.purpose,
-    format: question.format,
-    prompt: question.prompt,
-    options: question.options,
-    allowMultiple: question.allowMultiple,
-    planNodeId: row.plan_node_id,
-    status: row.status as LearningQuestionView["status"],
-    createdAt: row.created_at,
-    answer,
-    // The committed answer stays on the server until the learner has answered.
-    reveal:
-      row.status === "answered"
-        ? {
-            correctOptions: question.correctOptions,
-            modelAnswer: question.modelAnswer,
-            explanation: question.explanation,
-          }
-        : null,
-  };
-};
-
-const storedProblem = (row: ProblemRow): StoredProblem => ({
-  id: row.problem_id,
-  mode: row.mode as StoredProblem["mode"],
-  statement: row.statement,
-  parts: row.parts_json === null ? [] : decodeStrings(row.parts_json),
-  targets: decodeTargets(row.targets_json),
-  hintCount: decodeStrings(row.hints_json).length,
-  retestOf: row.retest_of,
-  planNodeId: row.plan_node_id,
-  workspace: row.workspace_json === null ? null : decodeWorkspace(row.workspace_json),
-  match: row.match_json === null ? null : decodeMatch(row.match_json),
-  canvas: row.canvas_json === null ? null : decodeCanvas(row.canvas_json),
-});
-
-const problemView = (row: ProblemRow): LearningProblemView => {
-  const problem = storedProblem(row);
-  const hints = decodeStrings(row.hints_json);
-  const attempt = row.attempt_json === null ? null : decodeAttempt(row.attempt_json);
-  // The solution, the hints not yet asked for and the match answers stay on the server until it is concluded.
-  const concluded = row.status === "concluded";
-  const { match } = problem;
-  const results =
-    match === null || !concluded || attempt === null
-      ? null
-      : gradeMatch(match, problem.targets, attempt).results;
-  return {
-    id: problem.id,
-    threadId: row.thread_id as ThreadId,
-    mode: problem.mode,
-    statement: problem.statement,
-    parts: problem.parts,
-    targets: problem.targets,
-    retestOf: problem.retestOf,
-    planNodeId: problem.planNodeId,
-    status: row.status as LearningProblemView["status"],
-    hints: concluded ? hints : hints.slice(0, row.hints_used),
-    hintCount: hints.length,
-    hintsUsed: row.hints_used,
-    createdAt: row.created_at,
-    attempt,
-    conclusion: row.conclusion_json === null ? null : decodeConclusion(row.conclusion_json),
-    modelSolution: concluded ? row.model_solution : null,
-    workspace: problem.workspace,
-    match:
-      match === null
-        ? null
-        : ({
-            options: match.options,
-            items: match.items.map((item, index) => ({
-              prompt: item.prompt,
-              answer: concluded ? item.answer : null,
-              correct: results?.[index] ?? null,
-            })),
-          } satisfies LearningProblemMatch),
-    canvas: problem.canvas,
-  };
-};
 
 /** Collects output up to a byte cap, remembering whether more arrived. */
 const cappedOutput = (maxBytes: number) => {
@@ -718,6 +578,14 @@ export const layer = Layer.effect(
     const notebookChanges = yield* PubSub.unbounded<ProjectId | null>();
     const outlineLock = yield* Semaphore.make(1);
     const promptLocation = { fileSystem, path, stateDir: serverConfig.stateDir };
+    const {
+      loadLifecycle,
+      readPlan,
+      readSessionMode,
+      withCurrentTargets,
+      recordedIdeas,
+      readThreadRecord,
+    } = yield* makeThreadRecord;
 
     const newId = (prefix: string) =>
       random.uuidV4().pipe(
@@ -797,27 +665,6 @@ export const layer = Layer.effect(
       return new Set(rows.map((row) => row.proposition_id));
     });
 
-    /** Which ideas are deleted or merged away, read once per operation that resolves ids. */
-    const loadLifecycle = Effect.fn("LearningService.loadLifecycle")(function* () {
-      const rows = yield* sql<{
-        proposition_id: string;
-        created_at: string;
-        deleted_at: string | null;
-        merged_into: string | null;
-      }>`
-        SELECT proposition_id, created_at, deleted_at, merged_into FROM learning_propositions
-        WHERE deleted_at IS NOT NULL OR merged_into IS NOT NULL
-      `;
-      return makeLifecycle(
-        rows.map((row) => ({
-          id: row.proposition_id,
-          createdAt: row.created_at,
-          deletedAt: row.deleted_at,
-          mergedInto: row.merged_into,
-        })),
-      );
-    });
-
     // A row reviewed under Leitner gets its FSRS state the first time it is read, with the
     // cadence of that moment, so a later cadence change moves it like any other. A read that
     // must not write passes `saveMigrated: false` and works the state out the same way. With
@@ -888,13 +735,6 @@ export const layer = Layer.effect(
       }
       return { cadence, nowMs, reviews, dueAtMs };
     });
-
-    const readPlan = (threadId: ThreadId) =>
-      sql<{
-        plan_json: string;
-      }>`SELECT plan_json FROM learning_plans WHERE thread_id = ${threadId}`.pipe(
-        Effect.map((rows) => (rows[0] === undefined ? null : decodePlan(rows[0].plan_json))),
-      );
 
     const readPredictedNodes = (threadId: ThreadId) =>
       sql<QuestionRow>`SELECT * FROM learning_questions WHERE thread_id = ${threadId}`.pipe(
@@ -1024,82 +864,20 @@ export const layer = Layer.effect(
         }),
       );
 
-    // A card and the tutor's copy of the learner's work name each target as the idea reads now:
-    // renamed, or merged into another, and two targets merged into one as one.
-    const withCurrentTargets = Effect.fn("LearningService.withCurrentTargets")(function* <
-      Problem extends { readonly targets: ReadonlyArray<LearningProblemTarget> },
-    >(problems: ReadonlyArray<Problem>) {
-      const ids = [
-        ...new Set(
-          problems.flatMap((problem) =>
-            problem.targets.flatMap((target) =>
-              target.propositionId === null ? [] : [target.propositionId],
-            ),
-          ),
-        ),
-      ];
-      if (ids.length === 0) return problems;
-      const lifecycle = yield* loadLifecycle();
-      const names = new Map(
-        (yield* sql<{ proposition_id: string; name: string }>`
-          SELECT proposition_id, name FROM learning_propositions
-          WHERE proposition_id IN ${sql.in([...new Set(ids.map(lifecycle.canonical))])}
-        `).map((row) => [row.proposition_id, row.name]),
-      );
-      return problems.map((problem) => {
-        const current = problem.targets.map((target) => {
-          if (target.propositionId === null || !lifecycle.isLive(target.propositionId))
-            return target;
-          const id = lifecycle.canonical(target.propositionId);
-          return { name: names.get(id) ?? target.name, propositionId: id };
-        });
-        return {
-          ...problem,
-          targets: [
-            ...new Map(
-              current.map((target) => [target.propositionId ?? `name:${target.name}`, target]),
-            ).values(),
-          ],
-        };
-      });
-    });
-
     // Pushed on every change to the thread, so it reads only this thread's ideas and saves nothing.
     const threadIdeas = Effect.fn("LearningService.threadIdeas")(function* (threadId: ThreadId) {
-      const sources = yield* sql<{ proposition_id: string }>`
-        SELECT proposition_id FROM learning_proposition_sources WHERE thread_id = ${threadId}
-        ORDER BY created_at, rowid
-      `;
-      if (sources.length === 0) return [];
-      const lifecycle = yield* loadLifecycle();
-      const ids = [
-        ...new Set(
-          sources.flatMap((source) =>
-            lifecycle.isLive(source.proposition_id)
-              ? [lifecycle.canonical(source.proposition_id)]
-              : [],
-          ),
-        ),
-      ];
-      if (ids.length === 0) return [];
-      const names = new Map(
-        (yield* sql<{ proposition_id: string; name: string }>`
-          SELECT proposition_id, name FROM learning_propositions
-          WHERE proposition_id IN ${sql.in(ids)}
-        `).map((row) => [row.proposition_id, row.name]),
-      );
+      const { lifecycle, ideas } = yield* recordedIdeas(threadId);
+      if (lifecycle === null || ideas.length === 0) return [];
       const reviews = new Map(
-        (yield* reviewsOf(ids, lifecycle, { saveMigrated: false })).reviews.map(({ view }) => [
-          view.propositionId,
-          view,
-        ]),
+        (yield* reviewsOf(
+          ideas.map((idea) => idea.id),
+          lifecycle,
+          { saveMigrated: false },
+        )).reviews.map(({ view }) => [view.propositionId, view]),
       );
-      return ids.flatMap((id) => {
-        const name = names.get(id);
+      return ideas.flatMap(({ id, name }) => {
         const review = reviews.get(id);
-        return name === undefined || review === undefined
-          ? []
-          : [{ id, name, dueAt: review.dueAt, due: review.due }];
+        return review === undefined ? [] : [{ id, name, dueAt: review.dueAt, due: review.due }];
       });
     });
 
@@ -1107,40 +885,15 @@ export const layer = Layer.effect(
       "LearningService.getThreadState",
     )(
       function* (threadId) {
-        const rows = yield* sql<QuestionRow>`
-        SELECT * FROM learning_questions WHERE thread_id = ${threadId} ORDER BY created_at, rowid
-      `;
-        const assessmentRows = yield* sql<{ assessment_json: string }>`
-        SELECT assessment_json FROM learning_assessments WHERE thread_id = ${threadId}
-      `;
-        const problemRows = yield* sql<ProblemRow>`
-        SELECT * FROM learning_problems WHERE thread_id = ${threadId} ORDER BY created_at, rowid
-      `;
-        const plan = yield* readPlan(threadId);
+        const { mode: _mode, ...record } = yield* readThreadRecord(threadId);
         const lesson = yield* lessonOf(threadId);
         const proposalRows = yield* sql<ProposalRow>`
           SELECT * FROM learning_outline_proposals WHERE thread_id = ${threadId}
           ORDER BY created_at, rowid
         `;
-        const assessment =
-          assessmentRows[0] === undefined
-            ? null
-            : decodeAssessment(assessmentRows[0].assessment_json);
-        const questions = rows.map(questionView);
-        const problems = yield* withCurrentTargets(problemRows.map(problemView));
-        const currentNodeId =
-          [...questions, ...problems]
-            .filter((item) => item.planNodeId !== null)
-            .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
-            .at(-1)?.planNodeId ?? null;
         return {
           threadId,
-          phase: plan !== null ? "teach" : assessment !== null ? "plan" : "measure",
-          questions,
-          problems,
-          assessment,
-          plan,
-          currentNodeId,
+          ...record,
           topic: lesson?.topic ?? null,
           proposals: proposalRows.map(proposalView),
           ideas: yield* threadIdeas(threadId),
@@ -1224,9 +977,11 @@ export const layer = Layer.effect(
       const plan = yield* readPlan(threadId).pipe(
         Effect.mapError(dbError("Could not read the plan.")),
       );
+      const mode = yield* sessionMode(threadId);
       const problem = questionDraftProblem(
         draft,
         plan === null ? null : new Set(plan.nodes.map((node) => node.id)),
+        mode,
       );
       if (problem !== undefined) return yield* fail(problem);
       if (draft.purpose === "check") {
@@ -1769,6 +1524,7 @@ export const layer = Layer.effect(
       const problem = problemDraftProblem(
         draft,
         plan === null ? null : new Set(plan.nodes.map((node) => node.id)),
+        yield* sessionMode(threadId),
       );
       if (problem !== undefined) return yield* fail(problem);
       if (draft.retestOf === undefined) {
@@ -2475,6 +2231,49 @@ export const layer = Layer.effect(
           ),
         );
       yield* notebookChanged(proposal.projectId, [proposal.threadId]);
+    });
+
+    const sessionMode = (threadId: ThreadId) =>
+      readSessionMode(threadId).pipe(
+        Effect.map((mode) => mode ?? "lesson"),
+        Effect.mapError(dbError("Could not read the session's mode.")),
+      );
+
+    const setSessionMode: LearningService["Service"]["setSessionMode"] = Effect.fn(
+      "LearningService.setSessionMode",
+    )(function* ({ threadId, mode }) {
+      const stored = yield* readSessionMode(threadId).pipe(
+        Effect.mapError(dbError("Could not read the session's mode.")),
+      );
+      if (stored !== null)
+        return mode === stored
+          ? undefined
+          : yield* fail(
+              `This session is a ${MODE_NAME[stored]}, and a session keeps the mode it started with. Start a new session for a ${MODE_NAME[mode]}.`,
+            );
+      const shell = yield* threads
+        .getThreadShell(threadId)
+        .pipe(Effect.mapError(dbError("Could not find the session.")));
+      if (shell === null) return yield* fail("Could not find the session.");
+      // A session starts with its first turn; one that started with no mode chosen is a lesson.
+      if (shell.latestRunId !== null || shell.activeRunId !== null)
+        return mode === "lesson"
+          ? undefined
+          : yield* fail(
+              `This session has started as a lesson, and a session keeps the mode it started with. Start a new session for a ${MODE_NAME[mode]}.`,
+            );
+      yield* sql`
+        INSERT INTO learning_sessions (thread_id, mode, created_at)
+        VALUES (${threadId}, ${mode}, ${yield* nowIso})
+      `.pipe(Effect.mapError(dbError("Could not save the session's mode.")));
+      yield* changed(threadId);
+    });
+
+    const allowTool: LearningService["Service"]["allowTool"] = Effect.fn(
+      "LearningService.allowTool",
+    )(function* (threadId, tool) {
+      const problem = sessionToolProblem(yield* sessionMode(threadId), tool);
+      if (problem !== undefined) return yield* fail(problem);
     });
 
     const setLessonTopic: LearningService["Service"]["setLessonTopic"] = Effect.fn(
@@ -3341,6 +3140,8 @@ export const layer = Layer.effect(
       subscribeNotebook,
       editOutline,
       resolveProposal,
+      setSessionMode,
+      allowTool,
       setLessonTopic,
       tutorOutline,
       proposeOutline,

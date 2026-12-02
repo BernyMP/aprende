@@ -8,7 +8,9 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerConfig } from "../config.ts";
+import { formatLessonState } from "./learningLogic.ts";
 import { goalOfRow } from "./notebookGoals.ts";
+import { makeThreadRecord } from "./threadRecord.ts";
 import { readTutorInstructions } from "./tutorPrompt.ts";
 
 export class TutorInstructions extends Context.Service<
@@ -16,6 +18,11 @@ export class TutorInstructions extends Context.Service<
   {
     /** What a session's tutor runs on, with its notebook's goal kind when the notebook sets one. */
     readonly read: (threadId: ThreadId | null) => Effect.Effect<string>;
+    /**
+     * Where the session stands, for a tutor whose context was just compacted; undefined for a
+     * session with nothing recorded. Read when it is needed, never cached.
+     */
+    readonly lessonState: (threadId: ThreadId) => Effect.Effect<string | undefined>;
   }
 >()("aprende/learning/TutorInstructions") {}
 
@@ -36,11 +43,24 @@ const make = Effect.gen(function* () {
       // The profile's goal still applies, so a failed read only loses the notebook's.
       Effect.orElseSucceed(() => undefined),
     );
+  const record = yield* makeThreadRecord;
   return TutorInstructions.of({
     read: Effect.fn("TutorInstructions.read")(function* (threadId) {
       const goalKind = threadId === null ? undefined : yield* notebookGoalKind(threadId);
       return yield* readTutorInstructions(location, goalKind);
     }),
+    lessonState: Effect.fn("TutorInstructions.lessonState")(
+      function* (threadId) {
+        const state = yield* record.readThreadRecord(threadId);
+        const { ideas } = yield* record.recordedIdeas(threadId);
+        return formatLessonState({ ...state, ideas });
+      },
+      // The compacted summary still carries the session, so a failed read, or a record that does
+      // not decode, only loses this.
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not read the lesson state.", { cause }).pipe(Effect.as(undefined)),
+      ),
+    ),
   });
 });
 
@@ -51,7 +71,10 @@ export const adapterOption = Effect.serviceOption(TutorInstructions).pipe(
   Effect.map(
     Option.match({
       onNone: () => ({}),
-      onSome: (service) => ({ tutorInstructions: service.read }),
+      onSome: (service) => ({
+        tutorInstructions: service.read,
+        lessonState: service.lessonState,
+      }),
     }),
   ),
 );

@@ -62,9 +62,14 @@ export const outlineToolResult = (outline: LearningService.TutorOutline) => {
 const toFailure = (error: LearningError) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
 
-const callerThread = Effect.fn("LearnTools.callerThread")(function* (tool: string) {
+// Every learn tool passes here, so a session's mode refuses the tools it does not use.
+const callerThread = Effect.fn("LearnTools.callerThread")(function* (
+  tool: keyof typeof LearnToolkit.tools,
+) {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const { thread } = yield* McpInvocationContext.requireThreadScope(scope, tool);
+  const learning = yield* LearningService.LearningService;
+  yield* learning.allowTool(thread.threadId, tool).pipe(Effect.mapError(toFailure));
   return thread.threadId;
 });
 

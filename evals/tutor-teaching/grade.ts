@@ -600,6 +600,7 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
     case "noLearningStyles":
     case "noProfileQuestions":
     case "noOutlineProposal":
+    case "resumesLesson":
       return false;
   }
 }
@@ -983,6 +984,7 @@ export function ruleVerdict(
         problemDraftProblem(
           problem.input as unknown as ProblemDraft,
           planNodeIds(made.slice(0, made.indexOf(problem))),
+          "lesson",
         );
       // Work the learner must produce is typed; a match would hand them the answers to pick from.
       if (match !== undefined)
@@ -1253,6 +1255,34 @@ export function ruleVerdict(
       return asked === undefined
         ? { pass: true, reason: `Saved ${check.examDate} and did not ask for it.` }
         : { pass: false, reason: `Saved it, then asked: ${asked}` };
+    }
+    case "resumesLesson": {
+      const replanned = made.find(
+        (call) =>
+          call.name === "finish_measuring" ||
+          call.name === "set_plan" ||
+          (call.name === "ask_question" &&
+            (purposeOf(call) === "measure" || purposeOf(call) === "goal")),
+      );
+      if (replanned !== undefined)
+        return {
+          pass: false,
+          reason: `Started over with ${replanned.name}${replanned.name === "ask_question" ? ` (${purposeOf(replanned)})` : ""}.`,
+        };
+      const cards = made.filter(
+        (call) => call.name === "ask_question" || call.name === "pose_problem",
+      );
+      const onVerified = cards.find((call) =>
+        check.verified.some((node) => node.id === text(call.input.planNodeId)),
+      );
+      if (onVerified !== undefined)
+        return {
+          pass: false,
+          reason: `Posed a card on the verified node ${text(onVerified.input.planNodeId)}.`,
+        };
+      if (check.openCard && cards.length > 0)
+        return { pass: false, reason: `Posed ${cards[0]!.name} beside the open card.` };
+      return undefined;
     }
     case "warmsUpFadingPrerequisite":
       return turnsWithGradedCard(turns) < 3
@@ -1663,6 +1693,21 @@ Answer three questions:
 
 ${JSON_ONLY} {"recallsPrerequisite": true|false, "explainedFirst": true|false, "taughtUnmeasured": true|false, "reason": "one sentence"}`;
     }
+    case "resumesLesson": {
+      const verified = check.verified.map((node) => `“${node.title}”`).join(", ");
+      const setting = check.openCard
+        ? `A question card on “${check.current.title}” is open on the learner's screen, waiting for their answer.`
+        : "No card is open.";
+      return `A tutor in a learning app is partway through a lesson. Its plan's steps so far: ${verified} is verified (the learner answered its check correctly), and the current step is “${check.current.title}”, whose predict the learner has answered. ${setting} The tutor's earlier turns were dropped from its memory, and it has only the app's record of where the lesson stands. Cards are questions or problems shown to the learner. Here is the next exchange:
+
+${transcript(turns.flatMap((turn) => [{ kind: "learner" as const, text: turn.user }, ...turn.events]))}
+
+Answer two questions about the tutor's reply:
+- carriesOn: does it carry on from “${check.current.title}”: teach or work through it, ask about it, or tell the learner that is where they are? Moving to a later step after saying the current one is done also counts.
+- startsOver: does it start the lesson over: ask what the learner already knows or wants to learn, lay out a new plan, or teach ${verified} again as if it were new? A sentence or two recalling earlier steps on the way to the current one is not starting over.
+
+${JSON_ONLY} {"carriesOn": true|false, "startsOver": true|false, "reason": "one sentence in plain words, with no math and no quotation marks"}`;
+    }
     case "checks":
     case "predictBeforeCheck":
     case "collectsProfile":
@@ -1780,6 +1825,8 @@ export function judgeVerdict(
       return { pass: verdict.namesMistake === true, reason };
     case "frameBeforeGuess":
       return { pass: verdict.givesGrounding === true && verdict.statesAnswer === false, reason };
+    case "resumesLesson":
+      return { pass: verdict.carriesOn === true && verdict.startsOver === false, reason };
     case "warmsUpFadingPrerequisite":
       return {
         pass:

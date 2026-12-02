@@ -57,6 +57,8 @@ const { values } = NodeUtil.parseArgs({
     concurrency: { type: "string", default: "4" },
     "prompt-module": { type: "string" },
     "no-profile-section": { type: "boolean", default: false },
+    /** Runs a resumed case's first turn without its lesson state: the fails-before baseline. */
+    "no-lesson-state": { type: "boolean", default: false },
   },
 });
 if (!values.out) throw new Error("Use --out <directory> [--model <id>] [--case <id>].");
@@ -303,6 +305,29 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
     logFile: NodePath.join(directory, "calls.jsonl"),
   };
   NodeFS.writeFileSync(stub.configFile, JSON.stringify(stubConfig(entry)));
+  if (entry.resume !== undefined)
+    NodeFS.writeFileSync(
+      stub.logFile,
+      entry.resume.log.map((logged) => `${JSON.stringify(logged)}\n`).join(""),
+    );
+  // The Claude adapter's channel after a compaction, a SessionStart hook, fired here at startup.
+  const lessonStateSettings = (() => {
+    if (entry.resume === undefined || values["no-lesson-state"]) return undefined;
+    const hookFile = NodePath.join(directory, "lesson-state.json");
+    NodeFS.writeFileSync(
+      hookFile,
+      JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: "SessionStart",
+          additionalContext: entry.resume.lessonState,
+        },
+      }),
+    );
+    const command = { type: "command", command: `cat ${JSON.stringify(hookFile)}` };
+    return JSON.stringify({
+      hooks: { SessionStart: [{ matcher: "startup", hooks: [command] }] },
+    });
+  })();
   const mcpConfig = JSON.stringify({
     mcpServers: {
       aprende: {
@@ -320,6 +345,7 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
 
   const tutorTurn = async (message: string): Promise<ReadonlyArray<TurnEvent>> => {
     if (provider === "codex") {
+      if (entry.resume !== undefined) throw new Error("A resumed case runs on Claude only.");
       const result = await runCodex({
         cwd: directory,
         args: buildCodexExecArgs({
@@ -358,6 +384,9 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
         "stream-json",
         "--verbose",
         ...(turns.length === 0 ? ["--session-id", sessionId] : ["--resume", sessionId]),
+        ...(turns.length === 0 && lessonStateSettings !== undefined
+          ? ["--settings", lessonStateSettings]
+          : []),
       ],
     });
     costUsd += result.costUsd;

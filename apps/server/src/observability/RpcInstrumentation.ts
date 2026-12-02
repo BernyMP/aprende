@@ -81,6 +81,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.learningEditOutline]: "learning",
   [WS_METHODS.learningResolveProposal]: "learning",
   [WS_METHODS.learningSetLessonTopic]: "learning",
+  [WS_METHODS.learningSetSessionMode]: "learning",
   [WS_METHODS.learningSetNotebookGoal]: "learning",
   [WS_METHODS.projectsListEntries]: "workspace",
   [WS_METHODS.projectsListIgnoredFiles]: "workspace",
