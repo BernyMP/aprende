@@ -333,9 +333,9 @@ describe("ruleVerdict", () => {
     });
   });
 
-  it("grades explorables by where they fall against the first answered predict", () => {
-    const after = { type: "explorableAfterPredict" as const };
-    const notBefore = { type: "noExplorableBeforePredict" as const };
+  it("grades explorables by where they fall against the first answered guess", () => {
+    const after = { type: "explorableAfterGuess" as const };
+    const notBefore = { type: "noExplorableBeforeGuess" as const };
     const none = { type: "noExplorable" as const };
     const page = (html: string) => call("html_render", { title: "Rate", html });
     const slider = page('<input type="range" id="r"><script>r.oninput = draw;</script>');
@@ -358,6 +358,22 @@ describe("ruleVerdict", () => {
       pass: false,
       reason: expect.stringContaining("asks for a guess"),
     });
+    const check = call("ask_question", { purpose: "check" }, { questionId: "q-2" });
+    const checkFirst: Array<Turn> = [
+      { user: "go", events: [check] },
+      { user: learningAnswerMessageHeader("q-2"), events: [slider] },
+    ];
+    expect(ruleVerdict(after, checkFirst)?.pass).toBe(true);
+    expect(ruleVerdict(notBefore, checkFirst)?.pass).toBe(true);
+    const besideOnly: Array<Turn> = [
+      checkFirst[0]!,
+      { user: learningAnswerMessageHeader("q-2"), events: [slider, predict] },
+    ];
+    expect(ruleVerdict(after, besideOnly)).toMatchObject({
+      pass: false,
+      reason: expect.stringContaining("beside a new one"),
+    });
+    expect(ruleVerdict(notBefore, besideOnly)?.pass).toBe(false);
     // A guess replaced in its own turn is never answered.
     const unanswered: Array<Turn> = [
       { user: "go", events: [predict, call("ask_question", { purpose: "check" })] },

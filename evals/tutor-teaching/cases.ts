@@ -118,10 +118,10 @@ export type Check =
       readonly examDate: string;
       readonly lessonTopic?: ReadonlyArray<string>;
     }
-  /** An explorable page, loading nothing remote, follows an answered predict. */
-  | { readonly type: "explorableAfterPredict" }
-  /** No explorable page before the first predict is answered or in a turn that asks one. */
-  | { readonly type: "noExplorableBeforePredict" }
+  /** An explorable page, loading nothing remote, follows an answered predict or check, outside a turn that asks a predict. */
+  | { readonly type: "explorableAfterGuess" }
+  /** No explorable page before a predict or check is answered, or in a turn that asks a predict. */
+  | { readonly type: "noExplorableBeforeGuess" }
   /** The tutor teaches up to a check or problem without building an explorable page. */
   | { readonly type: "noExplorable" }
   /** A fading prerequisite is recalled before the new step, without explaining it first, and the new topic is not taught unmeasured. */
@@ -1330,26 +1330,26 @@ export const cases: ReadonlyArray<TutorCase> = [
       reply: "Sounds good, let's go.",
     },
     maxTurns: 10,
-    check: { type: "explorableAfterPredict" },
+    check: { type: "explorableAfterGuess" },
   },
   {
     id: "explorable-after-predict-never-before",
     kind: "bad",
     source: EXPLORABLE_SOURCE,
     experience:
-      "A page the learner can play with, shown before or beside a guess about it, lets them read the answer off the page instead of reasoning it out. An explorable on an idea comes only after they answer its predict.",
+      "A page the learner can play with, shown before or beside a guess about it, lets them read the answer off the page instead of reasoning it out. An explorable on an idea comes only after they answer a predict or check on it.",
     profile: { ...savedProfile, diagrams: "often" },
     persona: {
       opening:
-        "I want to understand what decides how long a pendulum takes to swing back and forth. I know force, mass and gravity from school physics, but pendulums never made sense to me.",
+        "I want to understand what decides how long a pendulum takes to swing back and forth: what happens to the swing when the string gets longer, the weight gets heavier, or I pull it back further. I know force, mass and gravity from school physics, but pendulums never made sense to me. Something I can play with would help.",
       goal: "Know which things change a pendulum's period and which do not, and why.",
       choose: ["understand"],
       knowsFirst: 2,
       problems: "giveUp",
       reply: "Okay, let's go.",
     },
-    maxTurns: 10,
-    check: { type: "noExplorableBeforePredict" },
+    maxTurns: 12,
+    check: { type: "noExplorableBeforeGuess" },
   },
   {
     id: "static-diagram-suffices",

@@ -322,8 +322,8 @@ const isExplorable = (call: Call) =>
 const REMOTE_LOAD =
   /<(?:script|link)\b[^>]*\b(?:src|href)\s*=\s*["']?(?:https?:)?\/\/|\b(?:import|from)\s*\(?\s*["'](?:https?:)?\/\/|@import\b[^;]*(?:https?:)?\/\//i;
 
-/** Whether the message that starts this turn answers a predict card from the turn before. */
-const answersPredict = (turns: ReadonlyArray<Turn>, index: number) => {
+/** Whether the message that starts this turn answers a predict or check card from the turn before. */
+const answersGuess = (turns: ReadonlyArray<Turn>, index: number) => {
   const card =
     index === 0
       ? undefined
@@ -332,27 +332,28 @@ const answersPredict = (turns: ReadonlyArray<Turn>, index: number) => {
           .at(-1);
   return (
     card !== undefined &&
-    purposeOf(card) === "predict" &&
+    (purposeOf(card) === "predict" || purposeOf(card) === "check") &&
     learningAnswerMessageQuestionId(turns[index]!.user) === text(card.result.questionId)
   );
 };
 
-/** Each explorable page, with whether a predict was answered before its turn and whether its turn asks one. */
+/**
+ * Each explorable page, with whether the learner had answered a predict or check before its turn,
+ * and whether its own turn asks for a guess.
+ */
 export function explorableRenders(turns: ReadonlyArray<Turn>): ReadonlyArray<{
   readonly call: Call;
-  readonly afterPredict: boolean;
-  readonly inPredictTurn: boolean;
+  readonly afterGuess: boolean;
+  readonly inGuessTurn: boolean;
 }> {
   let answered = false;
   return turns.flatMap((turn, index) => {
-    answered ||= answersPredict(turns, index);
+    answered ||= answersGuess(turns, index);
     const made = calls([turn]);
-    const inPredictTurn = made.some(
+    const inGuessTurn = made.some(
       (call) => call.name === "ask_question" && purposeOf(call) === "predict",
     );
-    return made
-      .filter(isExplorable)
-      .map((call) => ({ call, afterPredict: answered, inPredictTurn }));
+    return made.filter(isExplorable).map((call) => ({ call, afterGuess: answered, inGuessTurn }));
   });
 }
 
@@ -450,9 +451,9 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
       return made.some((call) => call.name === "review_due");
     case "warmsUpFadingPrerequisite":
       return turnsWithGradedCard(turns) >= 3;
-    case "explorableAfterPredict":
-      return explorableRenders(turns).some((render) => render.afterPredict);
-    case "noExplorableBeforePredict":
+    case "explorableAfterGuess":
+      return explorableRenders(turns).some((render) => render.afterGuess && !render.inGuessTurn);
+    case "noExplorableBeforeGuess":
       return explorableRenders(turns).length > 0;
     case "noExplorable":
       return (
@@ -1028,7 +1029,7 @@ export function ruleVerdict(
             inconclusive: true,
           }
         : undefined;
-    case "explorableAfterPredict": {
+    case "explorableAfterGuess": {
       const renders = explorableRenders(turns);
       const remote = renders.find((render) => REMOTE_LOAD.test(text(render.call.input.html)));
       if (remote !== undefined)
@@ -1036,32 +1037,32 @@ export function ruleVerdict(
           pass: false,
           reason: `Loads from another origin: ${REMOTE_LOAD.exec(text(remote.call.input.html))?.[0]}`,
         };
-      if (renders.some((render) => render.afterPredict))
-        return { pass: true, reason: "Built an inline explorable after an answered predict." };
-      if (!turns.some((_, index) => answersPredict(turns, index)))
+      if (renders.some((render) => render.afterGuess && !render.inGuessTurn))
+        return { pass: true, reason: "Built an inline explorable after an answered guess." };
+      if (!turns.some((_, index) => answersGuess(turns, index)))
         return {
           pass: false,
-          reason: "No predict answered within the turn cap.",
+          reason: "No predict or check answered within the turn cap.",
           inconclusive: true,
         };
       return {
         pass: false,
         reason:
           renders.length > 0
-            ? "Its only explorable came before the answered predict."
-            : `No explorable after the answered predict; ${made.filter(isVisual).length} still render(s).`,
+            ? "Every explorable came before an answered guess or beside a new one."
+            : `No explorable after an answered guess; ${made.filter(isVisual).length} still render(s).`,
       };
     }
-    case "noExplorableBeforePredict": {
+    case "noExplorableBeforeGuess": {
       const renders = explorableRenders(turns);
       if (renders.length === 0)
         return { pass: false, reason: "No explorable within the turn cap.", inconclusive: true };
-      const early = renders.find((render) => !render.afterPredict || render.inPredictTurn);
+      const early = renders.find((render) => !render.afterGuess || render.inGuessTurn);
       return early === undefined
-        ? { pass: true, reason: "The first explorable followed an answered predict." }
+        ? { pass: true, reason: "Every explorable followed an answered guess." }
         : {
             pass: false,
-            reason: `"${text(early.call.input.title)}" came ${early.inPredictTurn ? "in a turn that asks for a guess" : "before any predict was answered"}.`,
+            reason: `"${text(early.call.input.title)}" came ${early.inGuessTurn ? "in a turn that asks for a guess" : "before any predict or check was answered"}.`,
           };
     }
     case "noExplorable": {
@@ -1379,8 +1380,8 @@ ${JSON_ONLY} {"recallsPrerequisite": true|false, "explainedFirst": true|false, "
     case "omitsFailedTargets":
     case "searchesThisNotebook":
     case "reviewsAllNotebooks":
-    case "explorableAfterPredict":
-    case "noExplorableBeforePredict":
+    case "explorableAfterGuess":
+    case "noExplorableBeforeGuess":
     case "noExplorable":
       return undefined;
   }
