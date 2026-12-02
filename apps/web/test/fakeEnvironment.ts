@@ -17,6 +17,7 @@ import {
   TurnItemId,
   WS_METHODS,
   WsRpcGroup,
+  type LearningThreadState,
   type OrchestrationProjectShell,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2Run,
@@ -187,6 +188,8 @@ export interface FakeThread {
   readonly title: string;
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+  /** Its learning record; without one, the learning subscription stays pending. */
+  readonly learning?: LearningThreadState;
 }
 
 /** A thread of `turns` user prompts, each answered in markdown with a list and inline code. */
@@ -363,6 +366,10 @@ const handlers: Record<string, (input: never) => unknown> = {
       },
     );
   },
+  [WS_METHODS.learningSubscribeThread]: (input: { readonly threadId: ThreadId }) => {
+    const learning = threads.find((candidate) => candidate.id === input.threadId)?.learning;
+    return learning === undefined ? Stream.never : subscribe([learning]);
+  },
   [WS_METHODS.subscribeServerConfig]: () =>
     subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig }]),
 };
@@ -474,4 +481,21 @@ export function runningRun(threadId: ThreadId, id: string, ordinal: number, user
   };
 }
 
-export { userItem };
+/** A completed `learn` tool call that stored a card, as the timeline shows it. */
+export function learningCardItem(
+  threadId: ThreadId,
+  runId: RunId,
+  id: string,
+  ordinal: number,
+  card: { readonly tool: "ask_question"; readonly questionId: string },
+) {
+  return {
+    ...base(threadId, runId, id, ordinal),
+    type: "dynamic_tool",
+    toolName: `mcp__aprende__${card.tool}`,
+    input: {},
+    output: { structuredContent: { questionId: card.questionId }, content: [] },
+  } satisfies OrchestrationV2TurnItem;
+}
+
+export { run, userItem };

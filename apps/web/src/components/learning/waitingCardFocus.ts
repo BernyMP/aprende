@@ -1,0 +1,79 @@
+import { observeResize } from "~/lib/observeResize";
+
+const ANSWER_CONTROL =
+  'textarea:not(:disabled), input:not(:disabled), [role="radio"], [role="checkbox"]';
+
+const within = (rect: DOMRect, box: Pick<DOMRect, "top" | "bottom">) =>
+  rect.top >= box.top && rect.bottom <= box.bottom;
+
+/**
+ * The first answer control of the card waiting in `threadId`, when it is wholly on screen: inside
+ * every list that scrolls it and clear of the composer that overlays the timeline. Null otherwise,
+ * so focus never scrolls the conversation to reach a card.
+ */
+export function waitingCardControl(threadId: string): HTMLElement | null {
+  const card = document.querySelector<HTMLElement>(`[data-waiting-card="${CSS.escape(threadId)}"]`);
+  const control = [...(card?.querySelectorAll<HTMLElement>(ANSWER_CONTROL) ?? [])].find(
+    (element) => element.tabIndex >= 0,
+  );
+  if (control === undefined) return null;
+  const rect = control.getBoundingClientRect();
+  if (rect.height === 0 || !within(rect, { top: 0, bottom: window.innerHeight })) return null;
+  for (let element = control.parentElement; element; element = element.parentElement) {
+    const { overflowY } = getComputedStyle(element);
+    if (
+      (overflowY === "auto" || overflowY === "scroll") &&
+      !within(rect, element.getBoundingClientRect())
+    )
+      return null;
+  }
+  const composer = document.querySelector("[data-chat-composer-form]")?.getBoundingClientRect();
+  return composer !== undefined && rect.bottom > composer.top && rect.top < composer.bottom
+    ? null
+    : control;
+}
+
+export const isInWaitingCard = (element: Element | null) =>
+  element?.closest("[data-waiting-card]") != null;
+
+const isEmptyComposerFocused = (element: Element | null) => {
+  const editor = element?.closest('[data-testid="composer-editor"]');
+  return editor != null && (editor.textContent ?? "").trim() === "";
+};
+
+// The thread just opened whose waiting card may still take first focus. The timeline renders
+// after the thread opens, so the card claims it when it mounts; the learner's first key or
+// click withdraws it, so a card never takes focus from someone already typing.
+let offeredThreadId: string | null = null;
+
+const withdraw = () => {
+  offeredThreadId = null;
+  window.removeEventListener("keydown", withdraw, true);
+  window.removeEventListener("pointerdown", withdraw, true);
+};
+
+export function offerFirstFocus(threadId: string) {
+  withdraw();
+  offeredThreadId = threadId;
+  window.addEventListener("keydown", withdraw, true);
+  window.addEventListener("pointerdown", withdraw, true);
+}
+
+/** Moves first focus from the untouched composer to the thread's waiting card, once. */
+export function takeOfferedFocus(threadId: string) {
+  if (offeredThreadId !== threadId) return;
+  const active = document.activeElement;
+  if (active !== null && active !== document.body && !isEmptyComposerFocused(active)) return;
+  const control = waitingCardControl(threadId);
+  if (control === null) return;
+  withdraw();
+  control.focus({ preventScroll: true });
+}
+
+/** Marks a card's answer form while it waits, and lets it claim first focus once laid out. */
+export const waitingCardProps = (threadId: string) => ({
+  "data-waiting-card": threadId,
+  // The timeline measures a row before it places it, so the claim waits for the final size.
+  ref: (form: HTMLFormElement | null) =>
+    form === null ? undefined : observeResize(form, () => takeOfferedFocus(threadId)),
+});

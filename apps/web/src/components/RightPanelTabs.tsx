@@ -27,6 +27,7 @@ import {
   Files,
   MessagesSquare,
   Plus,
+  Route,
   SquareTerminal,
 } from "lucide-react";
 import {
@@ -85,6 +86,8 @@ export interface RightPanelTabsProps {
   onAddFiles: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Absent until the thread has a starting point or a plan. */
+  onAddLesson?: (() => void) | undefined;
   filesAvailable: boolean;
   sideChatAvailable?: boolean;
   /** Overrides the default reason while side chats are available but cannot start. */
@@ -187,6 +190,7 @@ function RightPanelEmptyState(props: {
   onAddFiles: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  onAddLesson?: (() => void) | undefined;
   filesAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
@@ -194,6 +198,18 @@ function RightPanelEmptyState(props: {
   const [highlight, setHighlight] = useState(-1);
 
   const actions = [
+    ...(props.onAddLesson
+      ? [
+          {
+            label: "Lesson",
+            icon: Route,
+            shortcut: "L",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddLesson,
+          },
+        ]
+      : []),
     {
       label: "Files",
       icon: Files,
@@ -346,6 +362,8 @@ function surfaceTitle(surface: RightPanelSurface): string {
   switch (surface.kind) {
     case "files":
       return "Files";
+    case "lesson":
+      return "Lesson";
     case "file":
       return surface.relativePath.slice(
         Math.max(surface.relativePath.lastIndexOf("/"), surface.relativePath.lastIndexOf("\\")) + 1,
@@ -369,6 +387,8 @@ function SurfaceIcon({
   switch (surface.kind) {
     case "files":
       return <Files className="size-3 shrink-0" />;
+    case "lesson":
+      return <Route className="size-3 shrink-0" />;
     case "file":
       return (
         <PierreEntryIcon
@@ -604,6 +624,18 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
   };
 
   const addSurfaceActions = [
+    ...(props.onAddLesson
+      ? [
+          {
+            label: "Lesson",
+            icon: Route,
+            shortcut: "L",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddLesson,
+          },
+        ]
+      : []),
     {
       label: "Files",
       icon: Files,
@@ -901,6 +933,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
           <RightPanelEmptyState
             onAddFiles={props.onAddFiles}
             onAddSideChat={props.onAddSideChat}
+            onAddLesson={props.onAddLesson}
             filesAvailable={props.filesAvailable}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}

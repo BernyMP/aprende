@@ -76,6 +76,7 @@ import {
   replaceTextRange,
 } from "../../composer-logic";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
+import { useWaitingCard } from "../learning/useLearningThread";
 import {
   deriveComposerSendState,
   resolveComposerInteractionMode,
@@ -1147,6 +1148,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const isChoiceOnlyPendingQuestion =
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
+  const waitingCard = useWaitingCard(
+    typeof composerDraftTarget === "string" ? null : composerDraftTarget,
+  );
+  // The card is where the learner answers; the composer stays usable for a side question.
+  const stepsBackForCard =
+    waitingCard != null &&
+    !isComposerFocused &&
+    prompt.trim().length === 0 &&
+    !isComposerApprovalState &&
+    activePendingProgress === null;
   const showComposerTopDrawer =
     pendingUserInputs.length > 0 ||
     (!isComposerCollapsedMobile && showPlanFollowUpPrompt && activeProposedPlan !== null);
@@ -3116,7 +3127,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             data-chat-composer-surface="true"
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
             className={cn(
-              "rounded-2xl transition-[background-color] duration-200",
+              "rounded-2xl transition-[background-color,opacity] duration-200",
+              stepsBackForCard ? "opacity-60" : null,
               "in-data-[thread-context-over]:bg-accent/45 in-data-[thread-context-over]:ring-1 in-data-[thread-context-over]:ring-inset in-data-[thread-context-over]:ring-primary/70",
               isDragOverComposer ? "bg-accent/45 ring-1 ring-inset ring-primary/70" : null,
               projectSelectionRequired ? "opacity-75" : null,
@@ -3300,7 +3312,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                               ? "Choose a notebook above to start a lesson"
                               : showProviderUnavailable
                                 ? "Enable a provider in Settings to send a message"
-                                : DEFAULT_COMPOSER_PLACEHOLDER
+                                : waitingCard === "question"
+                                  ? "Stuck? Ask about this question…"
+                                  : waitingCard === "problem"
+                                    ? "Stuck? Ask about this problem…"
+                                    : DEFAULT_COMPOSER_PLACEHOLDER
                     }
                     disabled={
                       projectSelectionRequired ||

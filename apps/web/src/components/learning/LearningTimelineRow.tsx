@@ -1,10 +1,17 @@
-import { planNodeMastery } from "@aprende/contracts";
+import {
+  planNodeMastery,
+  type LearningThreadState,
+  type ScopedThreadRef,
+} from "@aprende/contracts";
 import { use } from "react";
+
+import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
+import { Button } from "../ui/button";
 
 import { TimelineRowCtx, type TimelineRow } from "../chat/timelineRowContext";
 import { OutlineProposalCard } from "./OutlineProposalCard";
-import { PlanMap } from "./PlanMap";
-import { planProgress, planProgressText } from "./PlanMap.logic";
+import { PlanMap, PlanStatus } from "./PlanMap";
 import { ProblemCard } from "./ProblemCard";
 import { QuestionCard } from "./QuestionCard";
 import { StartingPoint } from "./StartingPoint";
@@ -69,36 +76,41 @@ export function LearningTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   if (!row.latest || state.plan === null) {
     return <p className="px-1 text-muted-foreground text-sm">The plan changed.</p>;
   }
-  const { plan, currentNodeId } = state;
-  const mastery = planNodeMastery(state.questions, state.problems);
-  const progress = planProgress(plan.nodes, mastery);
-  const current = plan.nodes.find((node) => node.id === currentNodeId);
-  const untouched = progress.checked === 0 && progress.shaky === 0;
+  return <PlanRow threadRef={ctx.threadRef} state={state} />;
+}
+
+// The Lesson panel shows the map while it is open, so the row keeps only its status line.
+function PlanRow(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly state: LearningThreadState;
+}) {
+  const { threadRef } = props;
+  const { plan, currentNodeId, questions, problems } = props.state;
+  const inPanel = useRightPanelStore(
+    (store) => selectActiveRightPanelSurface(store.byThreadKey, threadRef)?.kind === "lesson",
+  );
+  if (plan === null) return null;
+  const mastery = planNodeMastery(questions, problems);
   return (
     <section className="flex min-w-0 flex-col gap-3 px-1 py-2 text-sm" aria-label="Your path">
       <div className="flex flex-col gap-1.5">
         <p className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
           Your path
         </p>
-        <p className="text-pretty">
-          {current === undefined ? (
-            untouched ? (
-              `${progress.steps} ${progress.steps === 1 ? "step" : "steps"} from your starting point to your goal.`
-            ) : (
-              `${planProgressText(progress)}.`
-            )
-          ) : (
-            <>
-              You are here: <span className="font-medium">{current.title}</span>
-              <span className="text-muted-foreground">
-                {" · "}
-                {planProgressText(progress)}
-              </span>
-            </>
-          )}
-        </p>
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <PlanStatus plan={plan} currentNodeId={currentNodeId} mastery={mastery} />
+          {inPanel ? (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              onClick={() => requestWorkspaceFocus({ area: "panel" })}
+            >
+              See the map
+            </Button>
+          ) : null}
+        </div>
       </div>
-      <PlanMap plan={plan} currentNodeId={currentNodeId} mastery={mastery} />
+      {inPanel ? null : <PlanMap plan={plan} currentNodeId={currentNodeId} mastery={mastery} />}
     </section>
   );
 }

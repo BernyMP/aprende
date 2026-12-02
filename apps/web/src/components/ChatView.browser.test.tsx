@@ -1,10 +1,10 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef } from "@aprende/client-runtime/environment";
-import { ThreadId } from "@aprende/contracts";
+import { RunId, ThreadId, type LearningQuestionView } from "@aprende/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@aprende/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
@@ -17,7 +17,11 @@ import {
   ENVIRONMENT_ID,
   PROJECT_ID,
   installFakeEnvironment,
+  learningCardItem,
+  run,
+  userItem,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
 
@@ -65,3 +69,89 @@ it("a new draft does not load its reserved thread before the server lists it", a
   // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
   expect(threadRequests).toEqual([]);
 });
+
+/** A lesson whose tutor asked a question, open or already answered. */
+function lessonThread(status: "open" | "answered"): FakeThread {
+  const id = ThreadId.make(`lesson-${status}`);
+  const runId = RunId.make(`lesson-${status}-run`);
+  const question: LearningQuestionView = {
+    id: "q-1",
+    threadId: id,
+    purpose: "measure",
+    format: "choice",
+    prompt: "What does an edge mean?",
+    options: ["A must come before B", "They are unrelated"],
+    allowMultiple: false,
+    planNodeId: null,
+    status,
+    createdAt: "2026-03-17T19:12:28.000Z",
+    answer:
+      status === "open"
+        ? null
+        : {
+            selectedOptions: [0],
+            dontKnow: false,
+            correct: true,
+            answeredAt: "2026-03-17T19:12:28.000Z",
+          },
+    reveal: null,
+  };
+  return {
+    id,
+    title: "Graphs",
+    runs: [run(id, runId, 1, `${id}-user`)],
+    items: [
+      userItem(id, runId, `${id}-user`, 0, "Teach me graphs."),
+      learningCardItem(id, runId, `${id}-card`, 1, { tool: "ask_question", questionId: "q-1" }),
+    ],
+    learning: {
+      threadId: id,
+      phase: "measure",
+      questions: [question],
+      problems: [],
+      assessment: null,
+      plan: null,
+      currentNodeId: null,
+      topic: null,
+      proposals: [],
+      ideas: [],
+    },
+  };
+}
+
+it.each(["open", "answered"] as const)(
+  "opening a lesson with an %s question focuses where the learner answers",
+  async (status) => {
+    const thread = lessonThread(status);
+    using _environment = installFakeEnvironment([thread]);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+    const composer = page.getByTestId("composer-editor");
+    await expect.element(page.getByText("What does an edge mean?")).toBeVisible();
+    if (status === "answered") {
+      await expect.element(composer).toHaveFocus();
+      await expect
+        .element(composer)
+        .toHaveAttribute("aria-placeholder", "What do you want to understand?");
+      return;
+    }
+    await expect.element(page.getByRole("radio", { name: /A must come before B/ })).toHaveFocus();
+    await expect
+      .element(composer)
+      .toHaveAttribute("aria-placeholder", "Stuck? Ask about this question…");
+    // Stepped back, not shut: the learner can still ask something.
+    await userEvent.click(composer);
+    await userEvent.keyboard("Why?");
+    await expect.element(composer).toHaveTextContent("Why?");
+  },
+);
