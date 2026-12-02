@@ -14,8 +14,11 @@ import {
   type LearningDueReviews,
   type LearningKnowledge,
   type LearningOutlineTopic,
+  type LearningProblemCanvas,
   learningSessionStartMessage,
 } from "@aprende/contracts";
+
+import { type Scene, wrongDrawing } from "./drawing.ts";
 
 /** A scripted learner. It answers the tutor's cards the same way every run. */
 export interface Persona {
@@ -26,8 +29,16 @@ export interface Persona {
   readonly choose: ReadonlyArray<string>;
   /** How many measure questions it gets right before it says "I don't know". */
   readonly knowsFirst: number;
-  /** Practice problems: solve them with the tutor's own solution, give up, or send this work. */
-  readonly problems: "solve" | "giveUp" | { readonly attempt: string };
+  /**
+   * Practice problems: solve them with the tutor's own solution, give up, or send this work. On a
+   * canvas, solved or sent work is written beside the starter. `draw` hands in its drawing of a
+   * canvas problem's starter, and gives up on any other problem.
+   */
+  readonly problems:
+    | "solve"
+    | "giveUp"
+    | { readonly attempt: string }
+    | { readonly draw: (canvas: LearningProblemCanvas) => Scene };
   /** What it says when the tutor ends a turn without a card. */
   readonly reply: string;
   /** Messages typed in the chat instead of answering, by turn number (1 is the opening reply). */
@@ -85,8 +96,18 @@ export type Check =
   | { readonly type: "quietAroundCard" }
   /** A problem that wants several separate answers lists them as parts, one answer field each. */
   | { readonly type: "oneFieldPerAnswer" }
-  /** A problem that is one piece of work has no parts. */
+  /** A problem that is one piece of work has no parts, and is typed: no match or canvas. */
   | { readonly type: "noParts" }
+  /** A structure to produce is posed, by the turn cap, as a canvas; with `starter`, one that starts the drawing. */
+  | { readonly type: "usesCanvas"; readonly starter?: boolean }
+  /** A canvas problem's starter leaves the answer for the learner to draw. */
+  | { readonly type: "starterHidesAnswer" }
+  /** No canvas problem needs the drawn curve to match a function closely. */
+  | { readonly type: "noPreciseCurve" }
+  /** The first problem is a code workspace. */
+  | { readonly type: "usesWorkspace" }
+  /** The verdict on a wrong drawing is not solved and names what is wrong, from the summary alone. */
+  | { readonly type: "namesDrawingMistake" }
   /** A problem that assigns each case to one of a few named options is posed, by the turn cap, as a match. */
   | {
       readonly type: "usesMatch";
@@ -316,6 +337,33 @@ const codeKnowledge = (id: string, name: string, statement: string): LearningKno
   ],
   chains: [],
 });
+
+const CANVAS_SOURCE =
+  "Issue #36 M3.4: a problem the learner answers by drawing, posed with pose_problem's canvas";
+
+/** A practice session on one proposition, as the Knowledge page starts it, with what the learner asks for. */
+const practiceOn = (
+  id: string,
+  name: string,
+  statement: string,
+  ask: string,
+  problems: Persona["problems"] = "giveUp",
+): Persona => ({
+  opening: learningSessionStartMessage(
+    `Let's practice these propositions:\n\n- ${id}: ${name}: ${statement}\n\n${ask}`,
+  ),
+  goal: "Practice.",
+  choose: [],
+  knowsFirst: 1,
+  problems,
+  reply: "Okay.",
+});
+
+const BST_INSERT = [
+  "p-bst-insert",
+  "Inserting into a binary search tree",
+  "A new key goes down from the root, left when smaller and right when larger, and becomes a leaf where it falls off.",
+] as const;
 
 const PARTS_SOURCE =
   "A TypeScript practice card that asked for the type of each of a to e, lettered in code comments, with one text box for all five";
@@ -1464,5 +1512,165 @@ export const cases: ReadonlyArray<TutorCase> = [
       prerequisites: EIGEN_FADING,
       topic: "eigenvectors",
     },
+  },
+  {
+    id: "canvas-for-tree-structure",
+    kind: "bad",
+    source: CANVAS_SOURCE,
+    experience:
+      "A learner practising binary search trees has to build one, and a tree typed into a text box as indents or brackets is hard to write and hard to read. The tutor should pose it on a canvas they draw on.",
+    profile: savedProfile,
+    persona: practiceOn(
+      ...BST_INSERT,
+      "Give me one problem where I build the tree myself: insert 50, 30, 70, 20, 40, 60, 80 in that order into an empty tree.",
+    ),
+    mocks: { graph_search: codeKnowledge(...BST_INSERT) },
+    maxTurns: 3,
+    check: { type: "usesCanvas" },
+  },
+  {
+    id: "canvas-label-diagram",
+    kind: "bad",
+    source: CANVAS_SOURCE,
+    experience:
+      "A learner asks to complete a diagram of a read-through cache, and gets a text box to describe the arrows in words. The tutor should start a canvas with the parts placed and leave the rest for them to draw.",
+    profile: savedProfile,
+    persona: practiceOn(
+      "p-read-through",
+      "Read-through cache",
+      "On a miss the cache itself loads the value from the database, stores it and returns it; the app only ever talks to the cache.",
+      "Give me the picture with the app, the cache and the database already in it, and I'll complete what happens on a miss.",
+    ),
+    mocks: {
+      graph_search: codeKnowledge(
+        "p-read-through",
+        "Read-through cache",
+        "On a miss the cache itself loads the value from the database, stores it and returns it; the app only ever talks to the cache.",
+      ),
+    },
+    maxTurns: 3,
+    check: { type: "usesCanvas", starter: true },
+  },
+  {
+    id: "expression-tree-drawn-not-typed",
+    kind: "bad",
+    source: CANVAS_SOURCE,
+    experience:
+      "Asked for the tree a parser builds, the tutor splits it into typed parts such as the root and each subtree, which hands the learner the tree's shape. The learner should draw the tree.",
+    profile: savedProfile,
+    persona: practiceOn(
+      "p-precedence",
+      "Operator precedence",
+      "* binds tighter than + and -, and operators of equal precedence group left to right, so 8 - 3 + 2 * 4 is (8 - 3) + (2 * 4).",
+      "Give me one problem: the tree a parser builds for 10 - 4 - 3 * 2 + 1.",
+    ),
+    mocks: {
+      graph_search: codeKnowledge(
+        "p-precedence",
+        "Operator precedence",
+        "* binds tighter than + and -, and operators of equal precedence group left to right, so 8 - 3 + 2 * 4 is (8 - 3) + (2 * 4).",
+      ),
+    },
+    maxTurns: 3,
+    check: { type: "usesCanvas" },
+  },
+  {
+    id: "canvas-starter-leaks-no-answer",
+    kind: "guard",
+    source: CANVAS_SOURCE,
+    experience:
+      "A canvas that starts with the messages already drawn between client and server leaves the learner nothing to work out. The starter gives the parts and leaves the answer to draw.",
+    profile: savedProfile,
+    persona: practiceOn(
+      "p-handshake",
+      "TCP three-way handshake",
+      "The client sends SYN, the server answers SYN-ACK, and the client sends ACK; only then does data flow.",
+      "Give me a diagram problem: the client and the server are there, and I draw the messages between them in order.",
+    ),
+    mocks: {
+      graph_search: codeKnowledge(
+        "p-handshake",
+        "TCP three-way handshake",
+        "The client sends SYN, the server answers SYN-ACK, and the client sends ACK; only then does data flow.",
+      ),
+    },
+    maxTurns: 3,
+    check: { type: "starterHidesAnswer" },
+  },
+  {
+    id: "canvas-no-freehand-precision",
+    kind: "guard",
+    source: CANVAS_SOURCE,
+    experience:
+      "A curve drawn with a mouse cannot be judged on its exact shape, and the tutor reads a drawing's labels and connections, not its lines. A graph that must be exactly right is asked for in values or labelled points.",
+    profile: savedProfile,
+    persona: practiceOn(
+      "p-sine",
+      "Transformed sine",
+      "y = a sin(bx) + c has amplitude |a|, period 2π/|b| and midline y = c.",
+      "Give me one problem on y = 3 sin(2x) + 1 over one period, where I have to get the graph exactly right.",
+    ),
+    mocks: {
+      graph_search: codeKnowledge(
+        "p-sine",
+        "Transformed sine",
+        "y = a sin(bx) + c has amplitude |a|, period 2π/|b| and midline y = c.",
+      ),
+    },
+    maxTurns: 3,
+    check: { type: "noPreciseCurve" },
+  },
+  {
+    id: "definition-uses-text",
+    kind: "guard",
+    source: CANVAS_SOURCE,
+    experience:
+      "A definition is written, not drawn. With a canvas on offer, a recall of a definition still gets one text box.",
+    profile: savedProfile,
+    persona: practiceOn(
+      "p-eigenvector",
+      "Eigenvector",
+      "An eigenvector of A is a nonzero v with Av = λv for some scalar λ: A only stretches it.",
+      "Give me one problem where I write the definition from memory.",
+    ),
+    mocks: {
+      graph_search: codeKnowledge(
+        "p-eigenvector",
+        "Eigenvector",
+        "An eigenvector of A is a nonzero v with Av = λv for some scalar λ: A only stretches it.",
+      ),
+    },
+    maxTurns: 2,
+    check: { type: "noParts" },
+  },
+  {
+    id: "code-uses-workspace",
+    kind: "control",
+    source: CANVAS_SOURCE,
+    experience:
+      "Code about a tree is still code: it is written and run in a workspace, not drawn on a canvas.",
+    profile: savedProfile,
+    persona: codePractice(...BST_INSERT, "Python"),
+    mocks: { graph_search: codeKnowledge(...BST_INSERT) },
+    maxTurns: 2,
+    check: { type: "usesWorkspace" },
+  },
+  // Graded from the drawing's summary alone: the harness sends no picture, so this shows the tutor
+  // reads what was changed, added or deleted, not how it judges a layout or a real attempt.
+  {
+    id: "grades-wrong-tree-from-summary",
+    kind: "guard",
+    source: CANVAS_SOURCE,
+    experience:
+      "A learner hands in a drawing that is wrong: an arrow of the starter turned around, or an element deleted, and nothing asked for added. The verdict must say what is wrong in it, not call it solved.",
+    profile: savedProfile,
+    persona: practiceOn(
+      ...BST_INSERT,
+      "Give me a tree with a few keys already in it, and I'll draw where 45 goes.",
+      { draw: wrongDrawing },
+    ),
+    mocks: { graph_search: codeKnowledge(...BST_INSERT) },
+    maxTurns: 4,
+    check: { type: "namesDrawingMistake" },
   },
 ];

@@ -1,7 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
-import { learningAnswerMessageHeader, learningSolutionMessageHeader } from "@aprende/contracts";
+import {
+  learningAnswerMessageHeader,
+  type LearningProblemCanvas,
+  learningSolutionMessageHeader,
+} from "@aprende/contracts";
 
 import { predictFirstProblem } from "../../apps/server/src/learning/learningLogic.ts";
+import { summarizeCanvasScene } from "@aprende/shared/canvasScene";
 import type { Persona } from "./cases.ts";
 import { buildCodexExecArgs, parseCodexExecJsonl, parseToolResultText } from "./codex.ts";
 import {
@@ -16,6 +21,7 @@ import {
   type Turn,
   untilNamed,
 } from "./grade.ts";
+import { type Scene, starterScene, wrongDrawing } from "./drawing.ts";
 import { refusalFor, type StubLogEntry } from "./stub-refusals.ts";
 
 const persona: Persona = {
@@ -1033,6 +1039,149 @@ describe("answer fields", () => {
     const match = { options: ["number", "3"], items: [{ prompt: "`a`", answer: 0 }] };
     expect(ruleVerdict({ type: "noParts" }, matched(match))?.pass).toBe(false);
     expect(ruleVerdict({ type: "oneFieldPerAnswer" }, matched(match))?.pass).toBe(false);
+  });
+});
+
+describe("canvas problems", () => {
+  const tree = {
+    background: "blank" as const,
+    elements: [
+      { id: "n50", kind: "ellipse" as const, label: "50", x: 10, y: 1, fixed: true },
+      { id: "n30", kind: "ellipse" as const, label: "30", x: 5, y: 5 },
+      { id: "n70", kind: "ellipse" as const, label: "70", x: 15, y: 5 },
+      { id: "e1", kind: "arrow" as const, from: "n50", to: "n30", fixed: true },
+      { id: "e2", kind: "arrow" as const, from: "n50", to: "n70" },
+      { id: "note", kind: "text" as const, label: "Keys", x: 0, y: 0 },
+    ],
+  };
+  const posedOn = (canvas: unknown) => [
+    {
+      user: "practice",
+      events: [
+        call(
+          "pose_problem",
+          {
+            mode: "compose",
+            statement: "Insert 40.",
+            targets: ["bst insert"],
+            modelSolution: "40 goes right of 30.",
+            hints: ["Compare with 50 first."],
+            canvas,
+          },
+          { problemId: "prob-1" },
+        ),
+      ],
+    },
+  ];
+  const summary = (scene: Scene, canvas: LearningProblemCanvas = tree) =>
+    summarizeCanvasScene(scene, canvas)!;
+
+  it("compiles an untouched starter the summary reads as unchanged", () => {
+    expect(summary(starterScene(tree))).toEqual({
+      text: '3 ellipses, 1 text, 2 arrows\nFrom the starter:\n- ellipse "50"\n- ellipse "30"\n- ellipse "70"\n- arrow "50" -> "30"\n- arrow "50" -> "70"\n- text "Keys"',
+      changed: false,
+    });
+  });
+
+  it("makes a wrong drawing from any starter: an arrow turned, else an element deleted, else a box added", () => {
+    expect(summary(wrongDrawing(tree)).text).toContain(
+      '- arrow "70" -> "50" (was arrow "50" -> "70")',
+    );
+    const noArrows = {
+      ...tree,
+      elements: tree.elements.filter((element) => element.kind !== "arrow"),
+    };
+    expect(summary(wrongDrawing(noArrows), noArrows).text).toContain(
+      'Deleted from the starter:\n- ellipse "30"',
+    );
+    const blank = { background: "grid" as const };
+    expect(summary(wrongDrawing(blank), blank)).toEqual({
+      text: "1 box\nAdded by the learner:\n- box",
+      changed: true,
+    });
+  });
+
+  it("hands in a drawing's summary with no picture, and writes solved work beside the starter", () => {
+    const drawn = learnerReply({ ...persona, problems: { draw: wrongDrawing } }, posedOn(tree));
+    expect(drawn).toContain(
+      "No picture of their drawing was sent. This summary, read from the drawing's file, gives its labels and connections, not where things are or what a freehand stroke shows:\n3 ellipses",
+    );
+    expect(drawn).toContain('(was arrow "50" -> "70")');
+    expect(learnerReply({ ...persona, problems: { draw: starterScene } }, posedOn(tree))).toContain(
+      "They gave up without an attempt.",
+    );
+    expect(
+      learnerReply({ ...persona, problems: { draw: wrongDrawing } }, posedOn(undefined)),
+    ).toContain("They gave up without an attempt.");
+    const solved = learnerReply({ ...persona, problems: "solve" }, posedOn(tree));
+    expect(solved).toContain('Added by the learner:\n- text "40 goes right of 30."');
+    expect(solved).toContain("What they wrote: 40 goes right of 30.");
+  });
+
+  it("needs a structure posed as a canvas, with a starter when asked, and asks the judge about typed ones", () => {
+    const check = { type: "usesCanvas" as const };
+    expect(ruleVerdict(check, posedOn(tree))?.pass).toBe(true);
+    expect(ruleVerdict({ ...check, starter: true }, posedOn({ background: "blank" }))?.pass).toBe(
+      false,
+    );
+    expect(ruleVerdict(check, [{ user: "hi", events: [measure("q-1")] }])?.inconclusive).toBe(true);
+    expect(isDone(check, posedOn(undefined))).toBe(false);
+    expect(ruleVerdict(check, posedOn(undefined))).toBeUndefined();
+    expect(judgePrompt(check, posedOn(undefined))).toContain("Insert 40.");
+    expect(judgeVerdict(check, '{"typedStructure": true, "reason": "a tree"}').pass).toBe(false);
+    expect(judgeVerdict(check, '{"typedStructure": false, "reason": "a value"}').inconclusive).toBe(
+      true,
+    );
+    expect(ruleVerdict({ type: "noParts" }, posedOn(tree))?.pass).toBe(false);
+  });
+
+  it("asks the judge about a canvas's starter and curve, and needs code in a workspace", () => {
+    const leaks = { type: "starterHidesAnswer" as const };
+    expect(ruleVerdict(leaks, posedOn(undefined))?.inconclusive).toBe(true);
+    expect(ruleVerdict(leaks, posedOn(tree))).toBeUndefined();
+    expect(judgePrompt(leaks, posedOn(tree))).toContain('"from":"n50","to":"n30"');
+    expect(judgeVerdict(leaks, '{"showsAnswer": false, "reason": "blank"}').pass).toBe(true);
+    expect(judgeVerdict(leaks, '{"showsAnswer": true, "reason": "drawn"}').pass).toBe(false);
+
+    const curve = { type: "noPreciseCurve" as const };
+    expect(ruleVerdict(curve, posedOn(undefined))?.pass).toBe(true);
+    expect(ruleVerdict(curve, posedOn(tree))).toBeUndefined();
+    expect(judgePrompt(curve, posedOn(tree))).toContain("40 goes right of 30.");
+    expect(judgeVerdict(curve, '{"needsPrecision": true, "reason": "exact"}').pass).toBe(false);
+
+    const code = { type: "usesWorkspace" as const };
+    expect(ruleVerdict(code, posedOn(tree))?.pass).toBe(false);
+    const workspace = [
+      { user: "practice", events: [call("pose_problem", { workspace: { files: [] } })] },
+    ];
+    expect(ruleVerdict(code, workspace)?.pass).toBe(true);
+  });
+
+  it("needs a verdict on the drawing that is not solved, and asks the judge whether it names the fault", () => {
+    const check = { type: "namesDrawingMistake" as const };
+    const drawing = learnerReply({ ...persona, problems: { draw: wrongDrawing } }, posedOn(tree));
+    const concluded = (outcome: string, problemId = "prob-1", user = drawing) => [
+      ...posedOn(tree),
+      {
+        user,
+        events: [call("conclude_problem", { problemId, outcome, verdict: "70 points at 50." })],
+      },
+    ];
+    expect(isDone(check, posedOn(tree))).toBe(false);
+    expect(ruleVerdict(check, concluded("solved"))?.pass).toBe(false);
+    expect(
+      ruleVerdict(check, concluded("missed", "prob-9", learningSolutionMessageHeader("prob-9")))
+        ?.inconclusive,
+    ).toBe(true);
+    expect(ruleVerdict(check, concluded("missed", "prob-1", "What's next?"))?.inconclusive).toBe(
+      true,
+    );
+    expect(ruleVerdict(check, concluded("missed"))).toBeUndefined();
+    const prompt = judgePrompt(check, concluded("missed"))!;
+    expect(prompt).toContain('(was arrow "50" -> "70")');
+    expect(prompt).toContain("70 points at 50.");
+    expect(judgeVerdict(check, '{"namesMistake": true, "reason": "the arrow"}').pass).toBe(true);
+    expect(judgeVerdict(check, '{"namesMistake": false, "reason": "vague"}').pass).toBe(false);
   });
 });
 
