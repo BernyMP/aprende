@@ -233,9 +233,9 @@ export const HTML_RENDER_LAYOUT_GUIDE = [
   "A box that needs its own background gets 16px padding and var(--radius) corners. Give charts fixed pixel heights.",
   "Let content set the height. Do not use vh units or height:100% on html or body. Both are rejected or loop.",
   "A page may be interactive: sliders, points to drag, a trace to step through.",
-  "Write its script and style inline in plain JavaScript, with SVG or canvas, and load no script, stylesheet or library from a CDN or any URL: the reader may be offline.",
+  "Inline its script and style; the script is plain JavaScript with SVG or canvas. Load nothing from a CDN or any URL: the reader may be offline.",
   "Its first state must already show the idea, before any input.",
-  `Animate only in response to input; the app pauses animation ${HTML_RENDER_IDLE_MS / 1000} seconds after the last one.`,
+  `Animate only in response to input; the app pauses animation ${HTML_RENDER_IDLE_MS / 1000} seconds after the last input.`,
   "Give every control a visible label, and make controls work at 360px wide with the theme variables.",
 ].join(" ");
 
