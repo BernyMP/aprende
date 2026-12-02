@@ -77,6 +77,16 @@ install.
 your computer with your permissions like **Run check**. Hiding the panel keeps it running with its
 recent output; closing its tab ends the shell.
 
+Some problems are answered with a drawing, such as a diagram, a graph or a sketch of a process.
+**Open canvas** opens a drawing canvas beside the lesson, with the tutor's starting picture on it.
+Draw with the shapes, arrows, text and pen in its toolbar; on a trackpad, two fingers move around
+the page and a pinch zooms. Parts of the starting picture that the tutor fixed in place snap back if
+you move or delete them, but you can still draw arrows to them. Your drawing saves as you go, in
+`sketch.excalidraw` in a new folder under `practice/`, so closing the canvas or aprende loses
+nothing. **Submit** sends the tutor a picture of what you drew; the canvas does not need to be open.
+Once you hand it in, the card shows that picture and the canvas stays open for you to look at, but
+no longer changes.
+
 ## Files
 
 Mention files with `@` or by path, such as a PDF of lecture notes or a photo of a worked problem.
