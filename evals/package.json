@@ -9,6 +9,7 @@
     "thread-titles": "node --env-file-if-exists=../.env thread-titles/run.ts",
     "test-signal": "node --env-file-if-exists=../.env test-signal/run.ts",
     "tutor-teaching": "node tutor-teaching/run.ts",
+    "tutor-teaching:typed-words-judge": "node tutor-teaching/typed-words-judge.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --config ../vite.config.ts --dir ."
   },

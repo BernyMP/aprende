@@ -7,8 +7,17 @@
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 
-import { notebookGoalSavedMessage } from "../../apps/server/src/mcp/toolkits/learn/handlers.ts";
-import { parseStubLog, refusalFor, type StubCall, type StubLogEntry } from "./stub-refusals.ts";
+import {
+  notebookGoalSavedMessage,
+  poseProblemMessage,
+} from "../../apps/server/src/mcp/toolkits/learn/handlers.ts";
+import {
+  decodeToolInput,
+  parseStubLog,
+  refusalFor,
+  type StubCall,
+  type StubLogEntry,
+} from "./stub-refusals.ts";
 
 export interface StubConfig {
   readonly tools: ReadonlyArray<{
@@ -66,11 +75,16 @@ const variantOf = (name: string, input: unknown, log: ReadonlyArray<StubLogEntry
   return name;
 };
 
-const resultFor = (name: string, input: unknown, log: ReadonlyArray<StubLogEntry>): unknown => {
+const resultFor = (
+  name: string,
+  input: unknown,
+  log: ReadonlyArray<StubLogEntry>,
+  note: string | undefined,
+): unknown => {
   const number = log.length + 1;
   if (name === "ask_question") return { questionId: `q-${number}`, message: config.results[name] };
   if (name === "pose_problem")
-    return { problemId: `prob-${number}`, message: config.results[name] };
+    return { problemId: `prob-${number}`, message: poseProblemMessage(note) };
   if (name === "set_plan")
     return { version: 1, message: config.results[variantOf(name, input, log)] };
   if (name === "set_notebook_goal") {
@@ -112,12 +126,19 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
       return send({ jsonrpc: "2.0", id: request.id, result: { tools: config.tools } });
     case "tools/call": {
       const name = request.params?.name ?? "";
-      const input = (request.params?.arguments ?? {}) as Record<string, unknown>;
+      const decoded = decodeToolInput(name, request.params?.arguments);
+      const input =
+        "input" in decoded
+          ? decoded.input
+          : ((request.params?.arguments ?? {}) as Readonly<Record<string, unknown>>);
       const log = readLog();
-      const refusal = refusalFor(name, input, log, config.missingPrograms);
+      const refusal =
+        "refusal" in decoded
+          ? decoded.refusal
+          : refusalFor(name, decoded.input, log, config.missingPrograms);
       const result =
         refusal === undefined
-          ? resultFor(name, input, log)
+          ? resultFor(name, input, log, "note" in decoded ? decoded.note : undefined)
           : { _tag: "OrchestratorMcpFailure", code: "invalid_request", message: refusal };
       const call: StubCall = {
         name,

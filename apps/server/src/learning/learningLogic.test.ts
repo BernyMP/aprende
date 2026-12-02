@@ -18,6 +18,7 @@ import {
   planProblem,
   practiceFolderName,
   predictFirstProblem,
+  problemAsMeant,
   problemDraftProblem,
   questionDraftProblem,
   shuffleMatch,
@@ -622,11 +623,6 @@ describe("problemDraftProblem", () => {
       "needs a label",
     ],
     [
-      "refuses a size on text",
-      { ...base, canvas: canvas([{ id: "t", kind: "text", label: "Hi", x: 0, y: 0, w: 2 }]) },
-      "w and h",
-    ],
-    [
       "refuses a label that is a sentence",
       { ...base, canvas: canvas([{ ...box("a"), label: "x".repeat(81) }]) },
       "80",
@@ -657,6 +653,45 @@ describe("problemDraftProblem", () => {
     if (expected === undefined) expect(problem).toBeUndefined();
     else expect(problem).toContain(expected);
   });
+});
+
+it("drops empty axes from a background that is not axes and a size from text, naming the size it dropped", () => {
+  const axes = { xLabel: "t (s)", xMin: 0, xMax: 10 };
+  const text = { id: "t", kind: "text" as const, label: "Hi", x: 0, y: 0 };
+  const wide = { ...text, id: "u" };
+  const tall = { ...text, id: "v" };
+  const box = { id: "b", kind: "box" as const, x: 4, y: 4, w: 2, h: 1 };
+  const draft = {
+    mode: "compose" as const,
+    statement: "Sketch it.",
+    targets: ["p"],
+    modelSolution: "A rise.",
+    hints: ["h"],
+    canvas: {
+      background: "axes" as const,
+      axes,
+      elements: [{ ...text, w: 2, h: 1 }, { ...wide, w: 3 }, { ...tall, h: 2 }, box],
+    },
+  };
+  const onAxes = problemAsMeant(draft);
+  expect(onAxes.draft.canvas).toEqual({
+    background: "axes",
+    axes,
+    elements: [text, wide, tall, box],
+  });
+  expect(onAxes.note).toContain('w and h from "t"');
+  expect(onAxes.note).toContain('w from "u"');
+  expect(onAxes.note).not.toContain('h from "u"');
+  expect(onAxes.note).toContain('h from "v"');
+  expect(onAxes.note).not.toContain('w from "v"');
+  const grid = (fields: object) =>
+    problemAsMeant({ ...draft, canvas: { background: "grid", elements: [box], ...fields } });
+  expect(grid({ axes: {} })).toEqual({
+    draft: { ...draft, canvas: { background: "grid", elements: [box] } },
+    note: undefined,
+  });
+  // Axes with content on a grid are a mistake to repair, so they stay for the draft check to refuse.
+  expect(problemDraftProblem(grid({ axes }).draft, null)).toContain('background "axes"');
 });
 
 describe("solutionProblem", () => {
@@ -824,7 +859,7 @@ describe("formatSolutionMessage", () => {
       { drawing: { summary: drawing } },
     );
     expect(text).toContain(
-      `Retest of: prob-0\nTheir drawing is attached as an image. The picture shows the layout; this summary, read from the drawing's file, gives its labels and connections:\n${drawing}\nWhat they wrote: Reads go through it.\nHints used: 1 of 3`,
+      `Retest of: prob-0\nTheir drawing is attached as an image. The picture shows the layout; this summary, read from the drawing itself, gives its labels and connections:\n${drawing}\nWhat they wrote: Reads go through it.\nHints used: 1 of 3\nJudge its structure and labels against your model solution, not its neatness, then call conclude_problem.`,
     );
     expect(text).toContain("pass failedTargets");
     const tooLarge = "The drawing's file is over 1 MB, too large to summarise.";
@@ -837,7 +872,7 @@ describe("formatSolutionMessage", () => {
       [
         { gaveUp: true },
         { summary: drawing },
-        `They gave up. No picture of their drawing so far was sent. This summary, read from the drawing's file, gives its labels and connections, not where things are or what a freehand stroke shows:\n${drawing}`,
+        `They gave up. No picture of their drawing so far was sent. This summary, read from the drawing itself, gives its labels and connections, not where things are or what a freehand stroke shows:\n${drawing}`,
       ],
       [
         { drawing: picture, gaveUp: true },
@@ -859,6 +894,10 @@ describe("formatSolutionMessage", () => {
       expect(message).toContain(expected);
       expect(message.includes("pass failedTargets")).toBe(
         summary !== undefined || "text" in attempt,
+      );
+      // With neither a summary nor a picture there is no structure to judge.
+      expect(message.includes("not its neatness, then call conclude_problem.")).toBe(
+        summary !== undefined && (!("tooLarge" in summary) || "drawing" in attempt),
       );
     }
   });

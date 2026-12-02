@@ -493,6 +493,53 @@ const isGridCell = (value: number | undefined, from: number) =>
   value >= from &&
   value < LEARNING_CANVAS_GRID_CELLS + from;
 
+const droppedSize = (element: {
+  readonly id: string;
+  readonly w?: number | undefined;
+  readonly h?: number | undefined;
+}) =>
+  `${(["w", "h"] as const).filter((side) => element[side] !== undefined).join(" and ")} from "${element.id}"`;
+
+/**
+ * The draft with what changes nothing dropped rather than refused: empty axes on a background that
+ * is not axes, and a size on text, which sizes to its words. `note` tells the tutor a size went.
+ */
+export function problemAsMeant(draft: ProblemDraft): {
+  readonly draft: ProblemDraft;
+  readonly note: string | undefined;
+} {
+  const { canvas } = draft;
+  if (canvas === undefined) return { draft, note: undefined };
+  const { axes, elements, ...rest } = canvas;
+  const keepAxes =
+    axes !== undefined && (canvas.background === "axes" || Object.keys(axes).length > 0);
+  const sized = (elements ?? []).filter(
+    (element) => element.kind === "text" && (element.w !== undefined || element.h !== undefined),
+  );
+  return {
+    draft: {
+      ...draft,
+      canvas: {
+        ...rest,
+        ...(keepAxes ? { axes } : {}),
+        ...(elements === undefined
+          ? {}
+          : {
+              elements: elements.map((element) => {
+                if (element.kind !== "text") return element;
+                const { w: _w, h: _h, ...text } = element;
+                return text;
+              }),
+            }),
+      },
+    },
+    note:
+      sized.length === 0
+        ? undefined
+        : `Text sizes itself to its words, so its size was dropped: ${sized.map(droppedSize).join(", ")}.`,
+  };
+}
+
 /** The reason a canvas's starter drawing cannot be shown, or undefined when it is valid. */
 function canvasDraftProblem(canvas: LearningProblemCanvas): string | undefined {
   const { axes } = canvas;
@@ -553,8 +600,6 @@ function canvasDraftProblem(canvas: LearningProblemCanvas): string | undefined {
     if (kind === "text") {
       if ((element.label?.trim() ?? "") === "")
         return `Text element "${id}" needs a label: its words.`;
-      if (element.w !== undefined || element.h !== undefined)
-        return `Only a box, ellipse or diamond takes w and h; "${id}" is text.`;
     } else if (
       (element.w !== undefined && !isGridCell(element.w, 1)) ||
       (element.h !== undefined && !isGridCell(element.h, 1))
@@ -867,8 +912,8 @@ export function formatSolutionMessage(
       lines.push(
         `${gaveUp}${picture} ${
           attempt.drawing === undefined
-            ? "This summary, read from the drawing's file, gives its labels and connections, not where things are or what a freehand stroke shows:"
-            : "The picture shows the layout; this summary, read from the drawing's file, gives its labels and connections:"
+            ? "This summary, read from the drawing itself, gives its labels and connections, not where things are or what a freehand stroke shows:"
+            : "The picture shows the layout; this summary, read from the drawing itself, gives its labels and connections:"
         }`,
         drawing.summary,
       );
@@ -912,7 +957,9 @@ export function formatSolutionMessage(
   lines.push(
     problem.parts.length > 0
       ? "Judge each part against your model solution, then call conclude_problem with a verdict that gives each part its own line."
-      : "Judge it against your model solution, then call conclude_problem.",
+      : drawing !== undefined && (!("tooLarge" in drawing) || attempt.drawing !== undefined)
+        ? "Judge its structure and labels against your model solution, not its neatness, then call conclude_problem."
+        : "Judge it against your model solution, then call conclude_problem.",
   );
   // Without it, a miss on several targets moves none of their reviews.
   if (

@@ -45,6 +45,12 @@ export const notebookGoalSavedMessage = (examDate: string | null | undefined, to
     ? `${LEARN_TOOL_MESSAGES.set_notebook_goal} ${savedExamNote(examDate, today)}`
     : LEARN_TOOL_MESSAGES.set_notebook_goal;
 
+/** What pose_problem answers, led by what the server dropped from the draft, if anything. */
+export const poseProblemMessage = (note: string | undefined) =>
+  note === undefined
+    ? LEARN_TOOL_MESSAGES.pose_problem
+    : `${note} ${LEARN_TOOL_MESSAGES.pose_problem}`;
+
 /** What get_outline answers, with the nudge for a session that sets its notebook up. */
 export const outlineToolResult = (outline: LearningService.TutorOutline) => {
   if (outline.needsName) return { ...outline, message: LEARN_TOOL_MESSAGES.get_outline_needs_name };
@@ -81,13 +87,10 @@ const handlers = {
     Effect.gen(function* () {
       const threadId = yield* callerThread("pose_problem");
       const learning = yield* LearningService.LearningService;
-      const { problemId } = yield* learning
+      const { problemId, note } = yield* learning
         .poseProblem(threadId, input)
         .pipe(Effect.mapError(toFailure));
-      return {
-        problemId,
-        message: LEARN_TOOL_MESSAGES.pose_problem,
-      };
+      return { problemId, message: poseProblemMessage(note) };
     }),
   ),
   conclude_problem: McpToolAccess.actsAsCaller((input) =>
