@@ -185,14 +185,14 @@ describe("the knowledge page's subject", () => {
 });
 
 describe("defaultKeepId", () => {
-  it("keeps the idea recorded first", () => {
+  it("keeps the idea recorded first, and the first listed of those recorded together", () => {
     expect(
       defaultKeepId([
         { id: "late", createdAt: "2026-02-01T00:00:00.000Z" },
         { id: "b", createdAt: "2026-01-01T00:00:00.000Z" },
         { id: "a", createdAt: "2026-01-01T00:00:00.000Z" },
       ]),
-    ).toBe("a");
+    ).toBe("b");
     expect(defaultKeepId([])).toBeNull();
   });
 });

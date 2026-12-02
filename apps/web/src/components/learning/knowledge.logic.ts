@@ -144,14 +144,12 @@ export function taughtInSubject(
   );
 }
 
-/** The idea a merge keeps unless the learner picks another: the one recorded first. */
+/** The idea a merge keeps unless the learner picks another: the one recorded first, and of those recorded together the first listed. */
 export function defaultKeepId(
   selection: ReadonlyArray<Pick<LearningProposition, "id" | "createdAt">>,
 ): string | null {
   return (
-    selection.toSorted(
-      (left, right) =>
-        left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
-    )[0]?.id ?? null
+    selection.toSorted((left, right) => left.createdAt.localeCompare(right.createdAt))[0]?.id ??
+    null
   );
 }

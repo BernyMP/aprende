@@ -61,6 +61,13 @@ export type KnowledgeSearch = {
 
 const ALL_SUBJECTS = "all";
 const propositionElementId = (id: string) => `knowledge-${id}`;
+const DELETED_TOGGLE_ID = "knowledge-deleted-toggle";
+// A write removes the control that started it; focus moves to what stays, not to the page body.
+const focusElement = (id: string | undefined) => {
+  if (id !== undefined) document.getElementById(id)?.focus();
+};
+// Twice the default, since Undo is the quick way back.
+const UNDO_TOAST_MS = 10_000;
 const SNOOZE_DAYS = 7;
 const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -172,6 +179,7 @@ function offerUndo(title: string, undo: () => void) {
   const toastId = toastManager.add({
     type: "success",
     title,
+    timeout: UNDO_TOAST_MS,
     actionProps: {
       children: "Undo",
       onClick: () => {
@@ -275,7 +283,19 @@ function KnowledgeList(props: {
     });
 
   const deleteIdea = async (proposition: LearningProposition) => {
-    if (await ideas.delete(proposition)) toggle(proposition.id, false);
+    const at = visible.findIndex((entry) => entry.id === proposition.id);
+    const neighbour = visible[at + 1] ?? visible[at - 1];
+    if (!(await ideas.delete(proposition))) return;
+    toggle(proposition.id, false);
+    focusElement(neighbour && propositionElementId(neighbour.id));
+  };
+
+  const unmergeIdea = async (id: string, keptId: string) => {
+    if (await ideas.unmerge(id)) focusElement(propositionElementId(keptId));
+  };
+
+  const restoreIdea = async (id: string) => {
+    if (await ideas.restore([id])) focusElement(DELETED_TOGGLE_ID);
   };
 
   const mergeSelection = async (keepId: string) => {
@@ -283,8 +303,11 @@ function KnowledgeList(props: {
     if (merging === null || keep === undefined) return;
     const mergeIds = merging.flatMap((idea) => (idea.id === keepId ? [] : [idea.id]));
     if (await ideas.merge(keep, mergeIds)) {
-      setMerging(null);
-      setSelected(new Set());
+      flushSync(() => {
+        setMerging(null);
+        setSelected(new Set());
+      });
+      focusElement(propositionElementId(keepId));
     }
   };
 
@@ -339,6 +362,7 @@ function KnowledgeList(props: {
         </Button>
         {deleted.length > 0 || view === "deleted" ? (
           <Button
+            id={DELETED_TOGGLE_ID}
             size="sm"
             variant={view === "deleted" ? "secondary" : "outline"}
             aria-pressed={view === "deleted"}
@@ -404,7 +428,7 @@ function KnowledgeList(props: {
                         variant="ghost-muted"
                         aria-label={`Restore ${idea.name}`}
                         disabled={ideas.busy}
-                        onClick={() => void ideas.restore([idea.id])}
+                        onClick={() => void restoreIdea(idea.id)}
                       >
                         Restore
                       </Button>
@@ -445,7 +469,7 @@ function KnowledgeList(props: {
                     : null
                 }
                 onDelete={ideas.can.delete ? () => void deleteIdea(proposition) : null}
-                onUnmerge={ideas.can.unmerge ? (id) => void ideas.unmerge(id) : null}
+                onUnmerge={ideas.can.unmerge ? (id) => void unmergeIdea(id, proposition.id) : null}
               />
             ))}
           </ul>
@@ -718,8 +742,9 @@ function MergeDialog(props: {
             </RadioGroup>
             {keep === undefined ? null : (
               <p className="mt-4 text-muted-foreground text-sm">
-                {quoted(others)} will become part of “{keep.name}”. Their reviews and the sessions
-                that taught them join it, and you can unmerge them later.
+                {quoted(others)} will become part of “{keep.name}”, with{" "}
+                {others.length === 1 ? "its" : "their"} reviews and sessions. You can unmerge{" "}
+                {others.length === 1 ? "it" : "them"} later.
               </p>
             )}
           </DialogPanel>
