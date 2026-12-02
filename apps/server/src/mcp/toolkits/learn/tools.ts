@@ -170,7 +170,7 @@ const PoseProblemTool = Tool.make("pose_problem", {
     ),
     canvas: Schema.optional(
       LearningProblemCanvas.annotate({
-        description: `When the answer is a structure: a tree, a flow, a labelled diagram, points or a rough sketch on axes; never have them type one out as links, indents or brackets. Not for a definition (text), code (workspace), a pairing or sorting (match), or a point or curve whose exact position is the answer (have them write its values). x, y, w and h count whole cells of a ${LEARNING_CANVAS_GRID_CELLS} by ${LEARNING_CANVAS_GRID_CELLS} grid from the top left; axes span the grid, xMin to xMax left to right and yMin to yMax bottom to top. An arrow joins the ids in from and to, the same id for a loop. fixed: they cannot move or delete it. Leave the answer out of the starter; a hand-in that only recolours, resizes or rotates is refused.`,
+        description: `When the answer is a structure: a tree, a flow, a labelled diagram, points or a rough sketch on axes; never have them type one out as links, indents or brackets. Not for a definition (text), code (workspace), a pairing or sorting (match), or a point or curve whose exact position is the answer (have them write its values). x, y (an element's top-left corner), w and h count whole cells of a ${LEARNING_CANVAS_GRID_CELLS} by ${LEARNING_CANVAS_GRID_CELLS} grid from the top left. With background axes, axes span the grid: xMin to xMax left to right, yMin to yMax bottom to top. An arrow joins the ids in from and to, the same id for a loop. fixed: they cannot move, delete or relabel it. Leave the answer out of the starter; a hand-in that only restyles is refused.`,
       }),
     ),
   }),
