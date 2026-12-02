@@ -2085,13 +2085,16 @@ it.effect("holds a notebook's ideas to 95% recall from three weeks before its ex
         learning.getKnowledge(),
         ({ reviews }) => new Map(reviews.map((review) => [review.propositionId, review.dueAt])),
       );
-      const today = calendarDay(Date.parse(reviewedAt), DateTime.zoneMakeLocal());
+      const zone = DateTime.zoneMakeLocal();
+      const today = calendarDay(Date.parse(reviewedAt), zone);
+      // dueAt is the start of a local day, written in UTC, so compare calendar days.
+      const dayOf = (dueAt: string) => calendarDay(Date.parse(dueAt), zone);
       const inDays = (days: number) =>
         DateTime.formatIsoDate(DateTime.add(DateTime.makeUnsafe(`${today}T00:00:00Z`), { days }));
 
       const before = yield* dueDates;
       // Ten days at the usual 90%.
-      assert.isTrue(before.get(shared)!.startsWith(inDays(10)));
+      assert.equal(dayOf(before.get(shared)!), inDays(10));
       yield* learning.setNotebookGoal(
         { projectId: ProjectId.make("chemistry") },
         { examDate: inDays(10) },
@@ -2108,7 +2111,7 @@ it.effect("holds a notebook's ideas to 95% recall from three weeks before its ex
       // The idea in both notebooks takes the exam's 95%; a deleted notebook's exam holds nothing.
       for (const id of [shared, chemistryOnly]) {
         assert.isTrue(during.get(id)! < before.get(id)!);
-        assert.isTrue(during.get(id)!.startsWith(inDays(4)));
+        assert.equal(dayOf(during.get(id)!), inDays(4));
       }
       for (const id of [algebraOnly, gone]) assert.equal(during.get(id), before.get(id));
 
