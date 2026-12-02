@@ -115,6 +115,8 @@ const makeLayer = (
     readonly sessionGoneAfterClaim?: boolean;
     /** Sessions that have had a turn. */
     readonly startedThreads?: ReadonlyArray<string>;
+    /** Threads the app has no record of. */
+    readonly unknownThreads?: ReadonlyArray<string>;
   },
 ) => {
   let claimed = false;
@@ -153,7 +155,8 @@ const makeLayer = (
       Layer.mock(ThreadManagementService.ThreadManagementService)({
         getThreadShell: (id) =>
           Effect.sync(() =>
-            options?.sessionGoneAfterClaim === true && claimed
+            (options?.sessionGoneAfterClaim === true && claimed) ||
+            options?.unknownThreads?.includes(id) === true
               ? null
               : ({
                   projectId: ProjectId.make(options?.threadProjects?.[id] ?? "project-learning"),
@@ -3179,7 +3182,23 @@ it.effect("chooses a session's mode once, before its first turn, and never chang
       assert.include(late.message, "has started as a lesson");
       yield* learning.setSessionMode({ threadId: otherThreadId, mode: "lesson" });
       assert.equal((yield* learning.getThreadState(otherThreadId)).phase, "measure");
-    }).pipe(Effect.provide(makeLayer(sent, { startedThreads: [otherThreadId] })));
+
+      // A lesson is chosen once too, and only for a session the app knows.
+      const lesson = ThreadId.make("thread-learning-lesson");
+      yield* learning.setSessionMode({ threadId: lesson, mode: "lesson" });
+      const unlessoned = yield* learning
+        .setSessionMode({ threadId: lesson, mode: "drill" })
+        .pipe(Effect.flip);
+      assert.include(unlessoned.message, "This session is a lesson");
+      const unknown = yield* learning
+        .setSessionMode({ threadId: ThreadId.make("thread-unknown"), mode: "lesson" })
+        .pipe(Effect.flip);
+      assert.equal(unknown.message, "Could not find the session.");
+    }).pipe(
+      Effect.provide(
+        makeLayer(sent, { startedThreads: [otherThreadId], unknownThreads: ["thread-unknown"] }),
+      ),
+    );
   }),
 );
 
@@ -3284,6 +3303,13 @@ it.effect(
 
         yield* learning.setSessionMode({ threadId: drill, mode: "drill" });
         assert.include(yield* instructions.lessonState(drill), "Mode: drill. This mode refuses");
+
+        // A record that does not decode gives no state rather than failing the turn.
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          INSERT INTO learning_plans (thread_id, plan_json) VALUES (${drill}, ${"{not json"})
+        `;
+        assert.isUndefined(yield* instructions.lessonState(drill));
       }).pipe(Effect.provide(TutorInstructions.layer.pipe(Layer.provideMerge(makeLayer(sent)))));
     }),
 );

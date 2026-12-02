@@ -46,7 +46,7 @@ import {
   planNodeMastery,
 } from "@aprende/contracts";
 
-import { recordedMisconceptions } from "./sessionBriefing.ts";
+import { clip, recordedMisconceptions } from "./sessionBriefing.ts";
 
 export interface QuestionDraft {
   readonly purpose: LearningQuestionPurpose;
@@ -105,29 +105,29 @@ export function questionDraftProblem(
   }
   if (graded && (draft.explanation ?? "").trim().length === 0)
     return "Graded questions need an explanation, shown after the learner answers.";
-  if (mode !== "lesson" && planNodeIds === null) {
-    if (draft.purpose === "predict")
-      return `A ${MODE_NAME[mode]} has no plan to predict on: ask check questions with no planNodeId.`;
-    if (draft.purpose === "check")
-      return draft.planNodeId === undefined
-        ? undefined
-        : `A ${MODE_NAME[mode]} has no plan: leave out planNodeId.`;
-  }
+  if (mode !== "lesson" && planNodeIds === null)
+    return draft.purpose === "predict"
+      ? `A ${MODE_NAME[mode]} has no plan to predict on: ask check questions with no planNodeId.`
+      : planNodeIdProblem(draft.planNodeId, planNodeIds, mode);
   if (draft.purpose === "predict" || draft.purpose === "check") {
     if (planNodeIds === null)
       return "Teach after planning: call finish_measuring, then set_plan, then ask predict and check questions on its nodes. Use measure questions until then.";
     if (draft.planNodeId === undefined)
       return "Predict and check questions need the planNodeId they teach.";
   }
-  return planNodeIdProblem(draft.planNodeId, planNodeIds);
+  return planNodeIdProblem(draft.planNodeId, planNodeIds, mode);
 }
 
 function planNodeIdProblem(
   planNodeId: string | undefined,
   planNodeIds: ReadonlySet<string> | null,
+  mode: LearningSessionMode,
 ): string | undefined {
   if (planNodeId === undefined) return undefined;
-  if (planNodeIds === null) return "planNodeId needs a plan from set_plan.";
+  if (planNodeIds === null)
+    return mode === "lesson"
+      ? "planNodeId needs a plan from set_plan."
+      : `A ${MODE_NAME[mode]} has no plan: leave out planNodeId.`;
   return planNodeIds.has(planNodeId)
     ? undefined
     : `planNodeId "${planNodeId}" is not a node of the current plan.`;
@@ -155,9 +155,9 @@ export const sessionModeRefusedTools = (mode: LearningSessionMode): ReadonlyArra
 
 const MODE_REFUSAL: Record<Exclude<LearningSessionMode, "lesson">, (tool: string) => string> = {
   drill: (tool) =>
-    `This session is a rapid drill on ideas the learner already holds: it has no assessment, plan or notebook changes, so ${tool} is not available. Keep drilling with check questions and problems.`,
+    `This session is a rapid drill on ideas the learner already holds: it has no assessment or plan, and does not change the notebook's name, outline or learned topics, so ${tool} is not available. Keep drilling with check questions and problems.`,
   teachback: (tool) =>
-    `This session is a teach-back, where the learner explains ideas they already hold: it has no assessment, plan or notebook changes, so ${tool} is not available. Keep asking them to explain, and check what they say.`,
+    `This session is a teach-back, where the learner explains ideas they already hold: it has no assessment or plan, and does not change the notebook's name, outline or learned topics, so ${tool} is not available. Keep asking them to explain, and check what they say.`,
 };
 
 /** Why this session's mode refuses a learn tool, or undefined when the mode allows it. */
@@ -675,6 +675,7 @@ function canvasDraftProblem(canvas: LearningProblemCanvas): string | undefined {
 export function problemDraftProblem(
   draft: ProblemDraft,
   planNodeIds: ReadonlySet<string> | null,
+  mode: LearningSessionMode,
 ): string | undefined {
   if (draft.statement.trim().length === 0) return "The problem statement is empty.";
   if (draft.targets.length === 0 || draft.targets.some((target) => target.trim().length === 0))
@@ -706,7 +707,7 @@ export function problemDraftProblem(
     const canvasProblem = canvasDraftProblem(draft.canvas);
     if (canvasProblem !== undefined) return canvasProblem;
   }
-  const nodeProblem = planNodeIdProblem(draft.planNodeId, planNodeIds);
+  const nodeProblem = planNodeIdProblem(draft.planNodeId, planNodeIds, mode);
   if (nodeProblem !== undefined) return nodeProblem;
   return draft.workspace === undefined ? undefined : workspaceDraftProblem(draft.workspace);
 }
@@ -1121,10 +1122,15 @@ export interface LessonStateInput {
   readonly ideas: ReadonlyArray<{ readonly name: string }>;
 }
 
-const PHASE_LINE: Record<LearningPhase, string> = {
-  measure: "Phase: measure. Nothing is assessed yet.",
-  plan: "Phase: plan. Measuring is finished and there is no plan yet.",
-  teach: "Phase: teach.",
+const phaseLine = (phase: LearningPhase, questions: ReadonlyArray<LearningQuestionView>) => {
+  if (phase === "plan") return "Phase: plan. Measuring is finished and there is no plan yet.";
+  if (phase === "teach") return "Phase: teach.";
+  const answered = questions.filter(
+    (question) => question.purpose === "measure" && question.status === "answered",
+  ).length;
+  return answered === 0
+    ? "Phase: measure. No measure question is answered yet, and finish_measuring has not been called."
+    : `Phase: measure. ${answered} measure ${answered === 1 ? "question is" : "questions are"} answered, and finish_measuring has not been called yet.`;
 };
 
 const MASTERY_WORDS: Record<LearningPlanNodeMastery, string> = {
@@ -1133,11 +1139,6 @@ const MASTERY_WORDS: Record<LearningPlanNodeMastery, string> = {
   answered: "answered an ungraded recall check",
   verified: "verified",
   shaky: "shaky, needs repair",
-};
-
-const clip = (text: string, max: number) => {
-  const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length <= max ? flat : `${flat.slice(0, max - 1).trimEnd()}…`;
 };
 
 const nodeLabel = (planNodeId: string | null) => (planNodeId === null ? "" : ` on ${planNodeId}`);
@@ -1167,7 +1168,7 @@ export function formatLessonState(input: LessonStateInput): string | undefined {
       ? `Mode: ${input.mode}.`
       : `Mode: ${input.mode}. This mode refuses ${refused.join(", ")}.`,
   );
-  if (input.mode === "lesson") header.push(PHASE_LINE[input.phase]);
+  if (input.mode === "lesson") header.push(phaseLine(input.phase, input.questions));
 
   const mastery = planNodeMastery(input.questions, input.problems);
   const nodes = input.plan?.nodes ?? [];
@@ -1195,32 +1196,29 @@ export function formatLessonState(input: LessonStateInput): string | undefined {
         `Problem ${problem.id}${nodeLabel(problem.planNodeId)} was handed in and waits for your verdict with conclude_problem.`,
       );
 
-  const misconceptions = [
-    ...new Map(
-      recordedMisconceptions({
-        problems: input.problems.flatMap((problem) =>
-          problem.conclusion === null
-            ? []
-            : [{ threadId: "", targets: problem.targets, conclusion: problem.conclusion }],
-        ),
-        assessments:
-          input.assessment === null
-            ? []
-            : [
-                {
-                  threadId: "",
-                  topicId: null,
-                  updatedAt: input.assessment.updatedAt,
-                  strands: input.assessment.strands,
-                },
-              ],
-      })
-        .toSorted((a, b) => a.at.localeCompare(b.at))
-        .map(
-          (entry) => [entry.key, `- ${clip(entry.label, 80)}: ${clip(entry.text, 200)}`] as const,
-        ),
-    ).values(),
-  ].slice(-LESSON_STATE_MAX_MISCONCEPTIONS);
+  const recorded = recordedMisconceptions({
+    problems: input.problems.flatMap((problem) =>
+      problem.conclusion === null
+        ? []
+        : [{ threadId: "", targets: problem.targets, conclusion: problem.conclusion }],
+    ),
+    assessments:
+      input.assessment === null
+        ? []
+        : [
+            {
+              threadId: "",
+              topicId: null,
+              updatedAt: input.assessment.updatedAt,
+              strands: input.assessment.strands,
+            },
+          ],
+  }).toSorted((a, b) => a.at.localeCompare(b.at));
+  // Each idea where it was last missed, so one missed again counts as recent.
+  const misconceptions = recorded
+    .filter((entry, index) => !recorded.slice(index + 1).some((later) => later.key === entry.key))
+    .slice(-LESSON_STATE_MAX_MISCONCEPTIONS)
+    .map((entry) => `- ${clip(entry.label, 80)}: ${clip(entry.text, 200)}`);
   const ideas = input.ideas.map((idea) => clip(idea.name, 100));
 
   const currentIndex = nodes.findIndex((node) => node.id === input.currentNodeId);
@@ -1263,5 +1261,18 @@ export function formatLessonState(input: LessonStateInput): string | undefined {
     else break;
     text = render(dropped);
   }
-  return text;
+  return capBytes(text, LESSON_STATE_MAX_BYTES);
 }
+
+/** The text cut to `max` UTF-8 bytes on a character boundary, ending in an ellipsis when cut. */
+const capBytes = (text: string, max: number) => {
+  if (Buffer.byteLength(text, "utf8") <= max) return text;
+  let bytes = Buffer.byteLength("…", "utf8");
+  let kept = "";
+  for (const char of text) {
+    bytes += Buffer.byteLength(char, "utf8");
+    if (bytes > max) break;
+    kept += char;
+  }
+  return `${kept}…`;
+};

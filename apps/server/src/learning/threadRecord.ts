@@ -195,7 +195,7 @@ export const makeThreadRecord = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
   /** Which ideas are deleted or merged away, read once per operation that resolves ids. */
-  const loadLifecycle = Effect.fn("ThreadRecord.loadLifecycle")(function* () {
+  const loadLifecycle = Effect.fn("LearningService.loadLifecycle")(function* () {
     const rows = yield* sql<{
       proposition_id: string;
       created_at: string;
@@ -232,7 +232,7 @@ export const makeThreadRecord = Effect.gen(function* () {
 
   // A card and the tutor's copy of the learner's work name each target as the idea reads now:
   // renamed, or merged into another, and two targets merged into one as one.
-  const withCurrentTargets = Effect.fn("ThreadRecord.withCurrentTargets")(function* <
+  const withCurrentTargets = Effect.fn("LearningService.withCurrentTargets")(function* <
     Problem extends { readonly targets: ReadonlyArray<LearningProblemTarget> },
   >(problems: ReadonlyArray<Problem>) {
     const ids = [
@@ -338,6 +338,3 @@ export const makeThreadRecord = Effect.gen(function* () {
     readThreadRecord,
   };
 });
-
-export type ThreadRecord = Effect.Success<typeof makeThreadRecord>;
-export type ThreadRecordState = Effect.Success<ReturnType<ThreadRecord["readThreadRecord"]>>;

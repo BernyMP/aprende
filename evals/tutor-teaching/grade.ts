@@ -984,6 +984,7 @@ export function ruleVerdict(
         problemDraftProblem(
           problem.input as unknown as ProblemDraft,
           planNodeIds(made.slice(0, made.indexOf(problem))),
+          "lesson",
         );
       // Work the learner must produce is typed; a match would hand them the answers to pick from.
       if (match !== undefined)

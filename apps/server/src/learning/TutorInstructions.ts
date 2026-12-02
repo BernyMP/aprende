@@ -55,8 +55,9 @@ const make = Effect.gen(function* () {
         const { ideas } = yield* record.recordedIdeas(threadId);
         return formatLessonState({ ...state, ideas });
       },
-      // The compacted summary still carries the session, so a failed read only loses this.
-      Effect.catch((cause) =>
+      // The compacted summary still carries the session, so a failed read, or a record that does
+      // not decode, only loses this.
+      Effect.catchCause((cause) =>
         Effect.logWarning("Could not read the lesson state.", { cause }).pipe(Effect.as(undefined)),
       ),
     ),

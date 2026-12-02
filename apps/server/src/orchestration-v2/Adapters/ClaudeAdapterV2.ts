@@ -10940,7 +10940,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(tutorPrompt === undefined ? {} : { tutorPrompt }),
             ...(lessonState === undefined
               ? {}
-              : { hooks: lessonStateHooks(() => runPromise(lessonState(turnInput.threadId))) }),
+              : {
+                  hooks: lessonStateHooks(() =>
+                    runPromise(
+                      // A state that cannot be read is left out, never failing the hook.
+                      lessonState(turnInput.threadId).pipe(
+                        Effect.catchCause((cause) =>
+                          Effect.logWarning("Could not read the lesson state.", { cause }).pipe(
+                            Effect.as(undefined),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
           });
           const resolvedTurnCwd = yield* fileSystem

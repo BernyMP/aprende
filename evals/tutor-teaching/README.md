@@ -36,8 +36,9 @@ checkout and returns the real tool result text, or a case's canned search result
 the session briefing in its first `get_outline` result only, built by the server's
 `sessionBriefing` from that record. A case with a `resume` record starts mid-session: the stub's log
 holds that record, and the first turn gets the lesson state the server's `formatLessonState` writes
-for it through a SessionStart hook, as the Claude adapter delivers it after a compaction; these cases
-run on Claude only. It decodes each call with the tool's own codec, as the server
+for it through a SessionStart hook. The Claude adapter uses that channel after a compaction; here
+the hook fires at startup, in a fresh session with no earlier turns and no compaction summary.
+These cases run on Claude only. The stub decodes each call with the tool's own codec, as the server
 does, and refuses one that fails. It refuses five more things the server refuses, with the server's
 own message, by running its checks on each question, problem, plan and verdict: a draft the server
 rejects, a plan over new ground with no worked node, a worked node's

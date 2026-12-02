@@ -1651,10 +1651,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           function* (threadId: string) {
             const stored = (yield* Ref.get(additionalContextByThread)).get(threadId);
             if (!stored) return;
+            // A state that cannot be read is left out; the app context is still restored.
             const lessonState =
               adapterOptions.lessonState === undefined
                 ? undefined
-                : yield* adapterOptions.lessonState(stored.appThreadId);
+                : yield* adapterOptions
+                    .lessonState(stored.appThreadId)
+                    .pipe(
+                      Effect.catchCause((cause) =>
+                        Effect.logWarning("Could not read the lesson state.", { cause }).pipe(
+                          Effect.as(undefined),
+                        ),
+                      ),
+                    );
             const context = {
               ...stored.context,
               ...(lessonState === undefined

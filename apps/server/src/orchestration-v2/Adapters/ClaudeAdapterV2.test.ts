@@ -1515,6 +1515,7 @@ describe("ClaudeAdapterV2 lesson state after compaction", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const lessonThread = ThreadId.make("thread-claude-lesson-state");
         const quickThread = ThreadId.make("thread-claude-quick-question");
+        const brokenThread = ThreadId.make("thread-claude-broken-record");
         const reads: Array<ThreadId> = [];
         const opened: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOptions> = [];
         const offered: Array<unknown> = [];
@@ -1530,9 +1531,12 @@ describe("ClaudeAdapterV2 lesson state after compaction", () => {
           random: yield* SecureRandom.SecureRandom,
           idAllocator: yield* IdAllocator.IdAllocatorV2,
           lessonState: (threadId) =>
-            Effect.sync(() => {
+            Effect.suspend(() => {
               reads.push(threadId);
-              return threadId === lessonThread ? `[Lesson state] read ${reads.length}` : undefined;
+              if (threadId === brokenThread) return Effect.die("broken record");
+              return Effect.succeed(
+                threadId === lessonThread ? `[Lesson state] read ${reads.length}` : undefined,
+              );
             }),
           queryRunner: {
             allocateSessionId: Effect.succeed("native-thread-claude-lesson-state"),
@@ -1617,8 +1621,11 @@ describe("ClaudeAdapterV2 lesson state after compaction", () => {
 
         const quickStart = yield* startTurn(quickThread, "what is a monad?");
         assert.deepEqual(yield* quickStart("compact"), {});
-        assert.deepEqual(reads, [lessonThread, lessonThread, quickThread]);
-        assert.lengthOf(offered, 2);
+        // A record that cannot be read gives no state, and never fails the hook or the turn.
+        const brokenStart = yield* startTurn(brokenThread, "go on");
+        assert.deepEqual(yield* brokenStart("compact"), {});
+        assert.deepEqual(reads, [lessonThread, lessonThread, quickThread, brokenThread]);
+        assert.lengthOf(offered, 3);
       }).pipe(
         Effect.provide(
           Layer.mergeAll(

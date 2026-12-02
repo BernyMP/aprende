@@ -310,7 +310,7 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
       stub.logFile,
       entry.resume.log.map((logged) => `${JSON.stringify(logged)}\n`).join(""),
     );
-  // As ClaudeAdapterV2 delivers it after a compaction: a SessionStart hook's additionalContext.
+  // The Claude adapter's channel after a compaction, a SessionStart hook, fired here at startup.
   const lessonStateSettings = (() => {
     if (entry.resume === undefined || values["no-lesson-state"]) return undefined;
     const hookFile = NodePath.join(directory, "lesson-state.json");

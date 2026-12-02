@@ -2168,24 +2168,48 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  const STATE = "[Lesson state]\nMode: lesson.";
+  const notes = [{ key: "mcp_app_notes", text: "Chapter 2 is open" }];
   it.effect.each([
-    ["with nothing for a session with no lesson state", undefined],
-    ["with the lesson state as it is at the compaction", "[Lesson state]\nMode: lesson."],
+    [
+      "app context, with nothing for a session with no lesson state",
+      notes,
+      Effect.undefined,
+      undefined,
+    ],
+    [
+      "app context, with the lesson state as it is at the compaction",
+      notes,
+      Effect.succeed(STATE),
+      STATE,
+    ],
+    [
+      "the lesson state alone on an ordinary turn with no app context",
+      undefined,
+      Effect.succeed(STATE),
+      STATE,
+    ],
+    [
+      "app context, though reading the lesson state dies",
+      notes,
+      Effect.die("broken record"),
+      undefined,
+    ],
   ] as const)(
-    "preserves app context on the wire and restores it after compaction %s",
-    ([_name, lessonState]) =>
-      Effect.scoped(
+    "preserves context on the wire and restores it after compaction: %s",
+    ([_name, appContext, readState, lessonState]) => {
+      const askedFor: Array<string> = [];
+      return Effect.scoped(
         Effect.gen(function* () {
           const nativeThreadId = "context-thread";
           const nativeTurnId = "context-turn";
-          const appContext = [{ key: "mcp_app_notes", text: "Chapter 2 is open" }];
           const params = yield* CodexAdapterV2.buildCodexTurnStartParams({
             nativeThreadId,
             codexInput: [{ type: "text", text: "work" }],
             runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
             modelSelection: CODEX_TEST_MODEL_SELECTION,
             hasT3Mcp: true,
-            appContext,
+            ...(appContext === undefined ? {} : { appContext }),
           });
           const entries = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" });
           const transcript = makeCodexReplayTranscript({
@@ -2264,17 +2288,23 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               now: yield* DateTime.now,
               attemptId: RunAttemptId.make("context-attempt"),
               text: "work",
-              appContext,
+              ...(appContext === undefined ? {} : { appContext }),
             }),
           );
           yield* harness.firstTerminal;
           assert.equal(harness.terminalEvents()[0]?.status, "completed");
+          // The state is the app thread's, never the native thread's.
+          assert.deepEqual(askedFor, [harness.threadId]);
         }).pipe(
           Effect.provideService(
             TutorInstructions.TutorInstructions,
             TutorInstructions.TutorInstructions.of({
               read: () => Effect.succeed("Teach."),
-              lessonState: () => Effect.succeed(lessonState),
+              lessonState: (threadId) =>
+                Effect.suspend(() => {
+                  askedFor.push(threadId);
+                  return readState;
+                }),
             }),
           ),
           Effect.provide(
@@ -2286,7 +2316,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ),
           ),
         ),
-      ),
+      );
+    },
   );
 
   it.effect("compacts Codex with the native RPC and completes the compaction turn", () =>

@@ -1502,6 +1502,7 @@ export const layer = Layer.effect(
       const problem = problemDraftProblem(
         draft,
         plan === null ? null : new Set(plan.nodes.map((node) => node.id)),
+        yield* sessionMode(threadId),
       );
       if (problem !== undefined) return yield* fail(problem);
       if (draft.retestOf === undefined) {
@@ -2188,21 +2189,23 @@ export const layer = Layer.effect(
       const stored = yield* readSessionMode(threadId).pipe(
         Effect.mapError(dbError("Could not read the session's mode.")),
       );
-      const current = stored ?? "lesson";
-      if (mode === current) return;
       if (stored !== null)
-        return yield* fail(
-          `This session is a ${MODE_NAME[current]}, and a session keeps the mode it started with. Start a new session for a ${MODE_NAME[mode]}.`,
-        );
+        return mode === stored
+          ? undefined
+          : yield* fail(
+              `This session is a ${MODE_NAME[stored]}, and a session keeps the mode it started with. Start a new session for a ${MODE_NAME[mode]}.`,
+            );
       const shell = yield* threads
         .getThreadShell(threadId)
         .pipe(Effect.mapError(dbError("Could not find the session.")));
       if (shell === null) return yield* fail("Could not find the session.");
-      // A session starts with its first turn; until then the tutor has acted on no mode.
+      // A session starts with its first turn; one that started with no mode chosen is a lesson.
       if (shell.latestRunId !== null || shell.activeRunId !== null)
-        return yield* fail(
-          `This session has started as a ${MODE_NAME[current]}, and a session keeps the mode it started with. Start a new session for a ${MODE_NAME[mode]}.`,
-        );
+        return mode === "lesson"
+          ? undefined
+          : yield* fail(
+              `This session has started as a lesson, and a session keeps the mode it started with. Start a new session for a ${MODE_NAME[mode]}.`,
+            );
       yield* sql`
         INSERT INTO learning_sessions (thread_id, mode, created_at)
         VALUES (${threadId}, ${mode}, ${yield* nowIso})

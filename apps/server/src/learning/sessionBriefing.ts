@@ -115,7 +115,7 @@ export function recordedMisconceptions(input: {
 const CLIP = { notebook: 60, title: 100, listTitle: 60, name: 80, phrase: 150, goal: 120 } as const;
 
 /** Whole words up to `max` code points, then an ellipsis; text that fits is left alone. */
-const clip = (text: string, max: number) => {
+export const clip = (text: string, max: number) => {
   const chars = Array.from(text.replace(/\s+/g, " ").trim());
   if (chars.length <= max) return chars.join("");
   const cut = chars.slice(0, max - 1).join("");

@@ -227,6 +227,20 @@ describe("questionDraftProblem", () => {
       "leave out planNodeId",
     ],
     [
+      "refuses a node on a teach-back's measure question, pointing away from set_plan",
+      { ...base, purpose: "measure" as const },
+      null,
+      "teachback",
+      "A teach-back has no plan: leave out planNodeId.",
+    ],
+    [
+      "refuses a node on a drill's goal question, pointing away from set_plan",
+      { ...base, purpose: "goal" as const, correctOptions: undefined, explanation: undefined },
+      null,
+      "drill",
+      "A drill has no plan: leave out planNodeId.",
+    ],
+    [
       "still refuses a teach-back's predict, which has no plan",
       { ...base, purpose: "predict" as const, planNodeId: undefined },
       null,
@@ -702,18 +716,37 @@ describe("problemDraftProblem", () => {
       "below",
     ],
   ] as const)("%s", (_name, draft, expected) => {
-    const problem = problemDraftProblem(draft, null);
+    const problem = problemDraftProblem(draft, null, "lesson");
     if (expected === undefined) expect(problem).toBeUndefined();
     else expect(problem).toContain(expected);
   });
 
   it.each([
-    ["accepts a plan node", { ...base, planNodeId: "n1" }, new Set(["n1"]), undefined],
-    ["accepts no plan node once a plan exists", base, new Set(["n1"]), undefined],
-    ["refuses an unknown plan node", { ...base, planNodeId: "zz" }, new Set(["n1"]), "not a node"],
-    ["refuses a plan node before a plan exists", { ...base, planNodeId: "n1" }, null, "set_plan"],
-  ] as const)("%s", (_name, draft, nodes, expected) => {
-    const problem = problemDraftProblem(draft, nodes);
+    ["accepts a plan node", { ...base, planNodeId: "n1" }, new Set(["n1"]), "lesson", undefined],
+    ["accepts no plan node once a plan exists", base, new Set(["n1"]), "lesson", undefined],
+    [
+      "refuses an unknown plan node",
+      { ...base, planNodeId: "zz" },
+      new Set(["n1"]),
+      "lesson",
+      "not a node",
+    ],
+    [
+      "refuses a plan node before a plan exists",
+      { ...base, planNodeId: "n1" },
+      null,
+      "lesson",
+      "set_plan",
+    ],
+    [
+      "refuses a drill's plan node, pointing away from set_plan",
+      { ...base, planNodeId: "n1" },
+      null,
+      "drill",
+      "A drill has no plan: leave out planNodeId.",
+    ],
+  ] as const)("%s", (_name, draft, nodes, mode, expected) => {
+    const problem = problemDraftProblem(draft, nodes, mode);
     if (expected === undefined) expect(problem).toBeUndefined();
     else expect(problem).toContain(expected);
   });
@@ -755,7 +788,7 @@ it("drops empty axes from a background that is not axes and a size from text, na
     note: undefined,
   });
   // Axes with content on a grid are a mistake to repair, so they stay for the draft check to refuse.
-  expect(problemDraftProblem(grid({ axes }).draft, null)).toContain('background "axes"');
+  expect(problemDraftProblem(grid({ axes }).draft, null, "lesson")).toContain('background "axes"');
 });
 
 describe("solutionProblem", () => {
@@ -1116,6 +1149,15 @@ describe("session modes", () => {
       expect(sessionModeRefusedTools(mode)).toEqual(lessonOnly);
     },
   );
+
+  it("says what a drill and a teach-back leave out, and what to do instead", () => {
+    expect(sessionToolProblem("drill", "set_plan")).toBe(
+      "This session is a rapid drill on ideas the learner already holds: it has no assessment or plan, and does not change the notebook's name, outline or learned topics, so set_plan is not available. Keep drilling with check questions and problems.",
+    );
+    expect(sessionToolProblem("teachback", "name_notebook")).toBe(
+      "This session is a teach-back, where the learner explains ideas they already hold: it has no assessment or plan, and does not change the notebook's name, outline or learned topics, so name_notebook is not available. Keep asking them to explain, and check what they say.",
+    );
+  });
 });
 
 describe("formatLessonState", () => {
@@ -1324,5 +1366,99 @@ describe("formatLessonState", () => {
     expect(text).toMatch(/- and \d+ more nodes/);
     expect(text).not.toContain("Idea number 0;");
     expect(text).not.toContain("Recent misconceptions");
+  });
+
+  it("counts its cap in bytes, so a record in a script of wide characters still fits", () => {
+    const wide = "固有ベクトルは向きを保つ".repeat(3);
+    const text = formatLessonState({
+      ...midLesson,
+      ideas: Array.from({ length: 60 }, (_, index) => ({ name: `${wide}${index}` })),
+    })!;
+    expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(LESSON_STATE_MAX_BYTES);
+    expect(text).toContain("earlier not shown)");
+    expect(text).toContain("(current)");
+    expect(text).toMatch(/固有ベクトルは向きを保つ.*59\.$/u);
+  });
+
+  it("never splits a character, clipping or capping", () => {
+    const clipped = formatLessonState({
+      ...midLesson,
+      questions: [
+        ...midLesson.questions,
+        question({ id: "q4", createdAt: at(6), prompt: `${"x".repeat(298)}😀${"y".repeat(10)}` }),
+      ],
+    })!;
+    expect(clipped).toContain(`"${"x".repeat(298)}😀…"`);
+    expect(clipped.isWellFormed()).toBe(true);
+    const capped = formatLessonState({
+      ...midLesson,
+      problems: Array.from({ length: 200 }, (_, index) =>
+        problem({ id: `${"😀".repeat(20)}${index}`, status: "submitted", createdAt: at(8) }),
+      ),
+    })!;
+    expect(Buffer.byteLength(capped, "utf8")).toBeLessThanOrEqual(LESSON_STATE_MAX_BYTES);
+    expect(capped.isWellFormed()).toBe(true);
+    expect(capped).not.toContain("\uFFFD");
+    expect(capped).toMatch(/…$/u);
+  });
+
+  it("keeps the newest misconceptions, counting one that recurs as new", () => {
+    const missed = (key: string, minute: number) =>
+      problem({
+        id: `p-${key}-${minute}`,
+        status: "concluded",
+        targets: [{ name: key.toUpperCase(), propositionId: `prop-${key}` }],
+        createdAt: at(minute),
+        conclusion: {
+          outcome: "missed",
+          verdict: `Mixed up ${key} at minute ${minute}.`,
+          missType: "misconception",
+          retest: false,
+          concludedAt: at(minute),
+        },
+      });
+    const text = formatLessonState({
+      ...midLesson,
+      assessment: null,
+      problems: [..."abcdef"].map((key, index) => missed(key, index + 1)).concat(missed("a", 7)),
+    })!;
+    expect(text).toContain(
+      [
+        "Recent misconceptions:",
+        "- C: Mixed up c at minute 3.",
+        "- D: Mixed up d at minute 4.",
+        "- E: Mixed up e at minute 5.",
+        "- F: Mixed up f at minute 6.",
+        "- A: Mixed up a at minute 7.",
+      ].join("\n"),
+    );
+  });
+
+  it("says how far measuring has got in a lesson that is still measuring", () => {
+    const measured = (id: string, minute: number, status: "answered" | "open") =>
+      question({
+        id,
+        purpose: "measure",
+        status,
+        createdAt: at(minute),
+        answer: status === "answered" ? answer(true, minute + 1) : null,
+      });
+    const phaseOf = (questions: ReadonlyArray<LearningQuestionView>) =>
+      formatLessonState({ ...empty, questions })!.split("\n")[3];
+    expect(
+      phaseOf([
+        measured("m1", 1, "answered"),
+        measured("m2", 2, "answered"),
+        measured("m3", 3, "open"),
+      ]),
+    ).toBe(
+      "Phase: measure. 2 measure questions are answered, and finish_measuring has not been called yet.",
+    );
+    expect(phaseOf([measured("m1", 1, "answered")])).toBe(
+      "Phase: measure. 1 measure question is answered, and finish_measuring has not been called yet.",
+    );
+    expect(phaseOf([measured("m1", 1, "open")])).toBe(
+      "Phase: measure. No measure question is answered yet, and finish_measuring has not been called.",
+    );
   });
 });
