@@ -1409,9 +1409,10 @@ it.effect("moves Leitner reviews to FSRS on first read, keeping their due dates"
           VALUES (${id}, ${box}, ${box === 3 ? null : reviewedAt}, ${box === 3 ? "2027-01-01T00:00:00.000Z" : null})
         `;
 
-      // Home's read works the state out without saving it.
+      // Home's read and the lesson's own list work the state out without saving it.
       const changesBefore = yield* sql<{ n: number }>`SELECT total_changes() AS n`;
       yield* learning.studyToday();
+      const lessonIdeas = (yield* learning.getThreadState(threadId)).ideas;
       assert.deepEqual(yield* sql<{ n: number }>`SELECT total_changes() AS n`, changesBefore);
 
       // A read still answers when it cannot save the state it worked out.
@@ -1440,6 +1441,13 @@ it.effect("moves Leitner reviews to FSRS on first read, keeping their due dates"
         ids.slice(0, 3).map((id) => reviews.find((review) => review.propositionId === id)!.dueAt),
         [2, 4, 8].map(leitnerDue),
       );
+      assert.deepEqual(
+        lessonIdeas.map((idea) => [idea.name, idea.dueAt, idea.due]),
+        ids.map((id, box) => {
+          const review = reviews.find((entry) => entry.propositionId === id)!;
+          return [`Box ${box}`, review.dueAt, review.due];
+        }),
+      );
       for (const [box, id] of ids.slice(0, 3).entries())
         assert.deepInclude(yield* storedReview(id), {
           box,
@@ -1448,6 +1456,20 @@ it.effect("moves Leitner reviews to FSRS on first read, keeping their due dates"
         });
       for (const id of ids.slice(0, 3)) assert.isNotNull((yield* storedReview(id))!.stability);
       assert.deepInclude(yield* storedReview(ids[3]!), { stability: null, last_reviewed_at: null });
+
+      // A snooze moves the date the lesson that recorded the idea shows.
+      const lessonShown = yield* Deferred.make<void>();
+      const lesson = yield* learning.subscribeThread(threadId).pipe(
+        Stream.tap(() => Deferred.succeed(lessonShown, undefined)),
+        Stream.map((state) => state.ideas[0]!.dueAt),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.await(lessonShown);
+      yield* learning.snoozeReview({ propositionIds: [ids[0]!], days: 30 });
+      const [dueBefore, dueAfter] = yield* Fiber.join(lesson);
+      assert.isAbove(Date.parse(dueAfter!), Date.parse(dueBefore!));
     }).pipe(Effect.provide(makeLayer(sent)));
   }),
 );
@@ -1879,7 +1901,7 @@ it.effect("applies the tutor's outline changes only once the learner accepts the
       assert.equal(yield* lessonsOnEigen, 0);
       yield* moveTo(projectId);
 
-      // Ideas a lesson records show on its topic at once.
+      // Ideas a lesson records show on its topic and in the lesson at once.
       const shown = yield* Deferred.make<void>();
       const untestedOnEigen = yield* learning.subscribeNotebook(projectId).pipe(
         Stream.tap(() => Deferred.succeed(shown, undefined)),
@@ -1890,13 +1912,24 @@ it.effect("applies the tutor's outline changes only once the learner accepts the
         Stream.runCollect,
         Effect.forkChild({ startImmediately: true }),
       );
+      const lessonShown = yield* Deferred.make<void>();
+      const lessonIdeas = yield* learning.subscribeThread(threadId).pipe(
+        Stream.tap(() => Deferred.succeed(lessonShown, undefined)),
+        Stream.map((state) => state.ideas.map((idea) => idea.name)),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild({ startImmediately: true }),
+      );
       yield* Deferred.await(shown);
+      yield* Deferred.await(lessonShown);
       yield* learning.recordGraph(threadId, {
         propositions: [{ key: "eigen", name: "Eigenvector", statement: "Av is a multiple of v." }],
         chains: [],
       });
       const [before, after] = yield* Fiber.join(untestedOnEigen);
       assert.equal(after, before! + 1);
+      const [ideasBefore, ideasAfter] = yield* Fiber.join(lessonIdeas);
+      assert.deepEqual(ideasAfter, [...ideasBefore!, "Eigenvector"]);
 
       // Without a plan, a lesson is learned once the learner solved a practice problem.
       const uncheckedError = yield* learning.markTopicLearned(threadId).pipe(Effect.flip);
@@ -2535,7 +2568,26 @@ it.effect("reads a merged idea as its survivor everywhere until it is unmerged",
         yield* refusalOf(learning.mergePropositions({ keepId: spanning, mergeIds: [spanning] })),
         "An idea cannot be merged into itself.",
       );
+      const lessonShown = yield* Deferred.make<void>();
+      const otherLesson = yield* learning.subscribeThread(otherThreadId).pipe(
+        Stream.tap(() => Deferred.succeed(lessonShown, undefined)),
+        Stream.map((state) => state.ideas.map((idea) => idea.name)),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.await(lessonShown);
       yield* learning.mergePropositions({ keepId: spanning, mergeIds: [span] });
+      // Each lesson hears of it and lists what it recorded as it reads now: span as its keeper.
+      assert.deepEqual(yield* Fiber.join(otherLesson), [
+        ["Span", "Linear combination"],
+        ["Spanning set", "Linear combination"],
+      ]);
+      const lessonIdeas = (yield* learning.getThreadState(threadId)).ideas;
+      assert.deepEqual(
+        lessonIdeas.map((idea) => idea.name),
+        ["Spanning set", "Basis"],
+      );
 
       const knowledge = yield* learning.getKnowledge();
       assert.notInclude(
@@ -2556,6 +2608,7 @@ it.effect("reads a merged idea as its survivor everywhere until it is unmerged",
         ],
       );
       const merged = knowledge.reviews.find((entry) => entry.propositionId === spanning)!;
+      assert.equal(lessonIdeas[0]!.dueAt, merged.dueAt);
       assert.isAtMost(
         Date.parse(merged.dueAt),
         Math.min(Date.parse(dueBefore.get(span)!), Date.parse(dueBefore.get(spanning)!)),
@@ -2665,6 +2718,11 @@ it.effect("reads a merged idea as its survivor everywhere until it is unmerged",
       );
       yield* learning.deletePropositions({ ids: [spanning] });
       assert.deepEqual(yield* notebook.search(), [basis]);
+      assert.deepEqual((yield* learning.getThreadState(otherThreadId)).ideas, []);
+      assert.deepEqual(
+        (yield* learning.getThreadState(threadId)).ideas.map((idea) => idea.id),
+        [basis],
+      );
       assert.equal(yield* notebook.topicCount, 1);
       yield* learning.restorePropositions({ ids: [spanning] });
       yield* learning.unmergeProposition({ id: combination });

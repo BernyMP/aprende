@@ -1036,6 +1036,45 @@ export const layer = Layer.effect(
       });
     });
 
+    // Pushed on every change to the thread, so it reads only this thread's ideas and saves nothing.
+    const threadIdeas = Effect.fn("LearningService.threadIdeas")(function* (threadId: ThreadId) {
+      const sources = yield* sql<{ proposition_id: string }>`
+        SELECT proposition_id FROM learning_proposition_sources WHERE thread_id = ${threadId}
+        ORDER BY created_at, rowid
+      `;
+      if (sources.length === 0) return [];
+      const lifecycle = yield* loadLifecycle();
+      const ids = [
+        ...new Set(
+          sources.flatMap((source) =>
+            lifecycle.isLive(source.proposition_id)
+              ? [lifecycle.canonical(source.proposition_id)]
+              : [],
+          ),
+        ),
+      ];
+      if (ids.length === 0) return [];
+      const names = new Map(
+        (yield* sql<{ proposition_id: string; name: string }>`
+          SELECT proposition_id, name FROM learning_propositions
+          WHERE proposition_id IN ${sql.in(ids)}
+        `).map((row) => [row.proposition_id, row.name]),
+      );
+      const reviews = new Map(
+        (yield* reviewsOf(ids, lifecycle, { saveMigrated: false })).reviews.map(({ view }) => [
+          view.propositionId,
+          view,
+        ]),
+      );
+      return ids.flatMap((id) => {
+        const name = names.get(id);
+        const review = reviews.get(id);
+        return name === undefined || review === undefined
+          ? []
+          : [{ id, name, dueAt: review.dueAt, due: review.due }];
+      });
+    });
+
     const getThreadState: LearningService["Service"]["getThreadState"] = Effect.fn(
       "LearningService.getThreadState",
     )(
@@ -1076,6 +1115,7 @@ export const layer = Layer.effect(
           currentNodeId,
           topic: lesson?.topic ?? null,
           proposals: proposalRows.map(proposalView),
+          ideas: yield* threadIdeas(threadId),
         } satisfies LearningThreadState;
       },
       Effect.mapError(dbError("Could not read the learning state.")),
@@ -1442,8 +1482,9 @@ export const layer = Layer.effect(
       yield* sql
         .withTransaction(Effect.all(inserts, { discard: true }))
         .pipe(Effect.mapError(dbError("Could not save to the knowledge graph.")));
-      // The notebook page counts each topic's ideas for review.
+      // The notebook page counts each topic's ideas for review; the lesson lists what it recorded.
       if (projectId !== null) yield* PubSub.publish(notebookChanges, projectId);
+      yield* changed(threadId);
       return { propositions: [...keys].map(([key, id]) => ({ key, id })) };
     });
 
@@ -1858,10 +1899,13 @@ export const layer = Layer.effect(
           }),
         )
         .pipe(Effect.mapError(dbError("Could not save the verdict.")));
-      if (settled !== undefined) {
-        yield* changed(threadId);
-        yield* PubSub.publish(notebookChanges, null);
-      }
+      if (settled !== undefined)
+        yield* ideasChanged(
+          decodeTargets(settled.targets_json).flatMap((target) =>
+            target.propositionId === null ? [] : [target.propositionId],
+          ),
+          [threadId],
+        );
       return settled;
     });
 
@@ -2739,7 +2783,7 @@ export const layer = Layer.effect(
             WHERE proposition_id IN ${sql.in(ids)}
             ON CONFLICT (proposition_id) DO UPDATE SET snoozed_until = excluded.snoozed_until
           `;
-        yield* PubSub.publish(notebookChanges, null);
+        yield* ideasChanged(ids);
       },
       Effect.mapError(dbError("Could not change the review.")),
     );
@@ -2781,25 +2825,38 @@ export const layer = Layer.effect(
       return rows;
     });
 
-    // Open views re-read: the knowledge list, notebook counts and Today, and every card that
-    // names one of these ideas or an idea merged into one.
+    // Open views re-read: the knowledge list, notebook counts and Today, every card that names
+    // one of these ideas or an idea merged into one, and every lesson that recorded one.
     const ideasChanged = Effect.fn("LearningService.ideasChanged")(function* (
       ids: ReadonlyArray<string>,
+      alsoThreadIds: ReadonlyArray<ThreadId> = [],
     ) {
       yield* PubSub.publish(notebookChanges, null);
-      const threadIds = yield* loadLifecycle().pipe(
-        Effect.flatMap((lifecycle) => {
-          const named = [
-            ...new Set(ids.flatMap((id) => [id, ...lifecycle.members(lifecycle.canonical(id))])),
-          ];
-          return sql<{ thread_id: string }>`
-            SELECT DISTINCT p.thread_id FROM learning_problems p, json_each(p.targets_json) t
-            WHERE json_extract(t.value, '$.propositionId') IN ${sql.in(named)}
-          `;
-        }),
-        Effect.orElseSucceed(() => []),
-      );
-      for (const row of threadIds) yield* changed(row.thread_id as ThreadId);
+      const threadIds =
+        ids.length === 0
+          ? []
+          : yield* loadLifecycle().pipe(
+              Effect.flatMap((lifecycle) => {
+                const named = [
+                  ...new Set(
+                    ids.flatMap((id) => [id, ...lifecycle.members(lifecycle.canonical(id))]),
+                  ),
+                ];
+                return sql<{ thread_id: string }>`
+                  SELECT p.thread_id FROM learning_problems p, json_each(p.targets_json) t
+                  WHERE json_extract(t.value, '$.propositionId') IN ${sql.in(named)}
+                  UNION
+                  SELECT thread_id FROM learning_proposition_sources
+                  WHERE proposition_id IN ${sql.in(named)}
+                `;
+              }),
+              Effect.orElseSucceed(() => []),
+            );
+      for (const threadId of new Set([
+        ...alsoThreadIds,
+        ...threadIds.map((row) => row.thread_id as ThreadId),
+      ]))
+        yield* changed(threadId);
     });
 
     const editProposition: LearningService["Service"]["editProposition"] = Effect.fn(
