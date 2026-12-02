@@ -64,7 +64,7 @@ const propositionElementId = (id: string) => `knowledge-${id}`;
 const DUE_TOGGLE_ID = "knowledge-due-toggle";
 const DELETED_TOGGLE_ID = "knowledge-deleted-toggle";
 // A write removes the control that started it; focus moves to what stays, not to the page body.
-// Without scrolling: a row still below the one being removed would be scrolled to and then jump.
+// Without scrolling: the list has not changed yet, so the row would be scrolled to and then move.
 const focusElement = (id: string | undefined) => {
   if (id !== undefined) document.getElementById(id)?.focus({ preventScroll: true });
 };
@@ -306,7 +306,7 @@ function KnowledgeList(props: {
         setMerging(null);
         setSelected(new Set());
       });
-      document.getElementById(propositionElementId(keepId))?.focus();
+      focusElement(propositionElementId(keepId));
     }
   };
 
