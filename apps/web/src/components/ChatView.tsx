@@ -213,7 +213,17 @@ import {
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
+import { LessonPanelAutoOpen } from "./learning/LessonCompanion";
+import { SessionWrapUp } from "./learning/SessionWrapUp";
 import { StarterQuestions } from "./learning/StarterQuestions";
+import { useLessonPanelAvailable, useWrapUpShown } from "./learning/useLearningThread";
+import {
+  isInWaitingCard,
+  offerFirstFocus,
+  takeOfferedFocus,
+  waitingCardOnReturn,
+  withdrawFirstFocus,
+} from "./learning/waitingCardFocus";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import { RevertConfirmHost } from "./chat/ChatOverlayHosts";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
@@ -1535,6 +1545,18 @@ export default function ChatView(props: ChatViewProps) {
     composerRef.current?.focusAtEnd();
   };
   const focusComposerStable = useStableCallback(focusComposer);
+  // A card waiting for an answer takes first focus when it is on screen; otherwise the composer.
+  const focusFirstTarget = () => {
+    focusComposer();
+    if (activeThread) takeOfferedFocus(activeThread.id);
+  };
+  const focusFirstTargetStable = useStableCallback(focusFirstTarget);
+  const refocusOnReturn = () => {
+    const card = activeThread ? waitingCardOnReturn(activeThread.id) : null;
+    if (card === null) focusComposer();
+    else card.focus({ preventScroll: true });
+  };
+  const refocusOnReturnStable = useStableCallback(refocusOnReturn);
   const canInterruptRunningThread =
     canOperateThread && deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
   const onInterrupt = async () => {
@@ -1721,16 +1743,19 @@ export default function ChatView(props: ChatViewProps) {
     setTimelineAnchor,
   });
 
-  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- schedules a frame to focus the composer DOM element when a thread opens
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- schedules a frame to focus the composer DOM element, or a waiting card's, when a thread opens
   useEffect(() => {
     if (embedded || !activeThread?.id) return;
+    // A card that renders after this frame can still claim first focus until the learner acts.
+    offerFirstFocus(activeThread.id);
     const frame = window.requestAnimationFrame(() => {
-      focusComposerStable();
+      focusFirstTargetStable();
     });
     return () => {
       window.cancelAnimationFrame(frame);
+      withdrawFirstFocus();
     };
-  }, [activeThread?.id, embedded, focusComposerStable]);
+  }, [activeThread?.id, embedded, focusFirstTargetStable]);
 
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- window focus listener that refocuses the composer after the window regains focus
   useEffect(() => {
@@ -1745,9 +1770,10 @@ export default function ChatView(props: ChatViewProps) {
           if (document.querySelector("[data-mcp-app-fullscreen]") !== null) return;
           if (
             !isInSideChatPane(document.activeElement) &&
+            !isInWaitingCard(document.activeElement) &&
             shouldRefocusComposerOnWindowFocus(document.activeElement)
           ) {
-            focusComposerStable();
+            refocusOnReturnStable();
           }
         });
       });
@@ -1757,7 +1783,7 @@ export default function ChatView(props: ChatViewProps) {
       window.removeEventListener("focus", onWindowFocus);
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
-  }, [activeThread?.id, embedded, focusComposerStable, isMobileViewport]);
+  }, [activeThread?.id, embedded, isMobileViewport, refocusOnReturnStable]);
 
   // Promotion drops draftId while a send may still be dispatching, so key by thread.
   const [localDispatchThreadId, setLocalDispatchThreadId] = useState(threadId);
@@ -2204,6 +2230,13 @@ export default function ChatView(props: ChatViewProps) {
               ? "Side chats start after the first message."
               : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());
+  const lessonPanelOffered = useLessonPanelAvailable(
+    isServerThread && !embedded ? activeThreadRef : null,
+  );
+  const openLessonPanelStable = useStableCallback(() => {
+    if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "lesson");
+  });
+  const wrapUpShown = useWrapUpShown(isServerThread ? activeThreadRef : null);
   const sendSideChatStable = useStableCallback((prompt: string) => sideChat.open(prompt));
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
     useTimelineRewind({
@@ -2447,8 +2480,17 @@ export default function ChatView(props: ChatViewProps) {
     pendingHandoff === null &&
     !hasThreadNow &&
     threadStatusLine === null &&
-    !hasQueuedTurns ? null : (
+    !hasQueuedTurns &&
+    !wrapUpShown ? null : (
       <>
+        {wrapUpShown && activeThreadRef ? (
+          <div className="chat-content-lane">
+            <SessionWrapUp
+              threadRef={activeThreadRef}
+              project={activeProject && !activeProject.isScratch ? activeProject : null}
+            />
+          </div>
+        ) : null}
         {pendingHandoff === null ? null : (
           <div className="chat-content-lane">
             <HandoffRow
@@ -2528,6 +2570,11 @@ export default function ChatView(props: ChatViewProps) {
       keybindings={keybindings}
       workspaceMutationId={workspaceMutationId}
       onCloseSurface={closeRightPanelSurface}
+      notebookFolder={
+        activeProject && !activeProject.isScratch && activeWorkspaceRoot
+          ? (activeWorkspaceRoot.split(/[\\/]/).findLast((part) => part !== "") ?? null)
+          : null
+      }
       files={{
         projectName: activeProject?.isScratch
           ? SCRATCH_PROJECT_LABEL
@@ -3085,6 +3132,7 @@ export default function ChatView(props: ChatViewProps) {
           onCopyFilePath={copyRightPanelFilePathStable}
           onAddFiles={addFilesSurfaceStable}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
+          onAddLesson={lessonPanelOffered ? openLessonPanelStable : undefined}
           filesAvailable={activeProject !== null}
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
@@ -3093,6 +3141,9 @@ export default function ChatView(props: ChatViewProps) {
         </ChatRightPanel>
       ) : null}
 
+      {isServerThread && activeThreadRef && !embedded && !prefersPlanSidebarSheet ? (
+        <LessonPanelAutoOpen key={activeThreadKey} threadRef={activeThreadRef} />
+      ) : null}
       <RevertConfirmHost threadKey={routeThreadKey} onConfirm={onConfirmRevertStable} />
       <ThreadVisitWatermark threadRef={routeThreadRef} />
       <ExpandedImageDialogHost threadKey={routeThreadKey} />

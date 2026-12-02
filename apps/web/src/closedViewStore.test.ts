@@ -84,6 +84,11 @@ describe("closedViewStore", () => {
       },
     });
     const publicId = store.remember(files(refA));
+    const lessonId = store.remember({
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: { id: "lesson", kind: "lesson" },
+    });
     const { storage, name } = useClosedViewStore.persist.getOptions();
     await storage!.setItem(name!, {
       state: {
@@ -100,6 +105,7 @@ describe("closedViewStore", () => {
     await useClosedViewStore.persist.rehydrate();
     expect(useClosedViewStore.persist.hasHydrated()).toBe(true);
     expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual([
+      lessonId,
       publicId,
       terminalId,
       sideChatId,

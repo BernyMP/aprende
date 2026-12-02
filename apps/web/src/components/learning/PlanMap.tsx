@@ -10,7 +10,13 @@ import {
 
 import { cn } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { edgePath, layoutPlan, type PlacedNode } from "./PlanMap.logic";
+import {
+  edgePath,
+  layoutPlan,
+  planProgress,
+  planProgressText,
+  type PlacedNode,
+} from "./PlanMap.logic";
 
 const STEP_CLASS: Record<LearningPlanNodeMastery, string> = {
   verified: "border-primary/35 bg-primary/7 text-foreground",
@@ -116,12 +122,44 @@ function Step(props: {
   );
 }
 
+/** Where the learner is on the path, in one line. */
+export function PlanStatus(props: {
+  readonly plan: Pick<LearningPlan, "nodes">;
+  readonly currentNodeId: string | null;
+  readonly mastery: ReadonlyMap<string, LearningPlanNodeMastery>;
+}) {
+  const progress = planProgress(props.plan.nodes, props.mastery);
+  const current = props.plan.nodes.find((node) => node.id === props.currentNodeId);
+  const untouched = progress.checked === 0 && progress.shaky === 0;
+  return (
+    <p className="text-pretty">
+      {current === undefined ? (
+        untouched ? (
+          `${progress.steps} ${progress.steps === 1 ? "step" : "steps"} from your starting point to your goal.`
+        ) : (
+          `${planProgressText(progress)}.`
+        )
+      ) : (
+        <>
+          You are here: <span className="font-medium">{current.title}</span>
+          <span className="text-muted-foreground">
+            {" · "}
+            {planProgressText(progress)}
+          </span>
+        </>
+      )}
+    </p>
+  );
+}
+
 export function PlanMap(props: {
   readonly plan: Pick<LearningPlan, "nodes" | "edges">;
   readonly currentNodeId: string | null;
   readonly mastery: ReadonlyMap<string, LearningPlanNodeMastery>;
+  /** The width to fit; the thread column's when absent. */
+  readonly fitWidth?: number;
 }) {
-  const layout = layoutPlan(props.plan);
+  const layout = layoutPlan(props.plan, props.fitWidth);
   const masteryOf = (id: string) => props.mastery.get(id) ?? "ahead";
   const walked = (node: PlacedNode | undefined) =>
     node !== undefined && (node.start || masteryOf(node.id) === "verified");
