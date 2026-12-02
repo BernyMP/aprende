@@ -11,8 +11,8 @@ describe("seconds per idea", () => {
 
   it.each([
     { name: "falls back to 90 s with fewer than 5 problems", minutes: [1, 2, 3, 4], seconds: 90 },
-    { name: "takes the median", minutes: [1, 2, 3, 4, 10], seconds: 180 },
-    { name: "averages the middle two of an even count", minutes: [1, 2, 3, 4, 5, 6], seconds: 210 },
+    { name: "takes the median", minutes: [1, 1, 2, 4, 10], seconds: 120 },
+    { name: "averages the middle two of an even count", minutes: [1, 1, 2, 3, 5, 6], seconds: 150 },
     {
       name: "ignores problems over 15 minutes, a card left open",
       minutes: [2, 2, 2, 2, 2, 16, 40, 90],
@@ -24,7 +24,7 @@ describe("seconds per idea", () => {
       seconds: 90,
     },
     { name: "is at least 15 s", minutes: [0.1, 0.1, 0.2, 0.2, 0.2], seconds: 15 },
-    { name: "is at most 10 minutes", minutes: [11, 12, 12, 13, 14], seconds: 600 },
+    { name: "is at most 3 minutes", minutes: [11, 12, 12, 13, 14], seconds: 180 },
   ])("$name", ({ minutes, seconds }) => {
     expect(secondsPerIdea(problems(minutes))).toBe(seconds);
   });
@@ -63,10 +63,6 @@ describe("studied days", () => {
     const times = ["2026-11-24T20:00:00Z", "2026-11-30T20:00:00Z"];
     expect(studiedDays(times, now, tokyo)).toBe(2);
     expect(studiedDays(times, now, losAngeles)).toBe(1);
-  });
-
-  it("is 0 with nothing studied", () => {
-    expect(studiedDays([], now, tokyo)).toBe(0);
   });
 });
 

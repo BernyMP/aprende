@@ -6,7 +6,7 @@ import { calendarDay } from "./notebookGoals.ts";
 const FALLBACK_SECONDS = 90;
 // Recalling one idea and reading the feedback takes longer than this.
 const MIN_SECONDS = 15;
-const MAX_SECONDS = 600;
+const MAX_SECONDS = 180;
 const MIN_SAMPLES = 5;
 // A problem open longer than this was left open, not worked on.
 const MAX_WORKING_MS = 15 * 60_000;

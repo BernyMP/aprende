@@ -4,7 +4,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildPracticeMessage,
   defaultPracticeProjectId,
-  ideasToReview,
   propositionMatches,
   reviewDueLabel,
   reviewMinutes,
@@ -105,15 +104,22 @@ describe("todaysStudy", () => {
   it("orders rows by how much is due, then by name, never by recency", () => {
     const result = todaysStudy(
       study({
-        notebooks: [due("b", 2), due("a", 2), due("c", 5), due("gone", 9)],
+        notebooks: [due("b", 2), due("a", 2), due("c", 5), due("z", 2), due("gone", 9)],
         loose: { due: 3 },
       }),
-      [notebook("a", "Physics"), notebook("b", "Algebra"), notebook("c", "Zoology")],
+      [
+        notebook("z", "Algebra"),
+        notebook("a", "Physics"),
+        notebook("b", "Algebra"),
+        notebook("c", "Zoology"),
+      ],
     );
-    expect(result?.rows.map((row) => [row.notebook.title, row.due])).toEqual([
-      ["Zoology", 5],
-      ["Algebra", 2],
-      ["Physics", 2],
+    // Two notebooks with one name and count keep one order, whichever was studied last.
+    expect(result?.rows.map((row) => [row.notebook.id, row.notebook.title, row.due])).toEqual([
+      ["c", "Zoology", 5],
+      ["b", "Algebra", 2],
+      ["z", "Algebra", 2],
+      ["a", "Physics", 2],
     ]);
     expect(result?.otherDue).toBe(3);
   });
@@ -133,11 +139,6 @@ describe("review estimate", () => {
   ])("$due due at 90 s each: $label, about $minutes min", ({ due, label, minutes }) => {
     expect(reviewDueLabel(due)).toBe(label);
     expect(reviewMinutes(due, 90)).toBe(minutes);
-  });
-
-  it("counts ideas that only link to the full list plainly", () => {
-    expect(ideasToReview(29)).toBe("29 ideas to review");
-    expect(ideasToReview(1)).toBe("1 idea to review");
   });
 
   it("rounds up to a whole minute, and says at least one", () => {

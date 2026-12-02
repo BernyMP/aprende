@@ -71,6 +71,7 @@ import {
 import { NotebookGoalStrip } from "./NotebookGoal";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { OutlineProposalCard } from "./OutlineProposalCard";
+import { reviewIdeasLabel } from "./knowledge.logic";
 import { ReviewButton } from "./TodaysStudy";
 import { reportNotebookResult, useNotebook } from "./useNotebook";
 import { useStartLesson } from "./useStartLesson";
@@ -252,7 +253,7 @@ function NotebookBody(props: {
         </span>
         {dueHere === undefined ? null : (
           <ReviewButton project={project} batch={dueHere.batch} size="sm">
-            {dueHere.batch.length === 1 ? "Review 1 idea" : `Review ${dueHere.batch.length} ideas`}
+            {reviewIdeasLabel(dueHere.due)}
           </ReviewButton>
         )}
         {step.kind === "resume" ? (

@@ -106,7 +106,7 @@ export function ReviewButton(props: {
       size={props.size}
       variant="outline"
       aria-label={starting ? undefined : props["aria-label"]}
-      disabled={starting}
+      disabled={starting || props.batch.length === 0}
       onClick={async () => {
         setStarting(true);
         await startPractice(props.project, props.batch, "review");

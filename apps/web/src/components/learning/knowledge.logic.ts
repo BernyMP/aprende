@@ -85,7 +85,9 @@ export function todaysStudy<Notebook extends { readonly id: ProjectId; readonly 
     })
     .toSorted(
       (left, right) =>
-        right.due - left.due || left.notebook.title.localeCompare(right.notebook.title),
+        right.due - left.due ||
+        left.notebook.title.localeCompare(right.notebook.title) ||
+        left.notebook.id.localeCompare(right.notebook.id),
     );
   const otherDue = study.loose.due;
   return rows.length === 0 && otherDue === 0 ? null : { rows, otherDue };
@@ -99,6 +101,12 @@ export const reviewDueLabel = (due: number) =>
   due > LEARNING_REVIEW_BATCH_SIZE
     ? `${LEARNING_REVIEW_BATCH_SIZE} of ${due} ideas to review`
     : ideasToReview(due);
+
+/** The notebook page's button: one session reviews up to a batch. */
+export const reviewIdeasLabel = (due: number) => {
+  const ideas = Math.min(due, LEARNING_REVIEW_BATCH_SIZE);
+  return ideas === 1 ? "Review 1 idea" : `Review ${ideas} ideas`;
+};
 
 /** Minutes for one review session of these, rounded up, at least one. */
 export const reviewMinutes = (due: number, secondsPerIdea: number) =>
