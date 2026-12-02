@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { KeybindingCommand } from "@aprende/contracts";
-import { compileResolvedKeybindingsConfig } from "@aprende/shared/keybindings";
+import {
+  compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  mergeWithDefaultKeybindings,
+} from "@aprende/shared/keybindings";
 import { resolveShortcutCommand } from "./keybindings";
 import * as editableFocus from "./lib/editableFocus";
 
@@ -92,20 +96,81 @@ describe("editable shortcut conditions", () => {
     ).toBeNull();
   });
 
-  it("reads canvas focus from the key's target", () => {
-    using focus = setupFocus();
-    focus.canvas.mockImplementation((target) => target === focus.other);
-    const rules = bindings("commandPalette.toggle", "!canvasFocus");
-    expect(resolveShortcutCommand(keydown(focus.other), rules, { platform: "Linux" })).toBeNull();
-    expect(resolveShortcutCommand(keydown(focus.editor), rules, { platform: "Linux" })).toBe(
-      "commandPalette.toggle",
-    );
-  });
-
   it("keeps shortcuts without an editable-focus condition active while editing", () => {
     using focus = setupFocus();
     expect(
       resolveShortcutCommand(keydown(focus.editor), bindings("commandPalette.toggle", "true"), {
+        platform: "Linux",
+      }),
+    ).toBe("commandPalette.toggle");
+  });
+});
+
+describe("a focused practice canvas", () => {
+  // As an earlier version wrote them into keybindings.json, which later defaults never change.
+  const saved = mergeWithDefaultKeybindings(
+    compileResolvedKeybindingsConfig([
+      { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
+      { key: "mod+[", command: "navigation.back", when: "!terminalFocus" },
+      { key: "mod+shift+]", command: "thread.next" },
+      { key: "mod+s", command: "composer.stash", when: "!terminalFocus" },
+      { key: "mod+z", command: "thread.undo", when: "!terminalFocus && !editableFocus" },
+      { key: "mod+shift+g", command: "composer.branch", when: "!terminalFocus" },
+    ]),
+  );
+  const moved = mergeWithDefaultKeybindings(
+    compileResolvedKeybindingsConfig([{ key: "mod+d", command: "thread.pin" }]),
+  );
+  const press = (key: string, code: string, shiftKey = false, target?: EventTarget) => ({
+    ...keydown(target),
+    key,
+    code,
+    shiftKey,
+  });
+
+  it.each([
+    ["d", "KeyD", false, "diff.toggle"],
+    ["[", "BracketLeft", false, "navigation.back"],
+    ["]", "BracketRight", false, "navigation.forward"],
+    ["{", "BracketLeft", true, "thread.previous"],
+    ["}", "BracketRight", true, "thread.next"],
+    ["s", "KeyS", false, "composer.stash"],
+    ["z", "KeyZ", false, "thread.undo"],
+    ["G", "KeyG", true, "composer.branch"],
+  ] as const)(
+    "keeps %s (%s, shift %s) from the app however the bindings were saved",
+    (key, code, shift, command) => {
+      using focus = setupFocus();
+      focus.canvas.mockImplementation((target) => target === focus.other);
+      for (const rules of [DEFAULT_RESOLVED_KEYBINDINGS, saved, moved]) {
+        expect(
+          resolveShortcutCommand(press(key, code, shift, focus.other), rules, {
+            platform: "Linux",
+          }),
+        ).toBeNull();
+      }
+      expect(
+        resolveShortcutCommand(
+          press(key, code, shift, new EventTarget()),
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          {
+            platform: "Linux",
+          },
+        ),
+      ).toBe(command);
+    },
+  );
+
+  it("keeps a key a user moved another command onto, and leaves the palette its key", () => {
+    using focus = setupFocus();
+    focus.canvas.mockImplementation((target) => target === focus.other);
+    expect(
+      resolveShortcutCommand(press("d", "KeyD", false, new EventTarget()), moved, {
+        platform: "Linux",
+      }),
+    ).toBe("thread.pin");
+    expect(
+      resolveShortcutCommand(press("k", "KeyK", false, focus.other), DEFAULT_RESOLVED_KEYBINDINGS, {
         platform: "Linux",
       }),
     ).toBe("commandPalette.toggle");

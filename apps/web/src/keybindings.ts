@@ -14,6 +14,7 @@ import {
   matchesKeybindingShortcut,
   matchesKeybindingShortcutModifiers,
   normalizeEventKey,
+  parseKeybindingShortcut,
   resolveEventKeys,
   type ShortcutEventLike as SharedShortcutEventLike,
   type ShortcutModifierStateLike,
@@ -166,6 +167,40 @@ function matchesCommandShortcut(
   return resolveShortcutCommand(event, keybindings, options) === command;
 }
 
+/**
+ * Keys a focused practice canvas keeps whatever the bindings say: Excalidraw's undo and redo,
+ * select all, duplicate, grouping, layer order, alignment, style copy, zoom and clipboard, and
+ * save, which the canvas swallows. The palette's mod+k is not among them.
+ */
+const CANVAS_SHORTCUTS = [
+  "mod+z",
+  "mod+shift+z",
+  "mod+y",
+  "mod+a",
+  "mod+d",
+  "mod+g",
+  "mod+shift+g",
+  "mod+[",
+  "mod+]",
+  "mod+shift+[",
+  "mod+shift+]",
+  "mod+alt+[",
+  "mod+alt+]",
+  "mod+alt+c",
+  "mod+alt+v",
+  "mod+shift+arrowup",
+  "mod+shift+arrowdown",
+  "mod+shift+arrowleft",
+  "mod+shift+arrowright",
+  "mod+c",
+  "mod+v",
+  "mod+x",
+  "mod+=",
+  "mod+-",
+  "mod+0",
+  "mod+s",
+].map((key) => parseKeybindingShortcut(key)!);
+
 export function resolveShortcutCommand(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
@@ -176,8 +211,12 @@ export function resolveShortcutCommand(
   if (options?.context?.editableFocus === undefined && typeof document !== "undefined") {
     context.editableFocus = isEditableFocused(event.target ?? document.activeElement);
   }
-  if (options?.context?.canvasFocus === undefined && typeof document !== "undefined") {
-    context.canvasFocus = isCanvasFocused(event.target ?? document.activeElement);
+  if (
+    typeof document !== "undefined" &&
+    isCanvasFocused(event.target ?? document.activeElement) &&
+    CANVAS_SHORTCUTS.some((shortcut) => matchesKeybindingShortcut(event, shortcut, platform))
+  ) {
+    return null;
   }
 
   for (let index = keybindings.length - 1; index >= 0; index -= 1) {
