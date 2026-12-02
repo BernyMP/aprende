@@ -99,4 +99,7 @@ it("names a canvas tab by its practice folder, or a sketch by the start of its q
     practiceCanvasTarget.question("q-1", "Why does **a cache** go\nbefore the `database`?"),
   ).toEqual({ questionId: "q-1", label: "Why does a cache go…" });
   expect(practiceCanvasTarget.question("q-2", "Draw $x^2$.").label).toBe("Draw x^2.");
+  expect(
+    practiceCanvasTarget.question("q-3", "Sketch where a read-through cache sits.").label,
+  ).toBe("Where a read-through…");
 });

@@ -28,12 +28,13 @@ export const practiceCanvasTarget = {
     problemId,
     folder: sketch.slice(0, sketch.lastIndexOf("/")),
   }),
-  /** Labelled by the start of the question, in plain words. */
+  /** Labelled by the start of the question, in plain words, past a leading "Sketch" the tab already says. */
   question: (questionId: string, prompt: string) => {
     const words = prompt
       .replace(/[`*_#>$[\]()]/g, "")
       .replace(/\s+/g, " ")
-      .trim();
+      .trim()
+      .replace(/^sketch\s+(\S)/i, (_, first: string) => first.toUpperCase());
     return {
       questionId,
       label:
