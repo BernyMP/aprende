@@ -159,6 +159,18 @@ To practice, select the ideas you want and choose **Practice**. aprende starts a
 subject that taught them most recently, or another subject you pick, and the tutor starts posing
 problems on exactly those ideas.
 
+### Fixing your ideas
+
+Open an idea's **…** menu to **Edit** its name and wording or **Delete** it. Sessions often record
+the same idea twice: select both and choose **Merge**, then pick the one to keep. The others become
+part of it, with their sessions and reviews, and it shows what it **Includes**; **Unmerge** splits
+one back out. A merge never pushes back a review: the kept idea comes due no later than the
+earliest of those you have reviewed, and a copy you never reviewed changes nothing.
+
+**Undo** in the message that follows an edit, delete or merge reverses it. Deleted ideas leave the tutor's
+view and your reviews, and wait under **Deleted**, where **Restore** brings one back with its
+review schedule.
+
 ## Review
 
 Ideas you learned come back for review, spaced further apart each time you recall them. Bringing

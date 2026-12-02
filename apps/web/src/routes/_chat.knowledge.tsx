@@ -1,14 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { KnowledgePage } from "../components/learning/KnowledgePage";
+import { KnowledgePage, type KnowledgeSearch } from "../components/learning/KnowledgePage";
 
 export const Route = createFileRoute("/_chat/knowledge")({
-  validateSearch: (raw: Record<string, unknown>): { view?: "due" } =>
-    raw.view === "due" ? { view: "due" } : {},
+  validateSearch: (raw: Record<string, unknown>): KnowledgeSearch => ({
+    ...(raw.view === "due" || raw.view === "deleted" ? { view: raw.view } : {}),
+    ...(typeof raw.subject === "string" && raw.subject !== "" ? { subject: raw.subject } : {}),
+  }),
   component: KnowledgeRoute,
 });
 
 function KnowledgeRoute() {
-  const { view } = Route.useSearch();
-  return <KnowledgePage dueOnly={view === "due"} />;
+  return <KnowledgePage {...Route.useSearch()} />;
 }

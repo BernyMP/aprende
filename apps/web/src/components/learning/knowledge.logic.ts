@@ -10,7 +10,10 @@ import {
 import { foldSearchQuery } from "@aprende/shared/paletteSearch";
 
 /** Every word must appear in the name or statement, ignoring case and accents. */
-export function propositionMatches(proposition: LearningProposition, query: string): boolean {
+export function propositionMatches(
+  proposition: Pick<LearningProposition, "name" | "statement">,
+  query: string,
+): boolean {
   const haystack = foldSearchQuery(`${proposition.name} ${proposition.statement}`);
   return foldSearchQuery(query)
     .split(" ")
@@ -117,3 +120,36 @@ export const reviewIdeasLabel = (due: number) => {
 /** Minutes for one review session of these, rounded up, at least one. */
 export const reviewMinutes = (due: number, secondsPerIdea: number) =>
   Math.max(1, Math.ceil((Math.min(due, LEARNING_REVIEW_BATCH_SIZE) * secondsPerIdea) / 60));
+
+/** The subject the page keeps to: the one in the URL while it is still listed, else every one. */
+export function knowledgeSubject(
+  requested: string | undefined,
+  subjects: ReadonlyArray<{ readonly id: string }>,
+): string | null {
+  return requested !== undefined && subjects.some((subject) => subject.id === requested)
+    ? requested
+    : null;
+}
+
+/** Whether a session in `subject` taught the idea; every idea is in no subject at all. */
+export function taughtInSubject(
+  proposition: Pick<LearningProposition, "sourceThreadIds">,
+  subject: string | null,
+  sessions: ReadonlyArray<LearningKnowledgeSession>,
+): boolean {
+  if (subject === null) return true;
+  const sourceIds = new Set(proposition.sourceThreadIds);
+  return sessions.some(
+    (session) => session.projectId === subject && sourceIds.has(session.threadId),
+  );
+}
+
+/** The idea a merge keeps unless the learner picks another: the one recorded first, and of those recorded together the first listed. */
+export function defaultKeepId(
+  selection: ReadonlyArray<Pick<LearningProposition, "id" | "createdAt">>,
+): string | null {
+  return (
+    selection.toSorted((left, right) => left.createdAt.localeCompare(right.createdAt))[0]?.id ??
+    null
+  );
+}
