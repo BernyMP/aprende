@@ -5,7 +5,12 @@ import { scopeThreadRef } from "@aprende/client-runtime/environment";
 import type { EnvironmentId, LearningProblemCanvasView } from "@aprende/contracts";
 import { CaptureUpdateAction, Excalidraw, getSceneVersion } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
-import type { AppState, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
+import type {
+  AppState,
+  BinaryFiles,
+  ExcalidrawImperativeAPI,
+  ExcalidrawProps,
+} from "@excalidraw/excalidraw/types";
 import {
   type DragEvent,
   type KeyboardEvent,
@@ -201,6 +206,16 @@ const blockFileDrop = (event: DragEvent) => {
   event.stopPropagation();
 };
 
+/**
+ * Pictures, embeds, links and file data stay off the canvas. A pasted image file never gets here:
+ * with the image tool off, Excalidraw refuses it first.
+ */
+const allowPaste: NonNullable<ExcalidrawProps["onPaste"]> = (data) =>
+  Object.keys(data.files ?? {}).length === 0 &&
+  !(data.elements ?? []).some(
+    (element) => element.link || ["image", "embeddable", "iframe"].includes(element.type),
+  );
+
 const mac = isMacPlatform(navigator.platform);
 const blockHiddenShortcut = (event: KeyboardEvent) => {
   if (isEditableFocused(event.target) || !hiddenCanvasShortcut(event, mac)) return;
@@ -392,7 +407,7 @@ function Drawing(props: {
           }}
           initialData={initialData}
           onChange={onChange}
-          onPaste={(_data, event) => (event?.clipboardData?.files.length ?? 0) === 0}
+          onPaste={allowPaste}
           theme={theme}
           viewModeEnabled={readOnly || props.submitting}
           zenModeEnabled={false}

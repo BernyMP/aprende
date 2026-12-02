@@ -85,7 +85,13 @@ export interface CanvasScene {
 /** A saved sketch as Excalidraw restores it; throws when it is not a scene. */
 export function parseScene(contents: string): CanvasScene {
   const restored = restore(JSON.parse(contents), null, null);
-  return { elements: restored.elements, files: restored.files };
+  // Links are not wanted on the canvas: one in a saved sketch would open another page on a click.
+  return {
+    elements: restored.elements.map((element) =>
+      element.link === null ? element : { ...element, link: null },
+    ),
+    files: restored.files,
+  };
 }
 
 /**

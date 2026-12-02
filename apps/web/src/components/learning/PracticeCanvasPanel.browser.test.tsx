@@ -32,8 +32,10 @@ vi.mock(import("./practiceCanvasSketch"), async (original) => ({
   readSketch: async () => h.sketch,
 }));
 
-import PracticeCanvasPanel from "./PracticeCanvasPanel";
-import { flushSketch, setSketchSubmitting } from "./practiceCanvasSketch";
+import { flushSketch, loadPracticeCanvasPanel, setSketchSubmitting } from "./practiceCanvasSketch";
+
+// As the app loads it, so Excalidraw finds its fonts in the app's folder.
+const { default: PracticeCanvasPanel } = await loadPracticeCanvasPanel();
 
 const canvas: LearningProblemCanvasView = {
   background: "grid",
@@ -55,7 +57,12 @@ interface SceneElement {
   readonly isDeleted: boolean;
   readonly x: number;
   readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly link?: string | null;
+  readonly fontSize?: number;
   readonly text?: string;
+  readonly originalText?: string;
   readonly points?: ReadonlyArray<readonly [number, number]>;
   readonly startBinding?: { readonly elementId: string } | null;
 }
@@ -71,6 +78,8 @@ interface App {
     readonly multiElement: unknown;
     readonly contextMenu: unknown;
     readonly currentItemFontSize: number;
+    readonly showHyperlinkPopup: unknown;
+    readonly errorMessage: unknown;
   };
   readonly scene: { readonly getNonDeletedElements: () => ReadonlyArray<SceneElement> };
 }
@@ -120,7 +129,8 @@ async function mount(status = "open", sketch: string | null = null) {
     y: (y + app.state.scrollY) * app.state.zoom.value,
   });
   const find = (id: string) => app.scene.getNonDeletedElements().find((entry) => entry.id === id);
-  const lastSaved = () => JSON.parse(h.saves.at(-1)!) as { elements: Array<SceneElement> };
+  const lastSaved = () =>
+    JSON.parse(h.saves.at(-1)!) as { elements: Array<SceneElement>; files: object };
   const environment = stack.move();
   return {
     screen,
@@ -271,6 +281,83 @@ it("keeps Excalidraw's chrome, a dropped file and an oversize save away from the
   await userEvent.keyboard("{Escape}");
   await expect.element(page.getByText(/too large to save/)).toBeVisible();
   expect(h.saves).toHaveLength(opened);
+});
+
+it("adds no link by key or style panel, and opens none a saved sketch carries", async () => {
+  let starter: string;
+  {
+    await using canvasPanel = await mount();
+    starter = h.saves[0]!;
+    await canvasPanel.click(480, 80);
+    const button = await vi.waitFor(() =>
+      canvasPanel.screen.container.querySelector('button[aria-label="Add link"]'),
+    );
+    expect(button).not.toBeVisible();
+    for (const keys of ["{Control>}k{/Control}", "{Meta>}k{/Meta}"]) {
+      await userEvent.keyboard(keys);
+      expect(canvasPanel.app.state.showHyperlinkPopup).toBe(false);
+    }
+  }
+  const linked = JSON.parse(starter) as { elements: Array<{ id: string; link: string | null }> };
+  linked.elements.find((entry) => entry.id === "b")!.link = "https://example.com/";
+  await using canvasPanel = await mount("submitted", JSON.stringify(linked));
+  using open = vi.spyOn(window, "open").mockReturnValue(null);
+  // A view-only canvas opens an element's link on a click anywhere on it.
+  await canvasPanel.click(480, 80);
+  expect(open).not.toHaveBeenCalled();
+});
+
+it("pastes text as plain text, and no picture, embed, link or file data", async () => {
+  await using canvasPanel = await mount();
+  await canvasPanel.click(600, 500);
+  canvasPanel.focus();
+  const paste = (type: string, value: string | File) => {
+    const data = new DataTransfer();
+    if (typeof value === "string") data.setData(type, value);
+    else data.items.add(value);
+    document.activeElement!.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+  };
+  const box = { x: 0, y: 0, width: 40, height: 40 };
+  const elements = (...entries: Array<object>) =>
+    JSON.stringify({ type: "excalidraw/clipboard", elements: entries, files: {} });
+  paste("text/plain", elements({ ...box, id: "linked", type: "rectangle", link: "https://a.b/" }));
+  paste("text/plain", elements({ ...box, id: "image", type: "image", fileId: "f" }));
+  paste(
+    "text/plain",
+    JSON.stringify({
+      type: "excalidraw/clipboard",
+      elements: [{ ...box, id: "picture", type: "rectangle" }],
+      files: { f: { id: "f", mimeType: "image/png", dataURL: "data:image/png;base64,AA==" } },
+    }),
+  );
+  const url = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
+  paste("text/plain", url);
+  paste("text/plain", "graph TD\nA-->B");
+  await vi.waitFor(() => expect(canvasPanel.lastSaved().elements).toHaveLength(9));
+  const pasted = canvasPanel.lastSaved().elements.slice(6);
+  expect(
+    pasted.map(({ type, originalText, link, fontSize }) => ({
+      type,
+      originalText,
+      link,
+      fontSize,
+    })),
+  ).toEqual(
+    [url, "graph TD", "A-->B"].map((originalText) => ({
+      type: "text",
+      originalText,
+      link: null,
+      fontSize: 28,
+    })),
+  );
+
+  // Last, since Excalidraw's notice that pictures are off covers the canvas.
+  paste("", new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" }));
+  await vi.waitFor(() => expect(canvasPanel.app.state.errorMessage).toBeTruthy());
+  expect(canvasPanel.app.scene.getNonDeletedElements()).toHaveLength(9);
+  expect(canvasPanel.lastSaved().files).toEqual({});
 });
 
 it("says when a save failed until a later one lands", async () => {
