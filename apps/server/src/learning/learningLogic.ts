@@ -493,7 +493,11 @@ const isGridCell = (value: number | undefined, from: number) =>
   value >= from &&
   value < LEARNING_CANVAS_GRID_CELLS + from;
 
-const droppedSize = (element: { readonly id: string; readonly w?: number; readonly h?: number }) =>
+const droppedSize = (element: {
+  readonly id: string;
+  readonly w?: number | undefined;
+  readonly h?: number | undefined;
+}) =>
   `${(["w", "h"] as const).filter((side) => element[side] !== undefined).join(" and ")} from "${element.id}"`;
 
 /**

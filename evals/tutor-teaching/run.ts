@@ -326,7 +326,7 @@ interface SampleResult {
   readonly reason: string;
   readonly turns: ReadonlyArray<Turn>;
   readonly costUsd: number;
-  readonly typedWords?: ReturnType<typeof typedWordsVerdict>;
+  readonly typedWords?: ReturnType<typeof typedWordsVerdict> | undefined;
   readonly error?: string;
 }
 
