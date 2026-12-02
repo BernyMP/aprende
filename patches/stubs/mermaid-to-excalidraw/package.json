@@ -1,5 +1,5 @@
 {
-  "name": "@excalidraw/mermaid-to-excalidraw",
+  "name": "@aprende/mermaid-to-excalidraw-stub",
   "version": "2.2.2",
   "private": true,
   "description": "Stands in for Excalidraw's mermaid converter, which the practice canvas does not use.",
