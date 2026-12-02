@@ -259,6 +259,39 @@ describe("thread undo shortcut", () => {
   });
 });
 
+describe("practice canvas shortcuts", () => {
+  const press = (key: string, shiftKey = false) => event({ key, ctrlKey: true, shiftKey });
+  it.each([
+    // Excalidraw's duplicate, layer order, save, undo and ungroup.
+    ["d", false, "diff.toggle"],
+    ["[", false, "navigation.back"],
+    ["]", false, "navigation.forward"],
+    ["[", true, "thread.previous"],
+    ["]", true, "thread.next"],
+    ["s", false, "composer.stash"],
+    ["z", false, "thread.undo"],
+    ["g", true, "composer.branch"],
+  ] as const)("leaves ctrl+%s (shift %s) to a focused canvas", (key, shift, command) => {
+    const resolve = (canvasFocus: boolean) =>
+      resolveShortcutCommand(press(key, shift), DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Win32",
+        context: { canvasFocus },
+      });
+    assert.isNull(resolve(true));
+    assert.strictEqual(resolve(false), command);
+  });
+
+  it("keeps app shortcuts the canvas has no use for", () => {
+    assert.strictEqual(
+      resolveShortcutCommand(press("k"), DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Win32",
+        context: { canvasFocus: true },
+      }),
+      "commandPalette.toggle",
+    );
+  });
+});
+
 describe("split/new/close terminal shortcuts", () => {
   it("supports when expressions", () => {
     const keybindings = compile([

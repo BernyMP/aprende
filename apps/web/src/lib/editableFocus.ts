@@ -14,3 +14,8 @@ export function isEditableFocused(target: EventTarget | null = document.activeEl
   while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
   return element !== null && element.closest(EDITABLE_SELECTOR) !== null;
 }
+
+/** Whether keys go to a practice canvas, which keeps its own editing shortcuts. */
+export function isCanvasFocused(target: EventTarget | null = document.activeElement): boolean {
+  return target instanceof Element && target.closest("[data-practice-canvas]") !== null;
+}

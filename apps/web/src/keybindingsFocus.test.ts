@@ -11,11 +11,14 @@ function setupFocus() {
   const focus = vi
     .spyOn(editableFocus, "isEditableFocused")
     .mockImplementation((target) => target === editor);
+  const canvas = vi.spyOn(editableFocus, "isCanvasFocused").mockReturnValue(false);
   return {
     editor,
     other,
+    canvas,
     [Symbol.dispose]() {
       focus.mockRestore();
+      canvas.mockRestore();
       vi.unstubAllGlobals();
     },
   };
@@ -87,6 +90,16 @@ describe("editable shortcut conditions", () => {
         context: { editableFocus: true },
       }),
     ).toBeNull();
+  });
+
+  it("reads canvas focus from the key's target", () => {
+    using focus = setupFocus();
+    focus.canvas.mockImplementation((target) => target === focus.other);
+    const rules = bindings("commandPalette.toggle", "!canvasFocus");
+    expect(resolveShortcutCommand(keydown(focus.other), rules, { platform: "Linux" })).toBeNull();
+    expect(resolveShortcutCommand(keydown(focus.editor), rules, { platform: "Linux" })).toBe(
+      "commandPalette.toggle",
+    );
   });
 
   it("keeps shortcuts without an editable-focus condition active while editing", () => {
