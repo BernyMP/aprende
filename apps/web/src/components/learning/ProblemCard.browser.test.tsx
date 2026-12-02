@@ -5,6 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { shouldTypeToFocusComposer } from "../chat/composerFocusRedirect";
 
 const state = vi.hoisted(() => ({
   command: undefined as undefined | ((call: { readonly input: unknown }) => Promise<unknown>),
@@ -63,6 +64,23 @@ const renderCard = (id: string, width: number) => {
     { container },
   );
 };
+
+/**
+ * Whether the chat would type a key pressed now into its composer. Its listener runs on the
+ * window in the capture phase, before any handler in the card, so focus must be on a control.
+ */
+function keyReachesChat() {
+  let reaches = false;
+  const listen = (event: KeyboardEvent) => {
+    reaches = shouldTypeToFocusComposer(event);
+  };
+  window.addEventListener("keydown", listen, true);
+  (document.activeElement ?? document.body).dispatchEvent(
+    new KeyboardEvent("keydown", { key: "x", repeat: true, bubbles: true, cancelable: true }),
+  );
+  window.removeEventListener("keydown", listen, true);
+  return reaches;
+}
 
 const submitted = (problemId: string, picks: ReadonlyArray<number | null>) =>
   expect.objectContaining({
@@ -153,8 +171,13 @@ it("asks one item at a time on a narrow card, then reviews the picks", async () 
   // plain element, the chat's type-to-focus would take the digit.
   await first.getByRole("radio", { name: "Of the cloud" }).click();
   await expect.element(second.getByRole("radio", { name: "In the cloud" })).toHaveFocus();
+  expect(keyReachesChat()).toBe(false);
   await userEvent.keyboard("2");
-  await expect.element(screen.getByRole("heading", { name: "Check your picks" })).toHaveFocus();
+  // The last pick opens the review with focus on that item's Change, in the group the review's
+  // heading names: on the heading itself, the held key's repeats would reach the chat.
+  const review = screen.getByRole("group", { name: "Check your picks" });
+  await expect.element(review.getByRole("button", { name: "Change item 2" })).toHaveFocus();
+  expect(keyReachesChat()).toBe(false);
 
   // Changing a pick from the review goes back to the review; arrows reach I don't know.
   await screen.getByRole("button", { name: "Change item 2" }).click();
@@ -162,13 +185,13 @@ it("asks one item at a time on a narrow card, then reviews the picks", async () 
   await userEvent.keyboard("{ArrowDown}");
   await expect.element(second.getByRole("radio", { name: "I don't know" })).toHaveFocus();
   await userEvent.keyboard(" ");
-  await expect.element(screen.getByRole("heading", { name: "Check your picks" })).toHaveFocus();
+  await expect.element(review.getByRole("button", { name: "Change item 2" })).toHaveFocus();
   await expect.element(screen.getByRole("button", { name: "Item 2, I don't know" })).toBeVisible();
 
   // Two picks in one tick both land: the first moves on to the second item at once.
   await screen.getByRole("button", { name: "Item 1, Of the cloud" }).click();
   (first.getByRole("radio", { name: "In the cloud" }).element() as HTMLElement).click();
-  await expect.element(screen.getByRole("heading", { name: "Check your picks" })).toHaveFocus();
+  await expect.element(review.getByRole("button", { name: "Change item 1" })).toHaveFocus();
   await userEvent.click(submit);
 
   expect(command).toHaveBeenCalledWith(submitted("steps", [0, null]));
@@ -192,9 +215,12 @@ it("keeps focus on the same item when the card crosses the grid's width", async 
   await expect.element(screen.getByText("Answer 1 more to submit")).toBeVisible();
 });
 
-it("keeps focus in the card when a submit from the keyboard grades the match", async () => {
+it.each([
+  ["keeps focus in the card", false],
+  ["leaves focus the learner moved elsewhere", true],
+])("%s when a submit from the keyboard grades the match", async (_name, moveAway) => {
   setup();
-  const id = "submit-focus";
+  const id = `submit-focus-${moveAway}`;
   const container = document.createElement("div");
   container.style.width = "720px";
   const card = (view: LearningProblemView) => (
@@ -210,6 +236,9 @@ it("keeps focus in the card when a submit from the keyboard grades the match", a
   await screen.getByRole("radio", { name: "I don't know" }).last().click();
   (screen.getByRole("button", { name: "Submit" }).element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
+  const outside = document.body.appendChild(document.createElement("input"));
+  using _outside = { [Symbol.dispose]: () => outside.remove() };
+  if (moveAway) outside.focus();
 
   // The app grades a match at once; the open card, and the focused Submit with it, goes away.
   await screen.rerender(
@@ -229,5 +258,9 @@ it("keeps focus in the card when a submit from the keyboard grades the match", a
     }),
   );
   await expect.element(screen.getByText("1 of 2 right.")).toBeVisible();
-  expect(screen.container.contains(document.activeElement)).toBe(true);
+  if (moveAway) expect(document.activeElement).toBe(outside);
+  else
+    await expect
+      .element(screen.getByRole("group", { name: "Partly there 1 of 2 right." }))
+      .toHaveFocus();
 });

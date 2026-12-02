@@ -361,8 +361,9 @@ function OneAtATime(props: {
       pick?.();
       setMoved(next);
     });
+    // The review opens on the Change of the item just left, a control, for the same reason.
     (next.at === "review"
-      ? document.getElementById(reviewId)
+      ? document.getElementById(`${reviewId}-change-${step.at}`)
       : document.querySelector<HTMLElement>(`#${choicesId} [role="radio"][tabindex="0"]`)
     )?.focus();
   };
@@ -429,13 +430,8 @@ function OneAtATime(props: {
         </p>
       </div>
       {at === "review" ? (
-        <div>
-          <h3
-            id={reviewId}
-            tabIndex={-1}
-            data-match-focus
-            className="mb-2 font-semibold text-sm outline-none"
-          >
+        <div role="group" aria-labelledby={reviewId}>
+          <h3 id={reviewId} className="mb-2 font-semibold text-sm">
             Check your picks
           </h3>
           <ol className="divide-y rounded-xl border text-sm">
@@ -455,6 +451,8 @@ function OneAtATime(props: {
                   </span>
                   <span className="ms-auto flex items-center gap-1.5">
                     <Button
+                      id={`${reviewId}-change-${index}`}
+                      data-match-focus={index === 0 ? "" : undefined}
                       type="button"
                       size="xs"
                       variant="ghost"

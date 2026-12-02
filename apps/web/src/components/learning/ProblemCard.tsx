@@ -8,7 +8,7 @@ import {
 } from "@aprende/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { FolderOpenIcon, PlayIcon, SquareTerminalIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -46,9 +46,6 @@ interface WorkDraft {
 
 // The timeline unmounts rows scrolled out of view; keep unsent work until it is submitted.
 const workDrafts = new Map<string, WorkDraft>();
-// Matches graded while focus was in their card; the graded outcome takes focus when it mounts,
-// since the open card it was in, Submit included, goes away.
-const focusOutcome = new Set<string>();
 // And keep the last check run of each problem, for the same reason.
 const lastRuns = new Map<string, LearningCheckRun>();
 
@@ -60,6 +57,17 @@ export function ProblemCard(props: {
   readonly onNextProblem: (() => Promise<void>) | undefined;
 }) {
   const { problem } = props;
+  // Set when a match is submitted with focus in this card: the open card, Submit included, goes
+  // away, so the graded outcome takes focus when it mounts.
+  const outcomeFocus = useRef(false);
+  const holdOutcomeFocus = (hold: boolean) => {
+    outcomeFocus.current = hold;
+  };
+  const takeOutcomeFocus = () => {
+    const held = outcomeFocus.current;
+    outcomeFocus.current = false;
+    return held;
+  };
   return (
     <section
       className={cn(
@@ -96,6 +104,7 @@ export function ProblemCard(props: {
           problem={problem}
           threadRef={props.threadRef}
           markdownCwd={props.markdownCwd}
+          holdOutcomeFocus={holdOutcomeFocus}
         />
       ) : problem.status === "submitted" ? (
         <div className="mt-3 flex flex-col gap-3 text-sm">
@@ -107,6 +116,7 @@ export function ProblemCard(props: {
           problem={problem}
           markdownCwd={props.markdownCwd}
           onNextProblem={props.onNextProblem}
+          takeOutcomeFocus={takeOutcomeFocus}
         />
       ) : (
         <div className="mt-3 flex flex-col gap-2 text-sm">
@@ -339,6 +349,7 @@ function OpenProblem(props: {
   readonly problem: LearningProblemView;
   readonly threadRef: ScopedThreadRef;
   readonly markdownCwd: string | undefined;
+  readonly holdOutcomeFocus: (hold: boolean) => void;
 }) {
   const { problem } = props;
   const [draft, setDraftState] = useState<WorkDraft>(
@@ -387,7 +398,7 @@ function OpenProblem(props: {
       match !== null &&
       document.activeElement?.closest(`[data-problem="${CSS.escape(problem.id)}"]`)
     )
-      focusOutcome.add(problem.id);
+      props.holdOutcomeFocus(true);
     setPending(true);
     if (!gaveUp && !(await saveWorkspace(props.threadRef, props.markdownCwd, problem.workspace))) {
       setPending(false);
@@ -410,7 +421,7 @@ function OpenProblem(props: {
       },
     });
     if (result._tag === "Failure") {
-      focusOutcome.delete(problem.id);
+      props.holdOutcomeFocus(false);
       setPending(false);
     } else workDrafts.delete(problem.id);
   };
@@ -523,6 +534,8 @@ function ConcludedProblem(props: {
   readonly problem: LearningProblemView;
   readonly markdownCwd: string | undefined;
   readonly onNextProblem: (() => Promise<void>) | undefined;
+  /** Whether the card held focus at submit; clears it. */
+  readonly takeOutcomeFocus: () => boolean;
 }) {
   const { problem } = props;
   const [asked, setAsked] = useState(false);
@@ -541,19 +554,32 @@ function ConcludedProblem(props: {
     <span className="text-muted-foreground text-xs">You'll get another try later.</span>
   ) : null;
   const badge = <Badge variant={outcome.variant}>{outcome.label}</Badge>;
+  const outcomeId = `${problem.id}-outcome`;
+  const verdictId = `${problem.id}-verdict`;
   return (
     <div className="mt-3 flex flex-col gap-3 text-sm">
       {graded ? (
         <div
           ref={(element) => {
-            if (element !== null && focusOutcome.delete(problem.id))
+            if (element === null || !props.takeOutcomeFocus()) return;
+            // Only if focus fell to the page: not if the learner moved it on while grading ran.
+            const active = document.activeElement;
+            if (
+              active === null ||
+              active.contains(element) ||
+              element.closest("section")?.contains(active)
+            )
               element.focus({ preventScroll: true });
           }}
+          role="group"
+          aria-labelledby={`${outcomeId} ${verdictId}`}
           tabIndex={-1}
           className="flex flex-wrap items-center gap-x-2.5 gap-y-1 outline-none"
         >
-          {badge}
-          <span className="font-semibold">
+          <Badge id={outcomeId} variant={outcome.variant}>
+            {outcome.label}
+          </Badge>
+          <span id={verdictId} className="font-semibold">
             <LabelMarkdown text={conclusion.verdict} />
           </span>
           {retest}
