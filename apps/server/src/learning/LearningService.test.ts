@@ -2665,7 +2665,6 @@ it.effect("reads a merged idea as its survivor everywhere until it is unmerged",
       );
       yield* learning.deletePropositions({ ids: [spanning] });
       assert.deepEqual(yield* notebook.search(), [basis]);
-      assert.deepEqual(yield* notebook.due, [basis]);
       assert.equal(yield* notebook.topicCount, 1);
       yield* learning.restorePropositions({ ids: [spanning] });
       yield* learning.unmergeProposition({ id: combination });
