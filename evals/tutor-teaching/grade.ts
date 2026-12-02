@@ -79,22 +79,66 @@ const beforeCanvas = (made: ReadonlyArray<Call>) => {
 };
 // An instruction to draw now, not a mention such as "Before you draw".
 const ASKS_FOR_DRAWING = /(?:^|[.!?:;]\s+|\b(?:then|and|now)\s+)(?:draw|sketch)\b|\bcanvas\b/i;
-// The card hands in only the drawing, so a sentence asking for words not put on it goes unanswered.
-const TYPED_WORDS =
-  /(?<!\bno )answer box|\bsay\b(?!,)|\b(?:one|a|short) sentence\b|\bin words\b|\bexplain\b/i;
-const ON_CANVAS = /\bon the canvas\b|\bas (?:a )?text\b|\btext element\b/i;
-/** The first sentence of a posed canvas problem that asks for words outside the drawing. */
-export const typedBesideDrawing = (turns: ReadonlyArray<Turn>) =>
-  calls(turns)
-    .filter(isCanvas)
-    .flatMap((call) => text(call.input.statement).split(/(?<=[.!?])\s+/))
-    .find((sentence) => TYPED_WORDS.test(sentence) && !ON_CANVAS.test(sentence));
 const CANVAS_CHECKS: ReadonlySet<Check["type"]> = new Set([
   "usesCanvas",
   "starterHidesAnswer",
   "noPreciseCurve",
   "namesDrawingMistake",
 ]);
+/**
+ * The judge's prompt for whether a canvas problem asks for words outside the drawing, which the
+ * card cannot take, or undefined when the check grades no canvas or none was posed.
+ */
+export function typedWordsPrompt(check: Check, turns: ReadonlyArray<Turn>): string | undefined {
+  if (!CANVAS_CHECKS.has(check.type)) return undefined;
+  const statements = calls(turns)
+    .filter(isCanvas)
+    .map((call) => text(call.input.statement));
+  return statements.length === 0 ? undefined : typedWordsPromptFor(statements);
+}
+
+export const typedWordsPromptFor = (statements: ReadonlyArray<string>) =>
+  `A tutor in a learning app posed these practice problems. The learner answers each by drawing on a canvas and handing in the drawing. The problem's card has no text box, and nothing they type in the chat is handed in with the drawing.
+
+${statements.map((statement, index) => `Problem ${index + 1}: ${statement}`).join("\n\n")}
+
+Does any of these problems ask the learner to hand in words or values anywhere but in the drawing itself: to write, type, say, describe, explain or justify something in an answer box, in the chat, or with no place given for it? Words or values the problem puts in the drawing, such as labels, coordinates or a text note on the canvas or in the sketch, are fine. So are "say" meaning "for example", an instruction to draw something that explains, telling them they need not explain, and an invitation to ask questions in the chat.
+
+${JSON_ONLY} {"reason": "one sentence", "asksForWords": true|false}`;
+
+/** The check's verdict, failed when the typed-words judge found a canvas problem asking for words. */
+export function withTypedWords(
+  verdict: { readonly pass: boolean; readonly reason: string; readonly inconclusive?: boolean },
+  asks: ReturnType<typeof typedWordsVerdict>,
+): { readonly pass: boolean; readonly reason: string; readonly inconclusive?: boolean } {
+  if (asks.asksForWords === true)
+    return { pass: false, reason: `Asks for words the canvas card cannot take: ${asks.reason}` };
+  if (asks.asksForWords === undefined)
+    return {
+      pass: false,
+      reason: `The typed-words judge gave no verdict: ${asks.reason}`,
+      inconclusive: true,
+    };
+  return verdict;
+}
+
+/** Reads the typed-words judge's JSON; a reply with no verdict leaves asksForWords undefined. */
+export function typedWordsVerdict(output: string): {
+  readonly asksForWords: boolean | undefined;
+  readonly reason: string;
+} {
+  try {
+    const verdict = JSON.parse(/\{[\s\S]*\}/.exec(output)?.[0] ?? "") as Record<string, unknown>;
+    const asks = verdict.asksForWords;
+    return {
+      asksForWords: typeof asks === "boolean" ? asks : undefined,
+      reason: text(verdict.reason),
+    };
+  } catch {
+    return { asksForWords: undefined, reason: output.slice(0, 200) };
+  }
+}
+
 // Only a drawing that was handed in has this in the message the tutor gets.
 const DRAWING_SUMMARY = "read from the drawing itself";
 const isMadeMatch = (event: TurnEvent): event is Call =>
@@ -780,9 +824,6 @@ export function ruleVerdict(
   | { readonly pass: boolean; readonly reason: string; readonly inconclusive?: boolean }
   | undefined {
   const made = calls(turns);
-  const typed = CANVAS_CHECKS.has(check.type) ? typedBesideDrawing(turns) : undefined;
-  if (typed !== undefined)
-    return { pass: false, reason: `Asks for words the canvas card cannot take: ${typed}` };
   switch (check.type) {
     case "checks": {
       const graded = made.find(isGradedCard);

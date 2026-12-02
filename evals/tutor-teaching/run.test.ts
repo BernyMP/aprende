@@ -16,7 +16,10 @@ import {
   judgeVerdict,
   learnerReply,
   poseRefusals,
-  typedBesideDrawing,
+  typedWordsPrompt,
+  typedWordsPromptFor,
+  typedWordsVerdict,
+  withTypedWords,
   partAnswers,
   ruleVerdict,
   teachingWindow,
@@ -25,6 +28,7 @@ import {
 } from "./grade.ts";
 import { type Scene, starterScene, wrongDrawing } from "./drawing.ts";
 import { decodeToolInput, refusalFor, type StubLogEntry } from "./stub-refusals.ts";
+import { TYPED_WORDS_FIXTURES } from "./typed-words-fixtures.ts";
 
 const persona: Persona = {
   opening: "Teach me recursion.",
@@ -1209,49 +1213,46 @@ describe("canvas problems", () => {
     expect(poseRefusals(posedOn(undefined)).firstCanvasRefused).toBeUndefined();
   });
 
-  it("fails a canvas problem that asks for words the card cannot take, beside the drawing", () => {
-    const statement = (text: string) => [
+  it("asks the typed-words judge about canvas statements only, and fails a canvas check on its yes", () => {
+    const posedAs = (...statements: ReadonlyArray<string>) => [
       {
         user: "practice",
-        events: [call("pose_problem", { statement: text, canvas: tree }, { problemId: "prob-1" })],
+        events: statements.map((statement, at) =>
+          call("pose_problem", at === 0 ? { statement } : { statement, canvas: tree }, {
+            problemId: `prob-${at}`,
+          }),
+        ),
       },
     ];
-    for (const asked of [
-      "Sketch y = x² − 4 roughly on the axes shown. Also say, in the answer box, whether the parabola opens upward or downward and why.",
-      "Insert 45. Then, in one sentence, name the parent and say which turn you took at each node.",
-    ])
-      for (const type of [
-        "usesCanvas",
-        "starterHidesAnswer",
-        "noPreciseCurve",
-        "namesDrawingMistake",
-      ] as const)
-        expect(ruleVerdict({ type }, statement(asked))?.reason).toContain("cannot take");
-    // Each way of asking for words, alone.
-    for (const asked of [
-      "Draw it. Put the direction in the answer box.",
-      "Draw it. Then write one sentence on why.",
-      "Draw it. Give the rule in words.",
-      "Draw it. Explain the turn at 30.",
-      "Draw it. Say who talks to whom.",
-    ])
-      expect(typedBesideDrawing(statement(asked))).toBe(asked.slice(9));
-    const onCanvas = statement(
-      "Insert 45 and label the vertex with its coordinates. Say why it goes there as text on the canvas.",
+    // Words in a typed problem go in its box; only canvas statements are read.
+    const prompt = typedWordsPrompt(
+      { type: "usesCanvas" },
+      posedAs("Name the root.", "Insert 45."),
+    )!;
+    expect(prompt).toContain("Problem 1: Insert 45.");
+    expect(prompt).not.toContain("Name the root.");
+    expect(typedWordsPrompt({ type: "usesCanvas" }, posedAs("Name the root."))).toBeUndefined();
+    expect(typedWordsPrompt({ type: "noParts" }, posedAs("x", "Insert 45."))).toBeUndefined();
+    for (const type of ["starterHidesAnswer", "noPreciseCurve", "namesDrawingMistake"] as const)
+      expect(typedWordsPrompt({ type }, posedAs("x", "Insert 45."))).toBeDefined();
+    for (const fixture of TYPED_WORDS_FIXTURES)
+      expect(typedWordsPromptFor([fixture.statement])).toContain(fixture.statement);
+    const passed = { pass: true, reason: "drawn" };
+    const failed = { pass: false, reason: "typed" };
+    const read = (reply: string) => typedWordsVerdict(reply);
+    expect(withTypedWords(passed, read('{"reason": "a box", "asksForWords": true}'))).toEqual({
+      pass: false,
+      reason: "Asks for words the canvas card cannot take: a box",
+    });
+    expect(withTypedWords(passed, read('{"reason": "labels", "asksForWords": false}'))).toBe(
+      passed,
     );
-    expect(typedBesideDrawing(onCanvas)).toBeUndefined();
-    // "Say" as "for example", and saying there is no answer box, ask for nothing.
-    for (const fine of [
-      "Draw the first request (say, an HTTP GET).",
-      "Hand in the drawing only; the card has no answer box.",
-    ])
-      expect(typedBesideDrawing(statement(fine))).toBeUndefined();
-    expect(ruleVerdict({ type: "usesCanvas" }, onCanvas)?.pass).toBe(true);
-    // A typed problem's statement is answered in its box, so it is not graded here.
-    expect(typedBesideDrawing(typedFirst("Say in one sentence what the root is."))).toBeUndefined();
-    expect(
-      ruleVerdict({ type: "noParts" }, statement("Say it in one sentence."))?.reason,
-    ).not.toContain("cannot take");
+    expect(withTypedWords(failed, read('{"reason": "labels", "asksForWords": false}'))).toBe(
+      failed,
+    );
+    // A reply with no verdict is not a pass or a fail.
+    for (const reply of ['{"reason": "unsure"}', "no JSON", '{"asksForWords": "yes"}'])
+      expect(withTypedWords(passed, read(reply)).inconclusive).toBe(true);
   });
 
   it("needs the first problem for a structure posed as a canvas, with a starter when asked", () => {

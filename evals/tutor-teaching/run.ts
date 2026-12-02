@@ -35,6 +35,9 @@ import {
   learnerReply,
   poseRefusals,
   ruleVerdict,
+  typedWordsPrompt,
+  typedWordsVerdict,
+  withTypedWords,
   type Turn,
   type TurnEvent,
 } from "./grade.ts";
@@ -323,6 +326,7 @@ interface SampleResult {
   readonly reason: string;
   readonly turns: ReadonlyArray<Turn>;
   readonly costUsd: number;
+  readonly typedWords?: ReturnType<typeof typedWordsVerdict>;
   readonly error?: string;
 }
 
@@ -424,6 +428,15 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
       costUsd += judged.costUsd;
       verdict = judgeVerdict(entry.check, judged.text, turns);
     }
+    // A canvas card hands in only the drawing, so a statement asking for words elsewhere fails.
+    const typedPrompt = typedWordsPrompt(entry.check, turns);
+    let typedWords: ReturnType<typeof typedWordsVerdict> | undefined;
+    if (typedPrompt !== undefined) {
+      const judged = await judge(directory, typedPrompt);
+      costUsd += judged.costUsd;
+      typedWords = typedWordsVerdict(judged.text);
+      verdict = withTypedWords(verdict, typedWords);
+    }
     // A sample that never reached what the check grades counts as an error, not a fail.
     if ("inconclusive" in verdict && verdict.inconclusive === true)
       return {
@@ -436,6 +449,7 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
         reason: verdict.reason,
         turns,
         costUsd,
+        typedWords,
         error: verdict.reason,
       };
     return {
@@ -447,6 +461,7 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
       ...verdict,
       turns,
       costUsd,
+      typedWords,
     };
   } catch (error) {
     return {
@@ -522,6 +537,22 @@ if (refusalRows.length > 0)
     "| Case | Problems refused, any reason | First canvas pose refused, any reason | Reasons |",
     "| --- | --- | --- | --- |",
     ...refusalRows,
+  );
+const typedRows = selected.flatMap((entry) => {
+  const judged = results.flatMap((result) =>
+    result.case === entry.id && result.typedWords !== undefined ? [result.typedWords] : [],
+  );
+  if (judged.length === 0) return [];
+  const asks = judged.filter((typed) => typed.asksForWords === true).length;
+  const unread = judged.filter((typed) => typed.asksForWords === undefined).length;
+  return [`| ${entry.id} | ${asks}/${judged.length} | ${unread} |`];
+});
+if (typedRows.length > 0)
+  lines.push(
+    "",
+    "| Case | Canvas problems asking for words outside the drawing | Judge gave no verdict |",
+    "| --- | --- | --- |",
+    ...typedRows,
   );
 const cost = results.reduce((total, result) => total + result.costUsd, 0);
 const errors = results.filter((result) => result.error !== undefined);
