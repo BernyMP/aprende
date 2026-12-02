@@ -99,6 +99,8 @@ interface AppState {
   readonly cursorButton: string;
   readonly viewModeEnabled: boolean;
   readonly selectedElementsAreBeingDragged: boolean;
+  readonly editingLinearElement: unknown;
+  readonly selectedLinearElement: unknown;
 }
 /** Excalidraw's App, which the panel reaches only through its public API. */
 interface App {
@@ -176,6 +178,7 @@ async function mount(
     /** Draws the panel again, as when the problem it reads changes. */
     rerender: () => screen.rerender(panel()),
     click: (x: number, y: number) => userEvent.click(interactive, { position: at(x, y) }),
+    dblClick: (x: number, y: number) => userEvent.dblClick(interactive, { position: at(x, y) }),
     hover: (x: number, y: number) => userEvent.hover(interactive, { position: at(x, y) }),
     /** One step of a mouse gesture, without the waits a real one takes. */
     pointer: (type: "pointerdown" | "pointermove" | "pointerup", x: number, y: number) =>
@@ -220,7 +223,9 @@ async function mount(
 const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
 
 const arrowEnds = (arrow: SceneElement | undefined) =>
-  arrow?.points?.map(([x, y]) => [Math.round(arrow.x + x), Math.round(arrow.y + y)]);
+  arrow?.points?.map(
+    ([x, y]) => [Math.round(arrow.x + x), Math.round(arrow.y + y)] as [number, number],
+  );
 
 it("saves text still being typed when the page hides and when the canvas closes", async () => {
   await using canvasPanel = await mount();
@@ -454,6 +459,37 @@ it("keeps each fixed arrow on its route between its boxes, whatever moved it", a
   await deselect();
   await canvasPanel.drag([250, 80], [250, 560]);
   await settled("the arrow dragged");
+  await deselect();
+  // Its end dragged in the point editor, which stays open after the press ends.
+  const [start, finish] = [
+    arrowEnds(canvasPanel.find("ab"))![0]!,
+    arrowEnds(canvasPanel.find("ab"))!.at(-1)!,
+  ];
+  const middle = [(start[0] + finish[0]) / 2, (start[1] + finish[1]) / 2] as const;
+  await userEvent.keyboard(`{${mod}>}`);
+  await canvasPanel.dblClick(...middle);
+  await userEvent.keyboard(`{/${mod}}`);
+  await vi.waitFor(() => expect(canvasPanel.app.state.editingLinearElement).not.toBeNull());
+  await canvasPanel.drag(finish, [finish[0] + 120, finish[1] + 160]);
+  await settled("its end dragged in the point editor");
+  await deselect();
+  await deselect();
+  // Its end dragged on the selected arrow: it follows the pointer until the press ends.
+  await canvasPanel.click(...middle);
+  await vi.waitFor(() => expect(canvasPanel.app.state.selectedLinearElement).not.toBeNull());
+  const [endX, endY] = arrowEnds(canvasPanel.find("ab"))!.at(-1)!;
+  canvasPanel.pointer("pointermove", endX, endY);
+  canvasPanel.pointer("pointerdown", endX, endY);
+  for (const step of [40, 80]) {
+    canvasPanel.pointer("pointermove", endX + step, endY + step);
+    // To the nearest grid point.
+    await vi.waitFor(() => {
+      const [x, y] = arrowEnds(canvasPanel.find("ab"))!.at(-1)!;
+      expect(Math.hypot(x - endX - step, y - endY - step)).toBeLessThan(15);
+    });
+  }
+  canvasPanel.pointer("pointerup", endX + 80, endY + 80);
+  await settled("its end dragged on the selected arrow");
   await deselect();
   await userEvent.keyboard(`{${mod}>}a{/${mod}}`);
   await canvasPanel.drag([480, 380], [700, 200]);

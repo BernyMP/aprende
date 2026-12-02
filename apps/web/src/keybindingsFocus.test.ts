@@ -161,50 +161,61 @@ describe("a focused practice canvas", () => {
     },
   );
 
+  // Where Excalidraw takes each key: everywhere, or only on some platforms.
+  const MAC = ["MacIntel"];
+  const NOT_MAC = ["Linux x86_64", "Win32"];
+  const ALL = [...MAC, ...NOT_MAC];
   it.each([
-    ["mod+z", "z", "KeyZ"],
-    ["mod+shift+z", "Z", "KeyZ"],
-    ["mod+y", "y", "KeyY"],
-    ["mod+a", "a", "KeyA"],
-    ["mod+d", "d", "KeyD"],
-    ["mod+g", "g", "KeyG"],
-    ["mod+shift+g", "G", "KeyG"],
-    ["mod+[", "[", "BracketLeft"],
-    ["mod+]", "]", "BracketRight"],
-    ["mod+shift+[", "{", "BracketLeft"],
-    ["mod+shift+]", "}", "BracketRight"],
-    ["mod+alt+[", "[", "BracketLeft"],
-    ["mod+alt+]", "]", "BracketRight"],
-    ["mod+alt+c", "c", "KeyC"],
-    ["mod+alt+v", "v", "KeyV"],
-    ["mod+shift+arrowup", "ArrowUp", "ArrowUp"],
-    ["mod+shift+arrowdown", "ArrowDown", "ArrowDown"],
-    ["mod+shift+arrowleft", "ArrowLeft", "ArrowLeft"],
-    ["mod+shift+arrowright", "ArrowRight", "ArrowRight"],
-    ["mod+c", "c", "KeyC"],
-    ["mod+v", "v", "KeyV"],
-    ["mod+x", "x", "KeyX"],
-    ["mod+=", "=", "Equal"],
-    ["mod+-", "-", "Minus"],
-    ["mod+0", "0", "Digit0"],
-    ["mod+s", "s", "KeyS"],
+    ["mod+z", "z", "KeyZ", ALL],
+    ["mod+shift+z", "Z", "KeyZ", ALL],
+    ["mod+y", "y", "KeyY", ["Win32"]],
+    ["mod+a", "a", "KeyA", ALL],
+    ["mod+d", "d", "KeyD", ALL],
+    ["mod+g", "g", "KeyG", ALL],
+    ["mod+shift+g", "G", "KeyG", ALL],
+    ["mod+[", "[", "BracketLeft", ALL],
+    ["mod+]", "]", "BracketRight", ALL],
+    ["mod+shift+[", "{", "BracketLeft", NOT_MAC],
+    ["mod+shift+]", "}", "BracketRight", NOT_MAC],
+    ["mod+alt+[", "[", "BracketLeft", MAC],
+    ["mod+alt+]", "]", "BracketRight", MAC],
+    ["mod+alt+c", "c", "KeyC", ALL],
+    ["mod+alt+v", "v", "KeyV", ALL],
+    ["mod+shift+arrowup", "ArrowUp", "ArrowUp", ALL],
+    ["mod+shift+arrowdown", "ArrowDown", "ArrowDown", ALL],
+    ["mod+shift+arrowleft", "ArrowLeft", "ArrowLeft", ALL],
+    ["mod+shift+arrowright", "ArrowRight", "ArrowRight", ALL],
+    ["mod+c", "c", "KeyC", ALL],
+    ["mod+v", "v", "KeyV", ALL],
+    ["mod+x", "x", "KeyX", ALL],
+    ["mod+=", "=", "Equal", ALL],
+    ["mod+-", "-", "Minus", ALL],
+    ["mod+0", "0", "Digit0", ALL],
+    ["mod+s", "s", "KeyS", ALL],
   ] as const)(
-    "keeps %s for the canvas whatever command the app binds to it",
-    (key, character, code) => {
+    "keeps %s for the canvas whatever command the app binds to it, where Excalidraw uses it",
+    (key, character, code, kept) => {
       using focus = setupFocus();
       focus.canvas.mockImplementation((target) => target === focus.other);
       const rules = compileResolvedKeybindingsConfig([{ key, command: "diff.toggle" }]);
-      const event = (target: EventTarget) => ({
-        ...keydown(target),
-        key: character,
-        code,
-        shiftKey: key.includes("shift"),
-        altKey: key.includes("alt"),
-      });
-      expect(resolveShortcutCommand(event(focus.other), rules, { platform: "Linux" })).toBeNull();
-      expect(resolveShortcutCommand(event(new EventTarget()), rules, { platform: "Linux" })).toBe(
-        "diff.toggle",
-      );
+      for (const platform of ALL) {
+        const mac = MAC.includes(platform);
+        const event = (target: EventTarget) => ({
+          ...keydown(target),
+          key: character,
+          code,
+          ctrlKey: !mac,
+          metaKey: mac,
+          shiftKey: key.includes("shift"),
+          altKey: key.includes("alt"),
+        });
+        expect(resolveShortcutCommand(event(focus.other), rules, { platform }), platform).toBe(
+          (kept as ReadonlyArray<string>).includes(platform) ? null : "diff.toggle",
+        );
+        expect(resolveShortcutCommand(event(new EventTarget()), rules, { platform })).toBe(
+          "diff.toggle",
+        );
+      }
     },
   );
 

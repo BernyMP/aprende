@@ -21,6 +21,7 @@ import {
 } from "@aprende/shared/keybindings";
 import { isElectron } from "./env";
 import { isCanvasEditing, isEditableFocused } from "./lib/editableFocus";
+import { isWindowsPlatform } from "./lib/utils";
 import { projectScriptIdFromCommand } from "./projectScripts";
 
 export type { ShortcutModifierStateLike } from "@aprende/shared/keybindings";
@@ -170,22 +171,20 @@ function matchesCommandShortcut(
 /**
  * Keys a practice canvas being drawn on keeps whatever the bindings say: Excalidraw's undo and
  * redo, select all, duplicate, grouping, layer order, alignment, style copy, zoom and clipboard,
- * and save, which the canvas swallows. The palette's mod+k is not among them.
+ * and save, which the canvas swallows. Only those Excalidraw uses on the platform; the palette's
+ * mod+k is not among them.
  */
-const CANVAS_SHORTCUTS = [
+const canvasShortcuts = (keys: ReadonlyArray<string>) =>
+  keys.map((key) => parseKeybindingShortcut(key)!);
+const CANVAS_SHORTCUTS = canvasShortcuts([
   "mod+z",
   "mod+shift+z",
-  "mod+y",
   "mod+a",
   "mod+d",
   "mod+g",
   "mod+shift+g",
   "mod+[",
   "mod+]",
-  "mod+shift+[",
-  "mod+shift+]",
-  "mod+alt+[",
-  "mod+alt+]",
   "mod+alt+c",
   "mod+alt+v",
   "mod+shift+arrowup",
@@ -199,7 +198,16 @@ const CANVAS_SHORTCUTS = [
   "mod+-",
   "mod+0",
   "mod+s",
-].map((key) => parseKeybindingShortcut(key)!);
+]);
+// Send to back and bring to front, then redo's second key.
+const MAC_CANVAS_SHORTCUTS = canvasShortcuts(["mod+alt+[", "mod+alt+]"]);
+const OTHER_CANVAS_SHORTCUTS = canvasShortcuts(["mod+shift+[", "mod+shift+]"]);
+const WINDOWS_CANVAS_SHORTCUTS = canvasShortcuts(["mod+y"]);
+const canvasShortcutsOn = (platform: string) => [
+  ...CANVAS_SHORTCUTS,
+  ...(isMacPlatform(platform) ? MAC_CANVAS_SHORTCUTS : OTHER_CANVAS_SHORTCUTS),
+  ...(isWindowsPlatform(platform) ? WINDOWS_CANVAS_SHORTCUTS : []),
+];
 
 export function resolveShortcutCommand(
   event: ShortcutEventLike,
@@ -214,7 +222,9 @@ export function resolveShortcutCommand(
   if (
     typeof document !== "undefined" &&
     isCanvasEditing(event.target ?? document.activeElement) &&
-    CANVAS_SHORTCUTS.some((shortcut) => matchesKeybindingShortcut(event, shortcut, platform))
+    canvasShortcutsOn(platform).some((shortcut) =>
+      matchesKeybindingShortcut(event, shortcut, platform),
+    )
   ) {
     return null;
   }

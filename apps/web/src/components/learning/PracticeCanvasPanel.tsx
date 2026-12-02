@@ -203,7 +203,10 @@ function CanvasEditor(props: {
   );
 }
 
-/** Excalidraw reports every pointer move of a gesture; fixed elements are put back after it. */
+/**
+ * Excalidraw reports every pointer move of a gesture; fixed elements are put back after it. With
+ * the point editor open, only its own drag flag is cleared when the press ends.
+ */
 const gestureUnderWay = (appState: AppState) =>
   appState.newElement !== null ||
   appState.resizingElement !== null ||
@@ -212,7 +215,7 @@ const gestureUnderWay = (appState: AppState) =>
   appState.selectedElementsAreBeingDragged ||
   appState.isResizing ||
   appState.isRotating ||
-  appState.selectedLinearElement?.isDragging === true;
+  (appState.editingLinearElement ?? appState.selectedLinearElement)?.isDragging === true;
 
 /** How long a drawing waits to be saved while a gesture, or a text being typed, goes on. */
 const GESTURE_SAVE_MS = 1000;
