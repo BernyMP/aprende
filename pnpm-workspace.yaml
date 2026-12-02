@@ -148,7 +148,8 @@ patchedDependencies:
   node-pty@1.2.0-beta.15: patches/node-pty@1.2.0-beta.15.patch
   app-builder-lib@26.16.1: patches/app-builder-lib@26.16.1.patch
   # Ends the laser-pointer trail's animation-frame loop when nobody else is drawing; unpatched it
-  # runs every frame for as long as the canvas is open.
+  # runs every frame for as long as the canvas is open. Also drops the font loader's fallback to
+  # Excalidraw's CDN, so fonts come only from the app's own folder.
   "@excalidraw/excalidraw@0.18.1": patches/@excalidraw__excalidraw@0.18.1.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is

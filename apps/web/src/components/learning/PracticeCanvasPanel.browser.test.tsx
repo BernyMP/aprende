@@ -3,10 +3,12 @@ import "~/index.css";
 import { EnvironmentId, ThreadId, type LearningProblemCanvasView } from "@aprende/contracts";
 import { summarizeCanvasScene } from "@aprende/shared/canvasScene";
 import { routeArrow } from "@aprende/shared/canvasStarter";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@aprende/shared/keybindings";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { fakeTimers, render, stubGlobal } from "../../../test/render";
+import { registerCommands } from "../../shortcuts/dispatcher";
 
 const h = vi.hoisted(() => ({
   sketch: null as null | { contents: string },
@@ -68,27 +70,40 @@ interface SceneElement {
   readonly points?: ReadonlyArray<readonly [number, number]>;
   readonly startBinding?: { readonly elementId: string } | null;
   readonly elbowed?: boolean;
+  readonly locked?: boolean;
+}
+interface AppState {
+  readonly zoom: { readonly value: number };
+  readonly scrollX: number;
+  readonly scrollY: number;
+  readonly openDialog: { readonly name: string } | null;
+  readonly openSidebar: { readonly name: string } | null;
+  readonly openMenu: string | null;
+  readonly stats: { readonly open: boolean };
+  readonly pasteDialog: { readonly shown: boolean };
+  readonly activeTool: { readonly type: string; readonly locked: boolean };
+  readonly editingTextElement: unknown;
+  readonly multiElement: unknown;
+  readonly contextMenu: unknown;
+  readonly currentItemFontSize: number;
+  readonly showHyperlinkPopup: false | string;
+  readonly errorMessage: unknown;
+  readonly toast: unknown;
+  readonly cursorButton: string;
+  readonly viewModeEnabled: boolean;
+  readonly selectedElementsAreBeingDragged: boolean;
 }
 /** Excalidraw's App, which the panel reaches only through its public API. */
 interface App {
-  readonly state: {
-    readonly zoom: { readonly value: number };
-    readonly scrollX: number;
-    readonly scrollY: number;
-    readonly openDialog: unknown;
-    readonly openSidebar: unknown;
-    readonly activeTool: { readonly type: string };
-    readonly editingTextElement: unknown;
-    readonly multiElement: unknown;
-    readonly contextMenu: unknown;
-    readonly currentItemFontSize: number;
-    readonly showHyperlinkPopup: unknown;
-    readonly errorMessage: unknown;
-    readonly cursorButton: string;
-    readonly viewModeEnabled: boolean;
-    readonly selectedElementsAreBeingDragged: boolean;
-  };
+  readonly state: AppState;
   readonly scene: { readonly getNonDeletedElements: () => ReadonlyArray<SceneElement> };
+  readonly onChangeEmitter: {
+    readonly on: (
+      listener: (elements: ReadonlyArray<SceneElement>, state: AppState) => void,
+    ) => () => void;
+  };
+  readonly updateScene: (scene: { readonly appState: object }) => void;
+  readonly setActiveTool: (tool: { readonly type: string }) => void;
 }
 function appOf(node: Element): App {
   const key = Object.keys(node).find((name) => name.startsWith("__reactFiber$"))!;
@@ -108,13 +123,14 @@ async function mount(
   sketch: string | null = null,
   attempt: object | null = null,
   spec = canvas,
+  width = 1000,
 ) {
   h.sketch = sketch === null ? null : { contents: sketch };
   h.saves.length = 0;
   h.problem = { id: "p1", status, canvas: spec, attempt };
   await page.viewport(1280, 800);
   const container = document.createElement("div");
-  container.style.cssText = "width:1000px;height:700px;position:fixed;top:0;left:0";
+  container.style.cssText = `width:${width}px;height:700px;position:fixed;top:0;left:0`;
   await using stack = new AsyncDisposableStack();
   const screen = stack.use(
     await render(
@@ -164,6 +180,21 @@ async function mount(
           pointerType: "mouse",
           isPrimary: true,
           button: type === "pointermove" ? -1 : 0,
+          buttons: type === "pointerup" ? 0 : 1,
+          clientX: at(x, y).x,
+          clientY: at(x, y).y,
+        }),
+      ),
+    /** A finger on the canvas, which Excalidraw tells from a mouse by its pointer type. */
+    touch: (type: "pointerdown" | "pointerup", x: number, y: number) =>
+      interactive.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          pointerId: 2,
+          pointerType: "touch",
+          isPrimary: true,
+          button: 0,
           buttons: type === "pointerup" ? 0 : 1,
           clientX: at(x, y).x,
           clientY: at(x, y).y,
@@ -396,6 +427,22 @@ it("saves a long drag of a fixed box with the box put back, and puts it back whe
   move(220);
   canvasPanel.pointer("pointerup", 220, 80);
   await vi.waitFor(() => expect(canvasPanel.find("a")).toMatchObject({ x: 40, y: 40 }));
+
+  // Closed mid-drag, the canvas saves the drawing with the box put back, and nothing once it is
+  // gone.
+  canvasPanel.pointer("pointerdown", 120, 80);
+  await vi.waitFor(() => expect(canvasPanel.app.state.cursorButton).toBe("down"));
+  canvasPanel.pointer("pointermove", 160, 120);
+  vi.advanceTimersToNextFrame();
+  await vi.waitFor(() => expect(canvasPanel.app.state.selectedElementsAreBeingDragged).toBe(true));
+  await canvasPanel.screen.unmount();
+  const closed = [...h.saves];
+  expect(canvasPanel.lastSaved().elements.find((entry) => entry.id === "a")).toMatchObject({
+    x: 40,
+    y: 40,
+  });
+  vi.advanceTimersByTime(1000);
+  expect(h.saves).toEqual(closed);
 });
 
 it("hands in an untouched drawing after a fixed box was deleted and came back", async () => {
@@ -462,46 +509,48 @@ it("saves nothing while the drawing is handed in or being handed in", async () =
   expect(h.saves).toEqual([]);
 });
 
-it("keeps Excalidraw's chrome, a dropped file and an oversize save away from the drawing", async () => {
+it("keeps Excalidraw's chrome and an oversize save away from the drawing", async () => {
+  {
+    // Below 730 px wide, Excalidraw's phone layout puts its spare tools in their own menu.
+    await using phone = await mount("open", null, null, canvas, 600);
+    const misc = phone.screen.container.querySelector(".mobile-misc-tools-container");
+    expect(misc).not.toBeNull();
+    expect(getComputedStyle(misc!).display).toBe("none");
+  }
   await using canvasPanel = await mount();
   const opened = h.saves.length;
   const { container } = canvasPanel.screen;
-  // The file menu, the library and help are drawn, then hidden by the canvas's stylesheet.
-  for (const chrome of [".main-menu-trigger", ".sidebar-trigger", ".help-icon"]) {
-    const node = container.querySelector(chrome);
-    expect(node, chrome).not.toBeNull();
-    expect(getComputedStyle(node!).display, chrome).toBe("none");
-  }
+  // The file menu, the library, help, the spare tools and the tool lock are drawn, then hidden by
+  // the canvas's stylesheet.
+  const hidden = (selector: string) => {
+    const node = container.querySelector(selector);
+    expect(node, selector).not.toBeNull();
+    expect(getComputedStyle(node!).display, selector).toBe("none");
+  };
+  for (const chrome of [
+    ".main-menu-trigger",
+    ".sidebar-trigger",
+    ".help-icon",
+    ".App-toolbar__extra-tools-trigger",
+    'label:has(> [data-testid="toolbar-lock"])',
+    'label:has(> [data-testid="toolbar-hand"])',
+    'label:has(> [data-testid="toolbar-line"])',
+  ])
+    hidden(chrome);
   expect(container.querySelector('[data-testid="toolbar-image"]')).toBeNull();
+  canvasPanel.focus();
+  // A chosen tool's hint names keys for tools the canvas hides.
+  await userEvent.keyboard("a");
+  await vi.waitFor(() => hidden(".HintViewer"));
+  await userEvent.keyboard("v");
   const openFile = vi.fn(async () => []);
   using _picker = stubGlobal("showOpenFilePicker", openFile);
   using pick = vi.spyOn(HTMLInputElement.prototype, "click");
-  canvasPanel.focus();
   await userEvent.keyboard(`{${mod}>}o{/${mod}}`);
   expect(openFile).not.toHaveBeenCalled();
   expect(pick).not.toHaveBeenCalled();
-  await userEvent.keyboard("?k");
-  expect(canvasPanel.app.state.openDialog).toBeNull();
-  expect(canvasPanel.app.state.activeTool.type).toBe("selection");
-  const menu = new MouseEvent("contextmenu", {
-    bubbles: true,
-    cancelable: true,
-    button: 2,
-    clientX: 500,
-    clientY: 400,
-  });
-  container.querySelector("canvas.interactive")!.dispatchEvent(menu);
-  expect(menu.defaultPrevented).toBe(true);
-  expect(canvasPanel.app.state.contextMenu).toBeNull();
-
-  const transfer = new DataTransfer();
-  transfer.items.add(new File(["{}"], "other.excalidraw", { type: "application/json" }));
-  const drop = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer });
-  container.querySelector("canvas.interactive")!.dispatchEvent(drop);
-  expect(drop.defaultPrevented).toBe(true);
 
   // Over 1 MiB of text: refused, with the file as last saved kept.
-  canvasPanel.focus();
   await userEvent.keyboard("t");
   await canvasPanel.click(600, 500);
   await vi.waitFor(() => expect(canvasPanel.app.state.editingTextElement).not.toBeNull());
@@ -511,6 +560,392 @@ it("keeps Excalidraw's chrome, a dropped file and an oversize save away from the
   await userEvent.keyboard("{Escape}");
   await expect.element(page.getByText(/too large to save/)).toBeVisible();
   expect(h.saves).toHaveLength(opened);
+});
+
+/** The containers of what the canvas shuts; dialogs mount on the page's body. */
+const OFF_TASK_CONTAINERS = [
+  ".excalidraw-modal-container",
+  ".context-menu",
+  ".sidebar",
+  ".excalidraw-hyperlinkContainer",
+  ".exc-stats",
+  ".confirm-dialog",
+];
+
+/**
+ * What each change showed off the task, as Excalidraw reported it before the canvas shut it, and
+ * what of it was ever on screen.
+ */
+function offTaskSeen(app: App) {
+  const seen: Array<string> = [];
+  const shown: Array<string> = [];
+  const stop = app.onChangeEmitter.on((elements, state) => {
+    for (const selector of OFF_TASK_CONTAINERS)
+      for (const node of document.querySelectorAll(selector))
+        if (node.childElementCount > 0 && node.checkVisibility()) shown.push(selector);
+    if (elements.some((element) => element.locked)) seen.push("locked element");
+    if (state.openDialog !== null) seen.push(`dialog ${state.openDialog.name}`);
+    if (state.openSidebar !== null) seen.push(`sidebar ${state.openSidebar.name}`);
+    if (state.showHyperlinkPopup !== false) seen.push("link");
+    if (state.contextMenu !== null) seen.push("context menu");
+    if (state.openMenu === "canvas") seen.push("canvas menu");
+    if (state.stats.open) seen.push("stats");
+    if (state.pasteDialog.shown) seen.push("chart");
+    if (state.activeTool.type !== "selection") seen.push(`tool ${state.activeTool.type}`);
+    if (state.activeTool.locked) seen.push("tool lock");
+  });
+  return {
+    seen,
+    shown,
+    take: () => seen.splice(0),
+    [Symbol.dispose]: stop,
+  };
+}
+
+/** Asserts that nothing off the task is open, and that keys still go to the drawing. */
+async function expectShut(canvasPanel: Awaited<ReturnType<typeof mount>>, when: string) {
+  await vi.waitFor(() => {
+    const state = canvasPanel.app.state;
+    expect(
+      {
+        openDialog: state.openDialog,
+        openSidebar: state.openSidebar,
+        link: state.showHyperlinkPopup,
+        contextMenu: state.contextMenu,
+        canvasMenu: state.openMenu === "canvas",
+        stats: state.stats.open,
+        chart: state.pasteDialog.shown,
+        tool: state.activeTool.type,
+        toolLocked: state.activeTool.locked,
+      },
+      when,
+    ).toEqual({
+      openDialog: null,
+      openSidebar: null,
+      link: false,
+      contextMenu: null,
+      canvasMenu: false,
+      stats: false,
+      chart: false,
+      tool: "selection",
+      toolLocked: false,
+    });
+    for (const selector of OFF_TASK_CONTAINERS)
+      expect(document.querySelector(`${selector} *`), `${when}: ${selector}`).toBeNull();
+  });
+  expect(document.activeElement?.closest("[data-practice-canvas]"), when).not.toBeNull();
+}
+
+const isMac = navigator.platform.includes("Mac");
+/** A key pressed where focus is, with the command key as this platform has it. */
+function press(key: string, code: string, held: ReadonlyArray<"mod" | "shift" | "alt"> = []) {
+  const event = new KeyboardEvent("keydown", {
+    key,
+    code,
+    metaKey: isMac && held.includes("mod"),
+    ctrlKey: !isMac && held.includes("mod"),
+    shiftKey: held.includes("shift"),
+    altKey: held.includes("alt"),
+    bubbles: true,
+    cancelable: true,
+  });
+  document.activeElement!.dispatchEvent(event);
+  return event;
+}
+
+/** Every way found so far into something off the task: Excalidraw's keys for it. */
+const OFF_TASK_KEYS = [
+  ["help", "?", "Slash", ["shift"], "dialog help"],
+  ["help, command key held", "?", "Slash", ["mod", "shift"], "dialog help"],
+  ["help, alt held", "?", "Slash", ["alt", "shift"], "dialog help"],
+  ["image export", "E", "KeyE", ["mod", "shift"], "dialog imageExport"],
+  ["search", "f", "KeyF", ["mod"], "sidebar default"],
+  ["stats", "/", "Slash", ["alt"], "stats"],
+  ["link editor", "k", "KeyK", ["mod"], "link"],
+  ["laser", "k", "KeyK", [], "tool laser"],
+  ["frame", "f", "KeyF", [], "tool frame"],
+  ["hand", "h", "KeyH", [], "tool hand"],
+  ["line", "l", "KeyL", [], "tool line"],
+  ["line by number", "6", "Digit6", [], "tool line"],
+] as const;
+
+it("shuts whatever Excalidraw opens off the task, however it opened", async () => {
+  await using canvasPanel = await mount();
+  using offTask = offTaskSeen(canvasPanel.app);
+  // The link editor needs a selected element.
+  await canvasPanel.click(480, 80);
+  canvasPanel.focus();
+  for (const [name, key, code, held, shows] of OFF_TASK_KEYS) {
+    offTask.take();
+    press(key, code, held);
+    await vi.waitFor(() => expect(offTask.seen, name).toContain(shows));
+    await expectShut(canvasPanel, name);
+    canvasPanel.focus();
+  }
+  // A tool locked on with q, which keeps drawing the same shape until let go.
+  offTask.take();
+  press("r", "KeyR");
+  press("q", "KeyQ");
+  await vi.waitFor(() => expect(offTask.seen).toContain("tool lock"));
+  await vi.waitFor(() => expect(canvasPanel.app.state.activeTool.locked).toBe(false));
+  press("v", "KeyV");
+  await expectShut(canvasPanel, "tool lock");
+
+  // Locking an element, by key or however else, leaves it free to pick.
+  await canvasPanel.click(480, 80);
+  canvasPanel.focus();
+  offTask.take();
+  press("L", "KeyL", ["mod", "shift"]);
+  await vi.waitFor(() => expect(offTask.seen).toContain("locked element"));
+  await vi.waitFor(() => {
+    expect(canvasPanel.find("b")?.locked).toBe(false);
+    expect(canvasPanel.lastSaved().elements.find((entry) => entry.id === "b")?.locked).toBe(false);
+  });
+
+  // Clearing the canvas asks first, in a dialog Excalidraw holds outside its state.
+  for (const key of ["Backspace", "Delete"]) {
+    expect(press(key, key, ["mod"]).defaultPrevented, key).toBe(true);
+    await expectShut(canvasPanel, `clear with ${key}`);
+  }
+
+  // The context menu, by the right button and by a long press of a finger.
+  offTask.take();
+  const interactive = canvasPanel.screen.container.querySelector("canvas.interactive")!;
+  interactive.dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+      clientX: 500,
+      clientY: 400,
+    }),
+  );
+  await vi.waitFor(() => expect(offTask.seen).toContain("context menu"));
+  await expectShut(canvasPanel, "right button");
+  offTask.take();
+  {
+    using _timers = fakeTimers();
+    canvasPanel.touch("pointerdown", 480, 80);
+    vi.advanceTimersByTime(500);
+  }
+  await vi.waitFor(() => expect(offTask.seen).toContain("context menu"));
+  canvasPanel.touch("pointerup", 480, 80);
+  await expectShut(canvasPanel, "long press");
+
+  // And straight through Excalidraw's state, as any route not found yet would.
+  offTask.take();
+  canvasPanel.app.updateScene({
+    appState: {
+      openDialog: { name: "help" },
+      openSidebar: { name: "default" },
+      showHyperlinkPopup: "editor",
+      contextMenu: { items: [], top: 0, left: 0 },
+      openMenu: "canvas",
+      stats: { open: true, panels: 3 },
+    },
+  });
+  canvasPanel.app.setActiveTool({ type: "laser" });
+  await vi.waitFor(() =>
+    expect(offTask.seen).toEqual(
+      expect.arrayContaining([
+        "dialog help",
+        "sidebar default",
+        "link",
+        "context menu",
+        "canvas menu",
+        "stats",
+      ]),
+    ),
+  );
+  await expectShut(canvasPanel, "state set");
+  // The drawing still takes its own keys.
+  press("r", "KeyR");
+  await vi.waitFor(() => expect(canvasPanel.app.state.activeTool.type).toBe("rectangle"));
+  // And none of it was ever on screen, not even for the change that opened it.
+  expect(offTask.shown).toEqual([]);
+});
+
+it("shuts what Excalidraw opens off the task on a view-only canvas too", async () => {
+  let starter: string;
+  {
+    await using _canvasPanel = await mount();
+    starter = h.saves[0]!;
+  }
+  await using canvasPanel = await mount("submitted", starter);
+  using offTask = offTaskSeen(canvasPanel.app);
+  canvasPanel.focus();
+  for (const [name, key, code, held, shows] of [
+    ["help", "?", "Slash", ["shift"], "dialog help"],
+    ["help, command key held", "?", "Slash", ["mod", "shift"], "dialog help"],
+    ["search", "f", "KeyF", ["mod"], "sidebar default"],
+    ["stats", "/", "Slash", ["alt"], "stats"],
+  ] as const) {
+    offTask.take();
+    press(key, code, held);
+    await vi.waitFor(() => expect(offTask.seen, name).toContain(shows));
+    await expectShut(canvasPanel, name);
+    canvasPanel.focus();
+  }
+  offTask.take();
+  canvasPanel.app.updateScene({ appState: { openDialog: { name: "help" } } });
+  await vi.waitFor(() => expect(offTask.seen).toContain("dialog help"));
+  await expectShut(canvasPanel, "state set");
+  expect(offTask.shown).toEqual([]);
+  expect(h.saves).toEqual([]);
+});
+
+it("hands the app its own keys from the canvas, ahead of Excalidraw", async () => {
+  const heard: Array<string> = [];
+  // Taking the key, without stopping it: the dispatcher keeps it from the canvas.
+  const hear = (command: string) => () => void heard.push(command);
+  // An older scope that hears every key no other takes: the app runs it once per key.
+  using _passing = {
+    [Symbol.dispose]: registerCommands(
+      {},
+      {
+        onKeyDown: (event) => {
+          heard.push(`passed ${event.key}`);
+          return false;
+        },
+      },
+    ),
+  };
+  using _app = {
+    [Symbol.dispose]: registerCommands(
+      Object.fromEntries(
+        (
+          [
+            "commandPalette.toggle",
+            "filePicker.toggle",
+            "knowledge.open",
+            "chat.find",
+            "diff.toggle",
+            "composer.stash",
+          ] as const
+        ).map((command) => [command, hear(command)]),
+      ),
+      { keybindings: () => DEFAULT_RESOLVED_KEYBINDINGS },
+    ),
+  };
+  {
+    await using canvasPanel = await mount();
+    using offTask = offTaskSeen(canvasPanel.app);
+    // With an element selected, where the command key's k is Excalidraw's link editor.
+    await canvasPanel.click(480, 80);
+    canvasPanel.focus();
+    for (const [key, code, held, command] of [
+      ["k", "KeyK", ["mod"], "commandPalette.toggle"],
+      ["p", "KeyP", ["mod"], "filePicker.toggle"],
+      ["k", "KeyK", ["mod", "alt"], "knowledge.open"],
+      ["f", "KeyF", ["mod"], "chat.find"],
+    ] as const) {
+      heard.length = 0;
+      press(key, code, held);
+      expect(heard, command).toEqual([command]);
+    }
+    // Excalidraw's own command palette listens only when its host draws it, which the canvas does
+    // not.
+    press("/", "Slash", ["mod"]);
+    press("P", "KeyP", ["mod", "shift"]);
+    // Excalidraw heard none of them: no link editor, search, palette or notice about the palette.
+    // A tool chosen after renders once whatever the keys before it changed has.
+    press("r", "KeyR");
+    await vi.waitFor(() => expect(canvasPanel.app.state.activeTool.type).toBe("rectangle"));
+    press("v", "KeyV");
+    expect(offTask.seen.filter((shown) => !shown.startsWith("tool"))).toEqual([]);
+    expect(canvasPanel.app.state.toast).toBeNull();
+    // Its own editing keys stay its own while the drawing can change.
+    await canvasPanel.click(480, 80);
+    canvasPanel.focus();
+    heard.length = 0;
+    press("d", "KeyD", ["mod"]);
+    press("s", "KeyS", ["mod"]);
+    // And a key neither of them uses still reaches the app's scopes once.
+    press("j", "KeyJ");
+    expect(heard).toEqual(["passed d", "passed s", "passed j"]);
+    // The box and its label, duplicated.
+    await vi.waitFor(() => expect(canvasPanel.app.scene.getNonDeletedElements()).toHaveLength(8));
+  }
+  let starter: string;
+  {
+    await using _canvasPanel = await mount();
+    starter = h.saves[0]!;
+  }
+  // A view-only canvas edits nothing, so the app has them back.
+  await using canvasPanel = await mount("submitted", starter);
+  canvasPanel.focus();
+  heard.length = 0;
+  press("d", "KeyD", ["mod"]);
+  press("s", "KeyS", ["mod"]);
+  expect(heard).toEqual(["diff.toggle", "composer.stash"]);
+});
+
+it("lets nothing dropped onto the canvas land", async () => {
+  await using canvasPanel = await mount();
+  const interactive = canvasPanel.screen.container.querySelector("canvas.interactive")!;
+  const rectangle = {
+    id: "dropped",
+    type: "rectangle",
+    x: 600,
+    y: 500,
+    width: 80,
+    height: 80,
+  };
+  const library = new DataTransfer();
+  library.setData(
+    "application/vnd.excalidrawlib+json",
+    JSON.stringify({
+      type: "excalidrawlib",
+      version: 2,
+      libraryItems: [{ id: "item", status: "unpublished", elements: [rectangle], created: 0 }],
+    }),
+  );
+  const scene = new DataTransfer();
+  scene.items.add(
+    new File(
+      [
+        JSON.stringify({
+          type: "excalidraw",
+          version: 2,
+          elements: [rectangle],
+          appState: {},
+          files: {},
+        }),
+      ],
+      "other.excalidraw",
+      { type: "application/json" },
+    ),
+  );
+  const text = new DataTransfer();
+  text.setData("text/plain", "dropped words");
+  for (const [name, data] of [
+    ["library item", library],
+    ["scene file", scene],
+    ["text", text],
+  ] as const) {
+    const drop = new DragEvent("drop", {
+      bubbles: true,
+      cancelable: true,
+      dataTransfer: data,
+      clientX: 600,
+      clientY: 500,
+    });
+    interactive.dispatchEvent(drop);
+    expect(drop.defaultPrevented, name).toBe(true);
+  }
+  // Something drawn after, so a drop still being read has had its time to land.
+  const starter = canvasPanel.lastSaved().elements.map((element) => element.id);
+  canvasPanel.focus();
+  await userEvent.keyboard("r");
+  await userEvent.dragAndDrop(interactive, interactive, {
+    sourcePosition: { x: 400, y: 400 },
+    targetPosition: { x: 480, y: 460 },
+  });
+  const drawn = () =>
+    canvasPanel.lastSaved().elements.filter((element) => !starter.includes(element.id));
+  await vi.waitFor(() => expect(drawn().map((element) => element.type)).toContain("rectangle"));
+  expect(drawn().map((element) => element.type)).toEqual(["rectangle"]);
+  expect(canvasPanel.app.scene.getNonDeletedElements()).toHaveLength(starter.length + 1);
 });
 
 it("adds no link by key or style panel, and opens none a saved sketch carries", async () => {
@@ -523,10 +958,6 @@ it("adds no link by key or style panel, and opens none a saved sketch carries", 
       canvasPanel.screen.container.querySelector('button[aria-label="Add link"]'),
     );
     expect(button).not.toBeVisible();
-    for (const keys of ["{Control>}k{/Control}", "{Meta>}k{/Meta}"]) {
-      await userEvent.keyboard(keys);
-      expect(canvasPanel.app.state.showHyperlinkPopup).toBe(false);
-    }
   }
   const linked = JSON.parse(starter) as { elements: Array<{ id: string; link: string | null }> };
   linked.elements.find((entry) => entry.id === "b")!.link = "https://example.com/";
@@ -537,8 +968,9 @@ it("adds no link by key or style panel, and opens none a saved sketch carries", 
   expect(open).not.toHaveBeenCalled();
 });
 
-it("keeps help, search and the link editor shut after a style control was clicked", async () => {
+it("shuts help, search and the link editor opened from a style control", async () => {
   await using canvasPanel = await mount();
+  using offTask = offTaskSeen(canvasPanel.app);
   await canvasPanel.click(480, 80);
   for (const control of ['[data-testid="strokeWidth-bold"]', '[data-testid="opacity"]']) {
     const element = await vi.waitFor(() =>
@@ -546,23 +978,20 @@ it("keeps help, search and the link editor shut after a style control was clicke
     );
     await userEvent.click(element.type === "radio" ? element.closest("label")! : element);
     expect(document.activeElement?.tagName).toBe("INPUT");
-    for (const keys of ["?", "{Control>}k{/Control}", "{Meta>}k{/Meta}", "{Meta>}f{/Meta}"]) {
-      await userEvent.keyboard(keys);
-      expect(canvasPanel.app.state.openDialog).toBeNull();
-      expect(canvasPanel.app.state.openSidebar).toBeNull();
-      expect(canvasPanel.app.state.showHyperlinkPopup).toBe(false);
+    for (const [key, code, held] of [
+      ["?", "Slash", ["shift"]],
+      ["k", "KeyK", ["mod"]],
+      ["f", "KeyF", ["mod"]],
+    ] as const) {
+      press(key, code, held);
+      await expectShut(canvasPanel, `${control}: ${key}`);
+      await userEvent.click(element.type === "radio" ? element.closest("label")! : element);
     }
   }
-  // The app hears the command key's k, which opens its command palette.
-  const heard = vi.fn((_event: KeyboardEvent) => {});
-  window.addEventListener("keydown", heard);
-  using _listening = { [Symbol.dispose]: () => window.removeEventListener("keydown", heard) };
-  await userEvent.keyboard(`{${mod}>}k{/${mod}}`);
-  expect(heard.mock.calls.filter(([event]) => event.key === "k")).toHaveLength(1);
-  expect(canvasPanel.app.state.showHyperlinkPopup).toBe(false);
+  expect(offTask.seen).toEqual(expect.arrayContaining(["dialog help", "link"]));
 });
 
-it("pastes text as plain text, and no picture, embed, link or file data", async () => {
+it("pastes shapes and text, and no frame, picture, embed, link, lock or file data", async () => {
   await using canvasPanel = await mount();
   await canvasPanel.click(600, 500);
   canvasPanel.focus();
@@ -579,6 +1008,13 @@ it("pastes text as plain text, and no picture, embed, link or file data", async 
     JSON.stringify({ type: "excalidraw/clipboard", elements: entries, files: {} });
   paste("text/plain", elements({ ...box, id: "linked", type: "rectangle", link: "https://a.b/" }));
   paste("text/plain", elements({ ...box, id: "image", type: "image", fileId: "f" }));
+  for (const type of ["frame", "magicframe", "embeddable", "iframe"])
+    paste("text/plain", elements({ ...box, id: type, type }));
+  // One element the canvas has no place for refuses the whole paste.
+  paste(
+    "text/plain",
+    elements({ ...box, id: "kept", type: "rectangle" }, { ...box, id: "around", type: "frame" }),
+  );
   paste(
     "text/plain",
     JSON.stringify({
@@ -608,10 +1044,21 @@ it("pastes text as plain text, and no picture, embed, link or file data", async 
     })),
   );
 
+  // A locked shape arrives free to pick.
+  paste("text/plain", elements({ ...box, id: "locked", type: "rectangle", locked: true }));
+  await vi.waitFor(() => {
+    expect(canvasPanel.lastSaved().elements).toHaveLength(10);
+    expect(canvasPanel.lastSaved().elements.at(-1)).toMatchObject({
+      type: "rectangle",
+      locked: false,
+    });
+  });
+  expect(canvasPanel.app.scene.getNonDeletedElements().at(-1)).toMatchObject({ locked: false });
+
   // Last, since Excalidraw's notice that pictures are off covers the canvas.
   paste("", new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" }));
   await vi.waitFor(() => expect(canvasPanel.app.state.errorMessage).toBeTruthy());
-  expect(canvasPanel.app.scene.getNonDeletedElements()).toHaveLength(9);
+  expect(canvasPanel.app.scene.getNonDeletedElements()).toHaveLength(10);
   expect(canvasPanel.lastSaved().files).toEqual({});
 });
 

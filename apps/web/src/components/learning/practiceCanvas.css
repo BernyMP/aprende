@@ -39,3 +39,22 @@
 [data-practice-canvas] button[aria-label="Add link"] {
   display: none !important;
 }
+
+/* What the canvas shuts on the change that opens it (offTaskClosed), hidden as well so it never
+   shows for a frame: the context menu, the library and search, the link editor, the stats, and the
+   dialogs, which Excalidraw mounts on the page's body. Error and confirm dialogs stay. */
+[data-practice-canvas] .context-menu,
+[data-practice-canvas] .sidebar,
+[data-practice-canvas] .excalidraw-hyperlinkContainer,
+[data-practice-canvas] .exc-stats,
+.excalidraw-modal-container:has(
+  .HelpDialog,
+  .command-palette-dialog,
+  .ImageExportModal,
+  .ExportDialog,
+  .ttd-dialog,
+  .PasteChartDialog,
+  .ElementLinkDialog
+) {
+  display: none !important;
+}

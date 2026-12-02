@@ -1,7 +1,7 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@aprende/contracts";
 
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
-import { isEditableFocused } from "../lib/editableFocus";
+import { isCanvasFocused, isEditableFocused } from "../lib/editableFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -80,12 +80,20 @@ function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent): boole
   return false;
 }
 
+/** Keys a practice canvas would have heard first; the app's scopes already ran for them. */
+const heardBeforeCanvas = new WeakSet<KeyboardEvent>();
+
 function dispatchCaptureKeyDown(event: KeyboardEvent): void {
-  runScopes(captureScopes, event);
+  if (runScopes(captureScopes, event) || !isCanvasFocused(event.target)) return;
+  // Excalidraw takes many of the app's keys for itself (the command palette, find, the file
+  // picker) and stops them; the app hears them first, and a key it takes never reaches the canvas.
+  heardBeforeCanvas.add(event);
+  if (runScopes(globalScopes, event)) event.stopPropagation();
 }
 
 function dispatchKeyDown(event: KeyboardEvent): void {
-  const consumed = runScopes(globalScopes, event) || event.defaultPrevented;
+  const consumed =
+    (!heardBeforeCanvas.has(event) && runScopes(globalScopes, event)) || event.defaultPrevented;
   for (const scope of observerScopes.slice()) scope.options.observe?.(event, consumed);
 }
 

@@ -378,36 +378,77 @@ export function keepFixedElements<E extends CanvasElement>(
   });
 }
 
-interface CanvasKey {
-  readonly key: string;
-  readonly code: string;
-  readonly metaKey: boolean;
-  readonly ctrlKey: boolean;
-  readonly altKey: boolean;
-  readonly shiftKey: boolean;
+/** The part of Excalidraw's state that opens something on screen besides the drawing. */
+export interface CanvasChrome {
+  readonly openDialog: object | null;
+  readonly openSidebar: object | null;
+  readonly showHyperlinkPopup: false | string;
+  readonly contextMenu: object | null;
+  readonly openMenu: string | null;
+  readonly stats: { readonly open: boolean; readonly panels: number };
+  readonly pasteDialog: { readonly shown: boolean };
+  readonly activeTool: { readonly type: string; readonly locked: boolean };
 }
 
+/** The tools the toolbar keeps. */
+const CANVAS_TOOLS = [
+  "selection",
+  "rectangle",
+  "diamond",
+  "ellipse",
+  "arrow",
+  "freedraw",
+  "text",
+  "eraser",
+] as const;
+const isCanvasTool = (type: string): type is (typeof CANVAS_TOOLS)[number] =>
+  (CANVAS_TOOLS as ReadonlyArray<string>).includes(type);
+
 /**
- * Whether a key opens Excalidraw chrome the panel hides: help, search, the export and save
- * dialogs, links, element locks, the stats, zen, view, grid and snap toggles, and the laser,
- * frame, hand, line, image and tool-lock tools.
+ * The state that shuts whatever the canvas shows that drawing an answer has no use for: Excalidraw's
+ * dialogs (help, export, search, the command palette), its library, link editor, context menu, file
+ * menu, stats and chart dialog. Null when nothing is open. However it opened: a key, a press, a menu.
  */
-export function hiddenCanvasShortcut(event: CanvasKey, mac: boolean): boolean {
-  const mod = mac ? event.metaKey : event.ctrlKey;
-  // Excalidraw ignores alt beside the command key; on a Mac, Option also changes the character.
-  const key =
-    mod && event.altKey && event.code.startsWith("Key")
-      ? event.code.slice(3).toLowerCase()
-      : event.key.toLowerCase();
-  if (mod)
-    return (
-      ["k", "s"].includes(key) ||
-      event.code === "Quote" ||
-      (event.shiftKey ? ["e", "l"] : ["f"]).includes(key)
-    );
-  if (!event.altKey)
-    return key === "?" || (!event.shiftKey && ["k", "f", "h", "l", "6", "9", "q"].includes(key));
-  return ["Slash", "KeyZ", "KeyR", "KeyS"].includes(event.code);
+export function offTaskClosed<S extends CanvasChrome>(state: S) {
+  const open =
+    state.openDialog !== null ||
+    state.openSidebar !== null ||
+    state.showHyperlinkPopup !== false ||
+    state.contextMenu !== null ||
+    state.openMenu === "canvas" ||
+    state.stats.open ||
+    state.pasteDialog.shown;
+  if (!open) return null;
+  // "shape" is the style panel of the phone layout.
+  const openMenu: S["openMenu"] | null = state.openMenu === "canvas" ? null : state.openMenu;
+  return {
+    openDialog: null,
+    openSidebar: null,
+    showHyperlinkPopup: false as const,
+    contextMenu: null,
+    openMenu,
+    stats: { ...state.stats, open: false },
+    pasteDialog: { shown: false as const, data: null },
+  };
+}
+
+/** The tool to switch to when the one chosen is not in the toolbar, or is locked on; else null. */
+export function offTaskTool(tool: CanvasChrome["activeTool"]) {
+  if (!isCanvasTool(tool.type)) return { type: "selection" as const, locked: false };
+  return tool.locked ? { type: tool.type, locked: false } : null;
+}
+
+/** The scene with no element locked, or null when none is: a locked one cannot be picked again. */
+export function unlockElements<E extends CanvasElement & { readonly locked: boolean }>(
+  elements: ReadonlyArray<E>,
+  nonce: () => number,
+): Array<E> | null {
+  if (!elements.some((element) => element.locked && !element.isDeleted)) return null;
+  return elements.map((element) =>
+    element.locked && !element.isDeleted
+      ? { ...element, locked: false, version: element.version + 1, versionNonce: nonce() }
+      : element,
+  );
 }
 
 const EXPORT_MAX_PX = 2000;

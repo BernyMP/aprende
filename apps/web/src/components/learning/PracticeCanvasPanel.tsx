@@ -23,7 +23,6 @@ import type {
 import {
   type DragEvent,
   type KeyboardEvent,
-  type MouseEvent,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -38,9 +37,11 @@ import { changeFileSaveSession, useFileSaveSession } from "../files/fileSaveSess
 import { setProjectFileQueryData } from "../files/projectFilesQueryState";
 import {
   fixedReference,
-  hiddenCanvasShortcut,
   keepFixedElements,
+  offTaskClosed,
+  offTaskTool,
   snapshotScene,
+  unlockElements,
   withoutPreviewPoint,
 } from "./practiceCanvas.logic";
 import { CANVAS_STYLE, compileStarter, parseScene, serializeScene } from "./practiceCanvasScene";
@@ -218,54 +219,51 @@ const GESTURE_SAVE_MS = 1000;
 
 const nextNonce = () => Math.floor(Math.random() * 2 ** 31);
 
-/** Dropping a scene file or a PNG with one inside would replace the drawing. */
-const blockFileDrop = (event: DragEvent) => {
-  if (!event.dataTransfer.types.includes("Files")) return;
-  event.preventDefault();
-  event.stopPropagation();
-};
-
-/**
- * Pictures, embeds, links and file data stay off the canvas. A pasted image file never gets here:
- * with the image tool off, Excalidraw refuses it first.
- */
-const allowPaste: NonNullable<ExcalidrawProps["onPaste"]> = (data) =>
-  Object.keys(data.files ?? {}).length === 0 &&
-  !(data.elements ?? []).some(
-    (element) => element.link || ["image", "embeddable", "iframe"].includes(element.type),
-  );
-
 /** The text editor and the colour field; the style panel's radios and sliders keep focus too. */
 const typingIn = (target: EventTarget | null) =>
   target instanceof HTMLTextAreaElement ||
   (target instanceof HTMLInputElement && target.type === "text");
 
-const mac = isMacPlatform(navigator.platform);
-const blockHiddenShortcut = (event: KeyboardEvent) => {
-  if (!hiddenCanvasShortcut(event, mac)) return;
-  const mod = mac ? event.metaKey : event.ctrlKey;
-  if (typingIn(event.target) && !mod) return;
-  event.preventDefault();
-  event.stopPropagation();
-  // The command key's k is Excalidraw's link editor and the app's command palette: the app gets it.
-  if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k")
-    window.dispatchEvent(
-      new window.KeyboardEvent("keydown", {
-        key: event.key,
-        code: event.code,
-        metaKey: event.metaKey,
-        ctrlKey: event.ctrlKey,
-        repeat: event.repeat,
-        cancelable: true,
-      }),
-    );
-};
-
-/** Excalidraw's context menu offers links, locks, frames and the library, none of them kept. */
-const blockContextMenu = (event: MouseEvent) => {
+/**
+ * A dropped scene file, library item or picture would replace the drawing or add what it has no
+ * place for. Text dragged within the text editor stays its own.
+ */
+const blockDrop = (event: DragEvent) => {
   if (typingIn(event.target)) return;
   event.preventDefault();
   event.stopPropagation();
+};
+
+const PASTED_KINDS = new Set([
+  "rectangle",
+  "ellipse",
+  "diamond",
+  "arrow",
+  "line",
+  "freedraw",
+  "text",
+]);
+
+/**
+ * Shapes, arrows, lines, pen strokes and text; anything else, a link or file data refuses the whole
+ * paste. A pasted image file never gets here: with the image tool off, Excalidraw refuses it first.
+ */
+const allowPaste: NonNullable<ExcalidrawProps["onPaste"]> = (data) =>
+  Object.keys(data.files ?? {}).length === 0 &&
+  (data.elements ?? []).every((element) => !element.link && PASTED_KINDS.has(element.type));
+
+const mac = isMacPlatform(navigator.platform);
+/**
+ * The keys whose effect no state can undo: clearing the canvas asks first in a dialog Excalidraw
+ * holds outside its state, and the browser saves the page on the command key's s.
+ */
+const blockUnguardedKeys = (event: KeyboardEvent) => {
+  if (!(mac ? event.metaKey : event.ctrlKey)) return;
+  if (event.key.toLowerCase() === "s") event.preventDefault();
+  else if ((event.key === "Backspace" || event.key === "Delete") && !typingIn(event.target)) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
 };
 
 interface KeptScene {
@@ -273,8 +271,6 @@ interface KeptScene {
   version: number;
   /** A snapshot of the scene last saved. */
   previous: ReadonlyMap<string, ExcalidrawElement>;
-  /** The change just made put fixed elements back; the next one saves without checking again. */
-  restored: boolean;
 }
 
 function Drawing(props: {
@@ -292,6 +288,8 @@ function Drawing(props: {
   const kept = useRef<KeptScene | null>(null);
   const gestureSave = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fitted = useRef(false);
+  /** Something off the task was just shut; it may have taken focus away with it. */
+  const shut = useRef(false);
   const surface = useRef<HTMLDivElement>(null);
   const [tooLarge, setTooLarge] = useState(false);
   const [initialData] = useState(() => ({
@@ -313,7 +311,6 @@ function Drawing(props: {
       kept.current = {
         version: getSceneVersion(opened.elements),
         previous: snapshotScene(opened.elements),
-        restored: false,
       };
     return kept.current;
   };
@@ -363,7 +360,6 @@ function Drawing(props: {
     const node = surface.current;
     return () => {
       release();
-      if (gestureSave.current !== null) clearTimeout(gestureSave.current);
       // Excalidraw's text editor throws if the canvas goes first; finishing the text ends it.
       node?.querySelector<HTMLTextAreaElement>("textarea.excalidraw-wysiwyg")?.blur();
     };
@@ -371,10 +367,22 @@ function Drawing(props: {
 
   const onChange = useStableCallback(
     (elements: ReadonlyArray<ExcalidrawElement>, appState: AppState, files: BinaryFiles) => {
+      const instance = api.current;
+      if (instance === null) return;
+      // A menu that took focus leaves none behind; the drawing gets it back, so keys still reach it.
+      if (shut.current && document.activeElement === document.body)
+        surface.current?.querySelector<HTMLElement>(".excalidraw")?.focus();
+      // Whatever opened it, a key, a press or a menu: shut on the change that showed it.
+      const closed = offTaskClosed(appState);
+      shut.current = closed !== null;
+      if (closed !== null)
+        instance.updateScene({ appState: closed, captureUpdate: CaptureUpdateAction.NEVER });
+      const tool = offTaskTool(appState.activeTool);
+      if (tool !== null) instance.setActiveTool(tool);
       // The panel is narrower than the starter's grid; show all of it once the scene is in.
-      if (!fitted.current && api.current !== null) {
+      if (!fitted.current) {
         fitted.current = true;
-        api.current.scrollToContent(undefined, {
+        instance.scrollToContent(undefined, {
           fitToViewport: true,
           viewportZoomFactor: 0.85,
           maxZoom: 1,
@@ -382,6 +390,12 @@ function Drawing(props: {
         });
       }
       if (readOnly) return;
+      // A locked element, pasted or locked by key, could be neither picked nor moved again.
+      const unlocked = unlockElements(elements, nextNonce);
+      if (unlocked !== null) {
+        instance.updateScene({ elements: unlocked, captureUpdate: CaptureUpdateAction.NEVER });
+        return;
+      }
       const scene = keptScene();
       // Selection, scrolling and zooming leave the version as it was.
       if (getSceneVersion(elements) === scene.version) return;
@@ -393,12 +407,9 @@ function Drawing(props: {
       }
       cancelGestureSave();
       // Put back what the learner moved of a fixed element; the change that makes saves the scene.
-      const fixed = scene.restored
-        ? null
-        : keepFixedElements(elements, opened.reference, scene.previous, nextNonce);
-      if (fixed !== null && api.current !== null) {
-        scene.restored = true;
-        api.current.updateScene({ elements: fixed, captureUpdate: CaptureUpdateAction.NEVER });
+      const fixed = keepFixedElements(elements, opened.reference, scene.previous, nextNonce);
+      if (fixed !== null) {
+        instance.updateScene({ elements: fixed, captureUpdate: CaptureUpdateAction.NEVER });
         // Excalidraw routes an elbow arrow when its points change, not when a scene is set.
         const before = new Map(elements.map((element) => [element.id, element]));
         for (const element of fixed)
@@ -406,7 +417,6 @@ function Drawing(props: {
             mutateElement(element, { points: element.points });
         return;
       }
-      scene.restored = false;
       save(elements, files);
     },
   );
@@ -447,11 +457,10 @@ function Drawing(props: {
         role="application"
         aria-label="Drawing canvas"
         aria-roledescription="canvas"
-        data-practice-canvas
+        data-practice-canvas={readOnly || props.submitting ? "view" : "edit"}
         className="relative min-h-0 flex-1"
-        onDropCapture={blockFileDrop}
-        onKeyDownCapture={blockHiddenShortcut}
-        onContextMenuCapture={blockContextMenu}
+        onDropCapture={blockDrop}
+        onKeyDownCapture={blockUnguardedKeys}
       >
         <Excalidraw
           excalidrawAPI={(instance) => {

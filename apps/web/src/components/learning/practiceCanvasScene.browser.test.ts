@@ -39,6 +39,14 @@ it("compiles a starter that the server reads as untouched, before and after it i
   // No element keeps a link into a saved sketch, however it got one.
   const linked = elements.map((element) => ({ ...element, link: "https://example.com/" }));
   expect(JSON.parse(serializeScene(linked, {})).elements).toEqual(JSON.parse(saved).elements);
+  // File data no element uses stays out of it.
+  const picture = {
+    id: "f",
+    mimeType: "image/png",
+    dataURL: "data:image/png;base64,AA==",
+    created: 0,
+  };
+  expect(JSON.parse(serializeScene(elements, { f: picture } as never)).files).toEqual({});
   // One line: indenting a long freehand stroke doubles its size.
   expect(saved).not.toContain("\n");
   const reopened = parseScene(saved);

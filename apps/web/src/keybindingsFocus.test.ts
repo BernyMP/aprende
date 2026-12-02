@@ -15,7 +15,7 @@ function setupFocus() {
   const focus = vi
     .spyOn(editableFocus, "isEditableFocused")
     .mockImplementation((target) => target === editor);
-  const canvas = vi.spyOn(editableFocus, "isCanvasFocused").mockReturnValue(false);
+  const canvas = vi.spyOn(editableFocus, "isCanvasEditing").mockReturnValue(false);
   return {
     editor,
     other,
@@ -158,6 +158,53 @@ describe("a focused practice canvas", () => {
           },
         ),
       ).toBe(command);
+    },
+  );
+
+  it.each([
+    ["mod+z", "z", "KeyZ"],
+    ["mod+shift+z", "Z", "KeyZ"],
+    ["mod+y", "y", "KeyY"],
+    ["mod+a", "a", "KeyA"],
+    ["mod+d", "d", "KeyD"],
+    ["mod+g", "g", "KeyG"],
+    ["mod+shift+g", "G", "KeyG"],
+    ["mod+[", "[", "BracketLeft"],
+    ["mod+]", "]", "BracketRight"],
+    ["mod+shift+[", "{", "BracketLeft"],
+    ["mod+shift+]", "}", "BracketRight"],
+    ["mod+alt+[", "[", "BracketLeft"],
+    ["mod+alt+]", "]", "BracketRight"],
+    ["mod+alt+c", "c", "KeyC"],
+    ["mod+alt+v", "v", "KeyV"],
+    ["mod+shift+arrowup", "ArrowUp", "ArrowUp"],
+    ["mod+shift+arrowdown", "ArrowDown", "ArrowDown"],
+    ["mod+shift+arrowleft", "ArrowLeft", "ArrowLeft"],
+    ["mod+shift+arrowright", "ArrowRight", "ArrowRight"],
+    ["mod+c", "c", "KeyC"],
+    ["mod+v", "v", "KeyV"],
+    ["mod+x", "x", "KeyX"],
+    ["mod+=", "=", "Equal"],
+    ["mod+-", "-", "Minus"],
+    ["mod+0", "0", "Digit0"],
+    ["mod+s", "s", "KeyS"],
+  ] as const)(
+    "keeps %s for the canvas whatever command the app binds to it",
+    (key, character, code) => {
+      using focus = setupFocus();
+      focus.canvas.mockImplementation((target) => target === focus.other);
+      const rules = compileResolvedKeybindingsConfig([{ key, command: "diff.toggle" }]);
+      const event = (target: EventTarget) => ({
+        ...keydown(target),
+        key: character,
+        code,
+        shiftKey: key.includes("shift"),
+        altKey: key.includes("alt"),
+      });
+      expect(resolveShortcutCommand(event(focus.other), rules, { platform: "Linux" })).toBeNull();
+      expect(resolveShortcutCommand(event(new EventTarget()), rules, { platform: "Linux" })).toBe(
+        "diff.toggle",
+      );
     },
   );
 

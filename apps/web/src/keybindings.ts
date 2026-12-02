@@ -20,7 +20,7 @@ import {
   type ShortcutModifierStateLike,
 } from "@aprende/shared/keybindings";
 import { isElectron } from "./env";
-import { isCanvasFocused, isEditableFocused } from "./lib/editableFocus";
+import { isCanvasEditing, isEditableFocused } from "./lib/editableFocus";
 import { projectScriptIdFromCommand } from "./projectScripts";
 
 export type { ShortcutModifierStateLike } from "@aprende/shared/keybindings";
@@ -168,9 +168,9 @@ function matchesCommandShortcut(
 }
 
 /**
- * Keys a focused practice canvas keeps whatever the bindings say: Excalidraw's undo and redo,
- * select all, duplicate, grouping, layer order, alignment, style copy, zoom and clipboard, and
- * save, which the canvas swallows. The palette's mod+k is not among them.
+ * Keys a practice canvas being drawn on keeps whatever the bindings say: Excalidraw's undo and
+ * redo, select all, duplicate, grouping, layer order, alignment, style copy, zoom and clipboard,
+ * and save, which the canvas swallows. The palette's mod+k is not among them.
  */
 const CANVAS_SHORTCUTS = [
   "mod+z",
@@ -213,7 +213,7 @@ export function resolveShortcutCommand(
   }
   if (
     typeof document !== "undefined" &&
-    isCanvasFocused(event.target ?? document.activeElement) &&
+    isCanvasEditing(event.target ?? document.activeElement) &&
     CANVAS_SHORTCUTS.some((shortcut) => matchesKeybindingShortcut(event, shortcut, platform))
   ) {
     return null;

@@ -7,7 +7,6 @@ import {
   type CanvasSubmitSteps,
   canvasExportSize,
   fixedReference,
-  hiddenCanvasShortcut,
   keepFixedElements,
   snapshotScene,
   submitCanvas,
@@ -60,13 +59,13 @@ const arrow = (id: string, from: string | null, to: string | null, fields = {}):
 const fixedBox = box("a", { boundElements: [{ id: "label:a", type: "text" }] });
 const starter = [fixedBox, label("label:a", "a", "A"), box("b", { x: 400 }), arrow("ab", "a", "b")];
 const reference = fixedReference(starter, new Set(["a"]));
-const keep = (current: ReadonlyArray<CanvasElement>, previous = current) =>
-  keepFixedElements(
-    current,
-    reference,
-    new Map(previous.map((entry) => [entry.id, entry])),
-    () => 7,
-  );
+const keep = (current: ReadonlyArray<CanvasElement>, previous = current) => {
+  const snapshot = new Map(previous.map((entry) => [entry.id, entry]));
+  const kept = keepFixedElements(current, reference, snapshot, () => 7);
+  // The canvas checks the scene it put back as it checks any other: nothing is left to put back.
+  if (kept !== null) expect(keepFixedElements(kept, reference, snapshot, () => 7)).toBeNull();
+  return kept;
+};
 const edit = (elements: ReadonlyArray<CanvasElement>, id: string, patch: Partial<CanvasElement>) =>
   elements.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry));
 const sceneVersion = (elements: ReadonlyArray<CanvasElement>) =>
@@ -445,56 +444,6 @@ describe("withoutPreviewPoint", () => {
     const placed = { ...drawn, points: [[0, 0], committed] as const };
     expect(withoutPreviewPoint([placed], { ...drawing, multiElement: placed })).toEqual([placed]);
     expect(withoutPreviewPoint(scene, { multiElement: null, touch: false })).toBe(scene);
-  });
-});
-
-describe("hiddenCanvasShortcut", () => {
-  const press = (key: string, code: string, held: ReadonlyArray<string> = []) => ({
-    key,
-    code,
-    metaKey: held.includes("meta"),
-    ctrlKey: held.includes("ctrl"),
-    altKey: held.includes("alt"),
-    shiftKey: held.includes("shift"),
-  });
-  it.each([
-    ["help", press("?", "Slash", ["shift"]), true],
-    ["laser", press("k", "KeyK"), true],
-    ["frame", press("f", "KeyF"), true],
-    ["hand", press("h", "KeyH"), true],
-    ["line", press("6", "Digit6"), true],
-    ["image", press("9", "Digit9"), true],
-    ["tool lock", press("q", "KeyQ"), true],
-    ["search", press("f", "KeyF", ["meta"]), true],
-    ["save", press("s", "KeyS", ["meta"]), true],
-    ["export", press("E", "KeyE", ["meta", "shift"]), true],
-    ["link", press("k", "KeyK", ["meta"]), true],
-    ["element lock", press("L", "KeyL", ["meta", "shift"]), true],
-    ["grid", press("'", "Quote", ["meta"]), true],
-    ["stats", press("÷", "Slash", ["alt"]), true],
-    ["zen", press("Ω", "KeyZ", ["alt"]), true],
-    ["view mode", press("®", "KeyR", ["alt"]), true],
-    // Alt beside the command key: Excalidraw still opens the link editor and search.
-    ["link, alt held", press("k", "KeyK", ["meta", "alt"]), true],
-    ["link, alt changing the key", press("˚", "KeyK", ["meta", "alt"]), true],
-    ["search, alt held", press("ƒ", "KeyF", ["meta", "alt"]), true],
-    // The drawing's own keys.
-    ["rectangle", press("r", "KeyR"), false],
-    ["text", press("t", "KeyT"), false],
-    ["flip", press("H", "KeyH", ["shift"]), false],
-    ["font picker", press("F", "KeyF", ["shift"]), false],
-    ["duplicate", press("d", "KeyD", ["meta"]), false],
-    ["undo", press("z", "KeyZ", ["meta"]), false],
-    ["copy styles", press("c", "KeyC", ["meta", "alt"]), false],
-  ] as const)("%s", (_name, event, hidden) => {
-    expect(hiddenCanvasShortcut(event, true)).toBe(hidden);
-  });
-
-  it("reads ctrl as the command key off a Mac", () => {
-    expect(hiddenCanvasShortcut(press("f", "KeyF", ["ctrl"]), false)).toBe(true);
-    expect(hiddenCanvasShortcut(press("k", "KeyK", ["ctrl", "alt"]), false)).toBe(true);
-    expect(hiddenCanvasShortcut(press("d", "KeyD", ["ctrl"]), false)).toBe(false);
-    expect(hiddenCanvasShortcut(press("d", "KeyD", ["meta"]), true)).toBe(false);
   });
 });
 
