@@ -629,7 +629,10 @@ function SubmittedWork(props: {
   );
 }
 
-/** The picture of a handed-in drawing, never a live canvas; light on white, so dark mode inverts it. */
+/**
+ * The picture of a handed-in drawing, never a live canvas. It is drawn on white; dark mode inverts
+ * it and screens it onto the card, where the inverted black ground adds nothing.
+ */
 function SubmittedDrawing(props: {
   readonly drawing: ChatImageAttachment;
   readonly environmentId: EnvironmentId;
@@ -648,7 +651,7 @@ function SubmittedDrawing(props: {
       alt="Your drawing"
       decoding="async"
       loading="lazy"
-      className="block h-auto max-h-80 w-auto max-w-full dark:hue-rotate-180 dark:invert"
+      className="block h-auto max-h-80 w-auto max-w-full dark:mix-blend-screen dark:hue-rotate-180 dark:invert"
     />
   );
   return onImageExpand === undefined ? (
