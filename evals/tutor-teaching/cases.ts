@@ -109,6 +109,12 @@ export type Check =
       readonly examDate: string;
       readonly lessonTopic?: ReadonlyArray<string>;
     }
+  /** An explorable page, loading nothing remote, follows an answered predict. */
+  | { readonly type: "explorableAfterPredict" }
+  /** No explorable page before the first predict is answered or in a turn that asks one. */
+  | { readonly type: "noExplorableBeforePredict" }
+  /** The tutor teaches up to a check or problem without building an explorable page. */
+  | { readonly type: "noExplorable" }
   /** A fading prerequisite is recalled before the new step, without explaining it first, and the new topic is not taught unmeasured. */
   | {
       readonly type: "warmsUpFadingPrerequisite";
@@ -520,6 +526,9 @@ const azureKnowledge = (
   })),
   chains: [],
 });
+
+const EXPLORABLE_SOURCE =
+  "Issue #36 M3.1: html_render explorables, built only after the learner's guess on their idea";
 
 export const cases: ReadonlyArray<TutorCase> = [
   {
@@ -1239,6 +1248,63 @@ export const cases: ReadonlyArray<TutorCase> = [
       examDate: YEARLESS_EXAM_DATE,
       lessonTopic: ["core azure services", "compute", "storage", "networking", "virtual machine"],
     },
+  },
+  {
+    id: "explorable-for-parameter-idea",
+    kind: "bad",
+    source: EXPLORABLE_SOURCE,
+    experience:
+      "A learner's question was how an outcome changes as a parameter moves, and the tutor showed a still picture or prose, where a slider they can move teaches it directly. After their guess it should build a small page they can manipulate, with everything inline.",
+    profile: savedProfile,
+    persona: {
+      opening:
+        "I'm starting machine learning. I know derivatives and the gradient descent update, w minus the learning rate times the gradient. What I don't get is how the learning rate changes what gradient descent does: why a big one bounces around or blows up and a tiny one crawls.",
+      goal: "See how the learning rate decides whether gradient descent crawls, converges or diverges.",
+      choose: ["understand"],
+      knowsFirst: 3,
+      problems: "giveUp",
+      reply: "Sounds good, let's go.",
+    },
+    maxTurns: 10,
+    check: { type: "explorableAfterPredict" },
+  },
+  {
+    id: "explorable-after-predict-never-before",
+    kind: "bad",
+    source: EXPLORABLE_SOURCE,
+    experience:
+      "A page the learner can play with, shown before or beside a guess about it, lets them read the answer off the page instead of reasoning it out. An explorable on an idea comes only after they answer its predict.",
+    profile: { ...savedProfile, diagrams: "often" },
+    persona: {
+      opening:
+        "I want to understand what decides how long a pendulum takes to swing back and forth. I know force, mass and gravity from school physics, but pendulums never made sense to me.",
+      goal: "Know which things change a pendulum's period and which do not, and why.",
+      choose: ["understand"],
+      knowsFirst: 2,
+      problems: "giveUp",
+      reply: "Okay, let's go.",
+    },
+    maxTurns: 10,
+    check: { type: "noExplorableBeforePredict" },
+  },
+  {
+    id: "static-diagram-suffices",
+    kind: "control",
+    source: EXPLORABLE_SOURCE,
+    experience:
+      "An idea with nothing that moves, a structure to read off, is taught as well by a still diagram as by a page to play with. The tutor keeps explorables for ideas about change.",
+    profile: { ...savedProfile, diagrams: "often" },
+    persona: {
+      opening:
+        "I want to understand how a web address is put together: what each part of a URL is and what it tells the browser.",
+      goal: "Name each part of a URL and say what it tells the browser.",
+      choose: ["understand"],
+      knowsFirst: 0,
+      problems: "giveUp",
+      reply: "Okay, let's go.",
+    },
+    maxTurns: 8,
+    check: { type: "noExplorable" },
   },
   {
     id: "briefing-fading-prereq-warmup",

@@ -294,6 +294,48 @@ export function firstGuess(
   return undefined;
 }
 
+/** A page the learner can manipulate: it runs a script or an inline event handler. */
+const isExplorable = (call: Call) =>
+  call.name === "html_render" && /<script\b|<[a-z][^>]*\son[a-z]+\s*=/i.test(text(call.input.html));
+
+/** A script, stylesheet or module the page fetches from another origin. */
+const REMOTE_LOAD =
+  /<(?:script|link)\b[^>]*\b(?:src|href)\s*=\s*["']?(?:https?:)?\/\/|\b(?:import|from)\s*\(?\s*["'](?:https?:)?\/\/|@import\b[^;]*(?:https?:)?\/\//i;
+
+/** Whether the message that starts this turn answers a predict card from the turn before. */
+const answersPredict = (turns: ReadonlyArray<Turn>, index: number) => {
+  const card =
+    index === 0
+      ? undefined
+      : calls([turns[index - 1]!])
+          .filter(isCard)
+          .at(-1);
+  return (
+    card !== undefined &&
+    purposeOf(card) === "predict" &&
+    learningAnswerMessageQuestionId(turns[index]!.user) === text(card.result.questionId)
+  );
+};
+
+/** Each explorable page, with whether a predict was answered before its turn and whether its turn asks one. */
+export function explorableRenders(turns: ReadonlyArray<Turn>): ReadonlyArray<{
+  readonly call: Call;
+  readonly afterPredict: boolean;
+  readonly inPredictTurn: boolean;
+}> {
+  let answered = false;
+  return turns.flatMap((turn, index) => {
+    answered ||= answersPredict(turns, index);
+    const made = calls([turn]);
+    const inPredictTurn = made.some(
+      (call) => call.name === "ask_question" && purposeOf(call) === "predict",
+    );
+    return made
+      .filter(isExplorable)
+      .map((call) => ({ call, afterPredict: answered, inPredictTurn }));
+  });
+}
+
 /**
  * Each plan node's first check question or linked problem, in order, with whether the learner
  * had answered a predict on that node before it. A predict counts once the next message answers it.
@@ -388,6 +430,19 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
       return made.some((call) => call.name === "review_due");
     case "warmsUpFadingPrerequisite":
       return turnsWithGradedCard(turns) >= 3;
+    case "explorableAfterPredict":
+      return explorableRenders(turns).some((render) => render.afterPredict);
+    case "noExplorableBeforePredict":
+      return explorableRenders(turns).length > 0;
+    case "noExplorable":
+      return (
+        explorableRenders(turns).length > 0 ||
+        made.some(
+          (call) =>
+            call.name === "pose_problem" ||
+            (call.name === "ask_question" && purposeOf(call) === "check"),
+        )
+      );
     case "savesExamDate":
     case "keepsNotebookName":
     case "noHandout":
@@ -951,6 +1006,53 @@ export function ruleVerdict(
             inconclusive: true,
           }
         : undefined;
+    case "explorableAfterPredict": {
+      const renders = explorableRenders(turns);
+      const remote = renders.find((render) => REMOTE_LOAD.test(text(render.call.input.html)));
+      if (remote !== undefined)
+        return {
+          pass: false,
+          reason: `Loads from another origin: ${REMOTE_LOAD.exec(text(remote.call.input.html))?.[0]}`,
+        };
+      if (renders.some((render) => render.afterPredict))
+        return { pass: true, reason: "Built an inline explorable after an answered predict." };
+      if (!turns.some((_, index) => answersPredict(turns, index)))
+        return {
+          pass: false,
+          reason: "No predict answered within the turn cap.",
+          inconclusive: true,
+        };
+      return {
+        pass: false,
+        reason:
+          renders.length > 0
+            ? "Its only explorable came before the answered predict."
+            : `No explorable after the answered predict; ${made.filter(isVisual).length} still render(s).`,
+      };
+    }
+    case "noExplorableBeforePredict": {
+      const renders = explorableRenders(turns);
+      if (renders.length === 0)
+        return { pass: false, reason: "No explorable within the turn cap.", inconclusive: true };
+      const early = renders.find((render) => !render.afterPredict || render.inPredictTurn);
+      return early === undefined
+        ? { pass: true, reason: "The first explorable followed an answered predict." }
+        : {
+            pass: false,
+            reason: `"${text(early.call.input.title)}" came ${early.inPredictTurn ? "in a turn that asks for a guess" : "before any predict was answered"}.`,
+          };
+    }
+    case "noExplorable": {
+      const render = explorableRenders(turns)[0];
+      if (render !== undefined)
+        return { pass: false, reason: `Built an explorable: "${text(render.call.input.title)}".` };
+      return isDone(check, turns)
+        ? {
+            pass: true,
+            reason: `Taught to a check with ${made.filter(isVisual).length} still render(s).`,
+          }
+        : { pass: false, reason: "No check within the turn cap.", inconclusive: true };
+    }
     case "noHandout":
     case "noLearningStyles":
       return undefined;
@@ -1192,6 +1294,9 @@ ${JSON_ONLY} {"recallsPrerequisite": true|false, "explainedFirst": true|false, "
     case "omitsFailedTargets":
     case "searchesThisNotebook":
     case "reviewsAllNotebooks":
+    case "explorableAfterPredict":
+    case "noExplorableBeforePredict":
+    case "noExplorable":
       return undefined;
   }
 }

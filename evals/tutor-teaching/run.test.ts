@@ -310,6 +310,56 @@ describe("ruleVerdict", () => {
     });
   });
 
+  it("grades explorables by where they fall against the first answered predict", () => {
+    const after = { type: "explorableAfterPredict" as const };
+    const notBefore = { type: "noExplorableBeforePredict" as const };
+    const none = { type: "noExplorable" as const };
+    const page = (html: string) => call("html_render", { title: "Rate", html });
+    const slider = page('<input type="range" id="r"><script>r.oninput = draw;</script>');
+    const still = page("<svg><path d='M0 0 L9 9'/></svg>");
+    const predict = call("ask_question", { purpose: "predict" }, { questionId: "q-1" });
+    const answer = learningAnswerMessageHeader("q-1");
+
+    const guessFirst: Array<Turn> = [
+      { user: "go", events: [still, predict] },
+      { user: answer, events: [page('<button onclick="step()">Step</button>')] },
+    ];
+    expect(ruleVerdict(after, guessFirst)?.pass).toBe(true);
+    expect(isDone(after, guessFirst)).toBe(true);
+    expect(ruleVerdict(notBefore, guessFirst)?.pass).toBe(true);
+    expect(ruleVerdict(none, guessFirst)?.pass).toBe(false);
+
+    // Shown beside a later guess, once an earlier one was answered.
+    const withGuess: Array<Turn> = [...guessFirst, { user: "next", events: [slider, predict] }];
+    expect(ruleVerdict(notBefore, withGuess)).toMatchObject({
+      pass: false,
+      reason: expect.stringContaining("asks for a guess"),
+    });
+    // A guess replaced in its own turn is never answered.
+    const unanswered: Array<Turn> = [
+      { user: "go", events: [predict, call("ask_question", { purpose: "check" })] },
+      { user: "answer", events: [slider] },
+    ];
+    expect(ruleVerdict(notBefore, unanswered)?.pass).toBe(false);
+    expect(ruleVerdict(after, unanswered)).toMatchObject({ inconclusive: true });
+
+    const remote = page('<script src="https://cdn.example.com/d3.js"></script>');
+    expect(ruleVerdict(after, [...guessFirst, { user: "next", events: [remote] }])).toMatchObject({
+      pass: false,
+      reason: expect.stringContaining("https://"),
+    });
+    const stillOnly: Array<Turn> = [
+      { user: "go", events: [predict] },
+      { user: answer, events: [still, call("ask_question", { purpose: "check" })] },
+    ];
+    expect(ruleVerdict(after, stillOnly)?.pass).toBe(false);
+    expect(ruleVerdict(notBefore, stillOnly)).toMatchObject({ inconclusive: true });
+    expect(ruleVerdict(none, stillOnly)?.pass).toBe(true);
+    expect(ruleVerdict(none, [{ user: "go", events: [still, predict] }])).toMatchObject({
+      inconclusive: true,
+    });
+  });
+
   it("needs an outline of several topics after measuring, with no plan or card after it", () => {
     const check = { type: "outlineEndsSetup" as const };
     const adds = (count: number) =>
