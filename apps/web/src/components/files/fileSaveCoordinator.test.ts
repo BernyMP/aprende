@@ -155,7 +155,7 @@ describe("FileSaveCoordinator", () => {
     coordinator.change("latest");
     await vi.advanceTimersByTimeAsync(500);
     await Promise.resolve();
-    expect(onPendingChange).toHaveBeenCalledWith(true);
+    expect(onPendingChange).toHaveBeenLastCalledWith(true, true);
     expect(onPendingChange).not.toHaveBeenCalledWith(false);
   });
 

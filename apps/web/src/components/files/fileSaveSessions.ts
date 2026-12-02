@@ -18,7 +18,7 @@ export interface FileSaveTarget {
   readonly relativePath: string;
 }
 
-export type FilePendingListener = (relativePath: string, pending: boolean) => void;
+export type FilePendingListener = (relativePath: string, pending: boolean, failed?: true) => void;
 
 export interface FileSaveSessionDeps {
   readonly debounceMs: number;
@@ -65,8 +65,8 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       canPersist: () => deps.canPersist(target),
       // The last surface's listeners outlive it: a flush that settles after
       // the session is released still has to clear the pending marker.
-      onPendingChange: (pending) => {
-        for (const listener of listeners.keys()) listener(target.relativePath, pending);
+      onPendingChange: (...change) => {
+        for (const listener of listeners.keys()) listener(target.relativePath, ...change);
       },
       persist: (contents) => deps.persist(target, contents),
       onConfirmed: (contents) => deps.confirm(target, contents),
