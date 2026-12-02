@@ -103,7 +103,7 @@ function NextStep(props: { readonly project: EnvironmentProject }) {
     <div>
       {step.kind === "start" ? (
         <Button
-          size="sm"
+          size="sm-multiline"
           disabled={starting}
           onClick={async () => {
             setStarting(true);
@@ -115,7 +115,7 @@ function NextStep(props: { readonly project: EnvironmentProject }) {
         </Button>
       ) : step.kind === "resume" && step.topic !== null ? (
         <Button
-          size="sm"
+          size="sm-multiline"
           render={
             <Link
               to="/$environmentId/$threadId"
@@ -127,7 +127,7 @@ function NextStep(props: { readonly project: EnvironmentProject }) {
         </Button>
       ) : (
         <Button
-          size="sm"
+          size="sm-multiline"
           variant="outline"
           render={<Link to="/notebook/$environmentId/$projectId" params={notebookParams} />}
         >
