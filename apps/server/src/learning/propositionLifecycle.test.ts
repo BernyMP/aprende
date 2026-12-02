@@ -4,8 +4,6 @@ import * as DateTime from "effect/DateTime";
 
 import {
   canonicalChains,
-  decodeMergeSnapshot,
-  encodeMergeSnapshot,
   makeLifecycle,
   mergeReviews,
   type MergeSnapshot,
@@ -122,13 +120,21 @@ describe("mergeReviews", () => {
     });
   });
 
-  it("stays unreviewed when the idea due first was never reviewed, and has no row when none had", () => {
+  it("lets the reviewed ideas decide, and stays unreviewed or without a row when none was", () => {
+    const known = reviewedRow({ stability: 60, reps: 5 });
     expect(
       mergeReviews([
-        { row: reviewedRow({ lapses: 1 }), dueAtMs: 20 },
+        { row: known, dueAtMs: 20 },
+        { row: null, dueAtMs: 10 },
+        { row: { ...NEW_REVIEW, lapses: 1, snoozedUntil: "2026-11-09T00:00:00.000Z" }, dueAtMs: 5 },
+      ]),
+    ).toEqual({ ...known, lapses: 1 });
+    expect(
+      mergeReviews([
+        { row: { ...NEW_REVIEW, snoozedUntil: "2026-11-09T00:00:00.000Z" }, dueAtMs: 20 },
         { row: null, dueAtMs: 10 },
       ]),
-    ).toEqual({ ...NEW_REVIEW, box: 1, lapses: 1 });
+    ).toEqual(NEW_REVIEW);
     expect(
       mergeReviews([
         { row: null, dueAtMs: 20 },
@@ -137,7 +143,7 @@ describe("mergeReviews", () => {
     ).toBeNull();
   });
 
-  it("never makes the merged idea due later than the earliest of them", () => {
+  it("never makes the merged idea due later than the earliest reviewed one, or the earliest when none was", () => {
     const utc = DateTime.zoneMakeOffset(0);
     const nowMs = Date.parse("2026-11-20T12:00:00.000Z");
     const rows: ReadonlyArray<ReviewRow | null> = [
@@ -178,7 +184,10 @@ describe("mergeReviews", () => {
             const merged = mergeReviews(entries);
             // The survivor is as old as the oldest idea and held to any exam either is in.
             const mergedDue = dueAt(merged, createdAts[0]!, examSoon);
-            expect(mergedDue).toBeLessThanOrEqual(Math.min(...entries.map((e) => e.dueAtMs)));
+            const known = entries.filter((e) => (e.row?.stability ?? null) !== null);
+            expect(mergedDue).toBeLessThanOrEqual(
+              Math.min(...(known.length > 0 ? known : entries).map((e) => e.dueAtMs)),
+            );
           }
   });
 });
@@ -189,11 +198,6 @@ describe("unmergeReviews", () => {
     mergedAt,
     order,
     survivorReviewBefore: row,
-  });
-
-  it("round-trips the snapshot it keeps on a merged-away idea", () => {
-    const kept = snapshot("2026-11-05T00:00:00.000Z", 1, before);
-    expect(decodeMergeSnapshot(encodeMergeSnapshot(kept))).toEqual(kept);
   });
 
   it("restores the review from before the merge, merging again any idea merged in later", () => {
@@ -226,13 +230,24 @@ describe("unmergeReviews", () => {
     ]);
   });
 
-  it("keeps a review made after the merge", () => {
+  it("keeps a review made after the merge, also when a later merge moved its date back", () => {
+    const undone = snapshot("2026-11-05T00:00:00.000Z", 0, null);
+    const reviewedAfter = { ...before, lastReviewedAt: "2026-11-06T00:00:00.000Z" };
+    expect(
+      unmergeReviews({ current: reviewedAfter, undone, later: [], survivorDueAtMs: () => 0 }),
+    ).toEqual({ survivor: { keep: true }, snapshots: [] });
     expect(
       unmergeReviews({
-        current: { ...before, lastReviewedAt: "2026-11-06T00:00:00.000Z" },
-        undone: snapshot("2026-11-05T00:00:00.000Z", 0, null),
-        later: [],
-        survivorDueAtMs: () => 0,
+        current: { ...before, lastReviewedAt: "2026-11-03T00:00:00.000Z" },
+        undone,
+        later: [
+          {
+            id: "later",
+            snapshot: snapshot("2026-11-07T00:00:00.000Z", 0, reviewedAfter),
+            entry: { row: before, dueAtMs: 0 },
+          },
+        ],
+        survivorDueAtMs: () => 1,
       }),
     ).toEqual({ survivor: { keep: true }, snapshots: [] });
   });

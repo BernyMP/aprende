@@ -2401,6 +2401,12 @@ it.effect(
         yield* TestClock.adjust("1 day");
         const review = yield* storedReview(span);
         assert.sameMembers(yield* notebook.due, [span, basis]);
+        const posedBefore = yield* Effect.forEach([otherThreadId, thirdThread], (id) =>
+          Effect.map(
+            learning.poseProblem(id, { ...problemDraft, targets: [span, basis] }),
+            ({ problemId }) => ({ threadId: id, problemId }),
+          ),
+        );
 
         yield* learning.deletePropositions({ ids: [span] });
 
@@ -2450,6 +2456,20 @@ it.effect(
           ),
           `"Span" is deleted. Restore it first.`,
         );
+
+        // Missed after the delete, once naming the deleted target as the one failed: it takes no
+        // review, and still shares a miss that names none.
+        for (const [index, posed] of posedBefore.entries()) {
+          yield* learning.submitSolution({ ...posed, text: "Work.", gaveUp: false });
+          yield* learning.concludeProblem(posed.threadId, {
+            problemId: posed.problemId,
+            outcome: "missed",
+            verdict: "Mixed the two up.",
+            retest: false,
+            ...(index === 0 ? { failedTargets: [span] } : {}),
+          });
+        }
+        assert.equal((yield* storedReview(basis))?.lapses ?? 0, 0);
 
         yield* learning.restorePropositions({ ids: [span] });
         assert.deepEqual(yield* storedReview(span), review);
@@ -2595,7 +2615,7 @@ it.effect("reads a merged idea as its survivor everywhere until it is unmerged",
       assert.equal(unmerged.chains.length, 4);
       assert.deepEqual(unmerged.merged, []);
 
-      // Two merged at once and undone in either order leave everything as it was.
+      // Two merged at once and undone one by one leave everything as it was.
       const survivorReview = yield* storedReview(spanning);
       yield* learning.mergePropositions({ keepId: spanning, mergeIds: [span, combination] });
       assert.notDeepEqual(yield* storedReview(spanning), survivorReview);

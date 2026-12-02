@@ -102,19 +102,19 @@ const latest = (times: ReadonlyArray<string | null>) =>
   );
 
 /**
- * The review of ideas merged into one, never due later than the earliest of them. It keeps the
- * earliest-due idea's last review and snooze, the lowest stability and highest difficulty of those
- * reviewed, every lapse, and the most repetitions; when the earliest-due idea was never reviewed,
- * neither is the merged one, so it falls due with the oldest of them. Null when none has a row.
+ * The review of ideas merged into one. An idea never reviewed says nothing about memory, so those
+ * reviewed decide it: never due later than the earliest of them, with that idea's last review and
+ * snooze, the lowest stability, the highest difficulty and the most repetitions. Every lapse is
+ * kept. When none was reviewed neither is the merged one, and null when none has a row.
  */
 export function mergeReviews(entries: ReadonlyArray<ReviewEntry>): ReviewRow | null {
   if (entries.every((entry) => entry.row === null)) return null;
-  const rows = entries.map((entry) => entry.row ?? NEW_REVIEW);
-  let earliestIndex = 0;
-  entries.forEach((entry, index) => {
-    if (entry.dueAtMs < entries[earliestIndex]!.dueAtMs) earliestIndex = index;
-  });
-  const earliest = rows[earliestIndex]!;
+  const all = entries.map((entry) => ({ row: entry.row ?? NEW_REVIEW, dueAtMs: entry.dueAtMs }));
+  const known = all.filter((entry) => reviewed(entry.row));
+  const earliest = (known.length > 0 ? known : all).reduce((first, entry) =>
+    entry.dueAtMs < first.dueAtMs ? entry : first,
+  ).row;
+  const rows = all.map((entry) => entry.row);
   const counters = {
     box: Math.max(...rows.map((row) => row.box)),
     reps: Math.max(...rows.map((row) => row.reps)),
@@ -123,7 +123,7 @@ export function mergeReviews(entries: ReadonlyArray<ReviewEntry>): ReviewRow | n
     snoozedUntil: earliest.snoozedUntil,
   };
   // Its next review is graded as a first one; lapses stay, so a lapse is not repeated within hours.
-  if (!reviewed(earliest))
+  if (known.length === 0)
     return {
       ...counters,
       reps: 0,
@@ -134,7 +134,7 @@ export function mergeReviews(entries: ReadonlyArray<ReviewEntry>): ReviewRow | n
   const difficulties = rows.flatMap((row) => (row.difficulty === null ? [] : [row.difficulty]));
   return {
     ...counters,
-    stability: Math.min(...rows.filter(reviewed).map((row) => row.stability!)),
+    stability: Math.min(...known.map((entry) => entry.row.stability!)),
     difficulty: difficulties.length === 0 ? null : Math.max(...difficulties),
     lastReviewedAt: earliest.lastReviewedAt,
   };
@@ -192,9 +192,15 @@ export function unmergeReviews(input: {
     | { readonly keep: false; readonly row: ReviewRow | null };
   readonly snapshots: ReadonlyArray<{ readonly id: string; readonly snapshot: MergeSnapshot }>;
 } {
-  const lastReviewedAt = input.current?.lastReviewedAt ?? null;
-  if (lastReviewedAt !== null && lastReviewedAt > input.undone.mergedAt)
-    return { survivor: { keep: true }, snapshots: [] };
+  // A later merge can replace the survivor's last review date, so the rows saved before each count too.
+  const reviewedSince = [
+    input.current,
+    ...input.later.map((merge) => merge.snapshot.survivorReviewBefore),
+  ].some((row) => {
+    const lastReviewedAt = row?.lastReviewedAt ?? null;
+    return lastReviewedAt !== null && lastReviewedAt > input.undone.mergedAt;
+  });
+  if (reviewedSince) return { survivor: { keep: true }, snapshots: [] };
   let running = input.undone.survivorReviewBefore;
   const snapshots: Array<{ readonly id: string; readonly snapshot: MergeSnapshot }> = [];
   for (const merge of input.later.toSorted((left, right) =>
