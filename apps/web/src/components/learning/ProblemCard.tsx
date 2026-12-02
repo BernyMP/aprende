@@ -570,11 +570,6 @@ function OpenProblem(props: {
               ? "Sending your drawing…"
               : "Submit"}
         </Button>
-        {canvasError !== null ? (
-          <p role="alert" className="basis-full text-destructive text-sm">
-            {canvasError}
-          </p>
-        ) : null}
         {unanswered > 0 ? (
           <span className="text-muted-foreground text-xs">Answer {unanswered} more to submit</span>
         ) : null}
@@ -599,6 +594,11 @@ function OpenProblem(props: {
           Give up
         </Button>
       </div>
+      {canvasError !== null ? (
+        <p role="alert" className="text-destructive text-sm">
+          {canvasError}
+        </p>
+      ) : null}
     </form>
   );
 }
