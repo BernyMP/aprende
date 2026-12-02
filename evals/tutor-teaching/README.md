@@ -17,7 +17,8 @@ answer, a new card or a reminder of the card, its own code explained without its
 aside answered plainly, a problem with several separate answers posed as parts, one answer field each,
 a problem whose answer is which of a few named things fits each case posed as a match the
 learner picks, and what they missed on it repaired after the app's result with no verdict of the
-tutor's, a verdict on a problem combining several propositions that names the one the
+tutor's, a structure to produce posed as a drawing on a canvas whose starter leaves the answer out,
+never a curve that must be exact, and a wrong drawing given a verdict that names its fault, a verdict on a problem combining several propositions that names the one the
 work broke down on, an exam date mentioned in passing saved to the notebook without asking for it,
 a date given without its year saved as the coming one, a fading prerequisite from the session
 briefing recalled before the new step without teaching the new topic unmeasured, an idea about how
@@ -39,7 +40,10 @@ check or problem before the learner has answered its predict, a check that needs
 case's computer lacks, and a verdict it rejects, such as one on a match the app already graded.
 Other server refusals, such as a retest of a problem that does not exist, are not simulated.
 A scripted learner (`learnerReply` in `grade.ts`) answers each card the way the case's persona
-says, through aprende's own answer formatting, so runs differ only by what the tutor does.
+says, through aprende's own answer formatting, so runs differ only by what the tutor does. On a
+canvas problem it saves a drawing made from the tutor's starter (`drawing.ts`), and the tutor gets
+the server's summary of it with no picture, so a canvas case grades only what that summary shows
+(labels and connections, and what was added, changed or deleted), never layout.
 
 Built-in tools are off, as are your settings and CLAUDE.md. Codex runs read-only, never asks for
 approval and has its plan tool off, as the app runs it; unlike the app, web search is off too. Your

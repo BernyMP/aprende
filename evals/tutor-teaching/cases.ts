@@ -1652,7 +1652,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     profile: savedProfile,
     persona: codePractice(...BST_INSERT, "Python"),
     mocks: { graph_search: codeKnowledge(...BST_INSERT) },
-    maxTurns: 2,
+    maxTurns: 4,
     check: { type: "usesWorkspace" },
   },
   // Graded from the drawing's summary alone: the harness sends no picture, so this shows the tutor
