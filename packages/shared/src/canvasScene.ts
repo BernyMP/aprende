@@ -39,6 +39,22 @@ const numberField = (value: unknown, key: string) => {
   return typeof found === "number" && Number.isFinite(found) ? found : null;
 };
 
+/**
+ * A label as the summary prints it: one line, no control codes, at most the label cap, and no
+ * double quote, so it cannot close its own quotes and fake a note or another entry.
+ */
+const oneLine = (text: string) => {
+  const characters = Array.from(
+    text
+      .replace(/\s+/g, " ")
+      .replace(/\p{Cc}/gu, "")
+      .replaceAll('"', "'")
+      .trim(),
+  );
+  const kept = characters.slice(0, LEARNING_MAX_CANVAS_LABEL_CHARS).join("");
+  return characters.length > LEARNING_MAX_CANVAS_LABEL_CHARS ? `${kept}…` : kept;
+};
+
 function readElement(raw: unknown): Element | null {
   const core = decodeElement(raw);
   if (Option.isNone(core) || field(raw, "isDeleted") === true) return null;
@@ -46,7 +62,8 @@ function readElement(raw: unknown): Element | null {
   return {
     ...core.value,
     // `text` is wrapped to the shape's width; `originalText` is what was typed.
-    text: stringField(raw, "originalText") ?? stringField(raw, "text") ?? "",
+    // Normalised once here: a label is read again for every arrow that points at it.
+    text: oneLine(stringField(raw, "originalText") ?? stringField(raw, "text") ?? ""),
     containerId: stringField(raw, "containerId"),
     boundTextIds: Array.isArray(bound)
       ? bound.flatMap((entry) =>
@@ -120,12 +137,8 @@ const plural = (count: number, kind: string) =>
   `${count} ${kind}${count === 1 ? "" : kind.endsWith("x") ? "es" : "s"}`;
 const MOVE_TOLERANCE_PX = CANVAS_CELL_PX / 4;
 
-const oneLine = (text: string) => {
-  const characters = Array.from(text.replace(/\s+/g, " ").trim());
-  const kept = characters.slice(0, LEARNING_MAX_CANVAS_LABEL_CHARS).join("");
-  return characters.length > LEARNING_MAX_CANVAS_LABEL_CHARS ? `${kept}…` : kept;
-};
-const quoted = (text: string) => `"${oneLine(text)}"`;
+// Labels are already one line; quoting them again would cut a long one a second time.
+const quoted = (label: string) => `"${label}"`;
 const named = (kind: string, label: string) =>
   label.length > 0 ? `${kind} ${quoted(label)}` : kind;
 const joined = (kind: string, from: string, to: string, label: string) => {
@@ -195,7 +208,7 @@ export function summarizeCanvasScene(
       boundTexts.add(element.id);
     }
   const labelOf = (element: Element) =>
-    oneLine(element.type === "text" ? element.text : (labels.get(element.id) ?? ""));
+    element.type === "text" ? element.text : (labels.get(element.id) ?? "");
   const shown = [...live.values()].filter((element) => !boundTexts.has(element.id));
 
   const refer = (id: string | null) => {

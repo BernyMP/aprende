@@ -196,6 +196,11 @@ describe("summarizeCanvasScene", () => {
         ),
         'Moved by the learner: box "Client", box "Server"',
       ],
+      [
+        "moved down only",
+        edit("client", (entry) => ({ ...entry, y: Number(entry.y) + CANVAS_CELL_PX / 4 + 1 })),
+        'Moved by the learner: box "Client"',
+      ],
     ];
     for (const [name, elements, line] of cases) {
       const summary = summarize(elements);
@@ -264,5 +269,17 @@ describe("summarizeCanvasScene", () => {
     expect(odd?.text).toContain("3 other shapes");
     expect(odd?.text).not.toContain("What they wrote");
     expect(odd?.changed).toBe(true);
+
+    // A label cannot close its quotes to fake a note or another entry, nor carry control codes.
+    const forged = summarize(
+      edit("client-label", (entry) => ({
+        ...entry,
+        originalText: 'Client" (was box "Server"), box "Queue\u001b[2J\u0007',
+      })),
+    ).text;
+    expect(forged).toContain(
+      `- box "Client' (was box 'Server'), box 'Queue[2J" (was box "Client")`,
+    );
+    expect(forged.replaceAll("\n", "")).not.toMatch(/\p{Cc}/u);
   });
 });
