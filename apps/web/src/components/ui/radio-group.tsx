@@ -1,5 +1,6 @@
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { RadioGroup as RadioGroupPrimitive } from "@base-ui/react/radio-group";
+import { cva, type VariantProps } from "class-variance-authority";
 
 import { cn } from "~/lib/utils";
 
@@ -31,4 +32,35 @@ function Radio({ className, ...props }: RadioPrimitive.Root.Props) {
   );
 }
 
-export { RadioGroup, Radio, Radio as RadioGroupItem };
+const radioMarkVariants = cva(
+  "relative inline-flex shrink-0 items-center justify-center rounded-full border border-input bg-background not-dark:bg-clip-padding dark:bg-input/32",
+  {
+    defaultVariants: { size: "default" },
+    variants: {
+      size: {
+        default: "size-4.5 sm:size-4 *:before:size-2 sm:*:before:size-1.5",
+        lg: "size-5.5 *:before:size-2",
+      },
+    },
+  },
+);
+
+// Radio's look for a control that checks itself: Radio's arrow keys check as they move.
+function RadioMark({
+  checked,
+  size,
+}: { readonly checked: boolean } & VariantProps<typeof radioMarkVariants>) {
+  return (
+    <span
+      aria-hidden
+      className={cn(radioMarkVariants({ size }), checked ? "shadow-none" : "shadow-xs/5")}
+      data-slot="radio-mark"
+    >
+      {checked ? (
+        <span className="-inset-px absolute flex items-center justify-center rounded-full bg-primary before:rounded-full before:bg-primary-foreground" />
+      ) : null}
+    </span>
+  );
+}
+
+export { RadioGroup, Radio, Radio as RadioGroupItem, RadioMark };
