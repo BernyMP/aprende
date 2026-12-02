@@ -155,6 +155,25 @@ peerDependencyRules:
     - vite
   allowedVersions:
     vite: "*"
+    # @excalidraw/excalidraw 0.18.1 pins these Radix releases, whose peer ranges predate React 19.
+    "@radix-ui/react-collection@1.0.1>react": "19"
+    "@radix-ui/react-collection@1.0.1>react-dom": "19"
+    "@radix-ui/react-compose-refs@1.0.0>react": "19"
+    "@radix-ui/react-context@1.0.0>react": "19"
+    "@radix-ui/react-direction@1.0.0>react": "19"
+    "@radix-ui/react-id@1.0.0>react": "19"
+    "@radix-ui/react-presence@1.0.0>react": "19"
+    "@radix-ui/react-presence@1.0.0>react-dom": "19"
+    "@radix-ui/react-primitive@1.0.1>react": "19"
+    "@radix-ui/react-primitive@1.0.1>react-dom": "19"
+    "@radix-ui/react-roving-focus@1.0.2>react": "19"
+    "@radix-ui/react-roving-focus@1.0.2>react-dom": "19"
+    "@radix-ui/react-slot@1.0.1>react": "19"
+    "@radix-ui/react-tabs@1.0.2>react": "19"
+    "@radix-ui/react-tabs@1.0.2>react-dom": "19"
+    "@radix-ui/react-use-callback-ref@1.0.0>react": "19"
+    "@radix-ui/react-use-controllable-state@1.0.0>react": "19"
+    "@radix-ui/react-use-layout-effect@1.0.0>react": "19"
 
 # pnpm 12 links agent skills that dependencies ship into .claude/skills once
 # approved. We curate our own skills, so deny these to keep installs quiet.

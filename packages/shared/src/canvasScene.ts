@@ -81,6 +81,11 @@ function readElement(raw: unknown): Element | null {
 
 /** Pixels per starter grid cell. */
 export const CANVAS_CELL_PX = 40;
+/**
+ * Ids of the elements an axes background draws. Starter ids cannot hold a colon, so none can
+ * collide; the summary leaves these out, as they are neither the starter's nor the learner's.
+ */
+export const CANVAS_AXES_ID_PREFIX = "axes:";
 const DEFAULT_CELLS: Readonly<
   Record<Exclude<LearningCanvasElement["kind"], "arrow">, { w: number; h: number }>
 > = {
@@ -209,7 +214,9 @@ export function summarizeCanvasScene(
     }
   const labelOf = (element: Element) =>
     element.type === "text" ? element.text : (labels.get(element.id) ?? "");
-  const shown = [...live.values()].filter((element) => !boundTexts.has(element.id));
+  const shown = [...live.values()].filter(
+    (element) => !boundTexts.has(element.id) && !element.id.startsWith(CANVAS_AXES_ID_PREFIX),
+  );
 
   const refer = (id: string | null) => {
     const target = id === null ? undefined : live.get(id);

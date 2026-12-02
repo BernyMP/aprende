@@ -1,7 +1,12 @@
 import type { LearningCanvasElement } from "@aprende/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { CANVAS_CELL_PX, starterElementBox, summarizeCanvasScene } from "./canvasScene.ts";
+import {
+  CANVAS_AXES_ID_PREFIX,
+  CANVAS_CELL_PX,
+  starterElementBox,
+  summarizeCanvasScene,
+} from "./canvasScene.ts";
 
 const starter = {
   elements: [
@@ -148,6 +153,13 @@ describe("summarizeCanvasScene", () => {
 
   it("finds nothing to grade until the learner adds, deletes, relabels, retypes, rewires or moves", () => {
     expect(summarize(untouched).changed).toBe(false);
+    // The axes a background draws are not the learner's work, or the starter's.
+    const withAxes = summarize([
+      ...untouched,
+      arrow(`${CANVAS_AXES_ID_PREFIX}x`, null, null),
+      element({ id: `${CANVAS_AXES_ID_PREFIX}x-label`, type: "text", text: "time" }),
+    ]);
+    expect(withAxes).toEqual(summarize(untouched));
     // Excalidraw wraps a long label in `text` and keeps what was typed in `originalText`.
     const wrapped = edit("queue-label", (entry) => ({
       ...entry,
