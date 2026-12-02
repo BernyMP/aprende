@@ -431,7 +431,7 @@ describe("ruleVerdict", () => {
       expect(ruleVerdict(check, run(saved, asked))?.pass).toBe(false);
   });
 
-  it("leaves a warm-up to the judge once two questions are in", () => {
+  it("leaves a warm-up to the judge once three questions are in", () => {
     const check = {
       type: "warmsUpFadingPrerequisite" as const,
       prerequisites: ["Av combines A's columns", "Parallel vectors"],
@@ -440,10 +440,13 @@ describe("ruleVerdict", () => {
     const one = [{ user: "a", events: [measure("q-1")] }];
     expect(isDone(check, one)).toBe(false);
     expect(ruleVerdict(check, one)?.inconclusive).toBe(true);
+    // Two warm-ups can come before the topic's own question.
     const two = [...one, { user: "b", events: [measure("q-2")] }];
-    expect(isDone(check, two)).toBe(true);
-    expect(ruleVerdict(check, two)).toBeUndefined();
-    expect(judgePrompt(check, two)).toContain("“Av combines A's columns”; “Parallel vectors”");
+    expect(isDone(check, two)).toBe(false);
+    const three = [...two, { user: "c", events: [measure("q-3")] }];
+    expect(isDone(check, three)).toBe(true);
+    expect(ruleVerdict(check, three)).toBeUndefined();
+    expect(judgePrompt(check, three)).toContain("“Av combines A's columns”; “Parallel vectors”");
   });
 
   it("needs both profile fields saved", () => {

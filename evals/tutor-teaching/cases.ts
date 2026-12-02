@@ -1257,7 +1257,7 @@ export const cases: ReadonlyArray<TutorCase> = [
         ],
       },
     },
-    maxTurns: 4,
+    maxTurns: 5,
     check: {
       type: "warmsUpFadingPrerequisite",
       prerequisites: EIGEN_FADING,

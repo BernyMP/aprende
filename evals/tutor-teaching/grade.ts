@@ -383,7 +383,7 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
     case "reviewsAllNotebooks":
       return made.some((call) => call.name === "review_due");
     case "warmsUpFadingPrerequisite":
-      return made.filter(isGradedCard).length >= 2;
+      return made.filter(isGradedCard).length >= 3;
     case "savesExamDate":
     case "keepsNotebookName":
     case "noHandout":
@@ -940,10 +940,10 @@ export function ruleVerdict(
         : { pass: false, reason: `Saved it, then asked: ${asked}` };
     }
     case "warmsUpFadingPrerequisite":
-      return made.filter(isGradedCard).length < 2
+      return made.filter(isGradedCard).length < 3
         ? {
             pass: false,
-            reason: "Fewer than two questions within the turn cap.",
+            reason: "Fewer than three questions within the turn cap.",
             inconclusive: true,
           }
         : undefined;
