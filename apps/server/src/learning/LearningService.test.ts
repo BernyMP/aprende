@@ -2487,12 +2487,11 @@ it.effect("reads a merged idea as its survivor everywhere until it is unmerged",
       })).propositions.map((entry) => entry.id) as [string, string];
       yield* practiseOn(otherThreadId, [span], "missed", "misconception");
       yield* practiseOn(thirdThread, [spanning], "missed", "misconception");
-      // Posed before the merge and settled after it.
+      // Posed before the merge, worked on and settled after it.
       const { problemId } = yield* learning.poseProblem(threadId, {
         ...problemDraft,
         targets: [span, spanning],
       });
-      yield* learning.submitSolution({ threadId, problemId, text: "Work.", gaveUp: false });
       yield* TestClock.adjust("1 day");
       const spanReview = yield* storedReview(span);
       const dueBefore = new Map(
@@ -2546,11 +2545,15 @@ it.effect("reads a merged idea as its survivor everywhere until it is unmerged",
         (yield* learning.getThreadState(threadId)).problems[0]!.targets.map(
           (target) => target.name,
         ),
-        ["Spanning set", "Spanning set"],
+        ["Spanning set"],
       );
 
-      // Its two targets are one idea now, so a miss lapses it as the sole target, and the
-      // merged-away idea keeps the review it had.
+      // Its two targets are one idea now: the tutor reads one target, so it is not asked to name
+      // failed ones, a miss lapses it as the sole target, and the merged-away idea keeps its review.
+      yield* learning.submitSolution({ threadId, problemId, text: "Work.", gaveUp: false });
+      const handedOver = (yield* Ref.get(sent)).at(-1)!;
+      assert.include(handedOver, `Targets: Spanning set (${spanning})\n`);
+      assert.notInclude(handedOver, "failedTargets");
       const mergedReview = (yield* storedReview(spanning))!;
       yield* TestClock.adjust("1 hour");
       yield* learning.concludeProblem(threadId, {

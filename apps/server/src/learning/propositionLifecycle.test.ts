@@ -128,7 +128,7 @@ describe("mergeReviews", () => {
         { row: reviewedRow({ lapses: 1 }), dueAtMs: 20 },
         { row: null, dueAtMs: 10 },
       ]),
-    ).toEqual({ ...NEW_REVIEW, box: 1, reps: 1, lapses: 1 });
+    ).toEqual({ ...NEW_REVIEW, box: 1, lapses: 1 });
     expect(
       mergeReviews([
         { row: null, dueAtMs: 20 },

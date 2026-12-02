@@ -996,10 +996,11 @@ export const layer = Layer.effect(
         }),
       );
 
-    // A card names each target as the idea reads now: renamed, or merged into another.
-    const withCurrentTargets = Effect.fn("LearningService.withCurrentTargets")(function* (
-      problems: ReadonlyArray<LearningProblemView>,
-    ) {
+    // A card and the tutor's copy of the learner's work name each target as the idea reads now:
+    // renamed, or merged into another, and two targets merged into one as one.
+    const withCurrentTargets = Effect.fn("LearningService.withCurrentTargets")(function* <
+      Problem extends { readonly targets: ReadonlyArray<LearningProblemTarget> },
+    >(problems: ReadonlyArray<Problem>) {
       const ids = [
         ...new Set(
           problems.flatMap((problem) =>
@@ -1017,15 +1018,22 @@ export const layer = Layer.effect(
           WHERE proposition_id IN ${sql.in([...new Set(ids.map(lifecycle.canonical))])}
         `).map((row) => [row.proposition_id, row.name]),
       );
-      return problems.map((problem) => ({
-        ...problem,
-        targets: problem.targets.map((target) => {
+      return problems.map((problem) => {
+        const current = problem.targets.map((target) => {
           if (target.propositionId === null || !lifecycle.isLive(target.propositionId))
             return target;
           const id = lifecycle.canonical(target.propositionId);
           return { name: names.get(id) ?? target.name, propositionId: id };
-        }),
-      }));
+        });
+        return {
+          ...problem,
+          targets: [
+            ...new Map(
+              current.map((target) => [target.propositionId ?? `name:${target.name}`, target]),
+            ).values(),
+          ],
+        };
+      });
     });
 
     const getThreadState: LearningService["Service"]["getThreadState"] = Effect.fn(
@@ -1916,11 +1924,14 @@ export const layer = Layer.effect(
         if (row === undefined)
           return yield* fail("That problem was already submitted or replaced.");
         // The grade stands when the send fails, so the card shows it and the tutor is not told.
-        yield* sendToTutor(
-          input.threadId,
-          "learning-solution",
-          formatSolutionMessage(storedProblem(row), attempt, row.hints_used),
-        ).pipe(
+        yield* Effect.gen(function* () {
+          const [problem] = yield* withCurrentTargets([storedProblem(row)]);
+          yield* sendToTutor(
+            input.threadId,
+            "learning-solution",
+            formatSolutionMessage(problem!, attempt, row.hints_used),
+          );
+        }).pipe(
           Effect.ignore({ log: true, message: "Could not send a match result to the tutor." }),
         );
         return { problem: problemView(row) };
@@ -1957,11 +1968,16 @@ export const layer = Layer.effect(
         UPDATE learning_problems SET status = 'open', attempt_json = NULL
         WHERE problem_id = ${row.problem_id} AND status = 'submitted'
       `.pipe(Effect.ignore);
-      yield* sendToTutor(
-        input.threadId,
-        "learning-solution",
-        formatSolutionMessage(storedProblem(row), attempt, row.hints_used, check),
-      ).pipe(Effect.onError(() => reopen));
+      yield* Effect.gen(function* () {
+        const [problem] = yield* withCurrentTargets([storedProblem(row)]).pipe(
+          Effect.mapError(dbError("Could not send it to the tutor.")),
+        );
+        yield* sendToTutor(
+          input.threadId,
+          "learning-solution",
+          formatSolutionMessage(problem!, attempt, row.hints_used, check),
+        );
+      }).pipe(Effect.onError(() => reopen));
       yield* changed(input.threadId);
       return { problem: problemView(row) };
     });

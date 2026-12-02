@@ -122,9 +122,11 @@ export function mergeReviews(entries: ReadonlyArray<ReviewEntry>): ReviewRow | n
     lastLapseAt: latest(rows.map((row) => row.lastLapseAt)),
     snoozedUntil: earliest.snoozedUntil,
   };
+  // Its next review is graded as a first one; lapses stay, so a lapse is not repeated within hours.
   if (!reviewed(earliest))
     return {
       ...counters,
+      reps: 0,
       stability: null,
       difficulty: null,
       lastReviewedAt: null,
