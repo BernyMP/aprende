@@ -72,11 +72,20 @@ const variantOf = (name: string, input: unknown, log: ReadonlyArray<StubLogEntry
   return name;
 };
 
-const resultFor = (name: string, input: unknown, log: ReadonlyArray<StubLogEntry>): unknown => {
+const resultFor = (
+  name: string,
+  input: unknown,
+  log: ReadonlyArray<StubLogEntry>,
+  note: string | undefined,
+): unknown => {
   const number = log.length + 1;
   if (name === "ask_question") return { questionId: `q-${number}`, message: config.results[name] };
   if (name === "pose_problem")
-    return { problemId: `prob-${number}`, message: config.results[name] };
+    return {
+      problemId: `prob-${number}`,
+      message:
+        note === undefined ? config.results[name] : `${note} ${String(config.results[name])}`,
+    };
   if (name === "set_plan")
     return { version: 1, message: config.results[variantOf(name, input, log)] };
   if (name === "set_notebook_goal") {
@@ -130,7 +139,7 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
           : refusalFor(name, decoded.input, log, config.missingPrograms);
       const result =
         refusal === undefined
-          ? resultFor(name, input, log)
+          ? resultFor(name, input, log, "note" in decoded ? decoded.note : undefined)
           : { _tag: "OrchestratorMcpFailure", code: "invalid_request", message: refusal };
       const call: StubCall = {
         name,

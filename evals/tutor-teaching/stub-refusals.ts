@@ -9,6 +9,7 @@ import {
   planApproachProblem,
   planProblem,
   predictFirstProblem,
+  problemAsMeant,
   problemDraftProblem,
   questionDraftProblem,
   type PlanNodeDraft,
@@ -48,19 +49,25 @@ const decoders = new Map(
 );
 
 /**
- * Tool input as the server decodes it, with the tool's own JSON codec, or why the server refuses
- * it. A key set to null is absent. Tools outside the learn toolkit pass through.
+ * Tool input as the server reads it, or why it refuses it: decoded with the tool's own JSON codec
+ * (a key set to null is absent), and a problem as `problemAsMeant` leaves it, with the note it
+ * gives. Tools outside the learn toolkit pass through.
  */
 export function decodeToolInput(
   name: string,
   input: unknown,
-): { readonly input: Readonly<Record<string, unknown>> } | { readonly refusal: string } {
+):
+  | { readonly input: Readonly<Record<string, unknown>>; readonly note?: string | undefined }
+  | { readonly refusal: string } {
   const decode = decoders.get(name);
   if (decode === undefined) return { input: (input ?? {}) as Readonly<Record<string, unknown>> };
   const decoded = decode(input ?? {});
-  return Result.isSuccess(decoded)
-    ? { input: decoded.success as Readonly<Record<string, unknown>> }
-    : { refusal: `Invalid parameters for ${name}: ${decoded.failure.message}` };
+  if (Result.isFailure(decoded))
+    return { refusal: `Invalid parameters for ${name}: ${decoded.failure.message}` };
+  if (name !== "pose_problem")
+    return { input: decoded.success as Readonly<Record<string, unknown>> };
+  const meant = problemAsMeant(decoded.success as ProblemDraft);
+  return { input: meant.draft as unknown as Readonly<Record<string, unknown>>, note: meant.note };
 }
 
 const listed = <A>(value: unknown) => (Array.isArray(value) ? value : []) as ReadonlyArray<A>;

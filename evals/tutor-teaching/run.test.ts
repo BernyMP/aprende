@@ -16,6 +16,7 @@ import {
   judgeVerdict,
   learnerReply,
   poseRefusals,
+  typedBesideDrawing,
   partAnswers,
   ruleVerdict,
   teachingWindow,
@@ -1176,7 +1177,7 @@ describe("canvas problems", () => {
 
   it("counts the problems the server refused, and whether the first canvas call was one", () => {
     const refused = (input: Record<string, unknown>, message: string) => ({
-      ...call("pose_problem", input, { message: `${message}\nmore` }),
+      ...call("pose_problem", input, { message }),
       isError: true,
     });
     const turns = [
@@ -1184,7 +1185,10 @@ describe("canvas problems", () => {
         user: "p",
         events: [
           { ...call("ask_question", {}, { message: "Teach after planning." }), isError: true },
-          refused({ statement: "Name it." }, "A hint is empty."),
+          refused(
+            { statement: "Name it." },
+            'Invalid parameters for pose_problem: Missing key\n  at ["hints"]',
+          ),
         ],
       },
       {
@@ -1197,11 +1201,51 @@ describe("canvas problems", () => {
     ];
     expect(poseRefusals(turns)).toEqual({
       posed: 3,
-      refused: ["A hint is empty.", "Off the grid."],
+      // A decode refusal keeps the key it names.
+      refused: ['Invalid parameters for pose_problem: Missing key at ["hints"]', "Off the grid."],
       firstCanvasRefused: true,
     });
     expect(poseRefusals(posedOn(tree)).firstCanvasRefused).toBe(false);
     expect(poseRefusals(posedOn(undefined)).firstCanvasRefused).toBeUndefined();
+  });
+
+  it("fails a canvas problem that asks for words the card cannot take, beside the drawing", () => {
+    const statement = (text: string) => [
+      {
+        user: "practice",
+        events: [call("pose_problem", { statement: text, canvas: tree }, { problemId: "prob-1" })],
+      },
+    ];
+    for (const asked of [
+      "Sketch y = x² − 4 roughly on the axes shown. Also say, in the answer box, whether the parabola opens upward or downward and why.",
+      "Insert 45. Then, in one sentence, name the parent and say which turn you took at each node.",
+    ])
+      for (const type of [
+        "usesCanvas",
+        "starterHidesAnswer",
+        "noPreciseCurve",
+        "namesDrawingMistake",
+      ] as const)
+        expect(ruleVerdict({ type }, statement(asked))?.reason).toContain("cannot take");
+    // Each way of asking for words, alone.
+    for (const asked of [
+      "Draw it. Put the direction in the answer box.",
+      "Draw it. Then write one sentence on why.",
+      "Draw it. Give the rule in words.",
+      "Draw it. Explain the turn at 30.",
+      "Draw it. Say who talks to whom.",
+    ])
+      expect(typedBesideDrawing(statement(asked))).toBe(asked.slice(9));
+    const onCanvas = statement(
+      "Insert 45 and label the vertex with its coordinates. Say why it goes there as text on the canvas.",
+    );
+    expect(typedBesideDrawing(onCanvas)).toBeUndefined();
+    expect(ruleVerdict({ type: "usesCanvas" }, onCanvas)?.pass).toBe(true);
+    // A typed problem's statement is answered in its box, so it is not graded here.
+    expect(typedBesideDrawing(typedFirst("Say in one sentence what the root is."))).toBeUndefined();
+    expect(
+      ruleVerdict({ type: "noParts" }, statement("Say it in one sentence."))?.reason,
+    ).not.toContain("cannot take");
   });
 
   it("needs the first problem for a structure posed as a canvas, with a starter when asked", () => {
@@ -1336,6 +1380,21 @@ describe("canvas problems", () => {
     expect(prompt).toContain("70 points at 50.");
     expect(judgeVerdict(check, '{"namesMistake": true, "reason": "the arrow"}').pass).toBe(true);
     expect(judgeVerdict(check, '{"namesMistake": false, "reason": "vague"}').pass).toBe(false);
+    expect(judgeVerdict(check, '{"reason": "unsure"}').pass).toBe(false);
+    // A typed warm-up concluded first does not end the run before the drawing's verdict.
+    const warmUp = typedFirst("Name the root.").map((turn, index) =>
+      index === 0
+        ? {
+            ...turn,
+            events: [
+              ...turn.events.map((event) => ({ ...event, result: { problemId: "prob-0" } })),
+              call("conclude_problem", { problemId: "prob-0", outcome: "solved", verdict: "Yes." }),
+            ],
+          }
+        : turn,
+    );
+    expect(isDone(check, warmUp)).toBe(false);
+    expect(isDone(check, concluded("missed"))).toBe(true);
   });
 });
 
@@ -1392,11 +1451,19 @@ describe("decodeToolInput", () => {
     };
     const box = { id: "a", kind: "box", x: 1, y: 1 };
     expect(canvas({ elements: [box, { ...box, x: 5 }] })).toContain('share the id "a"');
+    expect(canvas({ axes: { xMin: 0, xMax: 24 } })).toContain('background "axes"');
+    // Empty axes and a size on text are dropped, as the server drops them, and the note says so.
+    const sized = { id: "t", kind: "text", label: "Hi", x: 0, y: 0 };
+    const meant = decodeToolInput("pose_problem", {
+      ...draft,
+      canvas: { background: "grid", axes: {}, elements: [{ ...sized, w: 2 }] },
+    });
+    expect(meant).toEqual({
+      input: { ...draft, canvas: { background: "grid", elements: [sized] } },
+      note: expect.stringContaining('"t"'),
+    });
     expect(
-      canvas({
-        axes: { xMin: 0, xMax: 24 },
-        elements: [{ id: "t", kind: "text", label: "Hi", x: 0, y: 0, w: 2 }],
-      }),
+      refusalFor("pose_problem", (meant as { input: Record<string, unknown> }).input, []),
     ).toBeUndefined();
   });
 });

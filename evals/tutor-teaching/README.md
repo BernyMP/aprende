@@ -41,15 +41,16 @@ check or problem before the learner has answered its predict, a check that needs
 case's computer lacks, and a verdict it rejects, such as one on a match the app already graded.
 Other server refusals, such as a retest of a problem that does not exist, are not simulated. A
 refused call fails no sample, since the tutor retries, so the summary lists each case's refused
-problems by reason and how often the first canvas call was refused: a wording that costs a round
-trip shows there even when every sample passes.
+problems by reason and how often the first problem posed with a canvas was refused, for any reason:
+a wording that costs a round trip shows there even when every sample passes.
 A scripted learner (`learnerReply` in `grade.ts`) answers each card the way the case's persona
 says, through aprende's own answer formatting, so runs differ only by what the tutor does. On a
 canvas problem it saves a drawing made from the tutor's starter (`drawing.ts`), and the tutor gets
 the server's summary of it with no picture, so a canvas case grades only what that summary shows
 (labels and connections, and what was added, changed or deleted), never layout. The app refuses a
 hand-in without its picture, so outside a give-up the tutor here reads "No picture of their drawing
-was sent", a message the app never sends.
+was sent", a message the app never sends. The card hands in only the drawing, so each canvas check also fails a
+canvas problem whose statement asks for words outside it, such as a sentence in an answer box.
 
 Built-in tools are off, as are your settings and CLAUDE.md. Codex runs read-only, never asks for
 approval and has its plan tool off, as the app runs it; unlike the app, web search is off too. Your

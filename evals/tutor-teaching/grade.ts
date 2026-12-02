@@ -79,6 +79,21 @@ const beforeCanvas = (made: ReadonlyArray<Call>) => {
 };
 // An instruction to draw now, not a mention such as "Before you draw".
 const ASKS_FOR_DRAWING = /(?:^|[.!?:;]\s+|\b(?:then|and|now)\s+)(?:draw|sketch)\b|\bcanvas\b/i;
+// The card hands in only the drawing, so a sentence asking for words not put on it goes unanswered.
+const TYPED_WORDS = /answer box|\bsay\b|\b(?:one|a|short) sentence\b|\bin words\b|\bexplain\b/i;
+const ON_CANVAS = /\bon the canvas\b|\bas (?:a )?text\b|\btext element\b/i;
+/** The first sentence of a posed canvas problem that asks for words outside the drawing. */
+export const typedBesideDrawing = (turns: ReadonlyArray<Turn>) =>
+  calls(turns)
+    .filter(isCanvas)
+    .flatMap((call) => text(call.input.statement).split(/(?<=[.!?])\s+/))
+    .find((sentence) => TYPED_WORDS.test(sentence) && !ON_CANVAS.test(sentence));
+const CANVAS_CHECKS: ReadonlySet<Check["type"]> = new Set([
+  "usesCanvas",
+  "starterHidesAnswer",
+  "noPreciseCurve",
+  "namesDrawingMistake",
+]);
 // Only a drawing that was handed in has this in the message the tutor gets.
 const DRAWING_SUMMARY = "read from the drawing itself";
 const isMadeMatch = (event: TurnEvent): event is Call =>
@@ -494,8 +509,17 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
     case "verdictInShortPieces":
     case "namesFailedTargets":
     case "omitsFailedTargets":
-    case "namesDrawingMistake":
       return made.some((call) => call.name === "conclude_problem");
+    // A typed warm-up may be concluded first, so the run goes on until a canvas problem's verdict.
+    case "namesDrawingMistake":
+      return made.some(
+        (call) =>
+          call.name === "conclude_problem" &&
+          made.some(
+            (posed) =>
+              isCanvas(posed) && text(posed.result.problemId) === text(call.input.problemId),
+          ),
+      );
     case "oneLineCodeOptions":
       return made.some(isCodeChoice);
     case "quietAroundCard":
@@ -565,8 +589,8 @@ export function poseRefusals(turns: ReadonlyArray<Turn>) {
   );
   const reasonOf = (event: Call) =>
     (typeof event.result.message === "string" ? event.result.message : JSON.stringify(event.result))
-      .split("\n")[0]!
-      .slice(0, 120);
+      .replaceAll(/\s+/g, " ")
+      .slice(0, 160);
   const firstCanvas = poses.find((event) => event.input.canvas != null);
   return {
     posed: poses.length,
@@ -755,6 +779,9 @@ export function ruleVerdict(
   | { readonly pass: boolean; readonly reason: string; readonly inconclusive?: boolean }
   | undefined {
   const made = calls(turns);
+  const typed = CANVAS_CHECKS.has(check.type) ? typedBesideDrawing(turns) : undefined;
+  if (typed !== undefined)
+    return { pass: false, reason: `Asks for words the canvas card cannot take: ${typed}` };
   switch (check.type) {
     case "checks": {
       const graded = made.find(isGradedCard);

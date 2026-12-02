@@ -519,7 +519,7 @@ const refusalRows = selected.flatMap((entry) => {
 if (refusalRows.length > 0)
   lines.push(
     "",
-    "| Case | pose_problem refused | First canvas call refused | Reasons |",
+    "| Case | Problems refused, any reason | First canvas pose refused, any reason | Reasons |",
     "| --- | --- | --- | --- |",
     ...refusalRows,
   );
