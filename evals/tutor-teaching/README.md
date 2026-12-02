@@ -17,7 +17,8 @@ answer, a new card or a reminder of the card, its own code explained without its
 aside answered plainly, a problem with several separate answers posed as parts, one answer field each,
 a problem whose answer is which of a few named things fits each case posed as a match the
 learner picks, and what they missed on it repaired after the app's result with no verdict of the
-tutor's, a verdict on a problem combining several propositions that names the one the
+tutor's, a structure to produce posed as a drawing on a canvas whose starter leaves the answer out,
+never a curve that must be exact, and a wrong drawing given a verdict that names its fault, a verdict on a problem combining several propositions that names the one the
 work broke down on, an exam date mentioned in passing saved to the notebook without asking for it,
 a date given without its year saved as the coming one, a fading prerequisite from the session
 briefing recalled before the new step without teaching the new topic unmeasured, an idea about how
@@ -32,14 +33,29 @@ the adapters use, is Claude's system prompt and Codex's developer instructions. 
 checkout and returns the real tool result text, or a case's canned search results; a search with
 `allNotebooks` gets the case's wider ones, as the server would. A case with a `briefing` record gets
 the session briefing in its first `get_outline` result only, built by the server's
-`sessionBriefing` from that record. It refuses five things the server
-refuses, with the server's own message, by running its checks on each question, problem, plan and
-verdict: a draft the server rejects, a plan over new ground with no worked node, a worked node's
+`sessionBriefing` from that record. It decodes each call with the tool's own codec, as the server
+does, and refuses one that fails. It refuses five more things the server refuses, with the server's
+own message, by running its checks on each question, problem, plan and verdict: a draft the server
+rejects, a plan over new ground with no worked node, a worked node's
 check or problem before the learner has answered its predict, a check that needs a program the
 case's computer lacks, and a verdict it rejects, such as one on a match the app already graded.
-Other server refusals, such as a retest of a problem that does not exist, are not simulated.
+Other server refusals, such as a retest of a problem that does not exist, are not simulated. A
+refused call fails no sample, since the tutor retries, so the summary lists each case's refused
+problems by reason and how often the first problem posed with a canvas was refused, for any reason:
+a wording that costs a round trip shows there even when every sample passes.
 A scripted learner (`learnerReply` in `grade.ts`) answers each card the way the case's persona
-says, through aprende's own answer formatting, so runs differ only by what the tutor does.
+says, through aprende's own answer formatting, so runs differ only by what the tutor does. On a
+canvas problem it saves a drawing made from the tutor's starter (`drawing.ts`), and the tutor gets
+the server's summary of it with no picture, so a canvas case grades only what that summary shows
+(labels and connections, and what was added, changed or deleted), never layout. The app refuses a
+hand-in without its picture, so outside a give-up the tutor here reads "No picture of their drawing
+was sent", a message the app never sends. The card hands in only the drawing, so every canvas check
+also asks the judge whether any canvas problem's statement asks for words or values outside the
+drawing, such as an explanation in the chat; labels and notes on the canvas are fine. A yes fails the
+sample and no verdict makes it inconclusive. When you change that question, run
+`pnpm tutor-teaching:typed-words-judge` (add `--rounds 3` to repeat each): it sends the statements in
+`typed-words-judge.ts`, from real runs and review, to the real judge, prints each one it reads wrong,
+and exits non-zero if any. It costs a few cents and is not part of CI.
 
 Built-in tools are off, as are your settings and CLAUDE.md. Codex runs read-only, never asks for
 approval and has its plan tool off, as the app runs it; unlike the app, web search is off too. Your
@@ -67,8 +83,8 @@ pnpm tutor-teaching --provider codex --out runs/codex
   whole file imports modules that are not there), then add `--prompt-module runs/old/tutorPrompt.ts`, and
   `--no-profile-section` when the old app had no profile. The tools stay this checkout's.
 - Cost: runs count against your Claude or ChatGPT plan, not an API key. Codex reports tokens, not
-  dollars, so a Codex summary prices only the judge. A full Haiku run is about 25 samples and 150
-  CLI turns, and takes about 10 minutes at the default concurrency.
+  dollars, so a Codex summary prices only the judge. A full run is every case at three samples, several
+  hundred CLI turns, so run the cases a change touches with `--case`.
 
 ## Add a case
 

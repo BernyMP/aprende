@@ -33,11 +33,16 @@ import {
   judgePrompt,
   judgeVerdict,
   learnerReply,
+  poseRefusals,
   ruleVerdict,
+  typedWordsPrompt,
+  typedWordsVerdict,
+  withTypedWords,
   type Turn,
   type TurnEvent,
 } from "./grade.ts";
-import type { StubAnswer } from "./stub-refusals.ts";
+import { judge } from "./judge.ts";
+import { decodeToolInput, type StubAnswer } from "./stub-refusals.ts";
 import type { StubConfig } from "./stub-mcp.ts";
 
 const { values } = NodeUtil.parseArgs({
@@ -275,43 +280,6 @@ const deleteCodexThread = (threadId: string) =>
     child.on("close", () => resolve());
   });
 
-const judge = async (cwd: string, prompt: string) => {
-  const result = await new Promise<{ text: string; costUsd: number }>((resolve, reject) => {
-    const child = NodeChildProcess.spawn(
-      "claude",
-      [
-        "-p",
-        prompt,
-        "--model",
-        judgeModel,
-        "--system-prompt",
-        "You grade transcripts of a tutor for an evaluation. Be strict and literal.",
-        "--setting-sources",
-        "",
-        "--tools",
-        "",
-        "--strict-mcp-config",
-        "--no-session-persistence",
-        "--output-format",
-        "json",
-      ],
-      { cwd, stdio: ["ignore", "pipe", "pipe"] },
-    );
-    let stdout = "";
-    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
-    child.on("error", reject);
-    child.on("close", () => {
-      try {
-        const parsed = JSON.parse(stdout) as { result?: string; total_cost_usd?: number };
-        resolve({ text: parsed.result ?? "", costUsd: parsed.total_cost_usd ?? 0 });
-      } catch {
-        reject(new Error(`judge output: ${stdout.slice(0, 300)}`));
-      }
-    });
-  });
-  return result;
-};
-
 interface SampleResult {
   readonly case: string;
   readonly kind: TutorCase["kind"];
@@ -322,6 +290,7 @@ interface SampleResult {
   readonly reason: string;
   readonly turns: ReadonlyArray<Turn>;
   readonly costUsd: number;
+  readonly typedWords?: ReturnType<typeof typedWordsVerdict> | undefined;
   readonly error?: string;
 }
 
@@ -405,7 +374,12 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
           stub.logFile,
           `${JSON.stringify({ answered } satisfies StubAnswer)}\n`,
         );
-      const events = await tutorTurn(message);
+      // Graded as the server reads it; a call it cannot decode was refused and is not graded.
+      const events = (await tutorTurn(message)).map((event) => {
+        if (event.kind !== "call") return event;
+        const decoded = decodeToolInput(event.name, event.input);
+        return "input" in decoded ? { ...event, input: decoded.input } : event;
+      });
       turns.push({ user: message, events });
       if (isDone(entry.check, turns)) break;
       message = learnerReply(entry.persona, turns, entry.mocks);
@@ -414,9 +388,18 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
     let verdict = rule;
     if (verdict === undefined) {
       const prompt = judgePrompt(entry.check, turns)!;
-      const judged = await judge(directory, prompt);
+      const judged = await judge(directory, judgeModel, prompt);
       costUsd += judged.costUsd;
-      verdict = judgeVerdict(entry.check, judged.text);
+      verdict = judgeVerdict(entry.check, judged.text, turns);
+    }
+    // A canvas card hands in only the drawing, so a statement asking for words elsewhere fails.
+    const typedPrompt = typedWordsPrompt(entry.check, turns);
+    let typedWords: ReturnType<typeof typedWordsVerdict> | undefined;
+    if (typedPrompt !== undefined) {
+      const judged = await judge(directory, judgeModel, typedPrompt);
+      costUsd += judged.costUsd;
+      typedWords = typedWordsVerdict(judged.text);
+      verdict = withTypedWords(verdict, typedWords);
     }
     // A sample that never reached what the check grades counts as an error, not a fail.
     if ("inconclusive" in verdict && verdict.inconclusive === true)
@@ -430,6 +413,7 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
         reason: verdict.reason,
         turns,
         costUsd,
+        typedWords,
         error: verdict.reason,
       };
     return {
@@ -441,6 +425,7 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
       ...verdict,
       turns,
       costUsd,
+      typedWords,
     };
   } catch (error) {
     return {
@@ -491,6 +476,48 @@ for (const entry of selected) {
   const verdict = rows.length === 0 ? "error" : passed * 2 > rows.length ? "pass" : "FAIL";
   lines.push(`| ${entry.id} | ${entry.kind} | ${passed}/${rows.length} | ${verdict} |`);
 }
+// A refused problem informs and fails nothing: the tutor retries, so a pass can hide a round trip.
+const refusalRows = selected.flatMap((entry) => {
+  const sampled = results
+    .filter((result) => result.case === entry.id)
+    .map((result) => poseRefusals(result.turns));
+  const posed = sampled.reduce((total, sample) => total + sample.posed, 0);
+  if (posed === 0) return [];
+  const refused = sampled.flatMap((sample) => sample.refused);
+  const reasons = new Map<string, number>();
+  for (const reason of refused) reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+  const canvases = sampled.filter((sample) => sample.firstCanvasRefused !== undefined);
+  const firstRefused = canvases.filter((sample) => sample.firstCanvasRefused === true).length;
+  const listed = [...reasons].map(
+    ([reason, count]) => `${count}× ${reason.replaceAll("|", "\\|")}`,
+  );
+  return [
+    `| ${entry.id} | ${refused.length}/${posed} | ${canvases.length === 0 ? "-" : `${firstRefused}/${canvases.length}`} | ${listed.join("; ") || "-"} |`,
+  ];
+});
+if (refusalRows.length > 0)
+  lines.push(
+    "",
+    "| Case | Problems refused, any reason | First canvas pose refused, any reason | Reasons |",
+    "| --- | --- | --- | --- |",
+    ...refusalRows,
+  );
+const typedRows = selected.flatMap((entry) => {
+  const judged = results.flatMap((result) =>
+    result.case === entry.id && result.typedWords !== undefined ? [result.typedWords] : [],
+  );
+  if (judged.length === 0) return [];
+  const asks = judged.filter((typed) => typed.asksForWords === true).length;
+  const unread = judged.filter((typed) => typed.asksForWords === undefined).length;
+  return [`| ${entry.id} | ${asks}/${judged.length} | ${unread} |`];
+});
+if (typedRows.length > 0)
+  lines.push(
+    "",
+    "| Case | Samples with a canvas problem asking for words outside the drawing | Samples the typed-words judge gave no verdict |",
+    "| --- | --- | --- |",
+    ...typedRows,
+  );
 const cost = results.reduce((total, result) => total + result.costUsd, 0);
 const errors = results.filter((result) => result.error !== undefined);
 lines.push(
