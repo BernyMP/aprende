@@ -56,10 +56,13 @@ const shape = (id: string, type: string, label?: string, at: Record<string, unkn
     ? []
     : [element({ id: `${id}-label`, type: "text", text: label, containerId: id })]),
 ];
+// Away from where `element` puts shapes, so an end lands on one only where a test puts it.
 const arrow = (id: string, from: string | null, to: string | null, fields = {}) =>
   element({
     id,
     type: "arrow",
+    x: -4000,
+    y: -4000,
     points: [
       [0, 0],
       [100, 0],
@@ -233,6 +236,245 @@ describe("summarizeCanvasScene", () => {
       text: "The drawing is empty.",
       changed: false,
     });
+  });
+
+  it("joins an arrow end drawn onto a shape or a text, as the picture shows it", () => {
+    // Client spans 40..200 x 40..120, Server 320..480 x 40..120, the Queue diamond 320..440 x
+    // 240..360. Server's label sits on its middle, as Excalidraw draws it.
+    const placed = edit("server-label", (entry) => ({
+      ...entry,
+      x: 370,
+      y: 65,
+      width: 60,
+      height: 30,
+    }));
+    const drawn = (points: ReadonlyArray<readonly [number, number]>, fields = {}) => {
+      const [x, y] = points[0]!;
+      return arrow("drawn", null, null, {
+        x,
+        y,
+        points: points.map(([px, py]) => [px - x, py - y]),
+        ...fields,
+      });
+    };
+    const added = (extra: ReadonlyArray<unknown>) =>
+      summarize([...placed, ...extra])
+        .text.split("Added by the learner:")[1]!
+        .split("\n")
+        .filter((line) => line.startsWith("- arrow"));
+    const cases: ReadonlyArray<readonly [string, ReadonlyArray<unknown>, string]> = [
+      [
+        "middle to middle",
+        [
+          drawn([
+            [120, 80],
+            [400, 80],
+          ]),
+        ],
+        '- arrow "Client" -> "Server"',
+      ],
+      [
+        "within the margin",
+        [
+          drawn([
+            [120, 80],
+            [311, 80],
+          ]),
+        ],
+        '- arrow "Client" -> "Server"',
+      ],
+      [
+        "past the margin",
+        [
+          drawn([
+            [120, 80],
+            [309, 80],
+          ]),
+        ],
+        '- arrow "Client" -> (unattached)',
+      ],
+      [
+        "nested boxes, the inner one, whichever was drawn first",
+        [
+          drawn([
+            [120, 80],
+            [400, 80],
+          ]),
+          element({ id: "region", type: "rectangle", x: 280, y: 0, width: 400, height: 400 }),
+          drawn(
+            [
+              [120, 80],
+              [660, 300],
+            ],
+            { id: "inward" },
+          ),
+          ...shape("worker", "rectangle", "Worker", { x: 600, y: 260, width: 120, height: 80 }),
+        ],
+        '- arrow "Client" -> "Server"\n- arrow "Client" -> "Worker"',
+      ],
+      [
+        "a bound end, whatever it lies on",
+        [
+          drawn(
+            [
+              [120, 80],
+              [400, 80],
+            ],
+            { endBinding: { elementId: "queue" } },
+          ),
+        ],
+        '- arrow "Client" -> "Queue"',
+      ],
+      [
+        "a label's container, not the label",
+        [
+          drawn(
+            [
+              [120, 80],
+              [400, 80],
+            ],
+            { endBinding: { elementId: "server-label" } },
+          ),
+        ],
+        '- arrow "Client" -> "Server"',
+      ],
+      [
+        "a text",
+        [
+          drawn([
+            [120, 80],
+            [130, 440],
+          ]),
+          element({ id: "note", type: "text", text: "Retry", x: 100, y: 420, width: 60 }),
+        ],
+        '- arrow "Client" -> "Retry"',
+      ],
+      [
+        "not an axis label",
+        [
+          drawn([
+            [120, 80],
+            [130, 440],
+          ]),
+          element({ id: `${CANVAS_AXES_ID_PREFIX}y`, type: "text", text: "time", x: 100, y: 420 }),
+        ],
+        '- arrow "Client" -> (unattached)',
+      ],
+      [
+        "a diamond's corner is off it",
+        [
+          drawn([
+            [120, 80],
+            [330, 250],
+          ]),
+        ],
+        '- arrow "Client" -> (unattached)',
+      ],
+      [
+        "a diamond's middle",
+        [
+          drawn([
+            [120, 80],
+            [380, 300],
+          ]),
+        ],
+        '- arrow "Client" -> "Queue"',
+      ],
+      [
+        "an ellipse's corner is off it",
+        [
+          drawn([
+            [120, 80],
+            [565, 245],
+          ]),
+          element({ id: "oval", type: "ellipse", x: 560, y: 240, width: 160, height: 80 }),
+        ],
+        '- arrow "Client" -> (unattached)',
+      ],
+      [
+        "a turned box, where it is drawn",
+        [
+          drawn([
+            [120, 80],
+            [680, 130],
+          ]),
+          // 160 by 40 turned upright: drawn over 660..700 x -20..140.
+          element({
+            id: "tall",
+            type: "rectangle",
+            x: 600,
+            y: 40,
+            width: 160,
+            height: 40,
+            angle: Math.PI / 2,
+          }),
+        ],
+        '- arrow "Client" -> box',
+      ],
+      [
+        "wholly on one box, no loop",
+        [
+          drawn([
+            [60, 60],
+            [180, 100],
+          ]),
+        ],
+        "- arrow (unattached) -> (unattached)",
+      ],
+      [
+        "bound at its start, ending on the same box",
+        [
+          drawn(
+            [
+              [60, 60],
+              [180, 100],
+            ],
+            { startBinding: { elementId: "client" } },
+          ),
+        ],
+        '- arrow "Client" -> (unattached)',
+      ],
+      [
+        "bound at both ends to the box it lies on, a loop",
+        [
+          drawn(
+            [
+              [60, 60],
+              [180, 100],
+            ],
+            {
+              startBinding: { elementId: "client" },
+              endBinding: { elementId: "client" },
+            },
+          ),
+        ],
+        '- arrow "Client" -> itself',
+      ],
+      [
+        "off the box and back, a loop",
+        [
+          drawn([
+            [120, 80],
+            [120, 200],
+            [160, 80],
+          ]),
+        ],
+        '- arrow "Client" -> itself',
+      ],
+    ];
+    for (const [name, extra, lines] of cases) expect(added(extra), name).toEqual(lines.split("\n"));
+
+    // A starter arrow that lost its binding but still runs between its boxes is untouched.
+    const unbound = edit("call", () =>
+      drawn(
+        [
+          [120, 80],
+          [400, 80],
+        ],
+        { id: "call" },
+      ),
+    );
+    expect(summarize(unbound).changed).toBe(false);
   });
 
   it("keeps the whole summary to 2,000 characters and counts what it leaves out", () => {

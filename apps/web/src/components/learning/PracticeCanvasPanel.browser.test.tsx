@@ -354,6 +354,20 @@ it("hands in an arrow left unfinished between two boxes as joining them", async 
     const summary = summarizeCanvasScene({ elements }, apart)!.text;
     expect(summary, leave).toContain('arrow "Client" -> "Server"');
   }
+
+  // From the middle of one box to the middle of the other, where Excalidraw binds neither end.
+  await using middles = await mount("open", null, null, apart);
+  middles.focus();
+  await userEvent.keyboard("a");
+  await middles.drag([560, 280], [880, 280]);
+  await vi.waitFor(() =>
+    expect(middles.lastSaved().elements.find((entry) => entry.type === "arrow")).toMatchObject({
+      startBinding: null,
+      endBinding: null,
+    }),
+  );
+  const summary = summarizeCanvasScene(middles.lastSaved(), apart)!.text;
+  expect(summary).toContain('Added by the learner:\n- arrow "Client" -> "Server"');
 });
 
 it("puts back a dragged fixed box and the starter arrow it dragged along", async () => {
