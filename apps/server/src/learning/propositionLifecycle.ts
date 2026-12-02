@@ -164,7 +164,7 @@ export const decodeMergeSnapshot = Schema.decodeUnknownSync(MergeSnapshotJson);
 export const encodeMergeSnapshot = Schema.encodeSync(MergeSnapshotJson);
 
 /** Whether merge `left` happened before merge `right`. */
-const mergedBefore = (left: MergeSnapshot, right: MergeSnapshot) =>
+export const mergedBefore = (left: MergeSnapshot, right: MergeSnapshot) =>
   left.mergedAt < right.mergedAt || (left.mergedAt === right.mergedAt && left.order < right.order);
 
 /**

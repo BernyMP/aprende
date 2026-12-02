@@ -142,6 +142,11 @@ describe("command permissions", () => {
   it.effect.each([
     WS_METHODS.projectsCreateFromThread,
     WS_METHODS.learningSetNotebookGoal,
+    WS_METHODS.learningEditProposition,
+    WS_METHODS.learningDeletePropositions,
+    WS_METHODS.learningRestorePropositions,
+    WS_METHODS.learningMergePropositions,
+    WS_METHODS.learningUnmergeProposition,
     ORCHESTRATION_V2_WS_METHODS.stopWorkflow,
   ])("uses the target grant for both availability and execution of %s", (method) =>
     Effect.scoped(

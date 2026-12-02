@@ -764,6 +764,23 @@ export const LearningKnowledgeView = Schema.Struct({
   ...LearningKnowledge.fields,
   sessions: Schema.Array(LearningKnowledgeSession),
   reviews: Schema.Array(LearningReview),
+  /** Ideas merged into a live one (`into`), oldest merge first, so each can be split out again. */
+  merged: Schema.Array(
+    Schema.Struct({
+      id: TrimmedNonEmptyString,
+      name: Schema.String,
+      into: TrimmedNonEmptyString,
+    }),
+  ),
+  /** Deleted ideas, the latest first, so each can be restored. */
+  deleted: Schema.Array(
+    Schema.Struct({
+      id: TrimmedNonEmptyString,
+      name: Schema.String,
+      statement: Schema.String,
+      deletedAt: IsoDateTime,
+    }),
+  ),
 });
 export type LearningKnowledgeView = typeof LearningKnowledgeView.Type;
 
@@ -819,6 +836,31 @@ export const LearningSnoozeReviewInput = Schema.Struct({
   ),
 });
 export type LearningSnoozeReviewInput = typeof LearningSnoozeReviewInput.Type;
+
+/** The learner's own wording for an idea, held to the rules the tutor's recording is. */
+export const LearningEditPropositionInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: BoundedText,
+  statement: BoundedText,
+});
+export type LearningEditPropositionInput = typeof LearningEditPropositionInput.Type;
+
+/** Ideas to delete or to restore. */
+export const LearningPropositionIdsInput = Schema.Struct({
+  ids: Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(1)),
+});
+export type LearningPropositionIdsInput = typeof LearningPropositionIdsInput.Type;
+
+/** `mergeIds` become `keepId`, in that order, each undone on its own by `unmergeProposition`. */
+export const LearningMergePropositionsInput = Schema.Struct({
+  keepId: TrimmedNonEmptyString,
+  mergeIds: Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(1)),
+});
+export type LearningMergePropositionsInput = typeof LearningMergePropositionsInput.Type;
+
+/** An idea merged into another, split out again. */
+export const LearningUnmergePropositionInput = Schema.Struct({ id: TrimmedNonEmptyString });
+export type LearningUnmergePropositionInput = typeof LearningUnmergePropositionInput.Type;
 
 /** How often the learner expects to come back. It sets the first spaced-review interval. */
 export const LearnerReturnCadence = Schema.Literals([

@@ -2326,3 +2326,290 @@ it.effect("briefs a session on its first outline read or never, across a restart
     }),
   ),
 );
+
+const practiseOn = Effect.fn(function* (
+  id: ThreadId,
+  targets: ReadonlyArray<string>,
+  outcome: "solved" | "missed",
+  missType?: "misconception",
+) {
+  const learning = yield* LearningService.LearningService;
+  const { problemId } = yield* learning.poseProblem(id, { ...problemDraft, targets });
+  yield* learning.submitSolution({ threadId: id, problemId, text: "Work.", gaveUp: false });
+  yield* learning.concludeProblem(id, {
+    problemId,
+    outcome,
+    verdict: "Thinks a span is a line.",
+    retest: false,
+    ...(missType === undefined ? {} : { missType }),
+  });
+});
+
+const refusalOf = <A, R>(effect: Effect.Effect<A, { readonly message: string }, R>) =>
+  Effect.map(Effect.flip(effect), (error) => error.message);
+
+/** Lessons on one topic of a notebook, so its counts, briefing and Today all read them. */
+const spansNotebook = Effect.fn(function* (threads: ReadonlyArray<ThreadId>) {
+  const learning = yield* LearningService.LearningService;
+  const projectId = ProjectId.make("project-learning");
+  for (const id of threads) yield* insertThread(id, projectId);
+  yield* learning.editOutline({ projectId, ops: [{ type: "add", title: "Spans" }] });
+  const [spans] = (yield* learning.tutorOutline(threads[0]!)).topics;
+  for (const id of threads)
+    yield* learning.setLessonTopic({ projectId, threadId: id, topicId: spans!.id });
+  const topicCount = learning.subscribeNotebook(projectId).pipe(
+    Stream.runHead,
+    Effect.map(
+      (view) =>
+        Option.getOrThrow(view).topicReviews.find((review) => review.topicId === spans!.id)
+          ?.propositions,
+    ),
+  );
+  const today = Effect.map(learning.studyToday(), (study) =>
+    study.notebooks
+      .filter((notebook) => notebook.projectId === projectId)
+      .flatMap((notebook) => notebook.batch.map((idea) => idea.id)),
+  );
+  const due = Effect.map(learning.dueForReview(threads[0]!, {}), (reviews) =>
+    reviews.propositions.map((entry) => entry.id),
+  );
+  const search = (query?: string) =>
+    Effect.map(learning.searchGraph(threads[0]!, { query }), (found) =>
+      found.propositions.map((entry) => entry.id),
+    );
+  return { topicCount, today, due, search };
+});
+
+it.effect(
+  "hides a deleted idea from every reader until it is restored on the schedule it had",
+  () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+      const thirdThread = ThreadId.make("thread-third");
+      yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        const notebook = yield* spansNotebook([threadId, otherThreadId, thirdThread]);
+        const [span, basis] = (yield* learning.recordGraph(otherThreadId, {
+          propositions: [
+            { key: "span", name: "Span", statement: "All combinations." },
+            { key: "basis", name: "Basis", statement: "An independent spanning set." },
+          ],
+          chains: [{ premises: ["span"], conclusion: "basis" }],
+        })).propositions.map((entry) => entry.id) as [string, string];
+        for (const id of [otherThreadId, thirdThread])
+          yield* practiseOn(id, [span], "missed", "misconception");
+        yield* TestClock.adjust("1 day");
+        const review = yield* storedReview(span);
+        assert.sameMembers(yield* notebook.due, [span, basis]);
+
+        yield* learning.deletePropositions({ ids: [span] });
+
+        assert.deepEqual(yield* notebook.search("span"), [basis]);
+        assert.deepEqual(yield* notebook.due, [basis]);
+        assert.deepEqual(yield* notebook.today, [basis]);
+        assert.equal(yield* notebook.topicCount, 1);
+        const briefing = (yield* learning.tutorOutline(threadId, { deliverBriefing: true }))
+          .briefing;
+        assert.isDefined(briefing);
+        assert.notInclude(briefing, "“Span”");
+        const knowledge = yield* learning.getKnowledge();
+        assert.deepEqual(
+          knowledge.propositions.map((entry) => entry.id),
+          [basis],
+        );
+        assert.deepEqual(knowledge.chains, []);
+        assert.notInclude(
+          knowledge.reviews.map((entry) => entry.propositionId),
+          span,
+        );
+        assert.deepEqual(knowledge.deleted, [
+          {
+            id: span,
+            name: "Span",
+            statement: "All combinations.",
+            deletedAt: knowledge.deleted[0]!.deletedAt,
+          },
+        ]);
+        assert.equal(
+          yield* refusalOf(
+            learning.recordGraph(threadId, {
+              propositions: [{ key: "same", name: "Span", statement: "Same.", sameAs: span }],
+              chains: [],
+            }),
+          ),
+          `sameAs "${span}" is not a known proposition id.`,
+        );
+        yield* learning.poseProblem(threadId, { ...problemDraft, targets: [span] });
+        assert.deepEqual((yield* learning.getThreadState(threadId)).problems.at(-1)?.targets, [
+          { name: "Span", propositionId: null },
+        ]);
+        yield* learning.snoozeReview({ propositionIds: [span], days: 7 });
+        assert.equal(
+          yield* refusalOf(
+            learning.editProposition({ id: span, name: "Spans", statement: "All." }),
+          ),
+          `"Span" is deleted. Restore it first.`,
+        );
+
+        yield* learning.restorePropositions({ ids: [span] });
+        assert.deepEqual(yield* storedReview(span), review);
+        assert.sameMembers(yield* notebook.due, [span, basis]);
+        assert.deepEqual((yield* learning.getKnowledge()).deleted, []);
+      }).pipe(Effect.provide(makeLayer(sent)));
+    }),
+);
+
+it.effect("reads a merged idea as its survivor everywhere until it is unmerged", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    const thirdThread = ThreadId.make("thread-third");
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const notebook = yield* spansNotebook([threadId, otherThreadId, thirdThread]);
+      const [span, combination] = (yield* learning.recordGraph(otherThreadId, {
+        propositions: [
+          { key: "span", name: "Span", statement: "All combinations." },
+          { key: "combination", name: "Linear combination", statement: "Scaled and added." },
+        ],
+        chains: [{ premises: ["combination"], conclusion: "span" }],
+      })).propositions.map((entry) => entry.id) as [string, string];
+      yield* TestClock.adjust("1 hour");
+      const [spanning, basis] = (yield* learning.recordGraph(threadId, {
+        propositions: [
+          { key: "spanning", name: "Spanning set", statement: "Its combinations fill the space." },
+          { key: "basis", name: "Basis", statement: "An independent spanning set." },
+        ],
+        chains: [
+          { premises: ["spanning"], conclusion: "basis" },
+          { premises: [span], conclusion: "basis" },
+          { premises: ["spanning"], conclusion: span },
+        ],
+      })).propositions.map((entry) => entry.id) as [string, string];
+      yield* practiseOn(otherThreadId, [span], "missed", "misconception");
+      yield* practiseOn(thirdThread, [spanning], "missed", "misconception");
+      // Posed before the merge and settled after it.
+      const { problemId } = yield* learning.poseProblem(threadId, {
+        ...problemDraft,
+        targets: [span, spanning],
+      });
+      yield* learning.submitSolution({ threadId, problemId, text: "Work.", gaveUp: false });
+      yield* TestClock.adjust("1 day");
+      const spanReview = yield* storedReview(span);
+      const dueBefore = new Map(
+        (yield* learning.getKnowledge()).reviews.map((entry) => [entry.propositionId, entry.dueAt]),
+      );
+      assert.equal(yield* notebook.topicCount, 4);
+
+      assert.equal(
+        yield* refusalOf(learning.mergePropositions({ keepId: spanning, mergeIds: [spanning] })),
+        "An idea cannot be merged into itself.",
+      );
+      yield* learning.mergePropositions({ keepId: spanning, mergeIds: [span] });
+
+      const knowledge = yield* learning.getKnowledge();
+      assert.notInclude(
+        knowledge.propositions.map((entry) => entry.id),
+        span,
+      );
+      assert.sameMembers(
+        [...knowledge.propositions.find((entry) => entry.id === spanning)!.sourceThreadIds],
+        [threadId, otherThreadId],
+      );
+      assert.deepEqual(knowledge.merged, [{ id: span, name: "Span", into: spanning }]);
+      // The loop and the repeat the merge made are gone.
+      assert.sameDeepMembers(
+        knowledge.chains.map((chain) => [chain.premises, chain.conclusion]),
+        [
+          [[combination], spanning],
+          [[spanning], basis],
+        ],
+      );
+      const merged = knowledge.reviews.find((entry) => entry.propositionId === spanning)!;
+      assert.isAtMost(
+        Date.parse(merged.dueAt),
+        Math.min(Date.parse(dueBefore.get(span)!), Date.parse(dueBefore.get(spanning)!)),
+      );
+      assert.notInclude(
+        knowledge.reviews.map((entry) => entry.propositionId),
+        span,
+      );
+      assert.notInclude(yield* notebook.search("span"), span);
+      assert.notInclude(yield* notebook.due, span);
+      assert.notInclude(yield* notebook.today, span);
+      assert.equal(yield* notebook.topicCount, 3);
+      // Two sessions' misconceptions on what is now one idea recur.
+      assert.include(
+        (yield* learning.tutorOutline(threadId, { deliverBriefing: true })).briefing,
+        "- “Spanning set”, 2 sessions",
+      );
+      assert.deepEqual(
+        (yield* learning.getThreadState(threadId)).problems[0]!.targets.map(
+          (target) => target.name,
+        ),
+        ["Spanning set", "Spanning set"],
+      );
+
+      // Its two targets are one idea now, so a miss lapses it as the sole target, and the
+      // merged-away idea keeps the review it had.
+      const mergedReview = (yield* storedReview(spanning))!;
+      yield* TestClock.adjust("1 hour");
+      yield* learning.concludeProblem(threadId, {
+        problemId,
+        outcome: "missed",
+        verdict: "Missed.",
+        retest: false,
+      });
+      assert.deepEqual(yield* storedReview(span), spanReview);
+      const reviewed = (yield* storedReview(spanning))!;
+      assert.equal(reviewed.lapses, mergedReview.lapses + 1);
+
+      const same = yield* learning.recordGraph(threadId, {
+        propositions: [{ key: "same", name: "Span", statement: "Same.", sameAs: span }],
+        chains: [],
+      });
+      assert.deepEqual(same.propositions, [{ key: "same", id: spanning }]);
+      yield* learning.poseProblem(threadId, { ...problemDraft, targets: [span] });
+      assert.deepEqual((yield* learning.getThreadState(threadId)).problems.at(-1)?.targets, [
+        { name: "Spanning set", propositionId: spanning },
+      ]);
+      for (const write of [
+        learning.mergePropositions({ keepId: basis, mergeIds: [span] }),
+        learning.deletePropositions({ ids: [span] }),
+        learning.editProposition({ id: span, name: "Spans", statement: "All." }),
+      ])
+        assert.equal(
+          yield* refusalOf(write),
+          `"Span" is merged into another idea. Unmerge it first.`,
+        );
+
+      // Reviewed since the merge, the survivor keeps that review.
+      yield* learning.unmergeProposition({ id: span });
+      assert.deepEqual(yield* storedReview(spanning), reviewed);
+      const unmerged = yield* learning.getKnowledge();
+      assert.deepEqual(unmerged.propositions.find((entry) => entry.id === span)?.sourceThreadIds, [
+        otherThreadId,
+      ]);
+      assert.equal(unmerged.chains.length, 4);
+      assert.deepEqual(unmerged.merged, []);
+
+      // Two merged at once and undone in either order leave everything as it was.
+      const survivorReview = yield* storedReview(spanning);
+      yield* learning.mergePropositions({ keepId: spanning, mergeIds: [span, combination] });
+      assert.notDeepEqual(yield* storedReview(spanning), survivorReview);
+      yield* learning.unmergeProposition({ id: span });
+      yield* learning.unmergeProposition({ id: combination });
+      assert.deepEqual(yield* storedReview(spanning), survivorReview);
+      assert.deepEqual(yield* learning.getKnowledge(), unmerged);
+
+      yield* learning.deletePropositions({ ids: [basis] });
+      assert.equal(
+        yield* refusalOf(learning.mergePropositions({ keepId: spanning, mergeIds: [basis] })),
+        `"Basis" is deleted. Restore it first.`,
+      );
+      assert.equal(
+        yield* refusalOf(learning.unmergeProposition({ id: span })),
+        `"Span" is not merged into another idea.`,
+      );
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);

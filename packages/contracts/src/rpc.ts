@@ -174,6 +174,10 @@ import {
   LearnerProfilePatch,
   LearnerProfile,
   LearningSnoozeReviewInput,
+  LearningEditPropositionInput,
+  LearningPropositionIdsInput,
+  LearningMergePropositionsInput,
+  LearningUnmergePropositionInput,
   LearningEditOutlineInput,
   LearningNotebookGoal,
   LearningSetNotebookGoalInput,
@@ -257,6 +261,11 @@ export const WS_METHODS = {
   learningGetKnowledge: "learning.getKnowledge",
   learningStudyToday: "learning.studyToday",
   learningSnoozeReview: "learning.snoozeReview",
+  learningEditProposition: "learning.editProposition",
+  learningDeletePropositions: "learning.deletePropositions",
+  learningRestorePropositions: "learning.restorePropositions",
+  learningMergePropositions: "learning.mergePropositions",
+  learningUnmergeProposition: "learning.unmergeProposition",
   learningGetProfile: "learning.getProfile",
   learningSetProfile: "learning.setProfile",
   learningSubscribeNotebook: "learning.subscribeNotebook",
@@ -826,6 +835,31 @@ const WsLearningSnoozeReviewRpc = Rpc.make(WS_METHODS.learningSnoozeReview, {
   error: LearningRpcError,
 });
 
+const WsLearningEditPropositionRpc = Rpc.make(WS_METHODS.learningEditProposition, {
+  payload: LearningEditPropositionInput,
+  error: LearningRpcError,
+});
+
+const WsLearningDeletePropositionsRpc = Rpc.make(WS_METHODS.learningDeletePropositions, {
+  payload: LearningPropositionIdsInput,
+  error: LearningRpcError,
+});
+
+const WsLearningRestorePropositionsRpc = Rpc.make(WS_METHODS.learningRestorePropositions, {
+  payload: LearningPropositionIdsInput,
+  error: LearningRpcError,
+});
+
+const WsLearningMergePropositionsRpc = Rpc.make(WS_METHODS.learningMergePropositions, {
+  payload: LearningMergePropositionsInput,
+  error: LearningRpcError,
+});
+
+const WsLearningUnmergePropositionRpc = Rpc.make(WS_METHODS.learningUnmergeProposition, {
+  payload: LearningUnmergePropositionInput,
+  error: LearningRpcError,
+});
+
 const WsLearningGetProfileRpc = Rpc.make(WS_METHODS.learningGetProfile, {
   payload: Schema.Struct({}),
   success: LearnerProfile,
@@ -927,6 +961,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsLearningGetKnowledgeRpc,
   WsLearningStudyTodayRpc,
   WsLearningSnoozeReviewRpc,
+  WsLearningEditPropositionRpc,
+  WsLearningDeletePropositionsRpc,
+  WsLearningRestorePropositionsRpc,
+  WsLearningMergePropositionsRpc,
+  WsLearningUnmergePropositionRpc,
   WsLearningGetProfileRpc,
   WsLearningSetProfileRpc,
   WsLearningSubscribeNotebookRpc,

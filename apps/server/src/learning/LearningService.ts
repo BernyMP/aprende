@@ -51,6 +51,10 @@ import {
   type LearningRunCheckInput,
   type LearningSetTutorPromptInput,
   type LearningSnoozeReviewInput,
+  type LearningEditPropositionInput,
+  type LearningPropositionIdsInput,
+  type LearningMergePropositionsInput,
+  type LearningUnmergePropositionInput,
   type LearningStudyToday,
   type LearningSubmitSolutionInput,
   type LearningThreadState,
@@ -115,8 +119,20 @@ import { applyProfilePatch, readLearnerProfile, writeLearnerProfile } from "./le
 import { applyGoalPatch, calendarDay, examWindowOpen, goalOfRow } from "./notebookGoals.ts";
 import * as PracticeRuntimes from "./PracticeRuntimes.ts";
 import {
+  canonicalChains,
+  decodeMergeSnapshot,
+  encodeMergeSnapshot,
+  makeLifecycle,
+  mergedBefore,
+  mergeReviews,
+  type Lifecycle,
+  type ReviewEntry,
+  unmergeReviews,
+} from "./propositionLifecycle.ts";
+import {
   desiredRetention,
   migrateLeitner,
+  NEW_REVIEW,
   nextReview,
   reviewFreshness,
   reviewView,
@@ -275,6 +291,28 @@ export class LearningService extends Context.Service<
       },
     ) => Effect.Effect<LearningDueReviews, LearningError>;
     readonly snoozeReview: (input: LearningSnoozeReviewInput) => Effect.Effect<void, LearningError>;
+    /** The learner rewords an idea that is neither deleted nor merged into another. */
+    readonly editProposition: (
+      input: LearningEditPropositionInput,
+    ) => Effect.Effect<void, LearningError>;
+    /** Hides ideas everywhere, keeping their record and review to restore. */
+    readonly deletePropositions: (
+      input: LearningPropositionIdsInput,
+    ) => Effect.Effect<void, LearningError>;
+    readonly restorePropositions: (
+      input: LearningPropositionIdsInput,
+    ) => Effect.Effect<void, LearningError>;
+    /**
+     * Makes each of `mergeIds` stand for `keepId` everywhere and folds their reviews into its own,
+     * never making it due later than the earliest of them.
+     */
+    readonly mergePropositions: (
+      input: LearningMergePropositionsInput,
+    ) => Effect.Effect<void, LearningError>;
+    /** Splits a merged idea out again and puts its survivor's review back as it was. */
+    readonly unmergeProposition: (
+      input: LearningUnmergePropositionInput,
+    ) => Effect.Effect<void, LearningError>;
     readonly getProfile: () => Effect.Effect<LearnerProfile, LearningError>;
     readonly updateProfile: (
       patch: LearnerProfilePatch,
@@ -731,11 +769,34 @@ export const layer = Layer.effect(
       return new Set(rows.map((row) => row.proposition_id));
     });
 
+    /** Which ideas are deleted or merged away, read once per operation that resolves ids. */
+    const loadLifecycle = Effect.fn("LearningService.loadLifecycle")(function* () {
+      const rows = yield* sql<{
+        proposition_id: string;
+        created_at: string;
+        deleted_at: string | null;
+        merged_into: string | null;
+      }>`
+        SELECT proposition_id, created_at, deleted_at, merged_into FROM learning_propositions
+        WHERE deleted_at IS NOT NULL OR merged_into IS NOT NULL
+      `;
+      return makeLifecycle(
+        rows.map((row) => ({
+          id: row.proposition_id,
+          createdAt: row.created_at,
+          deletedAt: row.deleted_at,
+          mergedInto: row.merged_into,
+        })),
+      );
+    });
+
     // A row reviewed under Leitner gets its FSRS state the first time it is read, with the
     // cadence of that moment, so a later cadence change moves it like any other. A read that
-    // must not write passes `saveMigrated: false` and works the state out the same way.
+    // must not write passes `saveMigrated: false` and works the state out the same way. With
+    // null, every live idea; with ids, those ids as given, each counting the ideas merged into it.
     const reviewsOf = Effect.fn("LearningService.reviewsOf")(function* (
       propositionIds: ReadonlyArray<string> | null,
+      lifecycle: Lifecycle,
       options?: { readonly saveMigrated?: boolean },
     ) {
       const rows =
@@ -744,6 +805,7 @@ export const layer = Layer.effect(
               SELECT p.proposition_id, p.created_at, ${reviewColumns}
               FROM learning_propositions p
               LEFT JOIN learning_reviews r ON r.proposition_id = p.proposition_id
+              WHERE p.merged_into IS NULL AND p.deleted_at IS NULL
             `
           : propositionIds.length === 0
             ? []
@@ -756,6 +818,11 @@ export const layer = Layer.effect(
       const cadence = (yield* readLearnerProfile(promptLocation)).returnCadence;
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       const examSoon = yield* examSoonPropositions(nowMs);
+      const dueAtMs = (input: {
+        readonly createdAt: string;
+        readonly examSoon: boolean;
+        readonly row: ReviewRow;
+      }) => Date.parse(reviewView({ propositionId: "", ...input, cadence, nowMs, zone }).dueAt);
       const reviews = [];
       for (const joined of rows) {
         const stored = reviewRow(joined);
@@ -770,14 +837,19 @@ export const layer = Layer.effect(
             Effect.ignore({ log: true, message: "Could not save a migrated review." }),
           );
         const row = migrated ?? stored;
-        const soon = examSoon.has(joined.proposition_id);
+        const soon = lifecycle
+          .members(joined.proposition_id)
+          .some((member) => examSoon.has(member));
+        const createdAt = lifecycle.createdAt(joined.proposition_id, joined.created_at);
         reviews.push({
           row,
-          createdAt: joined.created_at,
+          hasRow: joined.box !== null,
+          createdAt,
+          examSoon: soon,
           retention: desiredRetention(cadence, soon),
           view: reviewView({
             propositionId: joined.proposition_id,
-            createdAt: joined.created_at,
+            createdAt,
             row,
             cadence,
             examSoon: soon,
@@ -786,7 +858,7 @@ export const layer = Layer.effect(
           }),
         });
       }
-      return { cadence, nowMs, reviews };
+      return { cadence, nowMs, reviews, dueAtMs };
     });
 
     const readPlan = (threadId: ThreadId) =>
@@ -924,6 +996,38 @@ export const layer = Layer.effect(
         }),
       );
 
+    // A card names each target as the idea reads now: renamed, or merged into another.
+    const withCurrentTargets = Effect.fn("LearningService.withCurrentTargets")(function* (
+      problems: ReadonlyArray<LearningProblemView>,
+    ) {
+      const ids = [
+        ...new Set(
+          problems.flatMap((problem) =>
+            problem.targets.flatMap((target) =>
+              target.propositionId === null ? [] : [target.propositionId],
+            ),
+          ),
+        ),
+      ];
+      if (ids.length === 0) return problems;
+      const lifecycle = yield* loadLifecycle();
+      const names = new Map(
+        (yield* sql<{ proposition_id: string; name: string }>`
+          SELECT proposition_id, name FROM learning_propositions
+          WHERE proposition_id IN ${sql.in([...new Set(ids.map(lifecycle.canonical))])}
+        `).map((row) => [row.proposition_id, row.name]),
+      );
+      return problems.map((problem) => ({
+        ...problem,
+        targets: problem.targets.map((target) => {
+          if (target.propositionId === null || !lifecycle.isLive(target.propositionId))
+            return target;
+          const id = lifecycle.canonical(target.propositionId);
+          return { name: names.get(id) ?? target.name, propositionId: id };
+        }),
+      }));
+    });
+
     const getThreadState: LearningService["Service"]["getThreadState"] = Effect.fn(
       "LearningService.getThreadState",
     )(
@@ -948,7 +1052,7 @@ export const layer = Layer.effect(
             ? null
             : decodeAssessment(assessmentRows[0].assessment_json);
         const questions = rows.map(questionView);
-        const problems = problemRows.map(problemView);
+        const problems = yield* withCurrentTargets(problemRows.map(problemView));
         const currentNodeId =
           [...questions, ...problems]
             .filter((item) => item.planNodeId !== null)
@@ -1127,10 +1231,11 @@ export const layer = Layer.effect(
 
     // A source's notebook is its session's, so a moved lesson takes what it taught along; the
     // stored notebook answers for a session that is gone.
-    const readGraph = Effect.fn("LearningService.readGraph")(function* () {
+    // Live ideas only; one that others were merged into carries their sources and their age.
+    const readGraph = Effect.fn("LearningService.readGraph")(function* (lifecycle: Lifecycle) {
       const rows = yield* sql<PropositionRow>`
         SELECT proposition_id, name, statement, created_at FROM learning_propositions
-        ORDER BY created_at DESC
+        WHERE merged_into IS NULL AND deleted_at IS NULL
       `;
       const sources = yield* sql<SourceRow>`
         SELECT s.proposition_id, s.thread_id, COALESCE(t.project_id, s.project_id) AS project_id
@@ -1138,14 +1243,28 @@ export const layer = Layer.effect(
         LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id
         ORDER BY s.created_at
       `;
-      const byProposition = Map.groupBy(sources, (source) => source.proposition_id);
-      return rows.map((row) => {
-        const own = byProposition.get(row.proposition_id) ?? [];
-        return {
-          view: propositionView(row, own),
-          notebookIds: own.map((source) => source.project_id),
-        };
-      });
+      const byProposition = Map.groupBy(sources, (source) =>
+        lifecycle.canonical(source.proposition_id),
+      );
+      return rows
+        .map((row) => {
+          const own = [
+            ...new Map(
+              (byProposition.get(row.proposition_id) ?? []).map((source) => [
+                source.thread_id,
+                source,
+              ]),
+            ).values(),
+          ];
+          return {
+            view: propositionView(
+              { ...row, created_at: lifecycle.createdAt(row.proposition_id, row.created_at) },
+              own,
+            ),
+            notebookIds: own.map((source) => source.project_id),
+          };
+        })
+        .toSorted((left, right) => right.view.createdAt.localeCompare(left.view.createdAt));
     });
 
     /**
@@ -1186,8 +1305,9 @@ export const layer = Layer.effect(
     const scopedGraph = Effect.fn("LearningService.scopedGraph")(function* (
       threadId: ThreadId,
       allNotebooks: boolean | undefined,
+      lifecycle: Lifecycle,
     ) {
-      const graph = yield* readGraph();
+      const graph = yield* readGraph(lifecycle);
       const scope = yield* notebookScope(threadId, allNotebooks, graph);
       return {
         all: graph.map((entry) => entry.view),
@@ -1197,25 +1317,28 @@ export const layer = Layer.effect(
       };
     });
 
-    /** Chains where any of `ids` is a premise or the conclusion. */
-    const chainsTouching = (ids: ReadonlyArray<string>) =>
-      ids.length === 0
+    /** Chains, as they read now, where any of `ids` is a premise or the conclusion. */
+    const chainsTouching = (ids: ReadonlyArray<string>, lifecycle: Lifecycle) => {
+      const members = [...new Set(ids.flatMap(lifecycle.members))];
+      return members.length === 0
         ? Effect.succeed([])
         : sql<ChainRow>`
             SELECT * FROM learning_chains
-            WHERE conclusion_id IN ${sql.in(ids)}
-              OR EXISTS (SELECT 1 FROM json_each(premises_json) WHERE value IN ${sql.in(ids)})
+            WHERE conclusion_id IN ${sql.in(members)}
+              OR EXISTS (SELECT 1 FROM json_each(premises_json) WHERE value IN ${sql.in(members)})
             ORDER BY created_at
-          `.pipe(Effect.map((rows) => rows.map(chainView)));
+          `.pipe(Effect.map((rows) => canonicalChains(rows.map(chainView), lifecycle)));
+    };
 
     const searchGraph: LearningService["Service"]["searchGraph"] = Effect.fn(
       "LearningService.searchGraph",
     )(
       function* (threadId, input) {
-        const graph = yield* scopedGraph(threadId, input.allNotebooks);
+        const lifecycle = yield* loadLifecycle();
+        const graph = yield* scopedGraph(threadId, input.allNotebooks, lifecycle);
         const matches = rankGraph(graph.inScope, input.query ?? "", input.limit ?? 50);
         const found = new Set(matches.map((entry) => entry.id));
-        const chains = yield* chainsTouching([...found]);
+        const chains = yield* chainsTouching([...found], lifecycle);
         // Chains name propositions by id; return the other end so the tutor can read them.
         const linked = new Set(
           chains
@@ -1253,14 +1376,21 @@ export const layer = Layer.effect(
               (row) => row.proposition_id,
             ),
       );
+      const lifecycle = yield* loadLifecycle().pipe(
+        Effect.mapError(dbError("Could not read the knowledge graph.")),
+      );
+      // A merged-away id stands for its survivor; a deleted one is not known.
+      const known = (id: string) =>
+        existing.has(id) && lifecycle.isLive(id) ? lifecycle.canonical(id) : undefined;
       const projectId = yield* projectOfThread(threadId);
       const inserts: Array<Effect.Effect<unknown, SqlError>> = [];
       for (const entry of input.propositions) {
         if (keys.has(entry.key)) return yield* fail(`Key "${entry.key}" appears twice.`);
         if (entry.sameAs !== undefined) {
-          if (!existing.has(entry.sameAs))
+          const same = known(entry.sameAs);
+          if (same === undefined)
             return yield* fail(`sameAs "${entry.sameAs}" is not a known proposition id.`);
-          keys.set(entry.key, entry.sameAs);
+          keys.set(entry.key, same);
         } else {
           const id = yield* newId("p");
           keys.set(entry.key, id);
@@ -1279,8 +1409,7 @@ export const layer = Layer.effect(
           VALUES (${keys.get(entry.key)!}, ${threadId}, ${projectId}, ${createdAt})
         `);
       }
-      const resolve = (reference: string) =>
-        keys.get(reference) ?? (existing.has(reference) ? reference : undefined);
+      const resolve = (reference: string) => keys.get(reference) ?? known(reference);
       for (const chain of input.chains) {
         const premises = chain.premises.map(resolve);
         const conclusion = resolve(chain.conclusion);
@@ -1534,20 +1663,27 @@ export const layer = Layer.effect(
         !existing.some((row) => row.problem_id === draft.retestOf)
       )
         return yield* fail(`retestOf "${draft.retestOf}" is not a problem in this session.`);
+      const lifecycle = yield* loadLifecycle().pipe(
+        Effect.mapError(dbError("Could not read the knowledge graph.")),
+      );
+      const named = [...new Set(draft.targets.map((target) => target.trim()))];
       const names = new Map(
         (yield* sql<{ proposition_id: string; name: string }>`
           SELECT proposition_id, name FROM learning_propositions
-          WHERE proposition_id IN ${sql.in([...new Set(draft.targets.map((target) => target.trim()))])}
+          WHERE proposition_id IN ${sql.in([...new Set([...named, ...named.map(lifecycle.canonical)])])}
         `.pipe(Effect.mapError(dbError("Could not read the knowledge graph.")))).map((row) => [
           row.proposition_id,
           row.name,
         ]),
       );
+      // A merged-away idea is practised as its survivor; a deleted one only by its name.
       const targets = draft.targets.map((target) => {
-        const name = names.get(target.trim());
-        return name === undefined
-          ? { name: target.trim(), propositionId: null }
-          : { name, propositionId: target.trim() };
+        const id = target.trim();
+        const name = names.get(id);
+        if (name === undefined || !lifecycle.isLive(id))
+          return { name: name ?? id, propositionId: null };
+        const survivor = lifecycle.canonical(id);
+        return { name: names.get(survivor) ?? name, propositionId: survivor };
       });
       const problemId = yield* newId("prob");
       const createdAt = yield* nowIso;
@@ -1646,7 +1782,6 @@ export const layer = Layer.effect(
         | { readonly from: "submitted" }
         | { readonly from: "open"; readonly attempt: LearningProblemAttempt },
     ) {
-      const failedSet = new Set(conclusion.failedTargets);
       const settled = yield* sql
         .withTransaction(
           Effect.gen(function* () {
@@ -1666,19 +1801,29 @@ export const layer = Layer.effect(
                   `;
             const row = rows[0];
             if (row === undefined) return undefined;
+            // A problem posed before a merge practises the survivor, once; a deleted idea still
+            // counts as a target but keeps no review.
+            const lifecycle = yield* loadLifecycle();
             const targets = decodeTargets(row.targets_json);
             const propositionIds = [
               ...new Set(
                 targets.flatMap((target) =>
-                  target.propositionId === null ? [] : [target.propositionId],
+                  target.propositionId === null || !lifecycle.isLive(target.propositionId)
+                    ? []
+                    : [lifecycle.canonical(target.propositionId)],
                 ),
               ),
             ];
             // Name-only targets count too: a miss on a problem with one is not the proposition's alone.
             const targetCount = new Set(
-              targets.map((target) => target.propositionId ?? `name:${target.name}`),
+              targets.map((target) =>
+                target.propositionId === null
+                  ? `name:${target.name}`
+                  : lifecycle.canonical(target.propositionId),
+              ),
             ).size;
-            const { cadence, reviews } = yield* reviewsOf(propositionIds);
+            const failedSet = new Set(conclusion.failedTargets?.map(lifecycle.canonical));
+            const { cadence, reviews } = yield* reviewsOf(propositionIds, lifecycle);
             for (const { row: current, createdAt, view } of reviews) {
               const next = nextReview({
                 row: current,
@@ -1735,7 +1880,26 @@ export const layer = Layer.effect(
           gaveUp: input.gaveUp,
           submittedAt: yield* nowIso,
         };
-        const graded = gradeMatch(match, stored.targets, attempt);
+        // Graded on the ideas as they are now, so two targets merged into one count once.
+        const lifecycle = yield* loadLifecycle().pipe(
+          Effect.mapError(dbError("Could not read the knowledge graph.")),
+        );
+        const graded = gradeMatch(
+          {
+            ...match,
+            items: match.items.map((item) =>
+              item.target === undefined
+                ? item
+                : { ...item, target: lifecycle.canonical(item.target) },
+            ),
+          },
+          stored.targets.map((target) =>
+            target.propositionId === null
+              ? target
+              : { ...target, propositionId: lifecycle.canonical(target.propositionId) },
+          ),
+          attempt,
+        );
         const row = yield* settleProblem(
           input.threadId,
           input.problemId,
@@ -1843,7 +2007,16 @@ export const layer = Layer.effect(
             ),
           ),
         ];
-        const unknown = failedTargets.find((id) => !validIds.includes(id));
+        // The ids the tutor was given stay valid after a merge, and so do their survivors'.
+        const lifecycle = yield* loadLifecycle().pipe(
+          Effect.mapError(dbError("Could not read the knowledge graph.")),
+        );
+        const unknown = failedTargets.find(
+          (id) =>
+            !validIds.some(
+              (valid) => valid === id || lifecycle.canonical(valid) === lifecycle.canonical(id),
+            ),
+        );
         if (unknown !== undefined)
           return yield* fail(
             validIds.length === 0
@@ -1882,13 +2055,19 @@ export const layer = Layer.effect(
     ) {
       const topicOf = yield* topicOfLessons(projectId);
       if (topicOf.size === 0) return [];
-      const sources = yield* sql<{ proposition_id: string; thread_id: string }>`
+      const lifecycle = yield* loadLifecycle();
+      const sources = (yield* sql<{ proposition_id: string; thread_id: string }>`
         SELECT proposition_id, thread_id FROM learning_proposition_sources
         WHERE thread_id IN ${sql.in([...topicOf.keys()])}
-      `;
-      const { nowMs, reviews } = yield* reviewsOf([
-        ...new Set(sources.map((source) => source.proposition_id)),
-      ]);
+      `).flatMap((source) =>
+        lifecycle.isLive(source.proposition_id)
+          ? [{ ...source, proposition_id: lifecycle.canonical(source.proposition_id) }]
+          : [],
+      );
+      const { nowMs, reviews } = yield* reviewsOf(
+        [...new Set(sources.map((source) => source.proposition_id))],
+        lifecycle,
+      );
       const freshness = new Map(
         reviews.map(({ row, view, retention }) => [
           view.propositionId,
@@ -2106,6 +2285,10 @@ export const layer = Layer.effect(
           strands: assessment.strands,
         };
       });
+      const lifecycle = yield* loadLifecycle();
+      const everything = yield* readGraph(lifecycle);
+      const names = new Map(everything.map(({ view }) => [view.id, view.name]));
+      // Misconceptions are keyed by the idea as it is now, and a deleted idea has none.
       const problems = (yield* sql<{
         thread_id: string;
         targets_json: string;
@@ -2115,13 +2298,27 @@ export const layer = Layer.effect(
         JOIN orchestration_v2_projection_threads t ON t.thread_id = p.thread_id
         WHERE t.project_id = ${projectId} AND t.deleted_at IS NULL
           AND p.thread_id != ${threadId} AND p.conclusion_json IS NOT NULL
-      `).map((row) => ({
-        threadId: row.thread_id,
-        targets: decodeTargets(row.targets_json),
-        conclusion: decodeConclusion(row.conclusion_json),
-      }));
-      const graph = (yield* readGraph()).filter((entry) => entry.notebookIds.includes(projectId));
-      const { nowMs, reviews } = yield* reviewsOf(graph.map((entry) => entry.view.id));
+      `).map((row) => {
+        const conclusion = decodeConclusion(row.conclusion_json);
+        return {
+          threadId: row.thread_id,
+          targets: decodeTargets(row.targets_json).flatMap((target) => {
+            if (target.propositionId === null) return [target];
+            if (!lifecycle.isLive(target.propositionId)) return [];
+            const id = lifecycle.canonical(target.propositionId);
+            return [{ name: names.get(id) ?? target.name, propositionId: id }];
+          }),
+          conclusion:
+            conclusion.failedTargets === undefined
+              ? conclusion
+              : { ...conclusion, failedTargets: conclusion.failedTargets.map(lifecycle.canonical) },
+        };
+      });
+      const graph = everything.filter((entry) => entry.notebookIds.includes(projectId));
+      const { nowMs, reviews } = yield* reviewsOf(
+        graph.map((entry) => entry.view.id),
+        lifecycle,
+      );
       const review = new Map(reviews.map((entry) => [entry.view.propositionId, entry]));
       const topicIndex = new Map(outline.topics.map((topic, index) => [topic.id, index]));
       return sessionBriefing({
@@ -2319,9 +2516,24 @@ export const layer = Layer.effect(
       "LearningService.getKnowledge",
     )(
       function* () {
-        const propositions = (yield* readGraph()).map((entry) => entry.view);
-        const chains =
-          (yield* sql<ChainRow>`SELECT * FROM learning_chains ORDER BY created_at`).map(chainView);
+        const lifecycle = yield* loadLifecycle();
+        const propositions = (yield* readGraph(lifecycle)).map((entry) => entry.view);
+        const chains = canonicalChains(
+          (yield* sql<ChainRow>`SELECT * FROM learning_chains ORDER BY created_at`).map(chainView),
+          lifecycle,
+        );
+        const retired = yield* sql<{
+          proposition_id: string;
+          name: string;
+          statement: string;
+          deleted_at: string | null;
+          merged_into: string | null;
+          merge_snapshot_json: string | null;
+        }>`
+          SELECT proposition_id, name, statement, deleted_at, merged_into, merge_snapshot_json
+          FROM learning_propositions
+          WHERE deleted_at IS NOT NULL OR merged_into IS NOT NULL
+        `;
         const sessions = yield* sql<SessionRow>`
           SELECT thread_id, project_id, title, created_at FROM orchestration_v2_projection_threads
           WHERE deleted_at IS NULL AND thread_id IN (
@@ -2329,13 +2541,43 @@ export const layer = Layer.effect(
             UNION SELECT thread_id FROM learning_chains
           )
         `;
-        const reviews: Array<LearningReview> = (yield* reviewsOf(null)).reviews.map(
+        const reviews: Array<LearningReview> = (yield* reviewsOf(null, lifecycle)).reviews.map(
           ({ view }) => view,
         );
+        // Only an idea merged straight into a live one can be split out; one merged into a
+        // merged-away idea comes back with it.
+        const merged = retired
+          .flatMap((row) => {
+            const into = row.merged_into;
+            return into === null ||
+              row.merge_snapshot_json === null ||
+              !lifecycle.isLive(into) ||
+              lifecycle.isMergedAway(into)
+              ? []
+              : [{ row, into, snapshot: decodeMergeSnapshot(row.merge_snapshot_json) }];
+          })
+          .toSorted((left, right) => (mergedBefore(left.snapshot, right.snapshot) ? -1 : 1))
+          .map(({ row, into }) => ({ id: row.proposition_id, name: row.name, into }));
+        const deleted = retired
+          .flatMap((row) =>
+            row.deleted_at === null || row.merged_into !== null
+              ? []
+              : [
+                  {
+                    id: row.proposition_id,
+                    name: row.name,
+                    statement: row.statement,
+                    deletedAt: row.deleted_at,
+                  },
+                ],
+          )
+          .toSorted((left, right) => right.deletedAt.localeCompare(left.deletedAt));
         return {
           propositions,
           chains,
           reviews,
+          merged,
+          deleted,
           sessions: sessions.map((row) => ({
             threadId: row.thread_id as ThreadId,
             projectId: row.project_id as ProjectId,
@@ -2351,8 +2593,9 @@ export const layer = Layer.effect(
       "LearningService.studyToday",
     )(
       function* () {
-        const { nowMs, reviews } = yield* reviewsOf(null, { saveMigrated: false });
-        const graph = new Map((yield* readGraph()).map((entry) => [entry.view.id, entry]));
+        const lifecycle = yield* loadLifecycle();
+        const { nowMs, reviews } = yield* reviewsOf(null, lifecycle, { saveMigrated: false });
+        const graph = new Map((yield* readGraph(lifecycle)).map((entry) => [entry.view.id, entry]));
         const due = reviews
           .map(({ view }) => view)
           .filter((view) => view.due)
@@ -2372,10 +2615,10 @@ export const layer = Layer.effect(
         const recentProblems = yield* sql<{
           created_at: string;
           submitted_at: string | null;
-          targets: number | null;
+          targets_json: string;
         }>`
           SELECT created_at, json_extract(attempt_json, '$.submittedAt') AS submitted_at,
-            json_array_length(targets_json) AS targets
+            targets_json
           FROM learning_problems WHERE attempt_json IS NOT NULL
           ORDER BY submitted_at DESC LIMIT 50
         `;
@@ -2405,7 +2648,16 @@ export const layer = Layer.effect(
                 row.submitted_at === null
                   ? Number.NaN
                   : Date.parse(row.submitted_at) - Date.parse(row.created_at),
-              ideas: row.targets ?? 0,
+              // Ideas as they are now: merged ones count once, deleted ones not at all.
+              ideas: new Set(
+                decodeTargets(row.targets_json).flatMap((target) =>
+                  target.propositionId === null
+                    ? [`name:${target.name}`]
+                    : lifecycle.isLive(target.propositionId)
+                      ? [lifecycle.canonical(target.propositionId)]
+                      : [],
+                ),
+              ).size,
             })),
           ),
           studiedDays: studiedDays(
@@ -2422,9 +2674,10 @@ export const layer = Layer.effect(
       "LearningService.dueForReview",
     )(
       function* (threadId, input) {
-        const graph = yield* scopedGraph(threadId, input.allNotebooks);
+        const lifecycle = yield* loadLifecycle();
+        const graph = yield* scopedGraph(threadId, input.allNotebooks, lifecycle);
         const names = new Map(graph.inScope.map((proposition) => [proposition.id, proposition]));
-        const due = (yield* reviewsOf(null)).reviews
+        const due = (yield* reviewsOf(null, lifecycle)).reviews
           .map(({ view }) => view)
           .filter((view) => view.due && names.has(view.propositionId))
           .toSorted(byLeastRetained);
@@ -2457,18 +2710,262 @@ export const layer = Layer.effect(
           input.days === null
             ? null
             : DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: input.days }));
+        const lifecycle = yield* loadLifecycle();
+        const ids = [
+          ...new Set(input.propositionIds.filter(lifecycle.isLive).map(lifecycle.canonical)),
+        ];
         // Only the snooze column, so a review concluded meanwhile keeps its schedule; a new row
         // stays never reviewed, with no FSRS state.
-        yield* sql`
-          INSERT INTO learning_reviews (proposition_id, box, last_reviewed_at, snoozed_until)
-          SELECT proposition_id, 0, NULL, ${until} FROM learning_propositions
-          WHERE proposition_id IN ${sql.in([...new Set(input.propositionIds)])}
-          ON CONFLICT (proposition_id) DO UPDATE SET snoozed_until = excluded.snoozed_until
-        `;
+        if (ids.length > 0)
+          yield* sql`
+            INSERT INTO learning_reviews (proposition_id, box, last_reviewed_at, snoozed_until)
+            SELECT proposition_id, 0, NULL, ${until} FROM learning_propositions
+            WHERE proposition_id IN ${sql.in(ids)}
+            ON CONFLICT (proposition_id) DO UPDATE SET snoozed_until = excluded.snoozed_until
+          `;
         yield* PubSub.publish(notebookChanges, null);
       },
       Effect.mapError(dbError("Could not change the review.")),
     );
+
+    // A refusal raised inside a transaction reaches the learner as it is; anything else is a
+    // failure to read or save.
+    const isRefusal = Schema.is(LearningError);
+    const keepRefusal = (message: string) => (cause: unknown) =>
+      isRefusal(cause) ? cause : fail(message, cause);
+
+    interface IdeaRow {
+      readonly proposition_id: string;
+      readonly name: string;
+      readonly created_at: string;
+      readonly deleted_at: string | null;
+      readonly merged_into: string | null;
+      readonly merge_snapshot_json: string | null;
+    }
+
+    /** These ideas, failing with the learner's reason when one is gone or not in `state`. */
+    const ideasIn = Effect.fn("LearningService.ideasIn")(function* (
+      ids: ReadonlyArray<string>,
+      state: "live" | "notMergedAway",
+    ) {
+      const rows = new Map(
+        (yield* sql<IdeaRow>`
+          SELECT proposition_id, name, created_at, deleted_at, merged_into, merge_snapshot_json
+          FROM learning_propositions WHERE proposition_id IN ${sql.in([...new Set(ids)])}
+        `).map((row) => [row.proposition_id, row]),
+      );
+      for (const id of ids) {
+        const row = rows.get(id);
+        if (row === undefined) return yield* fail("That idea no longer exists.");
+        if (row.merged_into !== null)
+          return yield* fail(`"${row.name}" is merged into another idea. Unmerge it first.`);
+        if (state === "live" && row.deleted_at !== null)
+          return yield* fail(`"${row.name}" is deleted. Restore it first.`);
+      }
+      return rows;
+    });
+
+    // Open views re-read: the knowledge list, notebook counts and Today, and every card that
+    // names one of these ideas or an idea merged into one.
+    const ideasChanged = Effect.fn("LearningService.ideasChanged")(function* (
+      ids: ReadonlyArray<string>,
+    ) {
+      yield* PubSub.publish(notebookChanges, null);
+      const threadIds = yield* loadLifecycle().pipe(
+        Effect.flatMap((lifecycle) => {
+          const named = [
+            ...new Set(ids.flatMap((id) => [id, ...lifecycle.members(lifecycle.canonical(id))])),
+          ];
+          return sql<{ thread_id: string }>`
+            SELECT DISTINCT p.thread_id FROM learning_problems p, json_each(p.targets_json) t
+            WHERE json_extract(t.value, '$.propositionId') IN ${sql.in(named)}
+          `;
+        }),
+        Effect.orElseSucceed(() => []),
+      );
+      for (const row of threadIds) yield* changed(row.thread_id as ThreadId);
+    });
+
+    const editProposition: LearningService["Service"]["editProposition"] = Effect.fn(
+      "LearningService.editProposition",
+    )(function* (input) {
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* ideasIn([input.id], "live");
+            yield* sql`
+              UPDATE learning_propositions
+              SET name = ${input.name.trim()}, statement = ${input.statement.trim()}
+              WHERE proposition_id = ${input.id}
+            `;
+          }),
+        )
+        .pipe(Effect.mapError(keepRefusal("Could not save the idea.")));
+      yield* ideasChanged([input.id]);
+    });
+
+    const deletePropositions: LearningService["Service"]["deletePropositions"] = Effect.fn(
+      "LearningService.deletePropositions",
+    )(function* (input) {
+      const deletedAt = yield* nowIso;
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* ideasIn(input.ids, "notMergedAway");
+            yield* sql`
+              UPDATE learning_propositions SET deleted_at = ${deletedAt}
+              WHERE proposition_id IN ${sql.in([...new Set(input.ids)])} AND deleted_at IS NULL
+            `;
+          }),
+        )
+        .pipe(Effect.mapError(keepRefusal("Could not delete the ideas.")));
+      yield* ideasChanged(input.ids);
+    });
+
+    const restorePropositions: LearningService["Service"]["restorePropositions"] = Effect.fn(
+      "LearningService.restorePropositions",
+    )(function* (input) {
+      // The review was never touched, so the idea comes back on the schedule it had.
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* ideasIn(input.ids, "notMergedAway");
+            yield* sql`
+              UPDATE learning_propositions SET deleted_at = NULL
+              WHERE proposition_id IN ${sql.in([...new Set(input.ids)])}
+            `;
+          }),
+        )
+        .pipe(Effect.mapError(keepRefusal("Could not restore the ideas.")));
+      yield* ideasChanged(input.ids);
+    });
+
+    const mergePropositions: LearningService["Service"]["mergePropositions"] = Effect.fn(
+      "LearningService.mergePropositions",
+    )(function* (input) {
+      const mergeIds = [...new Set(input.mergeIds)];
+      if (mergeIds.includes(input.keepId))
+        return yield* fail("An idea cannot be merged into itself.");
+      const mergedAt = yield* nowIso;
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* ideasIn([input.keepId, ...mergeIds], "live");
+            const lifecycle = yield* loadLifecycle();
+            const { reviews, dueAtMs } = yield* reviewsOf([input.keepId, ...mergeIds], lifecycle);
+            const byId = new Map(reviews.map((entry) => [entry.view.propositionId, entry]));
+            const entry = (id: string): ReviewEntry => {
+              const review = byId.get(id)!;
+              return {
+                row: review.hasRow ? review.row : null,
+                dueAtMs: Date.parse(review.view.dueAt),
+              };
+            };
+            // The survivor is as old as the oldest idea merged into it, and held to every exam.
+            const survivorDueAtMs = (row: ReviewRow) =>
+              dueAtMs({
+                createdAt: reviews.map((review) => review.createdAt).toSorted()[0]!,
+                examSoon: reviews.some((review) => review.examSoon),
+                row,
+              });
+            let survivor = entry(input.keepId);
+            for (const [order, id] of mergeIds.entries()) {
+              yield* sql`
+                UPDATE learning_propositions
+                SET merged_into = ${input.keepId},
+                  merge_snapshot_json = ${encodeMergeSnapshot({
+                    mergedAt,
+                    order,
+                    survivorReviewBefore: survivor.row,
+                  })}
+                WHERE proposition_id = ${id}
+              `;
+              const row = mergeReviews([survivor, entry(id)]);
+              survivor = row === null ? survivor : { row, dueAtMs: survivorDueAtMs(row) };
+            }
+            if (survivor.row !== null) yield* saveReview(input.keepId, survivor.row);
+          }),
+        )
+        .pipe(Effect.mapError(keepRefusal("Could not merge the ideas.")));
+      yield* ideasChanged([input.keepId, ...mergeIds]);
+    });
+
+    const unmergeProposition: LearningService["Service"]["unmergeProposition"] = Effect.fn(
+      "LearningService.unmergeProposition",
+    )(function* (input) {
+      const survivorId = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* sql<IdeaRow>`
+              SELECT proposition_id, name, created_at, deleted_at, merged_into, merge_snapshot_json
+              FROM learning_propositions WHERE proposition_id = ${input.id}
+            `;
+            const row = rows[0];
+            if (row === undefined) return yield* fail("That idea no longer exists.");
+            if (row.merged_into === null || row.merge_snapshot_json === null)
+              return yield* fail(`"${row.name}" is not merged into another idea.`);
+            const survivorId = row.merged_into;
+            yield* ideasIn([survivorId], "live");
+            const undone = decodeMergeSnapshot(row.merge_snapshot_json);
+            const later = (yield* sql<IdeaRow>`
+              SELECT proposition_id, name, created_at, deleted_at, merged_into, merge_snapshot_json
+              FROM learning_propositions
+              WHERE merged_into = ${survivorId} AND proposition_id != ${input.id}
+                AND merge_snapshot_json IS NOT NULL
+            `).flatMap((sibling) => {
+              const snapshot = decodeMergeSnapshot(sibling.merge_snapshot_json!);
+              return mergedBefore(undone, snapshot)
+                ? [{ id: sibling.proposition_id, snapshot }]
+                : [];
+            });
+            yield* sql`
+              UPDATE learning_propositions SET merged_into = NULL, merge_snapshot_json = NULL
+              WHERE proposition_id = ${input.id}
+            `;
+            const lifecycle = yield* loadLifecycle();
+            const { reviews, dueAtMs } = yield* reviewsOf(
+              [survivorId, ...later.map((merge) => merge.id)],
+              lifecycle,
+            );
+            const byId = new Map(reviews.map((entry) => [entry.view.propositionId, entry]));
+            const survivor = byId.get(survivorId)!;
+            const result = unmergeReviews({
+              current: survivor.hasRow ? survivor.row : null,
+              undone,
+              later: later.map((merge) => {
+                const review = byId.get(merge.id)!;
+                return {
+                  ...merge,
+                  entry: {
+                    row: review.hasRow ? review.row : null,
+                    dueAtMs: Date.parse(review.view.dueAt),
+                  },
+                };
+              }),
+              survivorDueAtMs: (review) =>
+                dueAtMs({
+                  createdAt: survivor.createdAt,
+                  examSoon: survivor.examSoon,
+                  row: review ?? NEW_REVIEW,
+                }),
+            });
+            if (!result.survivor.keep) {
+              if (result.survivor.row === null)
+                yield* sql`DELETE FROM learning_reviews WHERE proposition_id = ${survivorId}`;
+              else yield* saveReview(survivorId, result.survivor.row);
+            }
+            for (const merge of result.snapshots)
+              yield* sql`
+                UPDATE learning_propositions
+                SET merge_snapshot_json = ${encodeMergeSnapshot(merge.snapshot)}
+                WHERE proposition_id = ${merge.id}
+              `;
+            return survivorId;
+          }),
+        )
+        .pipe(Effect.mapError(keepRefusal("Could not unmerge the idea.")));
+      yield* ideasChanged([input.id, survivorId]);
+    });
 
     const getProfile: LearningService["Service"]["getProfile"] = () =>
       readLearnerProfile(promptLocation);
@@ -2506,6 +3003,11 @@ export const layer = Layer.effect(
       studyToday,
       dueForReview,
       snoozeReview,
+      editProposition,
+      deletePropositions,
+      restorePropositions,
+      mergePropositions,
+      unmergeProposition,
       getProfile,
       updateProfile,
       subscribeNotebook,
