@@ -29,11 +29,16 @@ describe("canvasStarter", () => {
       if (placed.type !== "text" && placed.type !== "arrow")
         expect(placed, element.id).toMatchObject({ width: box.width, height: box.height });
     }
-    expect(compiled.get("a")).toMatchObject({ type: "rectangle", label: { text: "A" } });
+    // Every text and label at Excalidraw's "large" size, the size the panel gives the learner's.
+    expect(compiled.get("a")).toMatchObject({
+      type: "rectangle",
+      label: { text: "A", fontSize: 28 },
+    });
     expect(compiled.get("b")).toMatchObject({ type: "ellipse" });
     expect(compiled.get("c")).toMatchObject({ type: "diamond" });
     expect(compiled.get("c")).not.toHaveProperty("label");
-    expect(compiled.get("note")).toMatchObject({ type: "text", text: "Note" });
+    expect(compiled.get("note")).toMatchObject({ type: "text", text: "Note", fontSize: 28 });
+    expect(compiled.get("ab")).toMatchObject({ label: { text: "calls", fontSize: 28 } });
   });
 
   it("joins an arrow from the edge of one element to the edge of the other", () => {
@@ -90,8 +95,8 @@ describe("canvasStarter", () => {
     expect(texts).toEqual(["time", "speed"]);
     // The panel fits the whole grid, so a label past the arrowhead would shrink everything further.
     const xLabel = axes.get(`${CANVAS_AXES_ID_PREFIX}x-label`) as StarterText;
-    expect(xLabel.x + xLabel.text.length * xLabel.fontSize! * 0.6).toBeLessThanOrEqual(grid);
-    expect(xLabel.fontSize).toBeGreaterThanOrEqual(28);
+    expect(xLabel.x + xLabel.text.length * xLabel.fontSize * 0.6).toBeLessThanOrEqual(grid);
+    expect(xLabel.fontSize).toBe(28);
 
     // A range through zero puts the axes where zero is, and names each end.
     const crossing = compile({

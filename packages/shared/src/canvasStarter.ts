@@ -18,7 +18,11 @@ interface Box {
 export interface StarterShape extends Box {
   readonly type: "rectangle" | "ellipse" | "diamond";
   readonly id: string;
-  readonly label?: { readonly text: string };
+  readonly label?: StarterLabel;
+}
+export interface StarterLabel {
+  readonly text: string;
+  readonly fontSize: number;
 }
 export interface StarterText {
   readonly type: "text";
@@ -26,7 +30,7 @@ export interface StarterText {
   readonly x: number;
   readonly y: number;
   readonly text: string;
-  readonly fontSize?: number;
+  readonly fontSize: number;
 }
 export interface StarterArrow {
   readonly type: "arrow";
@@ -37,7 +41,7 @@ export interface StarterArrow {
   readonly points: ReadonlyArray<Point>;
   readonly start?: { readonly id: string };
   readonly end?: { readonly id: string };
-  readonly label?: { readonly text: string };
+  readonly label?: StarterLabel;
 }
 /** A starter element as Excalidraw's `convertToExcalidrawElements` takes it, before styling. */
 export type StarterSkeletonElement = StarterShape | StarterText | StarterArrow;
@@ -53,10 +57,14 @@ const GRID_PX = LEARNING_CANVAS_GRID_CELLS * CANVAS_CELL_PX;
 /** The space an arrow leaves between its ends and the elements it joins. */
 const ARROW_GAP_PX = 6;
 const LOOP_REACH_PX = CANVAS_CELL_PX / 2;
-/** The panel fits the whole grid, about half size; at that zoom this reads like 13 px text. */
-const AXIS_LABEL_PX = 32;
+/**
+ * Every starter text, label and axis label: Excalidraw's "large" size, which the panel also gives
+ * the learner's own text. The panel fits the whole grid, about half size, so smaller text is hard
+ * to read.
+ */
+const TEXT_PX = 28;
 /** Roughly the width of one character of an axis label, to set a label against an axis. */
-const AXIS_CHAR_PX = AXIS_LABEL_PX * 0.6;
+const AXIS_CHAR_PX = TEXT_PX * 0.6;
 
 const centre = (box: Box): Point => [box.x + box.width / 2, box.y + box.height / 2];
 
@@ -102,7 +110,7 @@ function starterElement(
   element: LearningCanvasElement,
   byId: ReadonlyMap<string, LearningCanvasElement>,
 ): StarterSkeletonElement | null {
-  const label = element.label?.trim() ? { label: { text: element.label } } : {};
+  const label = element.label?.trim() ? { label: { text: element.label, fontSize: TEXT_PX } } : {};
   if (element.kind === "arrow") {
     const from = element.from === undefined ? undefined : byId.get(element.from);
     const to = element.to === undefined ? undefined : byId.get(element.to);
@@ -122,7 +130,14 @@ function starterElement(
   const box = starterElementBox(element);
   if (box === null) return null;
   if (element.kind === "text")
-    return { type: "text", id: element.id, x: box.x, y: box.y, text: element.label ?? "" };
+    return {
+      type: "text",
+      id: element.id,
+      x: box.x,
+      y: box.y,
+      text: element.label ?? "",
+      fontSize: TEXT_PX,
+    };
   return { type: SHAPE_TYPES[element.kind], id: element.id, ...box, ...label };
 }
 
@@ -133,7 +148,7 @@ const axisText = (name: string, x: number, y: number, text: string): StarterText
   x,
   y,
   text,
-  fontSize: AXIS_LABEL_PX,
+  fontSize: TEXT_PX,
 });
 
 /** Where zero sits along an axis drawn over the whole grid, from `low` at `lowPx` to `high`. */
@@ -159,7 +174,7 @@ function axesElements(axes: LearningCanvasAxes): ReadonlyArray<StarterSkeletonEl
   const originX = zeroAt(xRange, 0, GRID_PX);
   const originY = zeroAt(yRange, GRID_PX, 0);
   const width = (text: string) => text.length * AXIS_CHAR_PX;
-  const below = originY + AXIS_LABEL_PX / 2;
+  const below = originY + TEXT_PX / 2;
   const elements: Array<StarterSkeletonElement> = [
     {
       type: "arrow",
@@ -183,11 +198,10 @@ function axesElements(axes: LearningCanvasAxes): ReadonlyArray<StarterSkeletonEl
     },
   ];
   if (axes.xLabel?.trim()) {
-    const underEnds = xRange === null ? below : below + AXIS_LABEL_PX * 1.5;
+    const underEnds = xRange === null ? below : below + TEXT_PX * 1.5;
     elements.push(axisText("x-label", GRID_PX - width(axes.xLabel), underEnds, axes.xLabel));
   }
-  if (axes.yLabel?.trim())
-    elements.push(axisText("y-label", originX, -AXIS_LABEL_PX * 3, axes.yLabel));
+  if (axes.yLabel?.trim()) elements.push(axisText("y-label", originX, -TEXT_PX * 3, axes.yLabel));
   if (xRange !== null) {
     const [low, high] = [String(xRange[0]), String(xRange[1])];
     elements.push(axisText("x-min", 0, below, low));
@@ -195,8 +209,8 @@ function axesElements(axes: LearningCanvasAxes): ReadonlyArray<StarterSkeletonEl
   }
   if (yRange !== null) {
     const [low, high] = [String(yRange[0]), String(yRange[1])];
-    const left = (text: string) => originX - AXIS_LABEL_PX / 2 - width(text);
-    elements.push(axisText("y-min", left(low), GRID_PX - AXIS_LABEL_PX * 1.5, low));
+    const left = (text: string) => originX - TEXT_PX / 2 - width(text);
+    elements.push(axisText("y-min", left(low), GRID_PX - TEXT_PX * 1.5, low));
     elements.push(axisText("y-max", left(high), 0, high));
   }
   return elements;
