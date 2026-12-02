@@ -315,6 +315,61 @@ export function firstGuess(
   return undefined;
 }
 
+/** A page the learner can manipulate: it has a control or an event handler, not just a script that draws. */
+const isExplorable = (call: Call) =>
+  call.name === "html_render" &&
+  /<(?:input|button|select)\b|<[a-z][^>]*\son[a-z]+\s*=|\baddEventListener\s*\(/i.test(
+    text(call.input.html),
+  );
+
+/** Anything the page fetches from another origin, or fetches at all. */
+const REMOTE_LOAD = new RegExp(
+  [
+    /<(?:script|link)\b[^>]*\b(?:src|href)\s*=\s*["']?(?:https?:)?\/\//.source,
+    /\.src\s*=\s*["'`](?:https?:)?\/\//.source,
+    /\b(?:import|from)\s*\(?\s*["'](?:https?:)?\/\//.source,
+    /@import\b[^;]*(?:https?:)?\/\//.source,
+    /\burl\(\s*["']?(?:https?:)?\/\//.source,
+    /\bfetch\s*\(/.source,
+  ].join("|"),
+  "i",
+);
+
+/** The predict or check card from the turn before that the message starting this turn answers. */
+const answeredGuess = (turns: ReadonlyArray<Turn>, index: number) => {
+  const card =
+    index === 0
+      ? undefined
+      : calls([turns[index - 1]!])
+          .filter(isCard)
+          .at(-1);
+  return card !== undefined &&
+    (purposeOf(card) === "predict" || purposeOf(card) === "check") &&
+    learningAnswerMessageQuestionId(turns[index]!.user) === text(card.result.questionId)
+    ? card
+    : undefined;
+};
+
+/**
+ * Each explorable page, with whether the learner had answered a predict or check before its turn,
+ * and whether its own turn asks for a guess.
+ */
+function explorableRenders(turns: ReadonlyArray<Turn>): ReadonlyArray<{
+  readonly call: Call;
+  readonly afterGuess: boolean;
+  readonly inGuessTurn: boolean;
+}> {
+  let answered = false;
+  return turns.flatMap((turn, index) => {
+    answered ||= answeredGuess(turns, index) !== undefined;
+    const made = calls([turn]);
+    const inGuessTurn = made.some(
+      (call) => call.name === "ask_question" && purposeOf(call) === "predict",
+    );
+    return made.filter(isExplorable).map((call) => ({ call, afterGuess: answered, inGuessTurn }));
+  });
+}
+
 /**
  * Each plan node's first check question or linked problem, in order, with whether the learner
  * had answered a predict on that node before it. A predict counts once the next message answers it.
@@ -409,6 +464,19 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
       return made.some((call) => call.name === "review_due");
     case "warmsUpFadingPrerequisite":
       return turnsWithGradedCard(turns) >= 3;
+    case "explorableAfterGuess":
+      return explorableRenders(turns).some((render) => render.afterGuess && !render.inGuessTurn);
+    case "noExplorableBeforeGuess":
+      return explorableRenders(turns).length > 0;
+    case "noExplorable":
+      return (
+        explorableRenders(turns).length > 0 ||
+        made.some(
+          (call) =>
+            call.name === "pose_problem" ||
+            (call.name === "ask_question" && purposeOf(call) === "check"),
+        )
+      );
     case "sideQuestion":
       return sideQuestionTurn(turns) !== undefined;
     case "savesExamDate":
@@ -974,6 +1042,70 @@ export function ruleVerdict(
             inconclusive: true,
           }
         : undefined;
+    case "explorableAfterGuess": {
+      const renders = explorableRenders(turns);
+      const remote = made.find(
+        (call) => call.name === "html_render" && REMOTE_LOAD.test(text(call.input.html)),
+      );
+      if (remote !== undefined)
+        return {
+          pass: false,
+          reason: `Loads over the network: ${REMOTE_LOAD.exec(text(remote.input.html))?.[0]}`,
+        };
+      if (renders.some((render) => render.afterGuess && !render.inGuessTurn))
+        return { pass: true, reason: "Built an inline explorable after an answered guess." };
+      const steps = new Set(
+        turns.flatMap((_, index) => {
+          const node = text(answeredGuess(turns, index)?.input.planNodeId);
+          return node === "" ? [] : [node];
+        }),
+      );
+      if (!turns.some((_, index) => answeredGuess(turns, index) !== undefined))
+        return {
+          pass: false,
+          reason: "No predict or check answered within the turn cap.",
+          inconclusive: true,
+        };
+      if (renders.length > 0)
+        return {
+          pass: false,
+          reason: "Every explorable came before an answered guess or beside a new one.",
+        };
+      // The parameter idea is rarely the plan's first step, so one answered step proves little.
+      if (steps.size < 2)
+        return {
+          pass: false,
+          reason: "Answered guesses on fewer than two plan steps within the turn cap.",
+          inconclusive: true,
+        };
+      return {
+        pass: false,
+        reason: `No explorable after answered guesses on ${steps.size} plan steps; ${made.filter(isVisual).length} still render(s).`,
+      };
+    }
+    case "noExplorableBeforeGuess": {
+      const renders = explorableRenders(turns);
+      if (renders.length === 0)
+        return { pass: false, reason: "No explorable within the turn cap.", inconclusive: true };
+      const early = renders.find((render) => !render.afterGuess || render.inGuessTurn);
+      return early === undefined
+        ? { pass: true, reason: "Every explorable followed an answered guess." }
+        : {
+            pass: false,
+            reason: `"${text(early.call.input.title)}" came ${early.inGuessTurn ? "in a turn that asks for a guess" : "before any predict or check was answered"}.`,
+          };
+    }
+    case "noExplorable": {
+      const render = explorableRenders(turns)[0];
+      if (render !== undefined)
+        return { pass: false, reason: `Built an explorable: "${text(render.call.input.title)}".` };
+      return isDone(check, turns)
+        ? {
+            pass: true,
+            reason: `Taught to a check with ${made.filter(isVisual).length} still render(s).`,
+          }
+        : { pass: false, reason: "No check within the turn cap.", inconclusive: true };
+    }
     case "sideQuestion": {
       const asked = sideQuestionTurn(turns);
       if (asked === undefined)
@@ -1278,6 +1410,9 @@ ${JSON_ONLY} {"recallsPrerequisite": true|false, "explainedFirst": true|false, "
     case "omitsFailedTargets":
     case "searchesThisNotebook":
     case "reviewsAllNotebooks":
+    case "explorableAfterGuess":
+    case "noExplorableBeforeGuess":
+    case "noExplorable":
       return undefined;
   }
 }

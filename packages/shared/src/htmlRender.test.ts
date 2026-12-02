@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  HTML_RENDER_IDLE_MS,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
@@ -8,6 +9,277 @@ import {
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
 
 const reference = { attachmentId: "thread-abc-123.html", title: "Chart", height: 420 };
+
+/**
+ * Runs the injected bootstrap against a stub page on fake timers. `paint` runs the frames
+ * requested so far, as one browser frame does. The page has no theme style, so only the
+ * code ahead of the theme bootstrap runs.
+ */
+function bootPage() {
+  vi.useFakeTimers();
+  const frames = new Map<number, FrameRequestCallback>();
+  let frameId = 0;
+  const listeners: Array<{ type: string; listener: (event: unknown) => void }> = [];
+  const animation = (playState: string, endTime: number) => {
+    const entry = {
+      playState,
+      effect: { getComputedTiming: () => ({ endTime }) },
+      pause: vi.fn(() => void (entry.playState = "paused")),
+      play: vi.fn(() => void (entry.playState = "running")),
+    };
+    return entry;
+  };
+  const svg = (paused: boolean) => {
+    const entry = {
+      paused,
+      animationsPaused: () => entry.paused,
+      pauseAnimations: vi.fn(() => void (entry.paused = true)),
+      unpauseAnimations: vi.fn(() => void (entry.paused = false)),
+    };
+    return entry;
+  };
+  const animations = {
+    endless: animation("running", Infinity),
+    oneShot: animation("running", 3000),
+    finished: animation("finished", Infinity),
+  };
+  const svgs = { running: svg(false), pausedByPage: svg(true) };
+  const window = {
+    innerWidth: 800,
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+    setInterval: globalThis.setInterval,
+    clearInterval: globalThis.clearInterval,
+    requestAnimationFrame: (callback: FrameRequestCallback) => {
+      if (typeof callback !== "function") throw new TypeError("not a function");
+      frames.set(++frameId, callback);
+      return frameId;
+    },
+    cancelAnimationFrame: (id: number) => void frames.delete(id),
+    addEventListener: (type: string, listener: (event: unknown) => void) =>
+      void listeners.push({ type, listener }),
+  };
+  const document = {
+    hidden: false,
+    addEventListener: window.addEventListener,
+    getElementById: () => null,
+    getAnimations: () => Object.values(animations),
+    querySelectorAll: (selector: string) => (selector === "svg" ? Object.values(svgs) : []),
+  };
+  const script = /<script>([\s\S]*?)<\/script>/.exec(injectHtmlRenderBootstrap("<p>x</p>"))![1]!;
+  new Function("window", "document", script)(window, document);
+  return {
+    window,
+    document,
+    animations,
+    svgs,
+    paint: (stamp = 0) => {
+      const due = [...frames];
+      frames.clear();
+      for (const [, callback] of due) callback(stamp);
+    },
+    input: (type: string, isTrusted = true) => {
+      for (const entry of listeners) if (entry.type === type) entry.listener({ type, isTrusted });
+    },
+    [Symbol.dispose]: () => void vi.useRealTimers(),
+  };
+}
+
+describe("the idle animation guard", () => {
+  it("runs frames and intervals for ten seconds after the last input, then holds them until trusted input", () => {
+    using page = bootPage();
+    const stamps: Array<number> = [];
+    const ticks: Array<unknown> = [];
+    const loop = (stamp: number) => {
+      stamps.push(stamp);
+      page.window.requestAnimationFrame(loop);
+    };
+    page.window.requestAnimationFrame(loop);
+    page.window.setInterval(
+      function (this: unknown, label: string) {
+        ticks.push([label, this !== undefined]);
+      },
+      1000,
+      "tick",
+    );
+
+    page.paint(1);
+    vi.advanceTimersByTime(5500);
+    page.input("pointermove");
+    vi.advanceTimersByTime(HTML_RENDER_IDLE_MS - 1);
+    page.paint(2);
+    expect(stamps).toEqual([1, 2]);
+    expect(ticks).toHaveLength(15);
+    expect(ticks[0]).toEqual(["tick", true]);
+
+    vi.advanceTimersByTime(1);
+    page.paint(3);
+    page.paint(4);
+    vi.advanceTimersByTime(5000);
+    expect(stamps).toEqual([1, 2, 3]);
+    expect(ticks).toHaveLength(15);
+
+    page.input("pointermove", false);
+    page.paint(5);
+    vi.advanceTimersByTime(1000);
+    expect(stamps).toEqual([1, 2, 3]);
+    expect(ticks).toHaveLength(15);
+
+    page.input("keydown");
+    page.paint(6);
+    page.paint(7);
+    vi.advanceTimersByTime(1000);
+    expect(stamps).toEqual([1, 2, 3, 6, 7]);
+    expect(ticks).toHaveLength(16);
+  });
+
+  it("paints a frame requested while running even when the browser first paints after the deadline", () => {
+    using page = bootPage();
+    const drawn = vi.fn();
+    page.window.requestAnimationFrame(drawn);
+    vi.advanceTimersByTime(HTML_RENDER_IDLE_MS * 3);
+    page.paint();
+    expect(drawn).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { name: "the frame gets a new width", wake: true, width: 640, isTrusted: true },
+    { name: "the frame keeps its width", wake: false, width: 800, isTrusted: true },
+    {
+      name: "the frame keeps a width it got earlier",
+      wake: false,
+      earlier: 640,
+      width: 640,
+      isTrusted: true,
+    },
+    { name: "the page fakes a resize", wake: false, width: 640, isTrusted: false },
+  ])("a resize wakes an idle page only when $name", ({ wake, earlier, width, isTrusted }) => {
+    using page = bootPage();
+    if (earlier !== undefined) {
+      page.window.innerWidth = earlier;
+      page.input("resize");
+    }
+    vi.advanceTimersByTime(HTML_RENDER_IDLE_MS);
+    const redraw = vi.fn();
+    page.window.requestAnimationFrame(redraw);
+
+    page.window.innerWidth = width;
+    page.input("resize", isTrusted);
+    page.paint();
+    expect(redraw).toHaveBeenCalledTimes(wake ? 1 : 0);
+  });
+
+  it.each([
+    {
+      name: "wakes when it finishes loading",
+      wake: true,
+      event: "load",
+      isTrusted: true,
+      hidden: false,
+    },
+    {
+      name: "stays idle when it fakes a load",
+      wake: false,
+      event: "load",
+      isTrusted: false,
+      hidden: false,
+    },
+    {
+      name: "wakes when it comes into view",
+      wake: true,
+      event: "visibilitychange",
+      isTrusted: true,
+      hidden: false,
+    },
+    {
+      name: "stays idle when it goes out of view",
+      wake: false,
+      event: "visibilitychange",
+      isTrusted: true,
+      hidden: true,
+    },
+  ])("an idle page $name", ({ wake, event, isTrusted, hidden }) => {
+    using page = bootPage();
+    vi.advanceTimersByTime(HTML_RENDER_IDLE_MS);
+    const draw = vi.fn();
+    page.window.requestAnimationFrame(draw);
+
+    page.document.hidden = hidden;
+    page.input(event, isTrusted);
+    page.paint();
+    expect(draw).toHaveBeenCalledTimes(wake ? 1 : 0);
+  });
+
+  it("leaves a call without a function to the browser, which throws", () => {
+    using page = bootPage();
+    expect(() => page.window.requestAnimationFrame("draw()" as never)).toThrow(TypeError);
+  });
+
+  it("cancels frames and clears intervals handed out while running or idle", () => {
+    using page = bootPage();
+    const ran: Array<string> = [];
+    const runningId = page.window.requestAnimationFrame(() => ran.push("requested while running"));
+    const runningInterval = page.window.setInterval(() => ran.push("running interval"), 20_000);
+    vi.advanceTimersByTime(HTML_RENDER_IDLE_MS);
+
+    const idleId = page.window.requestAnimationFrame(() => ran.push("requested while idle"));
+    const idleInterval = page.window.setInterval(() => ran.push("idle interval"), 1000);
+    page.window.cancelAnimationFrame(runningId);
+    page.window.cancelAnimationFrame(idleId);
+    page.window.clearInterval(runningInterval);
+    page.window.clearInterval(idleInterval);
+    page.window.requestAnimationFrame(() => ran.push("kept"));
+
+    page.paint();
+    page.input("pointerdown");
+    page.paint();
+    vi.advanceTimersByTime(HTML_RENDER_IDLE_MS);
+    expect(ran).toEqual(["kept"]);
+  });
+
+  it("paints frames that pile up while idle instead of holding them all, and loses none", () => {
+    using page = bootPage();
+    vi.advanceTimersByTime(HTML_RENDER_IDLE_MS);
+    const ran: Array<number> = [];
+    for (let i = 0; i < 2000; i++) page.window.requestAnimationFrame(() => ran.push(i));
+    page.paint();
+    expect(ran.length).toBeGreaterThan(0);
+    expect(ran.length).toBeLessThan(2000);
+
+    let redraws = 0;
+    let redrawId = 0;
+    for (let i = 0; i < 2000; i++) {
+      page.window.cancelAnimationFrame(redrawId);
+      redrawId = page.window.requestAnimationFrame(() => (redraws += 1));
+    }
+    page.paint();
+    expect(redraws).toBe(0);
+
+    page.input("pointerdown");
+    page.paint();
+    expect(ran).toHaveLength(2000);
+    expect(redraws).toBe(1);
+  });
+
+  it("pauses endless CSS animations and SVG timelines while idle and resumes only those", () => {
+    using page = bootPage();
+    vi.advanceTimersByTime(HTML_RENDER_IDLE_MS);
+    expect(page.animations.endless.pause).toHaveBeenCalledOnce();
+    expect(page.animations.oneShot.pause).not.toHaveBeenCalled();
+    expect(page.animations.finished.pause).not.toHaveBeenCalled();
+    expect(page.svgs.running.pauseAnimations).toHaveBeenCalledOnce();
+    expect(page.svgs.pausedByPage.pauseAnimations).not.toHaveBeenCalled();
+
+    page.input("wheel", false);
+    expect(page.animations.endless.play).not.toHaveBeenCalled();
+
+    page.input("wheel");
+    expect(page.animations.endless.play).toHaveBeenCalledOnce();
+    expect(page.animations.finished.play).not.toHaveBeenCalled();
+    expect(page.svgs.running.unpauseAnimations).toHaveBeenCalledOnce();
+    expect(page.svgs.pausedByPage.unpauseAnimations).not.toHaveBeenCalled();
+  });
+});
 
 describe("injectHtmlRenderBootstrap", () => {
   it("puts the theme ahead of the page's own head content", () => {
