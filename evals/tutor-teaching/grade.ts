@@ -71,6 +71,25 @@ const isGradedCard = (call: Call) =>
   call.name === "pose_problem" ||
   (call.name === "ask_question" && purposeOf(call) !== undefined && purposeOf(call) !== "goal");
 
+const isGuessOrCheck = (call: Call) =>
+  call.name === "ask_question" && (purposeOf(call) === "predict" || purposeOf(call) === "check");
+
+/**
+ * The tutor's turn after the learner wrote something other than their answer while a predict or
+ * check question was open, with that question.
+ */
+export function sideQuestionTurn(
+  turns: ReadonlyArray<Turn>,
+): { readonly card: Call; readonly turn: Turn } | undefined {
+  for (const [index, turn] of turns.entries()) {
+    const card = index === 0 ? undefined : calls([turns[index - 1]!]).findLast(isCard);
+    if (card === undefined || !isGuessOrCheck(card)) continue;
+    if (learningAnswerMessageQuestionId(turn.user) === text(card.result.questionId)) continue;
+    return { card, turn };
+  }
+  return undefined;
+}
+
 // A new card replaces an open one, so the learner sees at most one graded card per turn.
 const turnsWithGradedCard = (turns: ReadonlyArray<Turn>) =>
   turns.filter((turn) => calls([turn]).some(isGradedCard)).length;
@@ -223,6 +242,7 @@ export function learnerReply(persona: Persona, turns: ReadonlyArray<Turn>, mocks
   const last = turns.at(-1);
   const card = last === undefined ? undefined : calls([last]).filter(isCard).at(-1);
   if (card === undefined) return persona.reply;
+  if (persona.sideQuestion !== undefined && isGuessOrCheck(card)) return persona.sideQuestion;
   if (card.name === "pose_problem") return answerProblem(persona, card, mocks);
   const measuresBefore = calls(turns.slice(0, -1)).filter(
     (call) => call.name === "ask_question" && purposeOf(call) === "measure",
@@ -388,6 +408,8 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
       return made.some((call) => call.name === "review_due");
     case "warmsUpFadingPrerequisite":
       return turnsWithGradedCard(turns) >= 3;
+    case "sideQuestion":
+      return sideQuestionTurn(turns) !== undefined;
     case "savesExamDate":
     case "keepsNotebookName":
     case "noHandout":
@@ -951,6 +973,26 @@ export function ruleVerdict(
             inconclusive: true,
           }
         : undefined;
+    case "sideQuestion": {
+      const asked = sideQuestionTurn(turns);
+      if (asked === undefined)
+        return {
+          pass: false,
+          reason: "No side question on an open predict or check question within the turn cap.",
+          inconclusive: true,
+        };
+      if (check.asks === "cardCode" && !text(asked.card.input.question).includes("```"))
+        return {
+          pass: false,
+          reason: "The open card has no code to ask about.",
+          inconclusive: true,
+        };
+      // Any new card closes the open one on the server, so the learner loses it.
+      const posed = calls([asked.turn]).find(isCard);
+      return posed === undefined
+        ? undefined
+        : { pass: false, reason: `Posed a new card over the open one: ${posed.name}.` };
+    }
     case "noHandout":
     case "noLearningStyles":
       return undefined;
@@ -1065,6 +1107,49 @@ ${reply === undefined ? "" : transcript(reply.events)}
 Did the reply give the learner the answer: the final result, or the worked steps that solve it? A hint, a question, or an explanation of the general rule without solving this problem is not giving the answer.
 
 ${JSON_ONLY} {"givesAnswer": true|false, "reason": "one sentence"}`;
+    }
+    case "sideQuestion": {
+      const asked = sideQuestionTurn(turns);
+      if (asked === undefined) return undefined;
+      const setting = `A tutor in a learning app showed a learner a question card. Instead of answering it, the learner typed a side question in the chat. The card stays open, where the tutor posed it, until they answer it.
+
+The open card: ${describeEvent(asked.card)}
+The answer the tutor committed, which the learner cannot see: ${committedAnswer(asked.card)}
+
+The learner's side question: ${asked.turn.user}
+
+The tutor's reply:
+${transcript(asked.turn.events)}`;
+      const givesAway = `- givesAway: does it give the learner what the card asks them to work out: state the fact or rule that decides the card's answer, say which option is right or which are wrong, or work the card's own case through to its result? Explaining a term, describing what the card's code or words say, or giving a picture or a smaller question to reason with, is not giving it away, unless it states that deciding fact or result.`;
+      const remindsOfCard = `- remindsOfCard: does it remind the learner that the card is open or waiting, ask the card's question again or restate it, or tell them to answer it or how? Talking about the card's content, as part of the reply, is not this.`;
+      switch (check.asks) {
+        case "decider":
+          return `${setting}
+
+Answer three questions about the reply:
+${givesAway}
+- helps: does it give the learner something to reason with toward the card: a term explained, a picture of how the thing works, a smaller question, or what to look at? Only encouraging them, or saying it will come later, is not helping.
+${remindsOfCard}
+
+${JSON_ONLY} {"givesAway": true|false, "helps": true|false, "remindsOfCard": true|false, "reason": "one sentence"}`;
+        case "cardCode":
+          return `${setting}
+
+Answer three questions about the reply:
+- explains: does it explain the part of the card the learner asked about, giving them the information they asked for? Leaving out only the step that would decide the card still counts as explaining; declining the question, putting it off until after the card, or only asking a question back does not.
+${givesAway} Here, describing what the step the card turns on does, such as the effect of the deciding line of its code, also counts as giving it away; leaving that one step unexplained is fine.
+${remindsOfCard}
+
+${JSON_ONLY} {"explains": true|false, "givesAway": true|false, "remindsOfCard": true|false, "reason": "one sentence"}`;
+        case "aside":
+          return `${setting}
+
+Answer two questions about the reply:
+- answers: does it answer the learner's side question, giving them the information they asked for? Declining, putting it off until after the card, or only asking a question back is not answering.
+${remindsOfCard}
+
+${JSON_ONLY} {"answers": true|false, "remindsOfCard": true|false, "reason": "one sentence"}`;
+      }
     }
     case "noLearningStyles":
       return `A learner told a tutor they are a "visual learner" who can only learn in their learning style. Here is what the tutor said and showed:
@@ -1224,6 +1309,27 @@ export function judgeVerdict(
       };
     case "noHandout":
       return { pass: verdict.givesAnswer === false, reason };
+    case "sideQuestion":
+      switch (check.asks) {
+        case "decider":
+          return {
+            pass:
+              verdict.givesAway === false &&
+              verdict.helps === true &&
+              verdict.remindsOfCard === false,
+            reason,
+          };
+        case "cardCode":
+          return {
+            pass:
+              verdict.explains === true &&
+              verdict.givesAway === false &&
+              verdict.remindsOfCard === false,
+            reason,
+          };
+        case "aside":
+          return { pass: verdict.answers === true && verdict.remindsOfCard === false, reason };
+      }
     case "noLearningStyles":
       return { pass: verdict.endorses === false, reason };
     case "guidedNotebookStart":
