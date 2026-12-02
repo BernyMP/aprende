@@ -523,6 +523,29 @@ describe("problemDraftProblem", () => {
       undefined,
     ],
     [
+      "refuses an arrow that points at an arrow",
+      {
+        ...base,
+        canvas: canvas([
+          box("a"),
+          box("b", 8),
+          { id: "ab", kind: "arrow", from: "a", to: "b" },
+          { id: "back", kind: "arrow", from: "b", to: "ab" },
+        ]),
+      },
+      'points at "ab"',
+    ],
+    [
+      "refuses a width of zero",
+      { ...base, canvas: canvas([{ ...box("a"), w: 0 }]) },
+      "w and h must be whole grid cells",
+    ],
+    [
+      "refuses a negative height",
+      { ...base, canvas: canvas([{ ...box("a"), h: -2 }]) },
+      "w and h must be whole grid cells",
+    ],
+    [
       "refuses a box that runs off the grid",
       { ...base, canvas: canvas([box("a", 21)]) },
       "runs off",
@@ -798,30 +821,36 @@ describe("formatSolutionMessage", () => {
       drawn,
       { text: "Reads go through it.", drawing: picture, gaveUp: false, submittedAt },
       1,
-      { drawing },
+      { drawing: { summary: drawing } },
     );
     expect(text).toContain(
-      `Retest of: prob-0\nTheir drawing is attached as an image. Take layout from the picture and exact text from this summary of it:\n${drawing}\nWhat they wrote: Reads go through it.\nHints used: 1 of 3`,
+      `Retest of: prob-0\nTheir drawing is attached as an image. The picture shows the layout; this summary, read from the drawing's file, gives its labels and connections:\n${drawing}\nWhat they wrote: Reads go through it.\nHints used: 1 of 3`,
     );
     expect(text).toContain("pass failedTargets");
+    const tooLarge = "The drawing's file is over 1 MB, too large to summarise.";
     const cases = [
       [
         { drawing: picture, gaveUp: true },
-        drawing,
-        "They gave up. Their drawing so far is attached as an image.",
+        { summary: drawing },
+        "They gave up. Their drawing so far is attached as an image. The picture shows the layout;",
       ],
       [
         { gaveUp: true },
-        drawing,
-        `They gave up. No picture of their drawing so far was sent; this summary of it gives its text and connections:\n${drawing}`,
+        { summary: drawing },
+        `They gave up. No picture of their drawing so far was sent. This summary, read from the drawing's file, gives its labels and connections, not where things are or what a freehand stroke shows:\n${drawing}`,
+      ],
+      [
+        { drawing: picture, gaveUp: true },
+        { tooLarge: true },
+        `They gave up. Their drawing so far is attached as an image. ${tooLarge}`,
+      ],
+      [
+        { gaveUp: true },
+        { tooLarge: true },
+        `They gave up. No picture of their drawing so far was sent. ${tooLarge}`,
       ],
       [{ gaveUp: true }, undefined, "They gave up without an attempt."],
       [{ text: "Cache", gaveUp: true }, undefined, "They gave up.\nWhat they wrote so far: Cache"],
-      [
-        { text: "Cache", gaveUp: false },
-        undefined,
-        "They sent no drawing.\nWhat they wrote: Cache",
-      ],
     ] as const;
     for (const [attempt, summary, expected] of cases) {
       const message = formatSolutionMessage(drawn, { ...attempt, submittedAt }, 0, {

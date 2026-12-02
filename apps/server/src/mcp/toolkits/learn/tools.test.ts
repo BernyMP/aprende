@@ -5,7 +5,8 @@ import { Tool } from "effect/ai";
 import { LearnToolkit } from "./tools.ts";
 
 const tool = LearnToolkit.tools.pose_problem;
-const decode = Schema.decodeUnknownSync(tool.parametersSchema);
+// McpHttpServer registers each tool with its JSON codec.
+const decode = Schema.decodeUnknownSync(Schema.toCodecJson(tool.parametersSchema));
 
 it("drops a canvas from pose_problem, so a tutor cannot pose a canvas problem", () => {
   // McpServer ignores unknown arguments of a tool that is not strict.

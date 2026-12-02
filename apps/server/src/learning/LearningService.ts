@@ -70,6 +70,7 @@ import * as HostProcess from "@aprende/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -1983,12 +1984,13 @@ export const layer = Layer.effect(
       } as const;
       const root = yield* sessionRoot(threadId);
       const file = path.join(root, ...canvas.sketch.split("/"));
-      // Only the sketch file itself counts: a link could lead anywhere outside the session folder.
+      // Only the sketch file itself counts: a link or `..` could lead out of the session folder.
       const real = yield* Effect.all([fileSystem.realPath(root), fileSystem.realPath(file)]).pipe(
         Effect.option,
       );
       if (
         Option.isNone(real) ||
+        !real.value[1].startsWith(real.value[0] + path.sep) ||
         real.value[1] !== path.join(real.value[0], ...canvas.sketch.split("/"))
       )
         return nothing;
@@ -1997,7 +1999,8 @@ export const layer = Layer.effect(
       if (Number(info.value.size) > LEARNING_MAX_CANVAS_SCENE_BYTES)
         return {
           problem: "Your drawing is over 1 MB, too large to send. Remove an image and try again.",
-        };
+          tooLarge: true,
+        } as const;
       const scene = Option.flatMap(
         yield* fileSystem.readFileString(file).pipe(Effect.option),
         decodeJson,
@@ -2007,36 +2010,50 @@ export const layer = Layer.effect(
     });
 
     /**
-     * The summary of a canvas problem's drawing and its claimed picture, for the message to the
-     * tutor. A give-up is never refused: it sends what it can, the summary alone when the picture
-     * cannot be used.
+     * What the tutor is told of a canvas problem's drawing, and the picture to claim for it. A
+     * give-up is never refused: it sends what there is, without a picture that cannot be used.
      */
-    const claimDrawing = Effect.fn("LearningService.claimDrawing")(function* (
+    const prepareDrawing = Effect.fn("LearningService.prepareDrawing")(function* (
       input: LearningSubmitSolutionInput,
       canvas: LearningProblemCanvasView,
     ) {
-      const image = input.canvasImage;
       // Only a fresh upload is claimed; any other id could be another session's attachment.
-      const usable =
-        image !== undefined &&
-        AttachmentClaims.attachmentIsPendingUpload(image) &&
-        image.mimeType.toLowerCase() === "image/png";
-      if (!input.gaveUp && !usable) return yield* fail("Send the drawing as a new PNG upload.");
+      const image =
+        input.canvasImage !== undefined &&
+        AttachmentClaims.attachmentIsPendingUpload(input.canvasImage) &&
+        input.canvasImage.mimeType.toLowerCase() === "image/png"
+          ? input.canvasImage
+          : undefined;
+      if (!input.gaveUp && image === undefined)
+        return yield* fail("Send the drawing as a new PNG upload.");
       const drawing = yield* readDrawing(input.threadId, canvas);
-      if ("problem" in drawing)
-        return input.gaveUp ? { summary: undefined } : yield* fail(drawing.problem);
-      if (!usable) return { summary: drawing.summary };
+      if ("summary" in drawing) return { report: { summary: drawing.summary }, image };
+      if (!input.gaveUp) return yield* fail(drawing.problem);
+      return "tooLarge" in drawing
+        ? { report: { tooLarge: true } as const, image }
+        : { report: undefined, image: undefined };
+    });
+
+    /** Claims the picture of a drawing; a give-up goes on without one it cannot claim. */
+    const claimPicture = Effect.fn("LearningService.claimPicture")(function* (
+      input: LearningSubmitSolutionInput,
+      image: ChatImageAttachment,
+    ) {
       const claim = AttachmentClaims.claimPendingAttachments({
         threadId: input.threadId,
         attachments: [image],
       }).pipe(Effect.provide(claimContext));
       const claimed = input.gaveUp
         ? Option.getOrUndefined(yield* Effect.option(claim))
-        : yield* claim.pipe(Effect.mapError((error) => fail(error.message, error)));
+        : yield* claim.pipe(
+            Effect.mapError((error) =>
+              fail("The picture of your drawing did not arrive. Submit it again.", error),
+            ),
+          );
       const picture = claimed?.attachments[0];
       return claimed === undefined || !isImageAttachment(picture)
-        ? { summary: drawing.summary }
-        : { summary: drawing.summary, claimed, picture };
+        ? undefined
+        : { claimed, picture };
     });
 
     const submitSolution: LearningService["Service"]["submitSolution"] = Effect.fn(
@@ -2119,14 +2136,16 @@ export const layer = Layer.effect(
               ...workspace,
               checkCommand,
             });
-      // From claim to save: an interrupt between them would leave a claimed copy nobody releases.
-      const { drawing, attempt, row } = yield* Effect.uninterruptible(
+      const drawing =
+        stored.canvas === null ? undefined : yield* prepareDrawing(input, stored.canvas);
+      // Claim to save cannot be interrupted, or a claimed copy could be left that nothing releases.
+      // An interrupt that arrives meanwhile lands in the send, which reopens and releases.
+      return yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           // Claimed before the row moves, so a failed claim leaves the problem as it was.
-          const drawing =
-            stored.canvas === null ? undefined : yield* claimDrawing(input, stored.canvas);
-          const release =
-            drawing?.claimed === undefined ? Effect.void : releaseClaims(drawing.claimed);
+          const picture =
+            drawing?.image === undefined ? undefined : yield* claimPicture(input, drawing.image);
+          const release = picture === undefined ? Effect.void : releaseClaims(picture.claimed);
           const attempt: LearningProblemAttempt = {
             ...(parts.length > 0
               ? { answers: parts.map((_, index) => input.answers?.[index]?.trim() ?? "") }
@@ -2136,7 +2155,7 @@ export const layer = Layer.effect(
             ...(check === undefined
               ? {}
               : { check: { exitCode: check.exitCode, timedOut: check.timedOut } }),
-            ...(drawing?.picture === undefined ? {} : { drawing: drawing.picture }),
+            ...(picture === undefined ? {} : { drawing: picture.picture }),
             gaveUp: input.gaveUp,
             submittedAt: yield* nowIso,
           };
@@ -2148,37 +2167,42 @@ export const layer = Layer.effect(
             Effect.mapError(dbError("Could not save your work.")),
             Effect.onError(() => release),
           );
+          const row = flipped[0];
           // Two submits can race; only the one that flipped the row sends the message.
-          if (flipped[0] === undefined) {
+          if (row === undefined) {
             yield* release;
             return yield* fail("That problem was already submitted or replaced.");
           }
-          return { drawing, attempt, row: flipped[0] };
+          const reopen = sql`
+            UPDATE learning_problems SET status = 'open', attempt_json = NULL
+            WHERE problem_id = ${row.problem_id} AND status = 'submitted'
+          `.pipe(Effect.ignore);
+          yield* restore(
+            Effect.gen(function* () {
+              const [problem] = yield* withCurrentTargets([storedProblem(row)]).pipe(
+                Effect.mapError(dbError("Could not send it to the tutor.")),
+                Effect.tapError(() => release),
+              );
+              yield* sendToTutor(
+                input.threadId,
+                "learning-solution",
+                formatSolutionMessage(problem!, attempt, row.hints_used, {
+                  check,
+                  drawing: drawing?.report,
+                }),
+                picture?.claimed,
+              );
+            }),
+          ).pipe(
+            // Interrupted, it reopens as if never sent, so the learner submits again.
+            Effect.onError((cause) =>
+              Cause.hasInterruptsOnly(cause) ? Effect.andThen(reopen, release) : reopen,
+            ),
+          );
+          yield* changed(input.threadId);
+          return { problem: problemView(row) };
         }),
       );
-      const releaseDrawing =
-        drawing?.claimed === undefined ? Effect.void : releaseClaims(drawing.claimed);
-      const reopen = sql`
-        UPDATE learning_problems SET status = 'open', attempt_json = NULL
-        WHERE problem_id = ${row.problem_id} AND status = 'submitted'
-      `.pipe(Effect.ignore);
-      yield* Effect.gen(function* () {
-        const [problem] = yield* withCurrentTargets([storedProblem(row)]).pipe(
-          Effect.mapError(dbError("Could not send it to the tutor.")),
-          Effect.tapError(() => releaseDrawing),
-        );
-        yield* sendToTutor(
-          input.threadId,
-          "learning-solution",
-          formatSolutionMessage(problem!, attempt, row.hints_used, {
-            check,
-            drawing: drawing?.summary,
-          }),
-          drawing?.claimed,
-        );
-      }).pipe(Effect.onError(() => reopen));
-      yield* changed(input.threadId);
-      return { problem: problemView(row) };
     });
 
     const runCheck: LearningService["Service"]["runCheck"] = Effect.fn("LearningService.runCheck")(
@@ -2197,7 +2221,17 @@ export const layer = Layer.effect(
     const practiceFolder: LearningService["Service"]["practiceFolder"] = Effect.fn(
       "LearningService.practiceFolder",
     )(function* (input) {
-      const { workspace } = storedProblem(yield* readProblem(input.threadId, input.problemId));
+      const { workspace, canvas } = storedProblem(
+        yield* readProblem(input.threadId, input.problemId),
+      );
+      if (canvas !== null) {
+        // The folder the sketch is saved in, made when the problem was posed.
+        const folder = canvas.sketch.split("/").slice(0, -1).join("/");
+        const absolute = path.join(yield* sessionRoot(input.threadId), ...folder.split("/"));
+        return (yield* fileSystem.exists(absolute).pipe(Effect.orElseSucceed(() => false)))
+          ? absolute
+          : yield* fail(`The practice folder ${folder} is gone.`);
+      }
       if (workspace === null) return yield* fail("This problem has no practice folder.");
       const folder = yield* existingWorkspaceFolder(input.threadId, workspace);
       if (folder === null) return yield* fail(`The practice folder ${workspace.folder} is gone.`);

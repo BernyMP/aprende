@@ -817,14 +817,20 @@ function describeMatch(
 }
 
 /** The message that hands the learner's work on a problem back to the tutor as their next turn. */
+/**
+ * What the tutor is told of a canvas drawing: the summary read from its file, or that the file was
+ * too large to read, which only a give-up sends. A submit is refused until there is a summary.
+ */
+export type CanvasDrawingReport = { readonly summary: string } | { readonly tooLarge: true };
+
 export function formatSolutionMessage(
   problem: StoredProblem,
   attempt: LearningProblemAttempt,
   hintsUsed: number,
-  /** The check run on submit, and the summary of an attached drawing. */
+  /** The check run on submit, and what was read of a canvas drawing. */
   extras: {
     readonly check?: LearningCheckRun | undefined;
-    readonly drawing?: string | undefined;
+    readonly drawing?: CanvasDrawingReport | undefined;
   } = {},
 ): string {
   const { check, drawing } = extras;
@@ -848,22 +854,23 @@ export function formatSolutionMessage(
   if (problem.canvas !== null) {
     hasAttempt ||= drawing !== undefined || Boolean(work);
     const soFar = attempt.gaveUp ? " so far" : "";
+    const picture =
+      attempt.drawing === undefined
+        ? `No picture of their drawing${soFar} was sent.`
+        : `Their drawing${soFar} is attached as an image.`;
+    const gaveUp = attempt.gaveUp ? "They gave up. " : "";
     if (drawing === undefined)
-      lines.push(
-        !attempt.gaveUp
-          ? "They sent no drawing."
-          : work
-            ? "They gave up."
-            : "They gave up without an attempt.",
-      );
+      lines.push(work ? "They gave up." : "They gave up without an attempt.");
+    else if ("tooLarge" in drawing)
+      lines.push(`${gaveUp}${picture} The drawing's file is over 1 MB, too large to summarise.`);
     else
       lines.push(
-        `${attempt.gaveUp ? "They gave up. " : ""}${
+        `${gaveUp}${picture} ${
           attempt.drawing === undefined
-            ? `No picture of their drawing${soFar} was sent; this summary of it gives its text and connections:`
-            : `Their drawing${soFar} is attached as an image. Take layout from the picture and exact text from this summary of it:`
+            ? "This summary, read from the drawing's file, gives its labels and connections, not where things are or what a freehand stroke shows:"
+            : "The picture shows the layout; this summary, read from the drawing's file, gives its labels and connections:"
         }`,
-        drawing,
+        drawing.summary,
       );
     if (work) lines.push(`What they wrote${soFar}: ${work}`);
   } else if (problem.parts.length > 0) {
