@@ -22,7 +22,6 @@ import {
   isEmptyNotebookGoal,
   planNodeMastery,
   predictedPlanNodes,
-  type ChatImageAttachment,
   type LearningAnswerInput,
   type LearningAnswerResult,
   type LearnerProfilePatch,
@@ -2003,7 +2002,7 @@ export const layer = Layer.effect(
       input: LearningSubmitSolutionInput,
       canvas: LearningProblemCanvasView,
     ) {
-      const image: ChatImageAttachment | undefined = input.canvasImage;
+      const image = input.canvasImage;
       if (image === undefined) return undefined;
       // Only a fresh upload is claimed; any other id could be another session's attachment.
       if (

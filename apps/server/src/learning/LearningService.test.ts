@@ -1859,7 +1859,7 @@ const attachmentFiles = Effect.gen(function* () {
   return (yield* fileSystem.readDirectory((yield* ServerConfig).attachmentsDir)).toSorted();
 });
 
-it.effect("makes a canvas problem's folder at pose time and removes it when the save fails", () =>
+it.effect("makes a canvas problem's folder at pose time, keeping it only once saved", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -1867,7 +1867,7 @@ it.effect("makes a canvas problem's folder at pose time and removes it when the 
     const sent = yield* Ref.make<ReadonlyArray<string>>([]);
     yield* Effect.gen(function* () {
       const learning = yield* LearningService.LearningService;
-      yield* learning.poseProblem(threadId, canvasProblem);
+      const { problemId } = yield* learning.poseProblem(threadId, canvasProblem);
       const canvas = (yield* learning.getThreadState(threadId)).problems[0]!.canvas!;
       assert.match(canvas.sketch, /^practice\/read-through-cache-[0-9a-f]{8}\/sketch\.excalidraw$/);
       assert.deepEqual(
@@ -1877,6 +1877,11 @@ it.effect("makes a canvas problem's folder at pose time and removes it when the 
       // The learner's client writes the sketch; the server only makes its folder.
       const folder = path.join(root, path.dirname(canvas.sketch));
       assert.deepEqual(yield* fileSystem.readDirectory(folder), []);
+      // Giving up needs no drawing, and one with nothing to grade is left out.
+      const drawing = yield* stageDrawing();
+      yield* learning.submitSolution({ threadId, problemId, gaveUp: true, canvasImage: drawing });
+      assert.include((yield* Ref.get(sent))[0]!, "They gave up without an attempt.");
+      assert.deepEqual(yield* attachmentFiles, [`${drawing.id}.png`]);
 
       const sql = yield* SqlClient.SqlClient;
       yield* sql`CREATE TRIGGER refuse_problems BEFORE INSERT ON learning_problems
@@ -1936,6 +1941,9 @@ it.effect("hands the tutor the learner's drawing and a summary of it, once there
         yield* refusal({ canvasImage: { ...drawing, mimeType: "image/jpeg" } }),
         "PNG",
       );
+      const expired = { ...drawing, id: ChatAttachmentId.make(createPendingAttachmentId()) };
+      assert.include(yield* refusal({ canvasImage: expired }), "not found");
+      yield* untouched;
       const elsewhere = yield* stageDrawing({ id: createAttachmentId(otherThreadId)! });
       assert.include(yield* refusal({ canvasImage: elsewhere }), "PNG");
       yield* fileSystem.remove(
