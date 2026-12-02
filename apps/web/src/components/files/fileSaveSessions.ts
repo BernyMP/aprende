@@ -121,14 +121,37 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
     };
   };
 
+  /**
+   * Writes pending edits now to the files whose keys `held` picks, including drafts of `targets`
+   * whose editor already closed. Resolves false if any edit stays unsaved.
+   */
+  const flush = async (
+    targets: readonly FileSaveTarget[],
+    held: (key: string) => boolean,
+  ): Promise<boolean> => {
+    const releases: Array<() => void> = [];
+    for (const fileTarget of targets) {
+      // A closed editor whose save failed leaves its draft behind; reopening recovers it.
+      if (!sessions.has(fileSaveKey(fileTarget)) && deps.readUnsaved(fileTarget) !== null)
+        releases.push(acquire(fileTarget, () => {}));
+    }
+    const flushing = [...sessions]
+      .filter(([key]) => held(key))
+      .map(([, session]) => session.coordinator);
+    await Promise.all(flushing.map((coordinator) => coordinator.flushed()));
+    // A draft recovery could not load, e.g. without write access, is still unsaved.
+    const saved =
+      flushing.every((coordinator) => coordinator.unconfirmedContents === null) &&
+      targets.every((fileTarget) => deps.readUnsaved(fileTarget) === null);
+    for (const release of releases) release();
+    return saved;
+  };
+
   return {
     /** Holds the file's session open until the returned release runs. */
     acquire,
-    /**
-     * Writes pending edits to files under `folder` now, including drafts of `files` whose editor
-     * already closed. Resolves false if any edit stays unsaved.
-     */
-    async flushFolder(
+    /** Writes pending edits to files under `folder` now, and drafts of `files` whose editor closed. */
+    flushFolder(
       target: Omit<FileSaveTarget, "relativePath"> & {
         readonly folder: string;
         readonly files: readonly string[];
@@ -136,23 +159,15 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
     ): Promise<boolean> {
       const { folder, files, ...base } = target;
       const prefix = fileSaveKey({ ...base, relativePath: `${folder}/` });
-      const targets = files.map((file) => ({ ...base, relativePath: `${folder}/${file}` }));
-      const releases: Array<() => void> = [];
-      for (const fileTarget of targets) {
-        // A closed editor whose save failed leaves its draft behind; reopening recovers it.
-        if (!sessions.has(fileSaveKey(fileTarget)) && deps.readUnsaved(fileTarget) !== null)
-          releases.push(acquire(fileTarget, () => {}));
-      }
-      const inFolder = [...sessions]
-        .filter(([key]) => key.startsWith(prefix))
-        .map(([, session]) => session.coordinator);
-      await Promise.all(inFolder.map((coordinator) => coordinator.flushed()));
-      // A draft recovery could not load, e.g. without write access, is still unsaved.
-      const saved =
-        inFolder.every((coordinator) => coordinator.unconfirmedContents === null) &&
-        targets.every((fileTarget) => deps.readUnsaved(fileTarget) === null);
-      for (const release of releases) release();
-      return saved;
+      return flush(
+        files.map((file) => ({ ...base, relativePath: `${folder}/${file}` })),
+        (key) => key.startsWith(prefix),
+      );
+    },
+    /** Writes one file's pending edits, or its closed editor's draft, now. */
+    flushFile(target: FileSaveTarget): Promise<boolean> {
+      const only = fileSaveKey(target);
+      return flush([target], (key) => key === only);
     },
     /** Edits for a file nobody holds open are dropped, so retired editors stay inert. */
     change(target: FileSaveTarget, contents: string): void {
@@ -209,3 +224,6 @@ export function changeFileSaveSession(target: FileSaveTarget, contents: string):
 
 /** Saves the open editors' pending edits under `folder` before something reads the files. */
 export const flushFileSaveFolder = fileSaveSessions.flushFolder;
+
+/** Saves one file's pending edits before something reads it. */
+export const flushFileSave = fileSaveSessions.flushFile;

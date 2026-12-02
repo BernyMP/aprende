@@ -45,12 +45,24 @@ export type RightPanelSurface =
       problemId: string;
       folder: string;
     }
-  | {
+  | ({
       id: `practice-canvas:${string}`;
       kind: "practice-canvas";
-      /** The problem's thread, which can differ from the panel's when a side chat hosts it. */
+      /** The card's thread, which can differ from the panel's when a side chat hosts it. */
       threadId: ThreadId;
+    } & PracticeCanvasTarget);
+
+/** A canvas problem's drawing, or the sketch beside a recall question's answer. */
+export type PracticeCanvasTarget =
+  | {
       problemId: string;
+      /** The problem's practice folder; a tab saved before tabs were titled has none. */
+      folder?: string;
+    }
+  | {
+      questionId: string;
+      /** The start of the question, for the tab's title. */
+      label: string;
     };
 
 export type PracticeTerminalSurface = Extract<RightPanelSurface, { kind: "practice-terminal" }>;
@@ -106,7 +118,7 @@ interface RightPanelStoreState {
   ) => void;
   openPracticeCanvas: (
     ref: ScopedThreadRef,
-    canvas: Omit<PracticeCanvasSurface, "id" | "kind">,
+    canvas: { threadId: ThreadId } & PracticeCanvasTarget,
   ) => void;
   openFile: (ref: ScopedThreadRef, relativePath: string, line?: number) => void;
   /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
@@ -498,12 +510,24 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       openPracticeCanvas: (ref, canvas) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) =>
-            upsertSurface(current, {
-              id: `practice-canvas:${canvas.problemId}`,
-              kind: "practice-canvas",
-              threadId: canvas.threadId,
-              problemId: canvas.problemId,
-            }),
+            upsertSurface(
+              current,
+              "questionId" in canvas
+                ? {
+                    id: `practice-canvas:${canvas.questionId}`,
+                    kind: "practice-canvas",
+                    threadId: canvas.threadId,
+                    questionId: canvas.questionId,
+                    label: canvas.label,
+                  }
+                : {
+                    id: `practice-canvas:${canvas.problemId}`,
+                    kind: "practice-canvas",
+                    threadId: canvas.threadId,
+                    problemId: canvas.problemId,
+                    ...(canvas.folder === undefined ? {} : { folder: canvas.folder }),
+                  },
+            ),
           ),
         ),
       openFile: (ref, requestedPath, line) =>

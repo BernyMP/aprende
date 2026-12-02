@@ -12,7 +12,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { FolderOpenIcon, PencilLineIcon, PlayIcon, SquareTerminalIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
-import { useAssetUrls } from "~/assets/assetUrls";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { projectEnvironment } from "~/state/projects";
@@ -20,23 +19,17 @@ import { formatEnvironmentQueryError } from "~/state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
-import { buildExpandedImagePreview, type ExpandedImagePreview } from "../chat/ExpandedImagePreview";
-import { AttachmentImage } from "../media/AttachmentImage";
+import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { flushFileSaveFolder } from "../files/fileSaveSessions";
 import { toastManager } from "../ui/toast";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
+import { HandedInPicture } from "./HandedInPicture";
 import { MatchGraded, MatchOpen } from "./MatchProblem";
-import { submitCanvas } from "./practiceCanvas.logic";
-import {
-  flushSketch,
-  loadPracticeCanvasScene,
-  readSketch,
-  setSketchSubmitting,
-  writeSketch,
-  uploadDrawing,
-} from "./practiceCanvasSketch";
+import { DRAWING_WORDING } from "./practiceCanvas.logic";
+import { practiceCanvasTarget } from "./practiceCanvasSketch";
+import { handInSketch } from "./sketchHandIn";
 import type { MatchPick } from "./ProblemCard.logic";
 import { LabelMarkdown } from "./QuestionCard";
 import { waitingCardProps } from "./waitingCardFocus";
@@ -440,32 +433,21 @@ function OpenProblem(props: {
       });
       return result._tag === "Success" ? null : formatEnvironmentQueryError(result.cause);
     };
-    const sketch = cwd === undefined ? null : { environmentId, cwd, relativePath: canvas.sketch };
-    // The file holds an older drawing than the canvas shows. Giving up sends that one, and says so.
-    if (sketch !== null && !writeSketch(sketch) && !gaveUp) {
-      setCanvasError(
-        "Your drawing is too large to hand in. Undo or erase some of it, then submit again.",
-      );
-      return;
-    }
     setCanvasError(null);
     setPending(true);
-    // The canvas stays view only from here until the result is known, and after a success: the
-    // reply can arrive before the problem's new state does.
-    if (sketch !== null) setSketchSubmitting(sketch, true);
-    const problemText = await (
-      sketch === null
-        ? handIn(undefined)
-        : submitCanvas(gaveUp, {
-            flush: () => flushSketch(sketch),
-            readSketch: () => readSketch(sketch, false),
-            exportPng: async (contents) => (await loadPracticeCanvasScene()).sketchPng(contents),
-            upload: (png) => uploadDrawing(environmentId, png),
-            submit: handIn,
-          })
-    ).catch(() => "Your drawing was not sent. Submit it again.");
+    const problemText =
+      cwd === undefined
+        ? await handIn(undefined)
+        : await handInSketch(
+            { environmentId, cwd, relativePath: canvas.sketch },
+            {
+              anyway: gaveUp,
+              blank: gaveUp ? null : "Open the canvas and draw your answer first.",
+              wording: DRAWING_WORDING,
+              submit: handIn,
+            },
+          );
     setPending(false);
-    if (problemText !== null && sketch !== null) setSketchSubmitting(sketch, false);
     setCanvasError(problemText);
   };
 
@@ -529,7 +511,7 @@ function OpenProblem(props: {
             onClick={() =>
               useRightPanelStore.getState().openPracticeCanvas(props.threadRef, {
                 threadId: props.threadRef.threadId,
-                problemId: problem.id,
+                ...practiceCanvasTarget.problem(problem.id, canvas.sketch),
               })
             }
           >
@@ -614,8 +596,9 @@ function SubmittedWork(props: {
   return (
     <>
       {attempt.drawing !== undefined ? (
-        <SubmittedDrawing
-          drawing={attempt.drawing}
+        <HandedInPicture
+          picture={attempt.drawing}
+          name="Your drawing"
           environmentId={props.environmentId}
           onImageExpand={props.onImageExpand}
         />
@@ -645,48 +628,6 @@ function SubmittedWork(props: {
           .join(" ")}
       </p>
     </>
-  );
-}
-
-/**
- * The picture of a handed-in drawing, never a live canvas. It is drawn on white; dark mode inverts
- * it and screens it onto the card, where the inverted black ground adds nothing.
- */
-function SubmittedDrawing(props: {
-  readonly drawing: ChatImageAttachment;
-  readonly environmentId: EnvironmentId;
-  readonly onImageExpand: ((preview: ExpandedImagePreview) => void) | undefined;
-}) {
-  const { drawing, onImageExpand } = props;
-  const [url] = useAssetUrls(props.environmentId, [
-    { _tag: "attachment", attachmentId: drawing.id },
-  ]);
-  if (!url) return null;
-  const image = (
-    <AttachmentImage
-      name={drawing.name}
-      mimeType={drawing.mimeType}
-      src={url}
-      alt="Your drawing"
-      decoding="async"
-      loading="lazy"
-      className="block h-auto max-h-80 w-auto max-w-full dark:mix-blend-screen dark:hue-rotate-180 dark:invert"
-    />
-  );
-  return onImageExpand === undefined ? (
-    <div className="w-fit overflow-hidden rounded-lg border">{image}</div>
-  ) : (
-    <button
-      type="button"
-      className="w-fit cursor-zoom-in overflow-hidden rounded-lg border"
-      aria-label="Show your drawing larger"
-      onClick={() => {
-        const preview = buildExpandedImagePreview([{ ...drawing, previewUrl: url }], drawing.id);
-        if (preview) onImageExpand(preview);
-      }}
-    >
-      {image}
-    </button>
   );
 }
 

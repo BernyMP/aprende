@@ -35,7 +35,7 @@ vi.mock(import("./practiceCanvasSketch"), async (original) => ({
   ...(await original()),
   flushSketch: async () => true,
   readSketch: ((file: unknown, unsaved: boolean) => state.readSketch!(file, unsaved)) as never,
-  uploadDrawing: async () => ({ error: "not in this test" }),
+  uploadDrawing: async () => null,
   loadPracticeCanvasScene: async () => ({}) as never,
 }));
 

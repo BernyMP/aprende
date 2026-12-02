@@ -88,6 +88,10 @@ draw, in `sketch.excalidraw` in a new folder under `practice/`, and is there whe
 Once you hand it in, the card shows that picture and the canvas stays open for you to look at, but
 no longer changes.
 
+A question you answer in your own words has **Sketch** beside **Answer**: it opens a blank canvas,
+saved in `practice/sketches/`, and a picture of it goes to the tutor with your answer, or as your
+whole answer. Erase everything on it to answer without it.
+
 ## Files
 
 Mention files with `@` or by path, such as a PDF of lecture notes or a photo of a worked problem.

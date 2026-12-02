@@ -495,6 +495,13 @@ const encodeWorkspace = Schema.encodeSync(Schema.fromJsonString(LearningProblemW
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const encodeCanvas = Schema.encodeSync(Schema.fromJsonString(LearningProblemCanvasView));
 const isImageAttachment = Schema.is(ChatImageAttachment);
+/** A fresh PNG upload, or undefined: any other id could be another session's attachment. */
+const freshPng = (image: ChatImageAttachment | undefined) =>
+  image !== undefined &&
+  AttachmentClaims.attachmentIsPendingUpload(image) &&
+  image.mimeType.toLowerCase() === "image/png"
+    ? image
+    : undefined;
 const encodeMatch = Schema.encodeSync(MatchJson);
 
 /** Why a plan step keeps its lesson's topic from being marked learned. */
@@ -1296,31 +1303,46 @@ export const layer = Layer.effect(
         const question = storedQuestion(row);
         const problem = answerProblem(question, input);
         if (problem !== undefined) return yield* fail(problem);
-        const recorded: LearningAnswer = {
-          selectedOptions: input.dontKnow ? [] : [...input.selectedOptions].toSorted(),
-          ...(input.text?.trim() ? { text: input.text.trim() } : {}),
-          dontKnow: input.dontKnow,
-          correct: gradeAnswer(question, input.selectedOptions, input.dontKnow),
-          answeredAt: yield* nowIso,
-        };
-        const claimed = yield* sql<{ question_id: string }>`
-          UPDATE learning_questions SET status = 'answered', answer_json = ${encodeAnswer(recorded)}
-          WHERE question_id = ${row.question_id} AND status = 'open'
-          RETURNING question_id
-        `.pipe(Effect.mapError(dbError("Could not save the answer.")));
-        // Two submits can race; only the one that flipped the row sends the message.
-        if (claimed.length === 0) return yield* fail("That question was already answered.");
-        const reopen = sql`
-          UPDATE learning_questions SET status = 'open', answer_json = NULL WHERE question_id = ${row.question_id}
-        `.pipe(Effect.ignore);
-        yield* sendToTutor(
-          input.threadId,
-          "learning-answer",
-          formatAnswerMessage(question, recorded),
-        ).pipe(
-          // Any ending, defects and interruption included, leaves the question answerable again.
-          Effect.onError(() => reopen),
-        );
+        const image = freshPng(input.sketch);
+        if (input.sketch !== undefined && image === undefined)
+          return yield* fail("Send the sketch as a new PNG upload.");
+        const answeredAt = yield* nowIso;
+        const recorded = yield* handIn({
+          threadId: input.threadId,
+          idPrefix: "learning-answer",
+          picture:
+            image === undefined
+              ? Effect.undefined
+              : claimPicture(
+                  input.threadId,
+                  image,
+                  "The picture of your sketch did not arrive. Answer again.",
+                ),
+          save: (sketch) => {
+            const recorded: LearningAnswer = {
+              selectedOptions: input.dontKnow ? [] : [...input.selectedOptions].toSorted(),
+              ...(input.text?.trim() ? { text: input.text.trim() } : {}),
+              ...(sketch === undefined ? {} : { sketch }),
+              dontKnow: input.dontKnow,
+              correct: gradeAnswer(question, input.selectedOptions, input.dontKnow),
+              answeredAt,
+            };
+            // Two submits can race; only the one that flipped the row sends the message.
+            return sql<{ question_id: string }>`
+              UPDATE learning_questions SET status = 'answered', answer_json = ${encodeAnswer(recorded)}
+              WHERE question_id = ${row.question_id} AND status = 'open'
+              RETURNING question_id
+            `.pipe(
+              Effect.mapError(dbError("Could not save the answer.")),
+              Effect.map((flipped) => (flipped.length === 0 ? undefined : recorded)),
+            );
+          },
+          taken: "That question was already answered.",
+          reopen: sql`
+            UPDATE learning_questions SET status = 'open', answer_json = NULL WHERE question_id = ${row.question_id}
+          `.pipe(Effect.ignore),
+          message: (recorded) => Effect.succeed(formatAnswerMessage(question, recorded)),
+        });
         yield* changed(input.threadId);
         return {
           question: questionView({
@@ -1778,13 +1800,7 @@ export const layer = Layer.effect(
       input: LearningSubmitSolutionInput,
       canvas: LearningProblemCanvasView,
     ) {
-      // Only a fresh upload is claimed; any other id could be another session's attachment.
-      const image =
-        input.canvasImage !== undefined &&
-        AttachmentClaims.attachmentIsPendingUpload(input.canvasImage) &&
-        input.canvasImage.mimeType.toLowerCase() === "image/png"
-          ? input.canvasImage
-          : undefined;
+      const image = freshPng(input.canvasImage);
       if (!input.gaveUp && image === undefined)
         return yield* fail("Send the drawing as a new PNG upload.");
       const drawing = yield* readDrawing(input.threadId, canvas);
@@ -1795,26 +1811,80 @@ export const layer = Layer.effect(
         : { report: undefined, image: undefined };
     });
 
-    /** Claims the picture of a drawing; a give-up goes on without one it cannot claim. */
+    /** Claims a picture of the learner's work; with no `missing` it goes on without one it cannot. */
     const claimPicture = Effect.fn("LearningService.claimPicture")(function* (
-      input: LearningSubmitSolutionInput,
+      threadId: ThreadId,
       image: ChatImageAttachment,
+      missing: string | undefined,
     ) {
       const claim = AttachmentClaims.claimPendingAttachments({
-        threadId: input.threadId,
+        threadId,
         attachments: [image],
       }).pipe(Effect.provide(claimContext));
-      const claimed = input.gaveUp
-        ? Option.getOrUndefined(yield* Effect.option(claim))
-        : yield* claim.pipe(
-            Effect.mapError((error) =>
-              fail("The picture of your drawing did not arrive. Submit it again.", error),
-            ),
-          );
+      const claimed =
+        missing === undefined
+          ? Option.getOrUndefined(yield* Effect.option(claim))
+          : yield* claim.pipe(Effect.mapError((error) => fail(missing, error)));
       const picture = claimed?.attachments[0];
       return claimed === undefined || !isImageAttachment(picture)
         ? undefined
         : { claimed, picture };
+    });
+
+    /**
+     * Hands the learner's work to the tutor with its picture. The picture is claimed before `save`
+     * moves the row, and let go when the save fails, another hand-in moved it first, or the send
+     * fails before the tutor could hold it; a failed send moves the row back with `reopen`.
+     */
+    const handIn = Effect.fn("LearningService.handIn")(function* <Saved>(work: {
+      readonly threadId: ThreadId;
+      readonly idPrefix: string;
+      readonly picture: Effect.Effect<
+        | {
+            readonly claimed: AttachmentClaims.ClaimedAttachments;
+            readonly picture: ChatImageAttachment;
+          }
+        | undefined,
+        LearningError
+      >;
+      /** Moves the row; undefined when another hand-in moved it first. */
+      readonly save: (
+        picture: ChatImageAttachment | undefined,
+      ) => Effect.Effect<Saved | undefined, LearningError>;
+      readonly taken: string;
+      readonly reopen: Effect.Effect<void>;
+      readonly message: (saved: Saved) => Effect.Effect<string, LearningError>;
+    }) {
+      // Claim to save cannot be interrupted, or a claimed copy could be left that nothing releases.
+      // An interrupt that arrives meanwhile lands before the send, which reopens and releases.
+      return yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const picture = yield* work.picture;
+          const release = picture === undefined ? Effect.void : releaseClaims(picture.claimed);
+          const saved = yield* work.save(picture?.picture).pipe(Effect.onError(() => release));
+          if (saved === undefined) {
+            yield* release;
+            return yield* fail(work.taken);
+          }
+          let dispatching = false;
+          yield* restore(
+            Effect.gen(function* () {
+              const text = yield* work.message(saved).pipe(Effect.tapError(() => release));
+              dispatching = true;
+              yield* sendToTutor(work.threadId, work.idPrefix, text, picture?.claimed);
+            }),
+          ).pipe(
+            // Interrupted, it reopens so the learner hands it in again. Once the send has started
+            // the tutor may already hold the picture, so the copy is released only before that.
+            Effect.onError((cause) =>
+              Cause.hasInterruptsOnly(cause) && !dispatching
+                ? Effect.andThen(work.reopen, release)
+                : work.reopen,
+            ),
+          );
+          return saved;
+        }),
+      );
     });
 
     const submitSolution: LearningService["Service"]["submitSolution"] = Effect.fn(
@@ -1899,14 +1969,21 @@ export const layer = Layer.effect(
             });
       const drawing =
         stored.canvas === null ? undefined : yield* prepareDrawing(input, stored.canvas);
-      // Claim to save cannot be interrupted, or a claimed copy could be left that nothing releases.
-      // An interrupt that arrives meanwhile lands before the send, which reopens and releases.
-      return yield* Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          // Claimed before the row moves, so a failed claim leaves the problem as it was.
-          const picture =
-            drawing?.image === undefined ? undefined : yield* claimPicture(input, drawing.image);
-          const release = picture === undefined ? Effect.void : releaseClaims(picture.claimed);
+      const submittedAt = yield* nowIso;
+      const { row } = yield* handIn({
+        threadId: input.threadId,
+        idPrefix: "learning-solution",
+        picture:
+          drawing?.image === undefined
+            ? Effect.undefined
+            : claimPicture(
+                input.threadId,
+                drawing.image,
+                input.gaveUp
+                  ? undefined
+                  : "The picture of your drawing did not arrive. Submit it again.",
+              ),
+        save: (picture) => {
           const attempt: LearningProblemAttempt = {
             ...(parts.length > 0
               ? { answers: parts.map((_, index) => input.answers?.[index]?.trim() ?? "") }
@@ -1916,59 +1993,38 @@ export const layer = Layer.effect(
             ...(check === undefined
               ? {}
               : { check: { exitCode: check.exitCode, timedOut: check.timedOut } }),
-            ...(picture === undefined ? {} : { drawing: picture.picture }),
+            ...(picture === undefined ? {} : { drawing: picture }),
             gaveUp: input.gaveUp,
-            submittedAt: yield* nowIso,
+            submittedAt,
           };
-          const flipped = yield* sql<ProblemRow>`
+          // Two submits can race; only the one that flipped the row sends the message.
+          return sql<ProblemRow>`
             UPDATE learning_problems SET status = 'submitted', attempt_json = ${encodeAttempt(attempt)}
             WHERE problem_id = ${input.problemId} AND thread_id = ${input.threadId} AND status = 'open'
             RETURNING *
           `.pipe(
             Effect.mapError(dbError("Could not save your work.")),
-            Effect.onError(() => release),
+            Effect.map(([row]) => (row === undefined ? undefined : { row, attempt })),
           );
-          const row = flipped[0];
-          // Two submits can race; only the one that flipped the row sends the message.
-          if (row === undefined) {
-            yield* release;
-            return yield* fail("That problem was already submitted or replaced.");
-          }
-          const reopen = sql`
-            UPDATE learning_problems SET status = 'open', attempt_json = NULL
-            WHERE problem_id = ${row.problem_id} AND status = 'submitted'
-          `.pipe(Effect.ignore);
-          let dispatching = false;
-          yield* restore(
-            Effect.gen(function* () {
-              const [problem] = yield* withCurrentTargets([storedProblem(row)]).pipe(
-                Effect.mapError(dbError("Could not send it to the tutor.")),
-                Effect.tapError(() => release),
-              );
-              dispatching = true;
-              yield* sendToTutor(
-                input.threadId,
-                "learning-solution",
-                formatSolutionMessage(problem!, attempt, row.hints_used, {
-                  check,
-                  drawing: drawing?.report,
-                }),
-                picture?.claimed,
-              );
-            }),
-          ).pipe(
-            // Interrupted, it reopens so the learner submits again. Once the send has started the
-            // tutor may already hold the picture, so the copy is released only before that.
-            Effect.onError((cause) =>
-              Cause.hasInterruptsOnly(cause) && !dispatching
-                ? Effect.andThen(reopen, release)
-                : reopen,
+        },
+        taken: "That problem was already submitted or replaced.",
+        reopen: sql`
+          UPDATE learning_problems SET status = 'open', attempt_json = NULL
+          WHERE problem_id = ${input.problemId} AND status = 'submitted'
+        `.pipe(Effect.ignore),
+        message: ({ row, attempt }) =>
+          withCurrentTargets([storedProblem(row)]).pipe(
+            Effect.mapError(dbError("Could not send it to the tutor.")),
+            Effect.map(([problem]) =>
+              formatSolutionMessage(problem!, attempt, row.hints_used, {
+                check,
+                drawing: drawing?.report,
+              }),
             ),
-          );
-          yield* changed(input.threadId);
-          return { problem: problemView(row) };
-        }),
-      );
+          ),
+      });
+      yield* changed(input.threadId);
+      return { problem: problemView(row) };
     });
 
     const runCheck: LearningService["Service"]["runCheck"] = Effect.fn("LearningService.runCheck")(

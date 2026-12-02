@@ -53,6 +53,8 @@ export const LearningAnswer = Schema.Struct({
   selectedOptions: Schema.Array(Schema.Int),
   text: Schema.optional(Schema.String),
   dontKnow: Schema.Boolean,
+  /** For a recall question: the picture of the learner's sketch the tutor was sent. */
+  sketch: Schema.optional(ChatImageAttachment),
   /** null when the app does not grade the question (goal and recall questions). */
   correct: Schema.NullOr(Schema.Boolean),
   answeredAt: IsoDateTime,
@@ -730,6 +732,11 @@ export const LearningAnswerInput = Schema.Struct({
   questionId: TrimmedNonEmptyString,
   selectedOptions: Schema.Array(Schema.Int),
   text: Schema.optional(Schema.String.check(Schema.isMaxLength(LEARNING_MAX_TEXT_CHARS))),
+  /**
+   * For a recall question the tutor grades: the learner's sketch as a pending PNG upload, with
+   * their words or alone.
+   */
+  sketch: Schema.optional(ChatImageAttachment),
   dontKnow: Schema.Boolean,
 });
 export type LearningAnswerInput = typeof LearningAnswerInput.Type;

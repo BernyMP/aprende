@@ -472,35 +472,61 @@ export interface CanvasSubmitSteps {
   /** Uploads the picture; `release` forgets the upload once the submit is done with it. */
   readonly upload: (
     png: Blob,
-  ) => Promise<
-    | { readonly attachment: ChatImageAttachment; readonly release: () => void }
-    | { readonly error: string }
-  >;
+  ) => Promise<{ readonly attachment: ChatImageAttachment; readonly release: () => void } | null>;
   /** Hands the work in; the server's refusal, or null. */
   readonly submit: (canvasImage: ChatImageAttachment | undefined) => Promise<string | null>;
 }
 
+/** How a hand-in's messages name the work, and how to try again. */
+export interface HandInWording {
+  readonly noun: string;
+  /** Ends "…, then <again>." */
+  readonly again: string;
+  /** A sentence of its own. */
+  readonly retry: string;
+}
+
+export const DRAWING_WORDING: HandInWording = {
+  noun: "drawing",
+  again: "submit again",
+  retry: "Submit it again.",
+};
+
+export const SKETCH_WORDING: HandInWording = {
+  noun: "sketch",
+  again: "answer again",
+  retry: "Answer again.",
+};
+
 /**
- * Hands in a canvas problem: the saved sketch, pictured afresh. Returns what to tell the learner
- * when it stops, or null once submitted. Giving up never stops for want of a picture.
+ * Hands in a sketch: the saved file, pictured afresh. Returns what to tell the learner when it
+ * stops, or null once submitted.
  */
 export async function submitCanvas(
-  gaveUp: boolean,
   steps: CanvasSubmitSteps,
+  options: {
+    /** Hands in without a picture when one cannot be made, as giving up does. */
+    readonly anyway: boolean;
+    /** What to say when nothing is drawn; null hands in without a picture. */
+    readonly blank: string | null;
+    readonly wording: HandInWording;
+  },
 ): Promise<string | null> {
-  const withoutPicture = (problem: string) => (gaveUp ? steps.submit(undefined) : problem);
-  const drawFirst = "Open the canvas and draw your answer first.";
+  const { noun, again, retry } = options.wording;
+  const withoutPicture = (problem: string | null) =>
+    options.anyway || problem === null ? steps.submit(undefined) : problem;
   if (!(await steps.flush()))
-    return withoutPicture("Your drawing is not saved yet. Wait a moment, then submit again.");
+    return withoutPicture(`Your ${noun} is not saved yet. Wait a moment, then ${again}.`);
   const sketch = await steps.readSketch();
-  if (sketch === null) return withoutPicture(drawFirst);
+  if (sketch === null) return withoutPicture(options.blank);
   if ("error" in sketch) return withoutPicture(sketch.error);
   const png = await steps.exportPng(sketch.contents).catch(() => undefined);
-  if (png === null) return withoutPicture(drawFirst);
+  if (png === null) return withoutPicture(options.blank);
   if (png === undefined)
-    return withoutPicture("Could not make a picture of your drawing. Submit it again.");
+    return withoutPicture(`Could not make a picture of your ${noun}. ${retry}`);
   const uploaded = await steps.upload(png);
-  if ("error" in uploaded) return withoutPicture(uploaded.error);
+  if (uploaded === null)
+    return withoutPicture(`The picture of your ${noun} did not upload. ${retry}`);
   const refused = await steps.submit(uploaded.attachment);
   uploaded.release();
   return refused;

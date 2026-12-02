@@ -57,11 +57,14 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
         surface.id === `practice-terminal:${surface.problemId}`
       );
     case "practice-canvas":
-      return (
-        typeof surface.threadId === "string" &&
-        typeof surface.problemId === "string" &&
-        surface.id === `practice-canvas:${surface.problemId}`
-      );
+      if (typeof surface.threadId !== "string") return false;
+      return "questionId" in surface
+        ? typeof surface.questionId === "string" &&
+            typeof surface.label === "string" &&
+            surface.id === `practice-canvas:${surface.questionId}`
+        : typeof surface.problemId === "string" &&
+            (surface.folder === undefined || typeof surface.folder === "string") &&
+            surface.id === `practice-canvas:${surface.problemId}`;
     default:
       return false;
   }
