@@ -2,7 +2,11 @@ import "@excalidraw/excalidraw/index.css";
 import "./practiceCanvas.css";
 
 import { scopeThreadRef } from "@aprende/client-runtime/environment";
-import type { EnvironmentId, LearningProblemCanvasView } from "@aprende/contracts";
+import type {
+  EnvironmentId,
+  LearningProblemCanvasView,
+  LearningProblemView,
+} from "@aprende/contracts";
 import { CaptureUpdateAction, Excalidraw, getSceneVersion } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type {
@@ -67,9 +71,17 @@ export default function PracticeCanvasPanel(props: {
         relativePath: problem.canvas.sketch,
       }}
       canvas={problem.canvas}
-      readOnly={problem.status !== "open"}
+      viewOnly={viewOnlyNotice(problem)}
     />
   );
+}
+
+/** Why the drawing can no longer change, or null while the problem is open. */
+function viewOnlyNotice(problem: LearningProblemView): string | null {
+  if (problem.status === "open") return null;
+  if (problem.status === "skipped") return "View only: this problem was skipped.";
+  if (problem.attempt?.gaveUp === true) return "View only: you gave up on this problem.";
+  return "View only: this drawing was handed in.";
 }
 
 function Notice(props: { readonly children: string }) {
@@ -114,7 +126,7 @@ function saveSketch(file: SketchFile, contents: string) {
 function CanvasEditor(props: {
   readonly file: SketchFile;
   readonly canvas: LearningProblemCanvasView;
-  readonly readOnly: boolean;
+  readonly viewOnly: string | null;
 }) {
   const { file } = props;
   const [opened, setOpened] = useState<OpenedSketch | { readonly error: string } | null>(null);
@@ -139,7 +151,7 @@ function CanvasEditor(props: {
   useEffect(() => {
     let current = true;
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the canvas opens once per sketch file, with the spec and state it had then
-    void openSketch(file, props.canvas, props.readOnly).then((result) => {
+    void openSketch(file, props.canvas, props.viewOnly !== null).then((result) => {
       if (current) setOpened(result);
     });
     return () => {
@@ -177,7 +189,7 @@ function CanvasEditor(props: {
     <Drawing
       file={file}
       opened={opened}
-      readOnly={props.readOnly}
+      viewOnly={props.viewOnly}
       submitting={submitting}
       saveFailed={saveFailed}
       grid={props.canvas.background !== "blank"}
@@ -250,12 +262,13 @@ interface KeptScene {
 function Drawing(props: {
   readonly file: SketchFile;
   readonly opened: OpenedSketch;
-  readonly readOnly: boolean;
+  readonly viewOnly: string | null;
   readonly submitting: boolean;
   readonly saveFailed: boolean;
   readonly grid: boolean;
 }) {
-  const { file, opened, readOnly } = props;
+  const { file, opened } = props;
+  const readOnly = props.viewOnly !== null;
   const theme = useRenderedAppearance();
   const api = useRef<ExcalidrawImperativeAPI | null>(null);
   const kept = useRef<KeptScene | null>(null);
@@ -375,21 +388,22 @@ function Drawing(props: {
     },
   );
 
-  const notice = readOnly
-    ? { text: "View only: this drawing was handed in.", alert: false }
-    : props.submitting
-      ? { text: "Sending your drawing…", alert: false }
-      : tooLarge
-        ? {
-            text: "This drawing is too large to save. Undo or erase some of it; the last saved drawing is kept.",
-            alert: true,
-          }
-        : props.saveFailed
+  const notice =
+    props.viewOnly !== null
+      ? { text: props.viewOnly, alert: false }
+      : props.submitting
+        ? { text: "Sending your drawing…", alert: false }
+        : tooLarge
           ? {
-              text: "Your drawing could not be saved. It is tried again when you change it or close the canvas.",
+              text: "This drawing is too large to save. Undo or erase some of it; the last saved drawing is kept.",
               alert: true,
             }
-          : null;
+          : props.saveFailed
+            ? {
+                text: "Your drawing could not be saved. It is tried again when you change it or close the canvas.",
+                alert: true,
+              }
+            : null;
 
   return (
     <div className="flex h-full min-h-0 flex-col">

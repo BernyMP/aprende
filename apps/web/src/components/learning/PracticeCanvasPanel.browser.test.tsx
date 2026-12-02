@@ -101,10 +101,10 @@ function appOf(node: Element): App {
 }
 
 /** Opens the canvas on `sketch`, or on the starter, which it saves, when there is none. */
-async function mount(status = "open", sketch: string | null = null) {
+async function mount(status = "open", sketch: string | null = null, attempt: object | null = null) {
   h.sketch = sketch === null ? null : { contents: sketch };
   h.saves.length = 0;
-  h.problem = { id: "p1", status, canvas };
+  h.problem = { id: "p1", status, canvas, attempt };
   await page.viewport(1280, 800);
   const container = document.createElement("div");
   container.style.cssText = "width:1000px;height:700px;position:fixed;top:0;left:0";
@@ -321,6 +321,13 @@ it("saves nothing while the drawing is handed in or being handed in", async () =
     await canvasPanel.drag([480, 80], [480, 380]);
     expect(canvasPanel.find("a")).toMatchObject({ x: 240 });
     expect(h.saves).toEqual([]);
+  }
+  for (const [status, attempt, notice] of [
+    ["skipped", null, "View only: this problem was skipped."],
+    ["concluded", { gaveUp: true }, "View only: you gave up on this problem."],
+  ] as const) {
+    await using _canvasPanel = await mount(status, handedIn, attempt);
+    await expect.element(page.getByText(notice)).toBeVisible();
   }
   await using canvasPanel = await mount();
   // An arrow still being drawn is handed in as it is, and its end then follows the pointer.
