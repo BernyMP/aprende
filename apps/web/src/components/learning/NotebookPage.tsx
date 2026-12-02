@@ -71,8 +71,11 @@ import {
 import { NotebookGoalStrip } from "./NotebookGoal";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { OutlineProposalCard } from "./OutlineProposalCard";
+import { reviewIdeasLabel } from "./knowledge.logic";
+import { ReviewButton } from "./TodaysStudy";
 import { reportNotebookResult, useNotebook } from "./useNotebook";
 import { useStartLesson } from "./useStartLesson";
+import { useStudyToday } from "./useStudyToday";
 
 const PROGRESS_ICON: Record<TopicProgress, typeof CircleIcon> = {
   todo: CircleIcon,
@@ -174,6 +177,9 @@ function NotebookBody(props: {
   });
   const canSetGoal = useAtomValue(serverEnvironment.setNotebookGoal.permissionAtom(environmentId));
   const [starting, setStarting] = useState(false);
+  const dueHere = useStudyToday(environmentId)?.notebooks.find(
+    (entry) => entry.projectId === project.id,
+  );
 
   const { lessons, topicOfLesson, startedTopicIds } = notebookLessons(useThreadShells(), {
     environmentId,
@@ -245,6 +251,11 @@ function NotebookBody(props: {
                 ...(reviews === null ? [] : [reviews]),
               ].join(" · ")}
         </span>
+        {dueHere === undefined ? null : (
+          <ReviewButton project={project} batch={dueHere.batch} size="sm">
+            {reviewIdeasLabel(dueHere.due)}
+          </ReviewButton>
+        )}
         {step.kind === "resume" ? (
           <Button
             size="sm"

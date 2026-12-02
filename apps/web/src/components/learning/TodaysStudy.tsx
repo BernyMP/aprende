@@ -1,0 +1,119 @@
+import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
+import type { LearningProposition } from "@aprende/contracts";
+import { Link } from "@tanstack/react-router";
+import { type ReactNode, useState } from "react";
+
+import { usePrimaryEnvironmentId } from "~/state/environments";
+
+import { Button } from "../ui/button";
+import { ideasToReview, reviewDueLabel, reviewMinutes, todaysStudy } from "./knowledge.logic";
+import { usePracticeSession } from "./usePracticeSession";
+import { useStudyToday } from "./useStudyToday";
+
+/**
+ * What is due today, above the notebooks: each notebook's due ideas with a one-click review, the
+ * rest together, and how many recent days had study. Shows only when something is due.
+ */
+export function TodaysStudy(props: {
+  /** The notebooks Home lists. */
+  readonly notebooks: ReadonlyArray<EnvironmentProject>;
+  readonly headingClassName: string;
+}) {
+  const environmentId = usePrimaryEnvironmentId();
+  const study = useStudyToday(environmentId);
+  if (study === null) return null;
+  const today = todaysStudy(
+    study,
+    props.notebooks.filter((notebook) => notebook.environmentId === environmentId),
+  );
+  if (today === null) return null;
+
+  return (
+    <section aria-labelledby="home-today-heading" className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h2 id="home-today-heading" className={props.headingClassName}>
+          Today
+        </h2>
+        {study.studiedDays > 0 ? (
+          <p className="text-muted-foreground text-xs">
+            Studied {study.studiedDays} of the last 7 days
+          </p>
+        ) : null}
+      </div>
+      <ul className="flex flex-col divide-y divide-border rounded-xl border bg-card text-card-foreground text-sm">
+        {today.rows.map((row) => (
+          <StudyRow
+            key={row.notebook.id}
+            name={row.notebook.title}
+            detail={`${reviewDueLabel(row.due)} · about ${reviewMinutes(row.due, study.secondsPerIdea)} min`}
+          >
+            <ReviewButton
+              project={row.notebook}
+              batch={row.batch}
+              size="xs"
+              aria-label={`Review ${row.notebook.title}`}
+            >
+              Review
+            </ReviewButton>
+          </StudyRow>
+        ))}
+        {today.otherDue > 0 ? (
+          <StudyRow name="Other ideas" detail={ideasToReview(today.otherDue)}>
+            <Button
+              size="xs"
+              variant="outline"
+              aria-label="See all due ideas"
+              render={<Link to="/knowledge" search={{ view: "due" }} />}
+            >
+              See all
+            </Button>
+          </StudyRow>
+        ) : null}
+      </ul>
+    </section>
+  );
+}
+
+/** One shape at every width: the name over its count, the action at the right edge. */
+function StudyRow(props: {
+  readonly name: string;
+  readonly detail: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <li className="flex min-w-0 items-center gap-3 px-4 py-2.5">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="break-words font-medium text-foreground">{props.name}</span>
+        <span className="text-muted-foreground text-xs">{props.detail}</span>
+      </div>
+      {props.children}
+    </li>
+  );
+}
+
+/** Starts a review of these ideas in the notebook, where the tutor's own review stays. */
+export function ReviewButton(props: {
+  readonly project: EnvironmentProject;
+  readonly batch: ReadonlyArray<Pick<LearningProposition, "id" | "name" | "statement">>;
+  readonly size: "xs" | "sm";
+  readonly "aria-label"?: string;
+  readonly children: string;
+}) {
+  const startPractice = usePracticeSession();
+  const [starting, setStarting] = useState(false);
+  return (
+    <Button
+      size={props.size}
+      variant="outline"
+      aria-label={starting ? undefined : props["aria-label"]}
+      disabled={starting || props.batch.length === 0}
+      onClick={async () => {
+        setStarting(true);
+        await startPractice(props.project, props.batch, "review");
+        setStarting(false);
+      }}
+    >
+      {starting ? "Starting…" : props.children}
+    </Button>
+  );
+}

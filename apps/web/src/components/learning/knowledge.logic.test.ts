@@ -1,10 +1,14 @@
-import { ProjectId, ThreadId } from "@aprende/contracts";
+import { ProjectId, ThreadId, type LearningStudyToday } from "@aprende/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildPracticeMessage,
   defaultPracticeProjectId,
   propositionMatches,
+  reviewDueLabel,
+  reviewMinutes,
+  studyTodayCounts,
+  todaysStudy,
 } from "./knowledge.logic";
 
 describe("propositionMatches", () => {
@@ -73,5 +77,79 @@ describe("defaultPracticeProjectId", () => {
     expect(
       defaultPracticeProjectId([{ sourceThreadIds: [ThreadId.make("t-deleted")] }], sessions),
     ).toBeNull();
+  });
+});
+
+describe("todaysStudy", () => {
+  const notebook = (id: string, title = id) => ({ id: ProjectId.make(id), title });
+  const idea = (id: string) => ({ id, name: id, statement: id });
+  const due = (projectId: string, count: number) => ({
+    projectId: ProjectId.make(projectId),
+    due: count,
+    batch: [idea(`${projectId}-1`)],
+  });
+  const study = (overrides: Partial<LearningStudyToday> = {}): LearningStudyToday => ({
+    notebooks: [],
+    loose: { due: 0 },
+    secondsPerIdea: 90,
+    studiedDays: 3,
+    ...overrides,
+  });
+
+  it("shows nothing when nothing is due, whatever was studied", () => {
+    expect(todaysStudy(study(), [notebook("maths")])).toBeNull();
+    // A notebook Home no longer lists has no row to show.
+    expect(todaysStudy(study({ notebooks: [due("gone", 2)] }), [notebook("maths")])).toBeNull();
+  });
+
+  it("orders rows by how much is due, then by name, never by recency", () => {
+    const result = todaysStudy(
+      study({
+        notebooks: [due("b", 2), due("a", 2), due("c", 5), due("z", 2), due("gone", 9)],
+        loose: { due: 3 },
+      }),
+      [
+        notebook("z", "Algebra"),
+        notebook("a", "Physics"),
+        notebook("b", "Algebra"),
+        notebook("c", "Zoology"),
+      ],
+    );
+    // Two notebooks with one name and count keep one order, whichever was studied last.
+    expect(result?.rows.map((row) => [row.notebook.id, row.notebook.title, row.due])).toEqual([
+      ["c", "Zoology", 5],
+      ["b", "Algebra", 2],
+      ["z", "Algebra", 2],
+      ["a", "Physics", 2],
+    ]);
+    expect(result?.otherDue).toBe(3);
+  });
+
+  it("keeps counts but no ideas for the next first paint", () => {
+    const kept = studyTodayCounts(study({ notebooks: [due("a", 2)], loose: { due: 3 } }));
+    expect(kept.notebooks).toEqual([{ projectId: "a", due: 2, batch: [] }]);
+    expect(JSON.stringify(kept)).not.toContain("a-1");
+  });
+
+  it("shows ideas apart from any notebook on their own", () => {
+    expect(todaysStudy(study({ loose: { due: 29 } }), [])).toEqual({ rows: [], otherDue: 29 });
+  });
+});
+
+describe("review estimate", () => {
+  it.each([
+    { due: 1, label: "1 idea to review", minutes: 2 },
+    { due: 3, label: "3 ideas to review", minutes: 5 },
+    { due: 10, label: "10 ideas to review", minutes: 15 },
+    // One session takes ten, so the estimate does too.
+    { due: 24, label: "10 of 24 ideas to review", minutes: 15 },
+  ])("$due due at 90 s each: $label, about $minutes min", ({ due, label, minutes }) => {
+    expect(reviewDueLabel(due)).toBe(label);
+    expect(reviewMinutes(due, 90)).toBe(minutes);
+  });
+
+  it("rounds up to a whole minute, and says at least one", () => {
+    expect(reviewMinutes(1, 30)).toBe(1);
+    expect(reviewMinutes(3, 30)).toBe(2);
   });
 });

@@ -1248,6 +1248,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:learning:knowledge",
       tag: WS_METHODS.learningGetKnowledge,
     }),
+    learningStudyToday: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:learning:study-today",
+      tag: WS_METHODS.learningStudyToday,
+    }),
     learnerProfile: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:learning:profile",
       tag: WS_METHODS.learningGetProfile,

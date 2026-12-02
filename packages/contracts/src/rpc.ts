@@ -156,6 +156,7 @@ import {
   LearningAnswerResult,
   LearningError,
   LearningKnowledgeView,
+  LearningStudyToday,
   LearningProblemResult,
   LearningRevealHintInput,
   LearningRunCheckInput,
@@ -254,6 +255,7 @@ export const WS_METHODS = {
   learningGetTutorPrompt: "learning.getTutorPrompt",
   learningSetTutorPrompt: "learning.setTutorPrompt",
   learningGetKnowledge: "learning.getKnowledge",
+  learningStudyToday: "learning.studyToday",
   learningSnoozeReview: "learning.snoozeReview",
   learningGetProfile: "learning.getProfile",
   learningSetProfile: "learning.setProfile",
@@ -813,6 +815,12 @@ const WsLearningGetKnowledgeRpc = Rpc.make(WS_METHODS.learningGetKnowledge, {
   error: LearningRpcError,
 });
 
+const WsLearningStudyTodayRpc = Rpc.make(WS_METHODS.learningStudyToday, {
+  payload: Schema.Struct({}),
+  success: LearningStudyToday,
+  error: LearningRpcError,
+});
+
 const WsLearningSnoozeReviewRpc = Rpc.make(WS_METHODS.learningSnoozeReview, {
   payload: LearningSnoozeReviewInput,
   error: LearningRpcError,
@@ -917,6 +925,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsLearningGetTutorPromptRpc,
   WsLearningSetTutorPromptRpc,
   WsLearningGetKnowledgeRpc,
+  WsLearningStudyTodayRpc,
   WsLearningSnoozeReviewRpc,
   WsLearningGetProfileRpc,
   WsLearningSetProfileRpc,

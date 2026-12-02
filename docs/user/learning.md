@@ -170,6 +170,13 @@ Each idea shows when its next review is. **Due for review** lists the ones due n
 session on the ideas you are most likely to forget, up to 10, where the tutor asks you to recall
 them.
 
+**Today**, at the top of the Notebooks page, shows when ideas are due: each notebook with ideas
+due, with a rough time for one session from how long your problems usually take, and **Review** to
+start it in that notebook. A notebook's page has the same **Review**. An idea taught in several
+notebooks shows in each. Ideas from quick questions or archived or deleted notebooks show as
+**Other ideas**, which opens **Due for review**. A line says on how many of the last 7 days you
+studied.
+
 How a problem goes sets the next review. Recalling an idea without hints, in your own words or
 work, spaces it further out, the more so the longer you held on to it; this counts even before it
 is due, once 12 hours have passed since you last practiced it. Needing hints, a partial answer, or

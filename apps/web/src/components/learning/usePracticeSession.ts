@@ -10,7 +10,7 @@ export function usePracticeSession() {
 
   return (
     project: EnvironmentProject,
-    propositions: ReadonlyArray<LearningProposition>,
+    propositions: ReadonlyArray<Pick<LearningProposition, "id" | "name" | "statement">>,
     kind: PracticeKind = "practice",
   ): Promise<boolean> => {
     const label = kind === "review" ? "Review" : "Practice";
@@ -18,7 +18,7 @@ export function usePracticeSession() {
       title:
         propositions.length === 1
           ? `${label}: ${propositions[0]!.name}`
-          : `${label}: ${propositions.length} propositions`,
+          : `${label}: ${propositions.length} ideas`,
       text: buildPracticeMessage(propositions, kind),
       failureTitle: "Could not start practice",
     });

@@ -68,6 +68,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.learningGetTutorPrompt]: "learning",
   [WS_METHODS.learningSetTutorPrompt]: "learning",
   [WS_METHODS.learningGetKnowledge]: "learning",
+  [WS_METHODS.learningStudyToday]: "learning",
   [WS_METHODS.learningSnoozeReview]: "learning",
   [WS_METHODS.learningGetProfile]: "learning",
   [WS_METHODS.learningSetProfile]: "learning",

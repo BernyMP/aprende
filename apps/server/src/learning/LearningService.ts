@@ -4,6 +4,7 @@ import {
   LEARNING_CHECK_TIMEOUT_SECONDS,
   LearningAnswer,
   LearningAssessment,
+  LEARNING_REVIEW_BATCH_SIZE,
   LearningError,
   LearningOutlineOp,
   LearningOutlineTopic,
@@ -50,6 +51,7 @@ import {
   type LearningRunCheckInput,
   type LearningSetTutorPromptInput,
   type LearningSnoozeReviewInput,
+  type LearningStudyToday,
   type LearningSubmitSolutionInput,
   type LearningThreadState,
   type LearningTutorPrompt,
@@ -121,6 +123,7 @@ import {
   type ReviewRow,
 } from "./reviewSchedule.ts";
 import { recordedMisconceptions, sessionBriefing } from "./sessionBriefing.ts";
+import { assignDueToNotebooks, secondsPerIdea, studiedDays } from "./studyToday.ts";
 import { DEFAULT_TUTOR_PROMPT, readTutorPrompt, writeTutorPrompt } from "./tutorPrompt.ts";
 
 export interface GraphRecordInput {
@@ -261,6 +264,8 @@ export class LearningService extends Context.Service<
       input: LearningSetTutorPromptInput,
     ) => Effect.Effect<LearningTutorPrompt, LearningError>;
     readonly getKnowledge: () => Effect.Effect<LearningKnowledgeView, LearningError>;
+    /** What is due in each notebook, the learner's pace and recent study days; writes nothing. */
+    readonly studyToday: () => Effect.Effect<LearningStudyToday, LearningError>;
     /** Propositions due for spaced review, the least retained first, scoped as `searchGraph` is. */
     readonly dueForReview: (
       threadId: ThreadId,
@@ -727,9 +732,11 @@ export const layer = Layer.effect(
     });
 
     // A row reviewed under Leitner gets its FSRS state the first time it is read, with the
-    // cadence of that moment, so a later cadence change moves it like any other.
+    // cadence of that moment, so a later cadence change moves it like any other. A read that
+    // must not write passes `saveMigrated: false` and works the state out the same way.
     const reviewsOf = Effect.fn("LearningService.reviewsOf")(function* (
       propositionIds: ReadonlyArray<string> | null,
+      options?: { readonly saveMigrated?: boolean },
     ) {
       const rows =
         propositionIds === null
@@ -753,7 +760,7 @@ export const layer = Layer.effect(
       for (const joined of rows) {
         const stored = reviewRow(joined);
         const migrated = migrateLeitner(stored, cadence);
-        if (migrated !== null)
+        if (migrated !== null && options?.saveMigrated !== false)
           yield* sql`
             UPDATE learning_reviews
             SET stability = ${migrated.stability}, difficulty = ${migrated.difficulty}, reps = ${migrated.reps}
@@ -1141,6 +1148,29 @@ export const layer = Layer.effect(
       });
     });
 
+    /**
+     * Of these notebook ids, the ones that exist: not deleted and not the quick-question project.
+     * With `listedOnHome`, not archived either, as Home lists notebooks.
+     */
+    const liveNotebooks = Effect.fn("LearningService.liveNotebooks")(function* (
+      notebookIds: ReadonlyArray<string | null>,
+      options?: { readonly listedOnHome?: boolean },
+    ) {
+      const live = new Set<string>();
+      for (const id of new Set(notebookIds)) {
+        if (id === null) continue;
+        const project = ProjectId.make(id);
+        const found = yield* projects.getById(project);
+        if (
+          Option.isSome(found) &&
+          !(options?.listedOnHome === true && found.value.archivedAt != null) &&
+          !(yield* managedFolders.isScratchProject(project))
+        )
+          live.add(id);
+      }
+      return live;
+    });
+
     const notebookScope = Effect.fn("LearningService.notebookScope")(function* (
       threadId: ThreadId,
       allNotebooks: boolean | undefined,
@@ -1149,16 +1179,7 @@ export const layer = Layer.effect(
       if (allNotebooks === true) return null;
       const notebookId = yield* projectOfThread(threadId);
       if (notebookId === null || (yield* managedFolders.isScratchProject(notebookId))) return null;
-      const liveNotebookIds = new Set<string>();
-      for (const id of new Set(graph.flatMap((entry) => entry.notebookIds))) {
-        if (id === null) continue;
-        const project = ProjectId.make(id);
-        if (
-          Option.isSome(yield* projects.getById(project)) &&
-          !(yield* managedFolders.isScratchProject(project))
-        )
-          liveNotebookIds.add(id);
-      }
+      const liveNotebookIds = yield* liveNotebooks(graph.flatMap((entry) => entry.notebookIds));
       return { notebookId, liveNotebookIds } satisfies NotebookScope;
     });
 
@@ -2326,6 +2347,77 @@ export const layer = Layer.effect(
       Effect.mapError(dbError("Could not read the knowledge graph.")),
     );
 
+    const studyToday: LearningService["Service"]["studyToday"] = Effect.fn(
+      "LearningService.studyToday",
+    )(
+      function* () {
+        const { nowMs, reviews } = yield* reviewsOf(null, { saveMigrated: false });
+        const graph = new Map((yield* readGraph()).map((entry) => [entry.view.id, entry]));
+        const due = reviews
+          .map(({ view }) => view)
+          .filter((view) => view.due)
+          .toSorted(byLeastRetained)
+          .flatMap((view) => {
+            const entry = graph.get(view.propositionId);
+            return entry === undefined ? [] : [entry];
+          });
+        const assigned = assignDueToNotebooks(
+          due,
+          yield* liveNotebooks(
+            due.flatMap((entry) => entry.notebookIds),
+            { listedOnHome: true },
+          ),
+          LEARNING_REVIEW_BATCH_SIZE,
+        );
+        const recentProblems = yield* sql<{
+          created_at: string;
+          submitted_at: string | null;
+          targets: number | null;
+        }>`
+          SELECT created_at, json_extract(attempt_json, '$.submittedAt') AS submitted_at,
+            json_array_length(targets_json) AS targets
+          FROM learning_problems WHERE attempt_json IS NOT NULL
+          ORDER BY submitted_at DESC LIMIT 50
+        `;
+        // A day's margin past the week, so every zone's seventh day is read whole.
+        const since = DateTime.formatIso(DateTime.makeUnsafe(nowMs - 8 * 24 * 60 * 60 * 1000));
+        const studied = yield* sql<{ at: string | null }>`
+          SELECT json_extract(answer_json, '$.answeredAt') AS at FROM learning_questions
+          WHERE answer_json IS NOT NULL AND json_extract(answer_json, '$.answeredAt') >= ${since}
+          UNION ALL
+          SELECT json_extract(attempt_json, '$.submittedAt') AS at FROM learning_problems
+          WHERE attempt_json IS NOT NULL AND json_extract(attempt_json, '$.submittedAt') >= ${since}
+        `;
+        return {
+          notebooks: assigned.notebooks.map((notebook) => ({
+            projectId: ProjectId.make(notebook.projectId),
+            due: notebook.due,
+            batch: notebook.batch.map(({ view }) => ({
+              id: view.id,
+              name: view.name,
+              statement: view.statement,
+            })),
+          })),
+          loose: { due: assigned.loose },
+          secondsPerIdea: secondsPerIdea(
+            recentProblems.map((row) => ({
+              durationMs:
+                row.submitted_at === null
+                  ? Number.NaN
+                  : Date.parse(row.submitted_at) - Date.parse(row.created_at),
+              ideas: row.targets ?? 0,
+            })),
+          ),
+          studiedDays: studiedDays(
+            studied.map((row) => row.at),
+            nowMs,
+            zone,
+          ),
+        };
+      },
+      Effect.mapError(dbError("Could not read today's study.")),
+    );
+
     const dueForReview: LearningService["Service"]["dueForReview"] = Effect.fn(
       "LearningService.dueForReview",
     )(
@@ -2411,6 +2503,7 @@ export const layer = Layer.effect(
       getTutorPrompt,
       setTutorPrompt,
       getKnowledge,
+      studyToday,
       dueForReview,
       snoozeReview,
       getProfile,

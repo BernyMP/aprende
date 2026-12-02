@@ -781,6 +781,34 @@ export const LearningDueReviews = Schema.Struct({
 });
 export type LearningDueReviews = typeof LearningDueReviews.Type;
 
+/** How many due ideas one review session takes on. */
+export const LEARNING_REVIEW_BATCH_SIZE = 10;
+
+const LearningStudyIdea = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: Schema.String,
+  statement: Schema.String,
+});
+
+/**
+ * What Home offers today. A due idea is in every notebook Home lists (not archived, deleted or for
+ * quick questions) that taught it, else in `loose`; `batch` is least retained first. The pace is
+ * a median per idea, each problem's time split among its targets.
+ */
+export const LearningStudyToday = Schema.Struct({
+  notebooks: Schema.Array(
+    Schema.Struct({
+      projectId: ProjectId,
+      due: Schema.Int,
+      batch: Schema.Array(LearningStudyIdea),
+    }),
+  ),
+  loose: Schema.Struct({ due: Schema.Int }),
+  secondsPerIdea: Schema.Int,
+  studiedDays: Schema.Int,
+});
+export type LearningStudyToday = typeof LearningStudyToday.Type;
+
 const LEARNING_MAX_SNOOZE_DAYS = 365;
 
 export const LearningSnoozeReviewInput = Schema.Struct({

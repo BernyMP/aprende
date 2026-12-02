@@ -43,6 +43,12 @@ describe("RPC authorization scopes", () => {
     }
   });
 
+  it("lets a read-only connection see the learner's knowledge and what is due today", () => {
+    for (const method of [WS_METHODS.learningGetKnowledge, WS_METHODS.learningStudyToday]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    }
+  });
+
   it("keeps the learner profile, which every tutor prompt includes, behind settings write scope", () => {
     for (const method of [WS_METHODS.learningSetTutorPrompt, WS_METHODS.learningSetProfile]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthSettingsWriteScope);

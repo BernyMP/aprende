@@ -1,8 +1,10 @@
 import {
   byLeastRetained,
+  LEARNING_REVIEW_BATCH_SIZE,
   type LearningKnowledgeSession,
   type LearningProposition,
   type LearningReview,
+  type LearningStudyToday,
   type ProjectId,
 } from "@aprende/contracts";
 import { foldSearchQuery } from "@aprende/shared/paletteSearch";
@@ -18,9 +20,6 @@ export function propositionMatches(proposition: LearningProposition, query: stri
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 export type PracticeKind = "practice" | "review";
-
-/** How many due propositions one review session takes on. */
-export const REVIEW_BATCH_SIZE = 10;
 
 /**
  * The tutor prompt tells the tutor to find these with graph_search and pose problems naming
@@ -69,3 +68,52 @@ export function defaultPracticeProjectId(
   }
   return newest?.projectId ?? null;
 }
+
+/**
+ * Home's Today: a row per notebook Home lists with ideas due, the most due first, then by name, so
+ * rows stay put while the learner looks. The server decides which ideas fall outside every listed
+ * notebook (`loose`). Null when nothing is due.
+ */
+export function todaysStudy<Notebook extends { readonly id: ProjectId; readonly title: string }>(
+  study: LearningStudyToday,
+  notebooks: ReadonlyArray<Notebook>,
+) {
+  const rows = notebooks
+    .flatMap((notebook) => {
+      const entry = study.notebooks.find((candidate) => candidate.projectId === notebook.id);
+      return entry === undefined ? [] : [{ notebook, due: entry.due, batch: entry.batch }];
+    })
+    .toSorted(
+      (left, right) =>
+        right.due - left.due ||
+        left.notebook.title.localeCompare(right.notebook.title) ||
+        left.notebook.id.localeCompare(right.notebook.id),
+    );
+  const otherDue = study.loose.due;
+  return rows.length === 0 && otherDue === 0 ? null : { rows, otherDue };
+}
+
+/** What the browser keeps for Home's first paint: counts, never the ideas themselves. */
+export const studyTodayCounts = (study: LearningStudyToday): LearningStudyToday => ({
+  ...study,
+  notebooks: study.notebooks.map((entry) => ({ ...entry, batch: [] })),
+});
+
+export const ideasToReview = (count: number) =>
+  count === 1 ? "1 idea to review" : `${count} ideas to review`;
+
+/** A notebook row's count: one session reviews up to a batch. */
+export const reviewDueLabel = (due: number) =>
+  due > LEARNING_REVIEW_BATCH_SIZE
+    ? `${LEARNING_REVIEW_BATCH_SIZE} of ${due} ideas to review`
+    : ideasToReview(due);
+
+/** The notebook page's button: one session reviews up to a batch. */
+export const reviewIdeasLabel = (due: number) => {
+  const ideas = Math.min(due, LEARNING_REVIEW_BATCH_SIZE);
+  return ideas === 1 ? "Review 1 idea" : `Review ${ideas} ideas`;
+};
+
+/** Minutes for one review session of these, rounded up, at least one. */
+export const reviewMinutes = (due: number, secondsPerIdea: number) =>
+  Math.max(1, Math.ceil((Math.min(due, LEARNING_REVIEW_BATCH_SIZE) * secondsPerIdea) / 60));
