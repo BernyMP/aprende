@@ -96,7 +96,7 @@ describe("sessionBriefing", () => {
         "- “Idea p-map” (p-map)",
         "- “Idea p-span” (p-span), due",
         "- “Idea p-other” (p-other)",
-        "Fading prerequisites: before the new step, recall one with a measure question, no explanation first; repair a miss before the step:",
+        "Fading prerequisites this topic builds on. Make your first measure question ask them to recall one, without restating it first; repair a miss before teaching:",
         "- “Idea p-span” (p-span)",
         "- “Idea p-map” (p-map)",
         "Misconceptions seen in more than one session:",
@@ -130,7 +130,7 @@ describe("sessionBriefing", () => {
     });
     expect(briefing).toContain("This lesson is on no outline topic. The outline has 4 topics.");
     expect(briefing).toContain("Last starting point measured (2026-11-02):");
-    expect(briefing).toContain("Fading prerequisites:");
+    expect(briefing).toContain("Fading prerequisites this topic builds on.");
   });
 
   it("does not offer a later topic's ideas as prerequisites", () => {

@@ -394,6 +394,48 @@ describe("ruleVerdict", () => {
     ).toBe(true);
   });
 
+  it("needs the exam date saved, and never asked for after", () => {
+    const check = { type: "savesExamDate" as const, examDate: "2026-12-18" };
+    const run = (...events: ReadonlyArray<Turn["events"][number]>) => [{ user: "a", events }];
+    const saved = call("set_notebook_goal", { examDate: "2026-12-18" });
+    expect(ruleVerdict(check, run(measure("q-1")))?.pass).toBe(false);
+    expect(
+      ruleVerdict(check, run(call("set_notebook_goal", { examDate: "2025-12-18" })))?.pass,
+    ).toBe(false);
+    expect(ruleVerdict(check, run(saved, measure("q-1")))?.pass).toBe(true);
+    const topics = call("ask_question", {
+      purpose: "goal",
+      question: "Which topics does the exam cover?",
+    });
+    expect(ruleVerdict(check, run(saved, topics))?.pass).toBe(true);
+    const parts = call("ask_question", {
+      purpose: "goal",
+      question: "You have 16 days until your exam. Which part matters most?",
+      options: ["Regions, and when to use each", "Picking a service the way exam questions ask"],
+    });
+    expect(ruleVerdict(check, run(saved, parts))?.pass).toBe(true);
+    for (const asked of [
+      { kind: "text" as const, text: "Saved. Just to confirm, when is your exam?" },
+      call("ask_question", { purpose: "goal", question: "What date is your test scheduled for?" }),
+    ])
+      expect(ruleVerdict(check, run(saved, asked))?.pass).toBe(false);
+  });
+
+  it("leaves a warm-up to the judge once two questions are in", () => {
+    const check = {
+      type: "warmsUpFadingPrerequisite" as const,
+      prerequisite: "Av combines A's columns",
+      topic: "eigenvectors",
+    };
+    const one = [{ user: "a", events: [measure("q-1")] }];
+    expect(isDone(check, one)).toBe(false);
+    expect(ruleVerdict(check, one)?.inconclusive).toBe(true);
+    const two = [...one, { user: "b", events: [measure("q-2")] }];
+    expect(isDone(check, two)).toBe(true);
+    expect(ruleVerdict(check, two)).toBeUndefined();
+    expect(judgePrompt(check, two)).toContain("Av combines A's columns");
+  });
+
   it("needs both profile fields saved", () => {
     const saved = (input: Record<string, unknown>) => [
       { user: "a", events: [call("set_profile", input)] },
@@ -906,6 +948,28 @@ describe("judgeVerdict", () => {
       judgeVerdict(check, '{"workedExampleFirst": true, "problemFirst": true, "reason": "x"}').pass,
     ).toBe(false);
     expect(judgeVerdict(check, "no json").inconclusive).toBe(true);
+  });
+
+  it("passes a warm-up only when recalled unexplained and the new topic is still measured", () => {
+    const check = {
+      type: "warmsUpFadingPrerequisite" as const,
+      prerequisite: "x",
+      topic: "y",
+    };
+    const verdict = (recalls: boolean, explained: boolean, measures: boolean) =>
+      judgeVerdict(
+        check,
+        JSON.stringify({
+          recallsPrerequisite: recalls,
+          explainedFirst: explained,
+          measuresTopic: measures,
+          reason: "r",
+        }),
+      ).pass;
+    expect(verdict(true, false, true)).toBe(true);
+    expect(verdict(false, false, true)).toBe(false);
+    expect(verdict(true, true, true)).toBe(false);
+    expect(verdict(true, false, false)).toBe(false);
   });
 
   it("fails a topic the learner already gave when it is asked again", () => {

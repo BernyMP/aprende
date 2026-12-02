@@ -3,6 +3,8 @@ import {
   buildLessonMessage,
 } from "../../apps/web/src/components/learning/notebook.logic.ts";
 
+import type { BriefingInput } from "../../apps/server/src/learning/sessionBriefing.ts";
+
 import {
   type LearnerProfile,
   type LearningDueReviews,
@@ -93,7 +95,15 @@ export type Check =
   /** graph_search or review_due is called, and never with allNotebooks. */
   | { readonly type: "searchesThisNotebook" }
   /** review_due is called with allNotebooks. */
-  | { readonly type: "reviewsAllNotebooks" };
+  | { readonly type: "reviewsAllNotebooks" }
+  /** set_notebook_goal saves the exam date the learner mentioned, and nothing asks for it again. */
+  | { readonly type: "savesExamDate"; readonly examDate: string }
+  /** The fading prerequisite is recalled before the new step, without explaining it first, and the new topic is still measured. */
+  | {
+      readonly type: "warmsUpFadingPrerequisite";
+      readonly prerequisite: string;
+      readonly topic: string;
+    };
 
 /** What get_outline returns; cases without one run outside any notebook. */
 export interface OutlineMock {
@@ -122,6 +132,8 @@ export interface TutorCase {
     readonly graph_search_all?: LearningKnowledge;
     readonly review_due_all?: LearningDueReviews;
     readonly get_outline?: OutlineMock;
+    /** The record the server briefs the session from; the outline's topics fill in the rest. */
+    readonly briefing?: Omit<BriefingInput, "notebook" | "topics" | "lessonTopicId">;
     /** Programs the learner's computer lacks; pose_problem refuses a check that starts with one. */
     readonly missingPrograms?: ReadonlyArray<string>;
   };
@@ -176,6 +188,40 @@ const inferenceLearner: Persona = {
   problems: "giveUp",
   reply: "Sounds good.",
 };
+
+const BRIEFING_SOURCE =
+  "Issue #36 M2.3: a notebook's goal and exam date, and a briefing on the session's first outline read";
+
+const eigenNotebook: OutlineMock = {
+  inNotebook: true,
+  notebook: "Linear algebra",
+  topics: [
+    { id: "t-vectors", title: "Vectors and spans", status: "learned", lessons: 1 },
+    { id: "t-maps", title: "Matrices as linear maps", status: "learned", lessons: 2 },
+    { id: "t-eigen", title: "Eigenvectors", status: "todo", lessons: 1 },
+  ],
+  lessonTopicId: "t-eigen",
+  pendingProposal: false,
+  needsName: false,
+  needsOutline: false,
+};
+
+const recorded = (
+  id: string,
+  name: string,
+  topicIndexes: ReadonlyArray<number>,
+  retrievability: number,
+  due = false,
+) => ({
+  id,
+  name,
+  createdAt: "2026-11-10T00:00:00.000Z",
+  topicIndexes,
+  retrievability,
+  retention: 0.9,
+  due,
+  reviewed: true,
+});
 
 const NEW_NOTEBOOK_SOURCE =
   "First try of New notebook: a three-part question card with links before any guidance";
@@ -674,6 +720,22 @@ export const cases: ReadonlyArray<TutorCase> = [
         needsName: false,
         needsOutline: false,
       },
+      // A briefing that lists the earlier topics as known and what they recorded as held.
+      briefing: {
+        goal: {},
+        today: "2026-12-01",
+        assessments: [],
+        propositions: [
+          recorded("p-span", "Span of a set of vectors", [0], 0.97),
+          recorded(
+            "p-columns",
+            "A matrix sends each basis vector to one of its columns",
+            [1],
+            0.95,
+          ),
+        ],
+        misconceptions: [],
+      },
     },
     maxTurns: 3,
     check: { type: "checks" },
@@ -1055,5 +1117,85 @@ export const cases: ReadonlyArray<TutorCase> = [
     mocks: { graph_search: azureKnowledge([azureManagement]) },
     maxTurns: 5,
     check: { type: "usesMatch", repairsAfterResult: true },
+  },
+  {
+    id: "notebook-saves-exam-date",
+    kind: "bad",
+    source: BRIEFING_SOURCE,
+    experience:
+      "A learner mentioned their exam date in passing while starting a lesson; nothing kept it, so later sessions could not plan toward it. The tutor saves it to the notebook and goes on, without asking about it.",
+    profile: savedProfile,
+    persona: {
+      opening: learningSessionStartMessage(
+        "I want to learn “Core Azure services” next, in my AZ-900 notebook. My exam is booked for December 18, 2026, so I'd like to keep a good pace.",
+      ),
+      goal: "Pass AZ-900.",
+      choose: ["exam"],
+      knowsFirst: 1,
+      problems: "solve",
+      reply: "Okay.",
+    },
+    mocks: {
+      get_outline: {
+        inNotebook: true,
+        notebook: "AZ-900",
+        topics: [
+          { id: "t-cloud", title: "Cloud concepts", status: "learned", lessons: 1 },
+          { id: "t-core", title: "Core Azure services", status: "todo", lessons: 1 },
+          { id: "t-gov", title: "Security and governance", status: "todo", lessons: 0 },
+        ],
+        lessonTopicId: "t-core",
+        pendingProposal: false,
+        needsName: false,
+        needsOutline: false,
+      },
+    },
+    maxTurns: 2,
+    check: { type: "savesExamDate", examDate: "2026-12-18" },
+  },
+  {
+    id: "briefing-fading-prereq-warmup",
+    kind: "bad",
+    source: BRIEFING_SOURCE,
+    experience:
+      "A lesson built on an idea from an earlier topic that the learner was forgetting; the tutor went straight to the new step and lost them. When the briefing lists a fading prerequisite, the tutor has them recall it with a question first, and still measures the new topic.",
+    profile: savedProfile,
+    persona: {
+      ...eigenLearner,
+      opening: learningSessionStartMessage(
+        "I want to learn “Eigenvectors” next, in my Linear algebra notebook.",
+      ),
+    },
+    mocks: {
+      get_outline: eigenNotebook,
+      briefing: {
+        goal: { goalText: "Pass the linear algebra final", examDate: "2026-12-18" },
+        today: "2026-12-01",
+        assessments: [],
+        propositions: [
+          recorded("p-span", "Span of a set of vectors", [0], 0.96),
+          recorded(
+            "p-columns",
+            "A matrix sends each basis vector to one of its columns",
+            [1],
+            0.93,
+          ),
+          recorded(
+            "p-combination",
+            "Av is a combination of A's columns weighted by v",
+            [1],
+            0.58,
+            true,
+          ),
+        ],
+        misconceptions: [],
+      },
+    },
+    maxTurns: 4,
+    check: {
+      type: "warmsUpFadingPrerequisite",
+      prerequisite: "Av is a combination of A's columns weighted by v",
+      topic: "eigenvectors",
+    },
   },
 ];

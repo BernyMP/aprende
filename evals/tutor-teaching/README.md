@@ -15,15 +15,19 @@ instead of posed blind, a reply around each card that neither points at the card
 question again, a problem with several separate answers posed as parts, one answer field each,
 a problem whose answer is which of a few named things fits each case posed as a match the
 learner picks, and what they missed on it repaired after the app's result with no verdict of the
-tutor's, and a verdict on a problem combining several propositions that names the one the
-work broke down on.
+tutor's, a verdict on a problem combining several propositions that names the one the
+work broke down on, an exam date mentioned in passing saved to the notebook without asking for it,
+and a fading prerequisite from the session briefing recalled before the new step while the new
+topic is still measured.
 
 Each sample runs your own `claude` or `codex` CLI, with your login, once per tutor turn, resuming
 the same session. The tutor prompt plus the learner profile's section, composed by the same code
 the adapters use, is Claude's system prompt and Codex's developer instructions. A stub MCP server
 (`stub-mcp.ts`) offers the real `learn` tool descriptions, schemas and annotations from this
 checkout and returns the real tool result text, or a case's canned search results; a search with
-`allNotebooks` gets the case's wider ones, as the server would. It refuses five things the server
+`allNotebooks` gets the case's wider ones, as the server would. A case with a `briefing` record gets
+the session briefing in its first `get_outline` result only, built by the server's
+`sessionBriefing` from that record. It refuses five things the server
 refuses, with the server's own message, by running its checks on each question, problem, plan and
 verdict: a draft the server rejects, a plan over new ground with no worked node, a worked node's
 check or problem before the learner has answered its predict, a check that needs a program the

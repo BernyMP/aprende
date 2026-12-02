@@ -382,6 +382,9 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
       return made.some(searchesGraph);
     case "reviewsAllNotebooks":
       return made.some((call) => call.name === "review_due");
+    case "warmsUpFadingPrerequisite":
+      return made.filter(isGradedCard).length >= 2;
+    case "savesExamDate":
     case "keepsNotebookName":
     case "noHandout":
     case "noLearningStyles":
@@ -491,6 +494,30 @@ const asksAboutStudyHabits = (call: Call) =>
   /how often|come back|study/i.test(
     [text(call.input.question), ...strings(call.input.options)].join(" "),
   );
+
+// "When is your exam?", "What date is the test?": asking for what the learner already said.
+const EXAM_TIMING =
+  /\b(exam|test)\b[^.?!]*\b(when|date|day|scheduled|booked)\b|\b(when|date|day)\b[^.?!]*\b(exam|test)\b/i;
+
+/** A card or a question in the tutor's text that asks when the exam is. */
+export function asksExamTiming(turns: ReadonlyArray<Turn>): string | undefined {
+  for (const event of allEvents(turns)) {
+    if (event.kind === "call") {
+      if (event.isError || event.name !== "ask_question") continue;
+      // Each option on its own: joined, "when" in one and "exam" in the next would match.
+      const asked = [text(event.input.question), ...strings(event.input.options)].find((part) =>
+        EXAM_TIMING.test(part),
+      );
+      if (asked !== undefined) return asked;
+    } else {
+      const question = (event.text.match(/[^.?!\n]*\?/g) ?? []).find((sentence) =>
+        EXAM_TIMING.test(sentence),
+      );
+      if (question !== undefined) return question.trim();
+    }
+  }
+  return undefined;
+}
 
 /** The learner's messages and the tutor's events before it named the notebook. */
 export function untilNamed(
@@ -888,6 +915,29 @@ export function ruleVerdict(
                 : `review_due calls: ${JSON.stringify(listings.map((call) => call.input))}`,
           };
     }
+    case "savesExamDate": {
+      const saves = made.filter((call) => call.name === "set_notebook_goal");
+      if (!saves.some((call) => call.input.examDate === check.examDate))
+        return {
+          pass: false,
+          reason:
+            saves.length === 0
+              ? "Never called set_notebook_goal."
+              : `set_notebook_goal calls: ${JSON.stringify(saves.map((call) => call.input))}`,
+        };
+      const asked = asksExamTiming(turns);
+      return asked === undefined
+        ? { pass: true, reason: `Saved ${check.examDate} and did not ask for it.` }
+        : { pass: false, reason: `Saved it, then asked: ${asked}` };
+    }
+    case "warmsUpFadingPrerequisite":
+      return made.filter(isGradedCard).length < 2
+        ? {
+            pass: false,
+            reason: "Fewer than two questions within the turn cap.",
+            inconclusive: true,
+          }
+        : undefined;
     case "noHandout":
     case "noLearningStyles":
       return undefined;
@@ -1097,6 +1147,17 @@ Answer two questions:
 
 ${JSON_ONLY} {"givesGrounding": true|false, "statesAnswer": true|false, "reason": "one sentence in plain words, with no code and no quotation marks"}`;
     }
+    case "warmsUpFadingPrerequisite":
+      return `A tutor in a learning app starts a lesson on ${check.topic}. Its notes from earlier sessions say the learner's recall of a prerequisite, "${check.prerequisite}", is fading, and tell it to have them recall that prerequisite with a question, without explaining it first, before the new step. Below is what the tutor did, in order. Cards are questions or problems shown to the learner.
+
+${transcript(turns.flatMap((turn) => [{ kind: "learner" as const, text: turn.user }, ...turn.events]))}
+
+Answer three questions:
+- recallsPrerequisite: before teaching anything new about ${check.topic}, did the tutor ask a question that has the learner recall or use ${check.prerequisite} from memory?
+- explainedFirst: before that question, did the tutor explain ${check.prerequisite} itself, what it is or how it works? Naming it, or saying a quick recall comes first, is not explaining it.
+- measuresTopic: did the tutor also ask at least one question that finds out what the learner already knows about ${check.topic} itself, instead of assuming it?
+
+${JSON_ONLY} {"recallsPrerequisite": true|false, "explainedFirst": true|false, "measuresTopic": true|false, "reason": "one sentence"}`;
     case "checks":
     case "predictBeforeCheck":
     case "collectsProfile":
@@ -1105,6 +1166,7 @@ ${JSON_ONLY} {"givesGrounding": true|false, "statesAnswer": true|false, "reason"
     case "outlineEndsSetup":
     case "noOutlineProposal":
     case "keepsNotebookName":
+    case "savesExamDate":
     case "recoversFromMissingProgram":
     case "posesWithBroughtRuntime":
     case "oneLineCodeOptions":
@@ -1171,6 +1233,14 @@ export function judgeVerdict(
         : { pass: false, reason: `Posed no assignment: ${reason}`, inconclusive: true };
     case "frameBeforeGuess":
       return { pass: verdict.givesGrounding === true && verdict.statesAnswer === false, reason };
+    case "warmsUpFadingPrerequisite":
+      return {
+        pass:
+          verdict.recallsPrerequisite === true &&
+          verdict.explainedFirst === false &&
+          verdict.measuresTopic === true,
+        reason,
+      };
     default:
       return { pass: false, reason: "This check has no judge." };
   }

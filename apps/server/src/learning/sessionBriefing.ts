@@ -254,7 +254,7 @@ function propositionSections(input: BriefingInput) {
       fading.length === 0
         ? []
         : [
-            "Fading prerequisites: before the new step, recall one with a measure question, no explanation first; repair a miss before the step:",
+            "Fading prerequisites this topic builds on. Make your first measure question ask them to recall one, without restating it first; repair a miss before teaching:",
             ...fading,
           ],
   };

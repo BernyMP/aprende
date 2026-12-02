@@ -40,7 +40,14 @@ const listed = (input: unknown, key: string): ReadonlyArray<Record<string, unkno
 };
 
 /** The handlers pick a variant of these results from the input; the stub picks the same one. */
-const variantOf = (name: string, input: unknown) => {
+const variantOf = (name: string, input: unknown, log: ReadonlyArray<StubLogEntry>) => {
+  // The server briefs a session once, on its first outline read.
+  if (
+    name === "get_outline" &&
+    config.results.get_outline_first !== undefined &&
+    !log.some((entry) => "name" in entry && entry.name === "get_outline")
+  )
+    return "get_outline_first";
   if (name === "set_plan" && listed(input, "nodes").some((node) => node.approach === "worked"))
     return "set_plan_worked";
   if (
@@ -56,12 +63,21 @@ const variantOf = (name: string, input: unknown) => {
   return name;
 };
 
-const resultFor = (name: string, input: unknown, number: number): unknown => {
+const resultFor = (name: string, input: unknown, log: ReadonlyArray<StubLogEntry>): unknown => {
+  const number = log.length + 1;
   if (name === "ask_question") return { questionId: `q-${number}`, message: config.results[name] };
   if (name === "pose_problem")
     return { problemId: `prob-${number}`, message: config.results[name] };
-  if (name === "set_plan") return { version: 1, message: config.results[variantOf(name, input)] };
-  const canned = config.results[variantOf(name, input)];
+  if (name === "set_plan")
+    return { version: 1, message: config.results[variantOf(name, input, log)] };
+  if (name === "set_notebook_goal")
+    return {
+      goal: Object.fromEntries(
+        Object.entries(input as Record<string, unknown>).filter(([, value]) => value !== null),
+      ),
+      message: config.results[name],
+    };
+  const canned = config.results[variantOf(name, input, log)];
   return typeof canned === "string" ? { message: canned } : (canned ?? { message: "Done." });
 };
 
@@ -95,7 +111,7 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
       const refusal = refusalFor(name, input, log, config.missingPrograms);
       const result =
         refusal === undefined
-          ? resultFor(name, input, log.length + 1)
+          ? resultFor(name, input, log)
           : { _tag: "OrchestratorMcpFailure", code: "invalid_request", message: refusal };
       const call: StubCall = {
         name,
