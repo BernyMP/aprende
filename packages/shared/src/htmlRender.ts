@@ -8,6 +8,8 @@ export const HTML_RENDER_MAX_HEIGHT = 2000;
 // page that grows with its frame, since vh units are rejected at publish.
 export const HTML_RENDER_MAX_FIT_HEIGHT = 20_000;
 export const HTML_RENDER_MAX_TITLE_LENGTH = 200;
+/** A page animates only this long after the reader's last input, or after it loads. */
+export const HTML_RENDER_IDLE_MS = 10_000;
 
 export interface HtmlRenderReference {
   readonly attachmentId: string;
@@ -230,6 +232,11 @@ export const HTML_RENDER_LAYOUT_GUIDE = [
   "T3 adds an overridable 8px html gutter for selection rings and shadows. Use fluid widths within it.",
   "A box that needs its own background gets 16px padding and var(--radius) corners. Give charts fixed pixel heights.",
   "Let content set the height. Do not use vh units or height:100% on html or body. Both are rejected or loop.",
+  "A page may be interactive: sliders, points to drag, a trace to step through.",
+  "Write its script and style inline in plain JavaScript, with SVG or canvas, and load no script, stylesheet or library from a CDN or any URL: the reader may be offline.",
+  "Its first state must already show the idea, before any input.",
+  `Animate only in response to input; the app pauses animation ${HTML_RENDER_IDLE_MS / 1000} seconds after the last one.`,
+  "Give every control a visible label, and make controls work at 360px wide with the theme variables.",
 ].join(" ");
 
 const HOST_CONTEXT_CHANGED_METHOD = "ui/notifications/host-context-changed";
@@ -361,9 +368,6 @@ function rootRule(theme: HtmlRenderTheme): string {
     .join("");
   return `:root{color-scheme:${theme.appearance};${declarations}}`;
 }
-
-/** A page animates only this long after the reader's last input, or after it loads. */
-export const HTML_RENDER_IDLE_MS = 10_000;
 
 // Frames requested or due while idle are held and run once on the next trusted input; intervals
 // skip their ticks. Page ids stay valid, since cancel and clear go through the same maps.
