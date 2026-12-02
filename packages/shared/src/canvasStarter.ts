@@ -53,9 +53,10 @@ const GRID_PX = LEARNING_CANVAS_GRID_CELLS * CANVAS_CELL_PX;
 /** The space an arrow leaves between its ends and the elements it joins. */
 const ARROW_GAP_PX = 6;
 const LOOP_REACH_PX = CANVAS_CELL_PX / 2;
-const AXIS_LABEL_PX = 16;
+/** The panel fits the whole grid, about half size; at that zoom this reads like 13 px text. */
+const AXIS_LABEL_PX = 32;
 /** Roughly the width of one character of an axis label, to set a label against an axis. */
-const AXIS_CHAR_PX = 9;
+const AXIS_CHAR_PX = AXIS_LABEL_PX * 0.6;
 
 const centre = (box: Box): Point => [box.x + box.width / 2, box.y + box.height / 2];
 
@@ -147,7 +148,8 @@ function zeroAt(range: Range | null, lowPx: number, highPx: number) {
 /**
  * An x axis left to right and a y axis bottom to top, each across the whole grid. With a range,
  * they cross at zero (or at the edge when zero is outside it) and its ends are written beside
- * them; without one they meet at the bottom left. Labels sit past each arrowhead.
+ * them; without one they meet at the bottom left. The y label sits past its arrowhead; the x label
+ * under the end of its axis, so the drawing is no wider than the grid.
  */
 function axesElements(axes: LearningCanvasAxes): ReadonlyArray<StarterSkeletonElement> {
   const xRange: Range | null =
@@ -180,10 +182,10 @@ function axesElements(axes: LearningCanvasAxes): ReadonlyArray<StarterSkeletonEl
       ],
     },
   ];
-  if (axes.xLabel?.trim())
-    elements.push(
-      axisText("x-label", GRID_PX + AXIS_LABEL_PX, originY - AXIS_LABEL_PX / 2, axes.xLabel),
-    );
+  if (axes.xLabel?.trim()) {
+    const underEnds = xRange === null ? below : below + AXIS_LABEL_PX * 1.5;
+    elements.push(axisText("x-label", GRID_PX - width(axes.xLabel), underEnds, axes.xLabel));
+  }
   if (axes.yLabel?.trim())
     elements.push(axisText("y-label", originX, -AXIS_LABEL_PX * 3, axes.yLabel));
   if (xRange !== null) {

@@ -2,7 +2,7 @@ import type { LearningCanvasElement, LearningProblemCanvas } from "@aprende/cont
 import { describe, expect, it } from "vite-plus/test";
 
 import { CANVAS_AXES_ID_PREFIX, CANVAS_CELL_PX, starterElementBox } from "./canvasScene.ts";
-import { canvasStarter } from "./canvasStarter.ts";
+import { canvasStarter, type StarterText } from "./canvasStarter.ts";
 
 const elements = [
   { id: "a", kind: "box", label: "A", x: 1, y: 1, fixed: true },
@@ -88,6 +88,10 @@ describe("canvasStarter", () => {
       element.type === "text" ? [element.text] : [],
     );
     expect(texts).toEqual(["time", "speed"]);
+    // The panel fits the whole grid, so a label past the arrowhead would shrink everything further.
+    const xLabel = axes.get(`${CANVAS_AXES_ID_PREFIX}x-label`) as StarterText;
+    expect(xLabel.x + xLabel.text.length * xLabel.fontSize! * 0.6).toBeLessThanOrEqual(grid);
+    expect(xLabel.fontSize).toBeGreaterThanOrEqual(28);
 
     // A range through zero puts the axes where zero is, and names each end.
     const crossing = compile({
