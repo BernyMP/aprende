@@ -134,6 +134,25 @@
           ]
         }
       ]
+    },
+    {
+      "name": "Excalidraw fonts",
+      "bundles": ["web"],
+      "license": "OFL-1.1 AND MIT",
+      "sourceUrl": "https://github.com/excalidraw/excalidraw/tree/master/packages/excalidraw/fonts",
+      "generatedNotices": [
+        {
+          "licenseId": "OFL-1.1",
+          "preamble": [
+            "Unmodified fonts served with the drawing canvas: Assistant, Cascadia Code, Excalifont, Liberation Sans, Lilita One, Nunito, Virgil and Xiaolai, each under the SIL Open Font License 1.1 by its authors."
+          ]
+        },
+        {
+          "licenseId": "MIT",
+          "preamble": ["Unmodified Comic Shanns font, served with the drawing canvas."],
+          "copyrights": ["Copyright (c) 2018 Shannon Miwa"]
+        }
+      ]
     }
   ],
   "packageOverrides": [
@@ -770,6 +789,22 @@
       "name": "iobuffer",
       "license": "MIT",
       "sourceUrl": "https://github.com/image-js/iobuffer"
+    },
+    {
+      "name": "@excalidraw/excalidraw",
+      "license": "MIT",
+      "sourceUrl": "https://github.com/excalidraw/excalidraw",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) 2020 Excalidraw"]
+      }
+    },
+    {
+      "repositoryUrl": "https://github.com/radix-ui/primitives",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) 2022 WorkOS"]
+      }
     }
   ]
 }
