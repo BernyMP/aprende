@@ -35,7 +35,10 @@ vi.mock(import("./practiceCanvasSketch"), async (original) => ({
   readSketch: ((file: unknown, unsaved: boolean) => state.readSketch!(file, unsaved)) as never,
   uploadDrawing: async () => ({ attachment: picture, release: () => {} }),
   loadPracticeCanvasScene: async () =>
-    ({ sketchPng: async () => new Blob(["png"], { type: "image/png" }) }) as never,
+    ({
+      sketchHasDrawing: (contents: string) => JSON.parse(contents).elements.length > 0,
+      sketchPng: async () => new Blob(["png"], { type: "image/png" }),
+    }) as never,
 }));
 
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -43,6 +46,7 @@ import {
   holdSketchWriter,
   noteSketchDrawn,
   setSketchSubmitting,
+  sketchDrawn,
   sketchSubmitting,
 } from "./practiceCanvasSketch";
 import { QuestionCard } from "./QuestionCard";
@@ -183,6 +187,95 @@ it("answers with a sketch alone, with words, or with words alone when nothing is
   );
   expect(reads).not.toHaveBeenCalled();
   expect(sketchSubmitting(sketchOf("q-words"))).toBe(false);
+
+  // Answered before the first read is back, the card waits for it rather than drop the sketch.
+  let readBack!: (read: unknown) => void;
+  state.readSketch = (_file, unsaved) =>
+    unsaved
+      ? new Promise((resolve) => {
+          readBack = resolve;
+        })
+      : Promise.resolve({ contents: drawnScene });
+  await using fast = await render(card({ ...question, id: "q-fast" }));
+  await userEvent.type(fast.getByRole("textbox"), "Before the database.");
+  await userEvent.click(fast.getByRole("button", { name: "Answer" }));
+  readBack({ contents: drawnScene });
+  await vi.waitFor(() =>
+    expect(command).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ questionId: "q-fast", sketch: picture }),
+      }),
+    ),
+  );
+  setSketchSubmitting(sketchOf("q-fast"), false);
+
+  // A stroke the open canvas has not saved yet counts: the card saves it before it looks.
+  state.readSketch = async (_file, unsaved) => (unsaved ? null : { contents: drawnScene });
+  await using unsaved = await render(card({ ...question, id: "q-unsaved" }));
+  const canvasFile = sketchOf("q-unsaved");
+  await vi.waitFor(() => expect(sketchDrawn(canvasFile)).toBe(false));
+  using _canvas = {
+    [Symbol.dispose]: holdSketchWriter(canvasFile, () => {
+      noteSketchDrawn(canvasFile, true);
+      return true;
+    }),
+  };
+  await userEvent.type(unsaved.getByRole("textbox"), "Before the database.");
+  await userEvent.click(unsaved.getByRole("button", { name: "Answer" }));
+  await vi.waitFor(() =>
+    expect(command).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ questionId: "q-unsaved", sketch: picture }),
+      }),
+    ),
+  );
+  setSketchSubmitting(canvasFile, false);
+
+  // "I don't know" goes alone, whatever is drawn.
+  await using dunno = await render(card({ ...question, id: "q-dunno" }));
+  noteSketchDrawn(sketchOf("q-dunno"), true);
+  await userEvent.click(dunno.getByRole("button", { name: "I don't know" }));
+  await vi.waitFor(() =>
+    expect(command).toHaveBeenLastCalledWith({
+      environmentId,
+      input: {
+        threadId: threadRef.threadId,
+        questionId: "q-dunno",
+        selectedOptions: [],
+        dontKnow: true,
+      },
+    }),
+  );
+});
+
+it("answers in words when the sketch cannot be read, unless its canvas is open", async () => {
+  const { command } = setup();
+  state.readSketch = async () => ({ error: "Could not read it." });
+  await using screen = await render(card({ ...question, id: "q-unread" }));
+  await userEvent.type(screen.getByRole("textbox"), "Before the database.");
+  await userEvent.click(screen.getByRole("button", { name: "Answer" }));
+  await vi.waitFor(() =>
+    expect(command).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        threadId: threadRef.threadId,
+        questionId: "q-unread",
+        selectedOptions: [],
+        dontKnow: false,
+        text: "Before the database.",
+      },
+    }),
+  );
+  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+
+  // With its canvas open a sketch may be there, and it does not go missing without a word.
+  command.mockClear();
+  await using open = await render(card({ ...question, id: "q-unread-open" }));
+  await userEvent.click(open.getByRole("button", { name: "Sketch" }));
+  await userEvent.type(open.getByRole("textbox"), "Before the database.");
+  await userEvent.click(open.getByRole("button", { name: "Answer" }));
+  await expect.element(open.getByRole("alert")).toHaveTextContent("Could not read it.");
+  expect(command).not.toHaveBeenCalled();
 });
 
 it("leaves the sketch editable and the card answerable when the answer does not go", async () => {
@@ -209,7 +302,7 @@ it("leaves the sketch editable and the card answerable when the answer does not 
   await expect
     .element(screen.getByRole("alert"))
     .toHaveTextContent(
-      "Your drawing is too large to hand in. Undo or erase some of it, then submit again.",
+      "Your sketch is too large to hand in. Undo or erase some of it, then answer again.",
     );
   expect(marked.every((submitting) => !submitting)).toBe(true);
   expect(command).not.toHaveBeenCalled();

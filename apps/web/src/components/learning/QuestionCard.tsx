@@ -19,18 +19,15 @@ import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { HandedInPicture } from "./HandedInPicture";
+import { SKETCH_WORDING } from "./practiceCanvas.logic";
 import {
-  noteSketchDrawn,
   practiceCanvasTarget,
   questionSketchPath,
-  readSketch,
-  sketchDrawn,
-  sketchHasDrawing,
   useSketchDrawn,
   writeSketch,
 } from "./practiceCanvasSketch";
 import { OPTION_MARKDOWN_PLUGINS } from "./QuestionCard.logic";
-import { handInSketch } from "./sketchHandIn";
+import { checkSketchDrawn, handInSketch } from "./sketchHandIn";
 import { waitingCardProps } from "./waitingCardFocus";
 
 const PURPOSE_LABEL: Record<LearningQuestionView["purpose"], string> = {
@@ -94,6 +91,17 @@ export function QuestionCard(props: {
   );
 }
 
+/** Whether a question's sketch is open in a canvas tab. */
+const sketchCanvasOpen = (questionId: string) =>
+  Object.values(useRightPanelStore.getState().byThreadKey).some((thread) =>
+    thread.surfaces.some(
+      (surface) =>
+        surface.kind === "practice-canvas" &&
+        "questionId" in surface &&
+        surface.questionId === questionId,
+    ),
+  );
+
 function OpenQuestion(props: {
   readonly question: LearningQuestionView;
   readonly threadRef: ScopedThreadRef;
@@ -128,16 +136,11 @@ function OpenQuestion(props: {
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- reads once whether the question's sketch file, in the environment, already holds a drawing
   useEffect(() => {
     if (sketchCwd === null) return;
-    const file = { environmentId, cwd: sketchCwd, relativePath: questionSketchPath(question.id) };
-    if (sketchDrawn(file) !== undefined) return;
-    let current = true;
-    void readSketch(file, true).then((read) => {
-      if (current && (read === null || !("error" in read)))
-        noteSketchDrawn(file, sketchHasDrawing(read?.contents ?? null));
+    void checkSketchDrawn({
+      environmentId,
+      cwd: sketchCwd,
+      relativePath: questionSketchPath(question.id),
     });
-    return () => {
-      current = false;
-    };
   }, [environmentId, sketchCwd, question.id]);
 
   const toggle = (index: number) =>
@@ -157,6 +160,7 @@ function OpenQuestion(props: {
     const problem = await handInSketch(file, {
       anyway: false,
       blank: words ? null : "Write an answer or draw a sketch first.",
+      wording: SKETCH_WORDING,
       submit: async (image: ChatImageAttachment | undefined) => {
         const result = await answerWithSketch({
           environmentId,
@@ -180,13 +184,16 @@ function OpenQuestion(props: {
 
   const submit = async (dontKnow: boolean) => {
     if (pending) return;
+    setSketchError(null);
+    setPending(true);
     if (!dontKnow && sketch !== null) {
       // Saves what an open canvas shows, so whether anything is drawn is known as of now.
       writeSketch(sketch);
-      if (sketchDrawn(sketch) !== false) return submitSketch(sketch);
+      const drawnNow = await checkSketchDrawn(sketch);
+      // An unreadable sketch holds the answer back only where one may be: on its open canvas.
+      if (drawnNow === true || (drawnNow === null && sketchCanvasOpen(question.id)))
+        return submitSketch(sketch);
     }
-    setSketchError(null);
-    setPending(true);
     const result = await answer({
       environmentId: props.threadRef.environmentId,
       input: {

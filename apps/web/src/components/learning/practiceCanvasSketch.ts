@@ -13,7 +13,7 @@ import { randomUUID } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
 import { formatEnvironmentQueryError } from "~/state/query";
-import { flushFileSaveFolder } from "../files/fileSaveSessions";
+import { flushFileSave } from "../files/fileSaveSessions";
 import { getOptimisticProjectFileQueryData } from "../files/projectFilesQueryState";
 
 /** Where a recall question's sketch is saved, under the session folder. */
@@ -26,16 +26,28 @@ export const practiceCanvasTarget = {
     problemId,
     folder: sketch.slice(0, sketch.lastIndexOf("/")),
   }),
-  /** Labelled by the question in plain words, past a leading "Sketch" the tab's pencil already says. */
+  /** Labelled by the question, past a leading "Sketch" the tab's pencil already says. */
   question: (questionId: string, prompt: string) => ({
     questionId,
-    label: prompt
-      .replace(/[`*_#>$[\]()]/g, "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .replace(/^sketch\s+(\S)/i, (_, first: string) => first.toUpperCase()),
+    label: sketchLabel(prompt),
   }),
 };
+
+/** A question as a tab label: only markdown decoration goes, since `_`, `$` or `(` can carry meaning. */
+function sketchLabel(prompt: string): string {
+  const plain = prompt
+    .replace(/^[ \t]*[#>]+[ \t]*/gm, "")
+    .replace(/`/g, "")
+    .replace(/(\*{1,3})(?=\S)(.+?)(?<=\S)\1/g, "$2")
+    .replace(/(\*{1,3})\s+\1/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const rest = plain.replace(/^sketch(?::|\s)\s*/i, "");
+  if (rest === "") return "Sketch";
+  if (rest === plain) return rest;
+  // A word in lowercase letters starts the label; `useEffect` or `f(x)` stays as written.
+  return rest.replace(/^[a-z]+(?=[\s.,:;!?]|$)/, (word) => word[0]!.toUpperCase() + word.slice(1));
+}
 
 /** A canvas problem's sketch file: `relativePath` under the session folder `cwd`. */
 export interface SketchFile {
@@ -57,7 +69,7 @@ export function sketchTooLarge(contents: string): boolean {
   return new TextEncoder().encode(contents).byteLength > SKETCH_MAX_BYTES;
 }
 
-const sketchKey = (file: SketchFile) =>
+export const sketchKey = (file: SketchFile) =>
   `${file.environmentId}\u0000${file.cwd}\u0000${file.relativePath}`;
 
 /**
@@ -81,25 +93,6 @@ export function holdSketchWriter(file: SketchFile, write: () => boolean): () => 
  */
 export function writeSketch(file: SketchFile): boolean {
   return sketchWriters.get(sketchKey(file))?.() ?? true;
-}
-
-/** Whether a saved sketch holds anything drawn. One that cannot be read counts: it is not dropped. */
-export function sketchHasDrawing(contents: string | null): boolean {
-  if (contents === null) return false;
-  try {
-    const scene: unknown = JSON.parse(contents);
-    const elements =
-      typeof scene === "object" && scene !== null ? Reflect.get(scene, "elements") : null;
-    if (!Array.isArray(elements)) return true;
-    return elements.some(
-      (element: unknown) =>
-        typeof element !== "object" ||
-        element === null ||
-        Reflect.get(element, "isDeleted") !== true,
-    );
-  } catch {
-    return true;
-  }
 }
 
 const useDrawnStore = create<{ readonly drawn: ReadonlyMap<string, boolean> }>(() => ({
@@ -175,23 +168,17 @@ export async function readSketch(file: SketchFile, unsaved: boolean): Promise<Sk
  */
 export function flushSketch(file: SketchFile): Promise<boolean> {
   writeSketch(file);
-  const slash = file.relativePath.lastIndexOf("/");
-  return flushFileSaveFolder({
-    environmentId: file.environmentId,
-    cwd: file.cwd,
-    folder: file.relativePath.slice(0, slash),
-    files: [file.relativePath.slice(slash + 1)],
-  });
+  return flushFileSave(file);
 }
 
-/** Uploads a picture of the drawing; `release` forgets the upload once the submit is done. */
+/**
+ * Uploads a picture of the drawing; `release` forgets the upload once the submit is done. Null
+ * when it did not upload.
+ */
 export async function uploadDrawing(
   environmentId: EnvironmentId,
   png: Blob,
-): Promise<
-  | { readonly attachment: ChatImageAttachment; readonly release: () => void }
-  | { readonly error: string }
-> {
+): Promise<{ readonly attachment: ChatImageAttachment; readonly release: () => void } | null> {
   const file = new File([png], "drawing.png", { type: "image/png" });
   const image: ComposerImageAttachment = {
     type: "image",
@@ -218,7 +205,7 @@ export async function uploadDrawing(
       release,
     };
   release();
-  return { error: "The picture of your drawing did not upload. Submit it again." };
+  return null;
 }
 
 const EXCALIDRAW_ASSET_PATH = "/excalidraw/";

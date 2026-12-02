@@ -111,3 +111,27 @@ it("compiles a starter that the server reads as untouched, before and after it i
     .filter((entry) => !entry.name.startsWith(window.location.origin));
   expect(away.map((entry) => entry.name)).toEqual([]);
 });
+
+const scene = (...elements: Array<object>) => JSON.stringify({ type: "excalidraw", elements });
+const box = { id: "b", type: "rectangle", x: 0, y: 0, width: 120, height: 60 };
+
+it.each([
+  ["no file", null, false],
+  ["a blank canvas", scene(), false],
+  ["only erased strokes", scene({ ...box, isDeleted: true }), false],
+  ["a box", scene(box), true],
+  // Excalidraw drops it on opening, so its picture would be blank.
+  ["a box too small to see", scene({ ...box, width: 0, height: 0 }), false],
+  // The canvas says it cannot open it; the card does not drop it without a word.
+  ["a file it cannot read", "{ not json", true],
+])(
+  "knows whether a sketch holds a drawing, as its picture does: %s",
+  async (_name, contents, drawn) => {
+    const { drawnElements, sketchHasDrawing, sketchPng } = await loadPracticeCanvasScene();
+    expect(sketchHasDrawing(contents)).toBe(drawn);
+    if (contents === null || !contents.startsWith('{"')) return;
+    expect((await sketchPng(contents)) !== null).toBe(drawn);
+    // The open canvas asks of its elements as they are, before Excalidraw drops any.
+    expect(drawnElements(JSON.parse(contents).elements).length > 0).toBe(drawn);
+  },
+);

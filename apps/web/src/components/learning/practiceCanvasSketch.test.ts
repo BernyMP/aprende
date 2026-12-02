@@ -13,7 +13,7 @@ vi.mock(import("../files/projectFilesQueryState"), () => ({
   getOptimisticProjectFileQueryData: (() => h.pending) as never,
 }));
 vi.mock(import("../files/fileSaveSessions"), () => ({
-  flushFileSaveFolder: (async () => (h.order.push("write"), true)) as never,
+  flushFileSave: (async () => (h.order.push("write"), true)) as never,
 }));
 vi.mock(import("~/state/projects"), () => ({
   projectEnvironment: { readFile: () => ({}) } as never,
@@ -29,7 +29,6 @@ import {
   holdSketchWriter,
   practiceCanvasTarget,
   readSketch,
-  sketchHasDrawing,
   sketchTooLarge,
 } from "./practiceCanvasSketch";
 
@@ -80,26 +79,27 @@ it("knows a sketch the server could not read back", () => {
   expect(sketchTooLarge("é".repeat(600 * 1024))).toBe(true);
 });
 
-it.each([
-  ["no file", null, false],
-  ["a blank canvas", '{"type":"excalidraw","elements":[]}', false],
-  ["only erased strokes", '{"elements":[{"id":"a","isDeleted":true}]}', false],
-  ["a stroke", '{"elements":[{"id":"a","type":"freedraw"}]}', true],
-  // The canvas says it cannot open it; the card does not drop it without a word.
-  ["a file it cannot read", "{ not json", true],
-])("knows whether a sketch holds a drawing: %s", (_name, contents, drawn) => {
-  expect(sketchHasDrawing(contents)).toBe(drawn);
-});
-
 it("names a canvas tab by its practice folder, or a sketch by its question", () => {
   expect(
     practiceCanvasTarget.problem("prob-1", "practice/cache-path-1a2b/sketch.excalidraw"),
   ).toEqual({ problemId: "prob-1", folder: "practice/cache-path-1a2b" });
-  expect(
-    practiceCanvasTarget.question("q-1", "Why does **a cache** go\nbefore the `database`?"),
-  ).toEqual({ questionId: "q-1", label: "Why does a cache go before the database?" });
-  expect(practiceCanvasTarget.question("q-2", "Draw $x^2$.").label).toBe("Draw x^2.");
-  expect(
-    practiceCanvasTarget.question("q-3", "Sketch where a read-through cache sits.").label,
-  ).toBe("Where a read-through cache sits.");
+  expect(practiceCanvasTarget.question("q-1", "Where does the cache go?")).toEqual({
+    questionId: "q-1",
+    label: "Where does the cache go?",
+  });
+  for (const [prompt, label] of [
+    ["Why does **a cache** go\nbefore the `database`?", "Why does a cache go before the database?"],
+    ["# Sketch the *write* path\n> as it is now", "The write path as it is now"],
+    ["Sketch where a read-through cache sits.", "Where a read-through cache sits."],
+    ["Sketch: the write path", "The write path"],
+    ["Sketch f(x) = x^2", "f(x) = x^2"],
+    ["Sketch useEffect cleanup order", "useEffect cleanup order"],
+    ["Draw $x^2$ for 2 * 3 snake_case keys", "Draw $x^2$ for 2 * 3 snake_case keys"],
+    ["where 2 ** 3 goes", "where 2 ** 3 goes"],
+    ["Sketch", "Sketch"],
+    ["Sketch:", "Sketch"],
+    ["", "Sketch"],
+    ["## **` `**", "Sketch"],
+  ] as const)
+    expect(practiceCanvasTarget.question("q", prompt).label, prompt).toBe(label);
 });

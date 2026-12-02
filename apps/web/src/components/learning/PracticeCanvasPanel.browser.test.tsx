@@ -26,7 +26,7 @@ vi.mock(import("../files/fileSaveSessions"), () => ({
     h.saveListener = listener;
   }) as never,
   changeFileSaveSession: (_target: unknown, contents: string) => void h.saves.push(contents),
-  flushFileSaveFolder: (async () => true) as never,
+  flushFileSave: (async () => true) as never,
 }));
 vi.mock(import("../files/projectFilesQueryState"), () => ({
   setProjectFileQueryData: () => {},
@@ -1401,12 +1401,7 @@ it("opens a question's sketch blank and gridless, and keeps it as it was once th
     // Synthetic pointers have no capture to take.
     interactive.setPointerCapture = () => {};
     interactive.releasePointerCapture = () => {};
-    for (const [type, x, y] of [
-      ["pointerdown", 200, 200],
-      ["pointermove", 300, 260],
-      ["pointermove", 400, 320],
-      ["pointerup", 400, 320],
-    ] as const)
+    const point = (type: "pointerdown" | "pointermove" | "pointerup", x: number, y: number) =>
       interactive.dispatchEvent(
         new PointerEvent(type, {
           bubbles: true,
@@ -1420,9 +1415,29 @@ it("opens a question's sketch blank and gridless, and keeps it as it was once th
           clientY: y,
         }),
       );
+    point("pointerdown", 200, 200);
+    await vi.waitFor(() => expect(opened.app.state.cursorButton).toBe("down"));
+    {
+      // Excalidraw takes the pointer's moves once a frame.
+      using _timers = fakeTimers();
+      for (const [x, y] of [
+        [300, 260],
+        [400, 320],
+      ] as const) {
+        point("pointermove", x, y);
+        vi.advanceTimersToNextFrame();
+      }
+    }
+    point("pointerup", 400, 320);
     await vi.waitFor(() => expect(sketchDrawn(sketchFile)).toBe(true));
     drawn = h.saves.at(-1)!;
-    expect(JSON.parse(drawn).elements).toHaveLength(1);
+    const [box] = JSON.parse(drawn).elements as Array<SceneElement>;
+    expect(box).toMatchObject({ type: "rectangle" });
+    expect(box!.width).toBeGreaterThan(50);
+    expect(box!.height).toBeGreaterThan(50);
+    setSketchSubmitting(sketchFile, true);
+    using _sent = { [Symbol.dispose]: () => setSketchSubmitting(sketchFile, false) };
+    await expect.element(page.getByText("Sending your sketch…")).toBeVisible();
   }
   for (const [question, notice] of [
     [

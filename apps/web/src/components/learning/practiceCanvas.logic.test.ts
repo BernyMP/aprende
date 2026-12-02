@@ -6,9 +6,11 @@ import {
   type CanvasElement,
   type CanvasSubmitSteps,
   canvasExportSize,
+  DRAWING_WORDING,
   fixedReference,
   keepFixedElements,
   offTaskClosed,
+  SKETCH_WORDING,
   snapshotScene,
   submitCanvas,
   withoutPreviewPoint,
@@ -509,8 +511,12 @@ function steps(overrides: Partial<CanvasSubmitSteps> = {}) {
   return { mocks, order, release };
 }
 
-const drawFirst = { anyway: false, blank: "Open the canvas and draw your answer first." };
-const giveUp = { anyway: true, blank: null };
+const drawFirst = {
+  anyway: false,
+  blank: "Open the canvas and draw your answer first.",
+  wording: DRAWING_WORDING,
+};
+const giveUp = { anyway: true, blank: null, wording: DRAWING_WORDING };
 
 describe("submitCanvas", () => {
   it("saves, reads the saved sketch, pictures it, uploads it once, then submits", async () => {
@@ -547,8 +553,8 @@ describe("submitCanvas", () => {
       ],
       [
         "upload failed",
-        { upload: async () => ({ error: "did not upload" }) },
-        "did not upload",
+        { upload: async () => null },
+        "The picture of your drawing did not upload. Submit it again.",
         ["read", "export"],
       ],
       [
@@ -576,7 +582,7 @@ describe("submitCanvas", () => {
     for (const override of [
       { readSketch: async () => null },
       { exportPng: async () => null },
-      { upload: async () => ({ error: "did not upload" }) },
+      { upload: async () => null },
       {
         exportPng: async () => {
           throw new Error("canvas");
@@ -590,14 +596,17 @@ describe("submitCanvas", () => {
   });
 
   it("sends words alone when nothing is drawn, and stops when a drawing cannot go", async () => {
-    const wordsGo = { anyway: false, blank: null };
+    const wordsGo = { anyway: false, blank: null, wording: SKETCH_WORDING };
     for (const override of [{ readSketch: async () => null }, { exportPng: async () => null }]) {
       const { mocks } = steps(override);
       expect(await submitCanvas(mocks, wordsGo)).toBeNull();
       expect(mocks.submit).toHaveBeenCalledWith(undefined);
     }
-    const { mocks } = steps({ upload: async () => ({ error: "did not upload" }) });
-    expect(await submitCanvas(mocks, wordsGo)).toBe("did not upload");
+    const { mocks } = steps({ upload: async () => null });
+    // On a question, said of the sketch and the answer.
+    expect(await submitCanvas(mocks, wordsGo)).toBe(
+      "The picture of your sketch did not upload. Answer again.",
+    );
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 });

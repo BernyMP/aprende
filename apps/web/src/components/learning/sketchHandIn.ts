@@ -1,12 +1,15 @@
 import type { ChatImageAttachment } from "@aprende/contracts";
 
-import { submitCanvas } from "./practiceCanvas.logic";
+import { type HandInWording, submitCanvas } from "./practiceCanvas.logic";
 import {
   flushSketch,
   loadPracticeCanvasScene,
+  noteSketchDrawn,
   readSketch,
   setSketchSubmitting,
+  sketchDrawn,
   type SketchFile,
+  sketchKey,
   uploadDrawing,
   writeSketch,
 } from "./practiceCanvasSketch";
@@ -23,13 +26,15 @@ export async function handInSketch(
     readonly anyway: boolean;
     /** What to say when nothing is drawn; null hands in without a picture. */
     readonly blank: string | null;
+    readonly wording: HandInWording;
     /** Hands the work in; the server's refusal, or null. */
     readonly submit: (image: ChatImageAttachment | undefined) => Promise<string | null>;
   },
 ): Promise<string | null> {
+  const { noun, again, retry } = options.wording;
   // The file holds an older drawing than the canvas shows; only `anyway` hands that one in.
   if (!writeSketch(file) && !options.anyway)
-    return "Your drawing is too large to hand in. Undo or erase some of it, then submit again.";
+    return `Your ${noun} is too large to hand in. Undo or erase some of it, then ${again}.`;
   setSketchSubmitting(file, true);
   const problem = await submitCanvas(
     {
@@ -40,7 +45,33 @@ export async function handInSketch(
       submit: options.submit,
     },
     options,
-  ).catch(() => "Your drawing was not sent. Submit it again.");
+  ).catch(() => `Your ${noun} was not sent. ${retry}`);
   if (problem !== null) setSketchSubmitting(file, false);
   return problem;
+}
+
+const checks = new Map<string, Promise<boolean | null>>();
+
+/**
+ * Whether a sketch holds a drawing, reading its file when no canvas has said yet: one read at a
+ * time, shared by whoever asks. Null when the file could not be read.
+ */
+export function checkSketchDrawn(file: SketchFile): Promise<boolean | null> {
+  const known = sketchDrawn(file);
+  if (known !== undefined) return Promise.resolve(known);
+  const key = sketchKey(file);
+  const running = checks.get(key);
+  if (running !== undefined) return running;
+  const check = readSketch(file, true)
+    .then(async (read) => {
+      if (read !== null && "error" in read) return null;
+      const drawn =
+        read !== null && (await loadPracticeCanvasScene()).sketchHasDrawing(read.contents);
+      // A canvas that saved meanwhile knows better than this read.
+      if (sketchDrawn(file) === undefined) noteSketchDrawn(file, drawn);
+      return sketchDrawn(file) ?? drawn;
+    })
+    .finally(() => checks.delete(key));
+  checks.set(key, check);
+  return check;
 }

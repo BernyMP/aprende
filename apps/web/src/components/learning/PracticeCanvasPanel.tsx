@@ -46,7 +46,13 @@ import {
   unlockElements,
   withoutPreviewPoint,
 } from "./practiceCanvas.logic";
-import { CANVAS_STYLE, compileStarter, parseScene, serializeScene } from "./practiceCanvasScene";
+import {
+  CANVAS_STYLE,
+  compileStarter,
+  drawnElements,
+  parseScene,
+  serializeScene,
+} from "./practiceCanvasScene";
 import {
   flushSketch,
   holdSketchWriter,
@@ -95,6 +101,7 @@ export default function PracticeCanvasPanel(props: {
       }}
       canvas={target.canvas}
       viewOnly={target.viewOnly}
+      noun={target.noun}
     />
   );
 }
@@ -103,18 +110,24 @@ export default function PracticeCanvasPanel(props: {
 function canvasTarget(
   state: Pick<LearningThreadState, "problems" | "questions">,
   canvas: PracticeCanvasSurface,
-): { readonly canvas: LearningProblemCanvasView; readonly viewOnly: ViewOnly | null } | null {
+): {
+  readonly canvas: LearningProblemCanvasView;
+  readonly viewOnly: ViewOnly | null;
+  /** What the learner calls it: a question's sketch, a problem's drawing. */
+  readonly noun: string;
+} | null {
   if ("questionId" in canvas) {
     const question = state.questions.find((entry) => entry.id === canvas.questionId);
     if (question === undefined) return null;
     return {
       canvas: { ...BLANK_CANVAS, sketch: questionSketchPath(question.id) },
       viewOnly: questionViewOnly(question),
+      noun: "sketch",
     };
   }
   const problem = state.problems.find((entry) => entry.id === canvas.problemId);
   if (problem?.canvas == null) return null;
-  return { canvas: problem.canvas, viewOnly: problemViewOnly(problem) };
+  return { canvas: problem.canvas, viewOnly: problemViewOnly(problem), noun: "drawing" };
 }
 
 interface ViewOnly {
@@ -179,7 +192,7 @@ async function openSketch(
 }
 
 const hasDrawing = (elements: ReadonlyArray<ExcalidrawElement>) =>
-  elements.some((element) => !element.isDeleted);
+  drawnElements(elements).length > 0;
 
 function saveSketch(
   file: SketchFile,
@@ -195,6 +208,7 @@ function CanvasEditor(props: {
   readonly file: SketchFile;
   readonly canvas: LearningProblemCanvasView;
   readonly viewOnly: ViewOnly | null;
+  readonly noun: string;
 }) {
   const { file } = props;
   const [opened, setOpened] = useState<OpenedSketch | { readonly error: string } | null>(null);
@@ -261,6 +275,7 @@ function CanvasEditor(props: {
       submitting={submitting}
       saveFailed={saveFailed}
       grid={props.canvas.background !== "blank"}
+      noun={props.noun}
     />
   );
 }
@@ -350,6 +365,7 @@ function Drawing(props: {
   readonly submitting: boolean;
   readonly saveFailed: boolean;
   readonly grid: boolean;
+  readonly noun: string;
 }) {
   const { file, opened } = props;
   const readOnly = props.viewOnly !== null;
@@ -536,18 +552,18 @@ function Drawing(props: {
       : props.submitting
         ? {
             text: tooLarge
-              ? "Sending your last saved drawing; what was too large to save is not sent."
-              : "Sending your drawing…",
+              ? `Sending your last saved ${props.noun}; what was too large to save is not sent.`
+              : `Sending your ${props.noun}…`,
             alert: false,
           }
         : tooLarge
           ? {
-              text: "This drawing is too large to save. Undo or erase some of it; the last saved drawing is kept.",
+              text: `This ${props.noun} is too large to save. Undo or erase some of it; the last saved one is kept.`,
               alert: true,
             }
           : props.saveFailed
             ? {
-                text: "Your drawing could not be saved. It is tried again when you change it or close the canvas.",
+                text: `Your ${props.noun} could not be saved. It is tried again when you change it or close the canvas.`,
                 alert: true,
               }
             : null;

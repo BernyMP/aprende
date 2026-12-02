@@ -5,6 +5,7 @@ import {
   exportToBlob,
   exportToCanvas,
   FONT_FAMILY,
+  isInvisiblySmallElement,
   restore,
   restoreElements,
 } from "@excalidraw/excalidraw";
@@ -125,13 +126,27 @@ export function serializeScene(elements: ReadonlyArray<ExcalidrawElement>, files
   });
 }
 
+/** What of a drawing its picture shows: Excalidraw drops invisibly small elements on opening. */
+export const drawnElements = (elements: ReadonlyArray<ExcalidrawElement>) =>
+  elements.filter((element) => !element.isDeleted && !isInvisiblySmallElement(element));
+
+/** Whether a saved sketch's picture shows anything. One that cannot be read counts: it is not dropped. */
+export function sketchHasDrawing(contents: string | null): boolean {
+  if (contents === null) return false;
+  try {
+    return drawnElements(parseScene(contents).elements).length > 0;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * The saved sketch as the tutor sees it: light, on white, at twice its size up to 2000 px. Null
  * when nothing is drawn.
  */
 export async function sketchPng(contents: string): Promise<Blob | null> {
   const scene = parseScene(contents);
-  const elements = scene.elements.filter((element) => !element.isDeleted);
+  const elements = drawnElements(scene.elements);
   if (elements.length === 0) return null;
   return exportToBlob({
     elements,

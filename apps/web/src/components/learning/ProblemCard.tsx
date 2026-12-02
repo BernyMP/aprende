@@ -27,6 +27,7 @@ import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { HandedInPicture } from "./HandedInPicture";
 import { MatchGraded, MatchOpen } from "./MatchProblem";
+import { DRAWING_WORDING } from "./practiceCanvas.logic";
 import { practiceCanvasTarget } from "./practiceCanvasSketch";
 import { handInSketch } from "./sketchHandIn";
 import type { MatchPick } from "./ProblemCard.logic";
@@ -442,6 +443,7 @@ function OpenProblem(props: {
             {
               anyway: gaveUp,
               blank: gaveUp ? null : "Open the canvas and draw your answer first.",
+              wording: DRAWING_WORDING,
               submit: handIn,
             },
           );
