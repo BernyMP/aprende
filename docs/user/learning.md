@@ -22,12 +22,21 @@ A session starts with what you want to understand. Type your goal in the compose
    the explanation is a fully worked example, and each next example hands more to you. Where you
    already know the ground, steps start with a problem for you to try.
 
+**Lesson**, in the side panel, keeps your path in view while you talk: the map, the ideas this
+lesson recorded with when each comes back for review, where you started, and a link to the
+notebook's folder. It opens by itself the first time a lesson gets its path, on screens wide enough
+to show it beside the conversation. Close it like any panel tab, and bring it back with the panel's
+**+** menu or `L` in an empty panel.
+
 ## Answering
 
 - Pick an option, or write your answer for questions that ask you to recall it in your own words.
 - **I don't know** is a useful answer, not a failure.
 
 After you answer, the card shows the correct answer and why.
+
+While a card waits for your answer, opening the session puts you in the card, and the composer
+steps back without closing: type there to ask the tutor about the question instead.
 
 ## Practice
 
@@ -144,6 +153,9 @@ command palette, or `mod+alt+o` (customize `notebook.open`).
   with a suggested outline, and later lessons may suggest changes, such as a missing topic. A
   suggestion shows as a card in the lesson and on the notebook; nothing changes until you choose
   **Accept**.
+- When a lesson's topic is learned, a card at the end of the lesson lists what it recorded: the
+  ideas, how your checks and problems went, and when the first review is due. Its button starts or
+  continues the notebook's next topic, or goes back to the notebook when none is left.
 
 Sessions started outside a notebook have no outline.
 
