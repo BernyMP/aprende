@@ -112,15 +112,16 @@ const firstOutlineResult = (entry: TutorCase) => {
   const outline = outlineOf(entry);
   const briefing = entry.mocks?.briefing;
   if (briefing === undefined) return undefined;
+  const text = sessionBriefing({
+    ...briefing,
+    notebook: outline.notebook ?? "",
+    topics: outline.topics,
+    lessonTopicId: outline.lessonTopicId,
+  });
   return outlineToolResult({
     ...outline,
     ...(Object.keys(briefing.goal).length === 0 ? {} : { goal: briefing.goal }),
-    briefing: sessionBriefing({
-      ...briefing,
-      notebook: outline.notebook ?? "",
-      topics: outline.topics,
-      lessonTopicId: outline.lessonTopicId,
-    }),
+    ...(text === undefined ? {} : { briefing: text }),
   });
 };
 

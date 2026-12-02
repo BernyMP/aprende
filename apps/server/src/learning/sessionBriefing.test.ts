@@ -35,9 +35,16 @@ const base: BriefingInput = {
 
 const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 
+const brief = (input: BriefingInput) => sessionBriefing(input) ?? "";
+
 describe("sessionBriefing", () => {
+  it("is not given when nothing is recorded, since the outline already shows where the lesson sits", () => {
+    expect(sessionBriefing(base)).toBeUndefined();
+    expect(sessionBriefing({ ...base, goal: { examDate: "2026-12-18" } })).toBeDefined();
+  });
+
   it("states position, goal, last starting point, what they hold, what fades, and what recurs", () => {
-    const briefing = sessionBriefing({
+    const briefing = brief({
       ...base,
       goal: { goalKind: "exam", goalText: "Pass the final", examDate: "2026-12-18" },
       assessments: [
@@ -102,8 +109,9 @@ describe("sessionBriefing", () => {
     );
     // A to-do topic with lessons reads as the notebook page shows it.
     expect(
-      sessionBriefing({
+      brief({
         ...base,
+        goal: { goalText: "Pass the final" },
         topics: topics.map((topic) =>
           topic.id === "t-maps" ? { ...topic, status: "todo" as const } : topic,
         ),
@@ -116,11 +124,11 @@ describe("sessionBriefing", () => {
     { examDate: "2026-12-02", line: "Exam on 2026-12-02, in 1 day." },
     { examDate: "2026-11-30", line: "Exam passed (2026-11-30)." },
   ])("says $line", ({ examDate, line }) => {
-    expect(sessionBriefing({ ...base, goal: { examDate } }).split("\n")).toContain(line);
+    expect(brief({ ...base, goal: { examDate } }).split("\n")).toContain(line);
   });
 
   it("falls back to the notebook's latest starting point, and a lesson on no topic warms up anything", () => {
-    const briefing = sessionBriefing({
+    const briefing = brief({
       ...base,
       lessonTopicId: null,
       assessments: [
@@ -142,7 +150,7 @@ describe("sessionBriefing", () => {
   });
 
   it("does not offer a later topic's ideas as prerequisites", () => {
-    const briefing = sessionBriefing({
+    const briefing = brief({
       ...base,
       propositions: [proposition("p-later", { topicIndexes: [3], freshness: "due" })],
     });
@@ -192,7 +200,7 @@ describe("sessionBriefing", () => {
     };
 
     it("stays within its byte cap, whole lines only", () => {
-      const briefing = sessionBriefing(worst);
+      const briefing = brief(worst);
       expect(bytes(briefing)).toBeLessThanOrEqual(BRIEFING_MAX_BYTES);
       expect(briefing.split("\n").at(-1)).toMatch(/^This is no substitute for measuring/);
       expect(briefing).toContain("Topic 7 of 12:");
@@ -200,7 +208,7 @@ describe("sessionBriefing", () => {
     });
 
     it("drops the lowest sections first, line by line, never a heading alone", () => {
-      const lines = sessionBriefing(worst).split("\n");
+      const lines = brief(worst).split("\n");
       expect(lines.some((line) => line.startsWith("Goal ("))).toBe(true);
       expect(lines.some((line) => line.startsWith("Also recorded"))).toBe(false);
       for (const heading of [
@@ -220,12 +228,12 @@ describe("sessionBriefing", () => {
         misconceptions: worst.misconceptions.toReversed(),
         assessments: worst.assessments.toReversed(),
       };
-      expect(sessionBriefing(shuffled)).toBe(sessionBriefing(worst));
+      expect(brief(shuffled)).toBe(brief(worst));
     });
   });
 
   it("keeps everything when it fits", () => {
-    const briefing = sessionBriefing({
+    const briefing = brief({
       ...base,
       propositions: Array.from({ length: 14 }, (_, index) =>
         proposition(`p-${index}`, {
@@ -317,7 +325,7 @@ describe("sessionBriefing", () => {
         },
       ],
     };
-    const briefing = sessionBriefing(record);
+    const briefing = brief(record);
     const lines = briefing.split("\n");
     expect(bytes(briefing)).toBeLessThanOrEqual(BRIEFING_MAX_BYTES);
     expect(lines.at(-1)).toMatch(/^This is no substitute for measuring/);
@@ -339,7 +347,7 @@ describe("sessionBriefing", () => {
 
   it("clips long text at a word, quotes free text, and never doubles a period", () => {
     const longTitle = `${"Cloud concepts and service models ".repeat(4)}end`;
-    const briefing = sessionBriefing({
+    const briefing = brief({
       ...base,
       topics: [{ id: "t-long", title: longTitle, status: "todo", lessons: 1 }],
       lessonTopicId: "t-long",

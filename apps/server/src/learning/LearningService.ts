@@ -2060,7 +2060,9 @@ export const layer = Layer.effect(
           ),
         ),
       );
-      return Option.isSome(briefing) ? { ...view, briefing: briefing.value } : view;
+      return Option.isSome(briefing) && briefing.value !== undefined
+        ? { ...view, briefing: briefing.value }
+        : view;
     });
 
     const briefingFor = Effect.fn("LearningService.briefingFor")(function* (

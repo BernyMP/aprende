@@ -9,7 +9,7 @@ import {
 } from "@aprende/contracts";
 import { foldSearchQuery } from "@aprende/shared/paletteSearch";
 
-import { examLine } from "./notebookGoals.ts";
+import { examLine, isEmptyGoal } from "./notebookGoals.ts";
 import type { ReviewFreshness } from "./reviewSchedule.ts";
 
 /** The most a briefing may take in the tutor's context, in UTF-8 bytes. */
@@ -320,8 +320,16 @@ const bytes = (lines: ReadonlyArray<string>) => Buffer.byteLength(lines.join("\n
  * What earlier sessions in this notebook recorded. Past `BRIEFING_MAX_BYTES` the lowest-priority
  * section loses its last line first, a heading left alone goes, and the opening and guard stay.
  * Highest first: goal, fading, starting point, misconceptions, nearby topics, other ideas.
+ * Nothing recorded and no goal gives none: the outline already says where the lesson sits.
  */
-export function sessionBriefing(input: BriefingInput): string {
+export function sessionBriefing(input: BriefingInput): string | undefined {
+  if (
+    isEmptyGoal(input.goal) &&
+    input.assessments.length === 0 &&
+    input.propositions.length === 0 &&
+    input.misconceptions.length === 0
+  )
+    return undefined;
   const { fading, held } = propositionSections(input);
   const goal = { lines: goalLines(input), headed: false };
   const warmUp = { lines: fading, headed: true };
