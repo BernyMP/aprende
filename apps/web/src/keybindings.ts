@@ -14,12 +14,14 @@ import {
   matchesKeybindingShortcut,
   matchesKeybindingShortcutModifiers,
   normalizeEventKey,
+  parseKeybindingShortcut,
   resolveEventKeys,
   type ShortcutEventLike as SharedShortcutEventLike,
   type ShortcutModifierStateLike,
 } from "@aprende/shared/keybindings";
 import { isElectron } from "./env";
-import { isEditableFocused } from "./lib/editableFocus";
+import { isCanvasEditing, isEditableFocused } from "./lib/editableFocus";
+import { isWindowsPlatform } from "./lib/utils";
 import { projectScriptIdFromCommand } from "./projectScripts";
 
 export type { ShortcutModifierStateLike } from "@aprende/shared/keybindings";
@@ -166,6 +168,47 @@ function matchesCommandShortcut(
   return resolveShortcutCommand(event, keybindings, options) === command;
 }
 
+/**
+ * Keys a practice canvas being drawn on keeps whatever the bindings say: Excalidraw's undo and
+ * redo, select all, duplicate, grouping, layer order, alignment, style copy, zoom and clipboard,
+ * and save, which the canvas swallows. Only those Excalidraw uses on the platform; the palette's
+ * mod+k is not among them.
+ */
+const canvasShortcuts = (keys: ReadonlyArray<string>) =>
+  keys.map((key) => parseKeybindingShortcut(key)!);
+const CANVAS_SHORTCUTS = canvasShortcuts([
+  "mod+z",
+  "mod+shift+z",
+  "mod+a",
+  "mod+d",
+  "mod+g",
+  "mod+shift+g",
+  "mod+[",
+  "mod+]",
+  "mod+alt+c",
+  "mod+alt+v",
+  "mod+shift+arrowup",
+  "mod+shift+arrowdown",
+  "mod+shift+arrowleft",
+  "mod+shift+arrowright",
+  "mod+c",
+  "mod+v",
+  "mod+x",
+  "mod+=",
+  "mod+-",
+  "mod+0",
+  "mod+s",
+]);
+// Send to back and bring to front, then redo's second key.
+const MAC_CANVAS_SHORTCUTS = canvasShortcuts(["mod+alt+[", "mod+alt+]"]);
+const OTHER_CANVAS_SHORTCUTS = canvasShortcuts(["mod+shift+[", "mod+shift+]"]);
+const WINDOWS_CANVAS_SHORTCUTS = canvasShortcuts(["mod+y"]);
+const canvasShortcutsOn = (platform: string) => [
+  ...CANVAS_SHORTCUTS,
+  ...(isMacPlatform(platform) ? MAC_CANVAS_SHORTCUTS : OTHER_CANVAS_SHORTCUTS),
+  ...(isWindowsPlatform(platform) ? WINDOWS_CANVAS_SHORTCUTS : []),
+];
+
 export function resolveShortcutCommand(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
@@ -175,6 +218,15 @@ export function resolveShortcutCommand(
   const context = resolveContext(options);
   if (options?.context?.editableFocus === undefined && typeof document !== "undefined") {
     context.editableFocus = isEditableFocused(event.target ?? document.activeElement);
+  }
+  if (
+    typeof document !== "undefined" &&
+    isCanvasEditing(event.target ?? document.activeElement) &&
+    canvasShortcutsOn(platform).some((shortcut) =>
+      matchesKeybindingShortcut(event, shortcut, platform),
+    )
+  ) {
+    return null;
   }
 
   for (let index = keybindings.length - 1; index >= 0; index -= 1) {

@@ -26,6 +26,7 @@ import {
   ChevronRight,
   Files,
   MessagesSquare,
+  PencilLine,
   Plus,
   Route,
   SquareTerminal,
@@ -372,6 +373,8 @@ function surfaceTitle(surface: RightPanelSurface): string {
       return "Side chat";
     case "practice-terminal":
       return `Terminal · ${surface.folder.slice(surface.folder.lastIndexOf("/") + 1)}`;
+    case "practice-canvas":
+      return "Canvas";
   }
 }
 
@@ -402,6 +405,8 @@ function SurfaceIcon({
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
     case "practice-terminal":
       return <SquareTerminal className="size-3 shrink-0" />;
+    case "practice-canvas":
+      return <PencilLine className="size-3 shrink-0" />;
   }
 }
 

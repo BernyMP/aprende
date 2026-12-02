@@ -8,7 +8,14 @@ import { resolveStorage } from "./lib/storage";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import type { ChatFileAttachment } from "./types";
 
-const RIGHT_PANEL_KINDS = ["files", "file", "side-chat", "practice-terminal", "lesson"] as const;
+const RIGHT_PANEL_KINDS = [
+  "files",
+  "file",
+  "side-chat",
+  "practice-terminal",
+  "practice-canvas",
+  "lesson",
+] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
 export type RightPanelSurface =
@@ -37,12 +44,23 @@ export type RightPanelSurface =
       threadId: ThreadId;
       problemId: string;
       folder: string;
+    }
+  | {
+      id: `practice-canvas:${string}`;
+      kind: "practice-canvas";
+      /** The problem's thread, which can differ from the panel's when a side chat hosts it. */
+      threadId: ThreadId;
+      problemId: string;
     };
 
 export type PracticeTerminalSurface = Extract<RightPanelSurface, { kind: "practice-terminal" }>;
+export type PracticeCanvasSurface = Extract<RightPanelSurface, { kind: "practice-canvas" }>;
 
 /** Panels opened by kind alone; the rest need a target. */
-type SingletonPanelKind = Exclude<RightPanelKind, "file" | "side-chat" | "practice-terminal">;
+type SingletonPanelKind = Exclude<
+  RightPanelKind,
+  "file" | "side-chat" | "practice-terminal" | "practice-canvas"
+>;
 
 const RIGHT_PANEL_STORAGE_KEY = "aprende:right-panel-state:v2";
 const RIGHT_PANEL_STORAGE_VERSION = 15;
@@ -85,6 +103,10 @@ interface RightPanelStoreState {
   openPracticeTerminal: (
     ref: ScopedThreadRef,
     terminal: Omit<PracticeTerminalSurface, "id" | "kind">,
+  ) => void;
+  openPracticeCanvas: (
+    ref: ScopedThreadRef,
+    canvas: Omit<PracticeCanvasSurface, "id" | "kind">,
   ) => void;
   openFile: (ref: ScopedThreadRef, relativePath: string, line?: number) => void;
   /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
@@ -470,6 +492,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               id: `practice-terminal:${terminal.problemId}`,
               kind: "practice-terminal",
               ...terminal,
+            }),
+          ),
+        ),
+      openPracticeCanvas: (ref, canvas) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) =>
+            upsertSurface(current, {
+              id: `practice-canvas:${canvas.problemId}`,
+              kind: "practice-canvas",
+              threadId: canvas.threadId,
+              problemId: canvas.problemId,
             }),
           ),
         ),

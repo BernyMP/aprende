@@ -1,0 +1,74 @@
+import { EnvironmentId } from "@aprende/contracts";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+const h = vi.hoisted(() => ({
+  pending: null as null | { contents: string },
+  read: null as unknown,
+  order: [] as Array<string>,
+}));
+vi.mock(import("@aprende/client-runtime/state/runtime"), () => ({
+  executeAtomQuery: (async () => h.read) as never,
+}));
+vi.mock(import("../files/projectFilesQueryState"), () => ({
+  getOptimisticProjectFileQueryData: (() => h.pending) as never,
+}));
+vi.mock(import("../files/fileSaveSessions"), () => ({
+  flushFileSaveFolder: (async () => (h.order.push("write"), true)) as never,
+}));
+vi.mock(import("~/state/projects"), () => ({
+  projectEnvironment: { readFile: () => ({}) } as never,
+}));
+vi.mock(import("~/state/query"), () => ({
+  formatEnvironmentQueryError: (() => "Could not read it.") as never,
+}));
+vi.mock(import("~/rpc/atomRegistry"), () => ({ appAtomRegistry: {} as never }));
+vi.mock(import("~/lib/attachmentUploadQueue"), () => ({}) as never);
+
+import { flushSketch, holdSketchWriter, readSketch, sketchTooLarge } from "./practiceCanvasSketch";
+
+const file = {
+  environmentId: EnvironmentId.make("environment"),
+  cwd: "/notebook",
+  relativePath: "practice/draw/sketch.excalidraw",
+};
+const read = (value: object) => ({ _tag: "Success", value });
+
+describe("readSketch", () => {
+  it.each([
+    ["saved", read({ exists: true, truncated: false, contents: "{}" }), { contents: "{}" }],
+    ["none yet", read({ exists: false }), null],
+    [
+      "over 1 MB",
+      read({ exists: true, truncated: true, contents: "{" }),
+      { error: expect.stringContaining("over 1 MB") },
+    ],
+    ["unreadable", { _tag: "Failure", cause: null }, { error: "Could not read it." }],
+  ])("%s", async (_name, result, expected) => {
+    h.pending = null;
+    h.read = result;
+    expect(await readSketch(file, true)).toEqual(expected);
+  });
+
+  it("reopens with edits still waiting to be written, and submits only what is written", async () => {
+    h.pending = { contents: "unsaved" };
+    h.read = read({ exists: true, truncated: false, contents: "written" });
+    expect(await readSketch(file, true)).toEqual({ contents: "unsaved" });
+    expect(await readSketch(file, false)).toEqual({ contents: "written" });
+  });
+});
+
+it("saves the open canvas's drawing before writing it", async () => {
+  h.order.length = 0;
+  const release = holdSketchWriter(file, () => h.order.push("save") > 0);
+  expect(await flushSketch(file)).toBe(true);
+  release();
+  await flushSketch(file);
+  expect(h.order).toEqual(["save", "write", "write"]);
+});
+
+it("knows a sketch the server could not read back", () => {
+  expect(sketchTooLarge("x".repeat(1024 * 1024))).toBe(false);
+  expect(sketchTooLarge("x".repeat(1024 * 1024 + 1))).toBe(true);
+  // Counted in UTF-8 bytes, as the server reads it.
+  expect(sketchTooLarge("é".repeat(600 * 1024))).toBe(true);
+});

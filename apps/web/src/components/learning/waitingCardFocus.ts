@@ -1,7 +1,7 @@
 import { observeResize } from "~/lib/observeResize";
 
 const ANSWER_CONTROL =
-  'textarea:not(:disabled), input:not(:disabled), [role="radio"], [role="checkbox"]';
+  'textarea:not(:disabled), input:not(:disabled), [role="radio"], [role="checkbox"], [data-answer-control]:not(:disabled)';
 
 const within = (rect: DOMRect, box: Pick<DOMRect, "top" | "bottom">) =>
   rect.top >= box.top && rect.bottom <= box.bottom;

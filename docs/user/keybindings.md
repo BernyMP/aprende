@@ -103,6 +103,11 @@ open; the default `mod+t` uses it to open the panel's new-tab menu.
 the keyboard. `isWeb` is true in a browser tab. `isDesktop` is true in the
 desktop app. Unknown keys evaluate to `false`.
 
+A practice canvas you are drawing on keeps its own editing keys, such as `mod+z`,
+`mod+d`, `mod+[` and `mod+s`, whatever you bind them to. Your other shortcuts, such
+as `mod+k`, `mod+p` and `mod+alt+k`, work from it as they do anywhere else, and a
+canvas that is view only keeps none.
+
 `mod+1` through `mod+9` jump to the first nine threads, and to models while the
 model picker is open. The thread jumps do not run while the model picker is open.
 Those defaults use `isDesktop` so they do not steal the
@@ -140,7 +145,7 @@ draft. Consecutive
 actions of the same kind undo together. The notice remains available for five
 seconds after the latest action. Right after an action, the shortcut works even
 in a text field such as the composer. Once you type or press another key, the
-field gets its own undo back. Terminals always keep their native shortcut.
+field gets its own undo back. Terminals and a practice canvas you are drawing on always keep their own undo.
 
 `navigation.back` (`mod+[` by default) and `navigation.forward` (`mod+]`) move
 through the pages you have visited, like a browser's back and forward buttons.

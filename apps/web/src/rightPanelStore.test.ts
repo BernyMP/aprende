@@ -15,6 +15,7 @@ import {
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
 const refB = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-B"));
 const refC = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-C"));
+const refD = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-D"));
 
 beforeEach(() => {
   useClosedViewStore.setState({ entries: [] });
@@ -147,6 +148,16 @@ describe("rightPanelStore", () => {
     expect([hidden.isOpen, hidden.surfaces.map((surface) => surface.id)]).toEqual([
       false,
       ["file:notes.md"],
+    ]);
+    // A canvas the learner opened keeps the panel in front; opening it again reuses its tab.
+    const canvas = { threadId: refD.threadId, problemId: "prob-1" };
+    store.openPracticeCanvas(refD, canvas);
+    store.openPracticeCanvas(refD, canvas);
+    store.autoOpenLesson(refD);
+    const drawing = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refD);
+    expect([drawing.activeSurfaceId, drawing.surfaces.map((surface) => surface.id)]).toEqual([
+      "practice-canvas:prob-1",
+      ["practice-canvas:prob-1", "lesson"],
     ]);
   });
 
