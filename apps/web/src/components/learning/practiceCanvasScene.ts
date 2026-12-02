@@ -7,15 +7,17 @@ import {
   FONT_FAMILY,
   restore,
   restoreElements,
-  serializeAsJSON,
 } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
-import type { AppState, BinaryFiles } from "@excalidraw/excalidraw/types";
+import type { BinaryFiles } from "@excalidraw/excalidraw/types";
 
 import { canvasExportSize } from "./practiceCanvas.logic";
 
-/** How everything drawn on a practice canvas starts out: clean lines and a plain font. */
-export const CANVAS_STYLE = { roughness: 0, fontFamily: FONT_FAMILY.Nunito } as const;
+/**
+ * How everything drawn on a practice canvas starts out: clean lines and a plain font, at the size
+ * the starter's text has (Excalidraw's "large").
+ */
+export const CANVAS_STYLE = { roughness: 0, fontFamily: FONT_FAMILY.Nunito, fontSize: 28 } as const;
 
 /** A label's id follows its element's, so a recompiled starter matches a saved one. */
 const labelId = (containerId: string) => `label:${containerId}`;
@@ -77,29 +79,47 @@ function convertStarter(canvas: LearningProblemCanvas) {
 
 export interface CanvasScene {
   readonly elements: ReadonlyArray<ExcalidrawElement>;
-  readonly appState: Partial<AppState>;
   readonly files: BinaryFiles;
 }
 
 /** A saved sketch as Excalidraw restores it; throws when it is not a scene. */
 export function parseScene(contents: string): CanvasScene {
   const restored = restore(JSON.parse(contents), null, null);
-  return { elements: restored.elements, appState: restored.appState, files: restored.files };
+  return { elements: restored.elements, files: restored.files };
 }
 
-export function serializeScene(
-  elements: ReadonlyArray<ExcalidrawElement>,
-  appState: Partial<AppState>,
-  files: BinaryFiles,
-) {
-  return serializeAsJSON(elements, appState, files, "local");
+/**
+ * The drawing as a sketch file: what Excalidraw's own export writes, on one line, since indenting
+ * a long freehand stroke doubles its size. The canvas keeps its own view settings.
+ */
+export function serializeScene(elements: ReadonlyArray<ExcalidrawElement>, files: BinaryFiles) {
+  const drawn = elements.filter((element) => !element.isDeleted);
+  return JSON.stringify({
+    type: "excalidraw",
+    version: 2,
+    source: window.location.origin,
+    elements: drawn.map((element) =>
+      "lastCommittedPoint" in element ? { ...element, lastCommittedPoint: null } : element,
+    ),
+    appState: {},
+    files: Object.fromEntries(
+      drawn.flatMap((element) =>
+        "fileId" in element && element.fileId !== null && files[element.fileId] !== undefined
+          ? [[element.fileId, files[element.fileId]]]
+          : [],
+      ),
+    ),
+  });
 }
 
-/** The saved sketch as the tutor sees it: light, on white, at twice its size up to 2000 px. */
-export async function sketchPng(contents: string): Promise<Blob> {
+/**
+ * The saved sketch as the tutor sees it: light, on white, at twice its size up to 2000 px. Null
+ * when nothing is drawn.
+ */
+export async function sketchPng(contents: string): Promise<Blob | null> {
   const scene = parseScene(contents);
   const elements = scene.elements.filter((element) => !element.isDeleted);
-  if (elements.length === 0) throw new Error("The drawing is empty.");
+  if (elements.length === 0) return null;
   return exportToBlob({
     elements,
     files: scene.files,

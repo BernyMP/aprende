@@ -6,16 +6,39 @@ import type { EnvironmentId, LearningProblemCanvasView } from "@aprende/contract
 import { CaptureUpdateAction, Excalidraw, getSceneVersion } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
-import { type DragEvent, useEffect, useRef, useState } from "react";
+import {
+  type DragEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useRenderedAppearance } from "~/hooks/useTheme";
+import { isEditableFocused } from "~/lib/editableFocus";
+import { isMacPlatform } from "~/lib/utils";
 import type { PracticeCanvasSurface } from "~/rightPanelStore";
 import { changeFileSaveSession, useFileSaveSession } from "../files/fileSaveSessions";
 import { setProjectFileQueryData } from "../files/projectFilesQueryState";
-import { fixedReference, keepFixedElements, sceneSaveGate } from "./practiceCanvas.logic";
+import {
+  fixedReference,
+  hiddenCanvasShortcut,
+  keepFixedElements,
+  snapshotScene,
+} from "./practiceCanvas.logic";
 import { CANVAS_STYLE, compileStarter, parseScene, serializeScene } from "./practiceCanvasScene";
-import { flushSketch, readSketch, type SketchFile } from "./practiceCanvasSketch";
+import {
+  flushSketch,
+  holdSketchWriter,
+  readSketch,
+  type SketchFile,
+  sketchTooLarge,
+  useSketchSubmitting,
+  writeSketch,
+} from "./practiceCanvasSketch";
 import { useLearningThread } from "./useLearningThread";
 
 /** A canvas problem's drawing, in the learner's sketch file. The card holds its controls. */
@@ -62,7 +85,7 @@ async function openSketch(
   const [sketch, starter] = await Promise.all([readSketch(file, true), compileStarter(canvas)]);
   const reference = fixedReference(starter.elements, starter.fixedIds);
   if (sketch === null) {
-    if (!readOnly) saveSketch(file, serializeScene(starter.elements, {}, {}));
+    if (!readOnly) saveSketch(file, serializeScene(starter.elements, {}));
     return { elements: starter.elements, files: {}, reference };
   }
   if ("error" in sketch) return sketch;
@@ -81,8 +104,6 @@ function saveSketch(file: SketchFile, contents: string) {
   changeFileSaveSession(file, contents);
 }
 
-const ignorePending = () => {};
-
 function CanvasEditor(props: {
   readonly file: SketchFile;
   readonly canvas: LearningProblemCanvasView;
@@ -90,7 +111,22 @@ function CanvasEditor(props: {
 }) {
   const { file } = props;
   const [opened, setOpened] = useState<OpenedSketch | { readonly error: string } | null>(null);
-  useFileSaveSession(file, ignorePending);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const submitting = useSketchSubmitting(file);
+  const onSaveChange = useStableCallback((_path: string, _pending: boolean, failed?: true) =>
+    setSaveFailed(failed === true),
+  );
+
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- saves the drawing as it is when the canvas closes: a layout cleanup runs before Excalidraw unmounts and empties its scene, and before the save session below lets go
+  useLayoutEffect(() => {
+    const target = {
+      environmentId: file.environmentId,
+      cwd: file.cwd,
+      relativePath: file.relativePath,
+    };
+    return () => writeSketch(target);
+  }, [file.environmentId, file.cwd, file.relativePath]);
+  useFileSaveSession(file, onSaveChange);
 
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- reads the learner's sketch file from the environment once when the canvas opens
   useEffect(() => {
@@ -104,7 +140,7 @@ function CanvasEditor(props: {
     };
   }, [file.environmentId, file.cwd, file.relativePath]);
 
-  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- writes pending drawing edits when the page is hidden or closed
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- saves and writes the drawing when the page is hidden or closed
   useEffect(() => {
     const target = {
       environmentId: file.environmentId,
@@ -135,12 +171,14 @@ function CanvasEditor(props: {
       file={file}
       opened={opened}
       readOnly={props.readOnly}
+      submitting={submitting}
+      saveFailed={saveFailed}
       grid={props.canvas.background !== "blank"}
     />
   );
 }
 
-/** Excalidraw reports every pointer move of a gesture; the scene is checked and saved after it. */
+/** Excalidraw reports every pointer move of a gesture; fixed elements are put back after it. */
 const gestureUnderWay = (appState: AppState) =>
   appState.newElement !== null ||
   appState.resizingElement !== null ||
@@ -151,6 +189,9 @@ const gestureUnderWay = (appState: AppState) =>
   appState.isRotating ||
   appState.selectedLinearElement?.isDragging === true;
 
+/** How long a drawing waits to be saved while a gesture, or a text being typed, goes on. */
+const GESTURE_SAVE_MS = 1000;
+
 const nextNonce = () => Math.floor(Math.random() * 2 ** 31);
 
 /** Dropping a scene file or a PNG with one inside would replace the drawing. */
@@ -160,21 +201,45 @@ const blockFileDrop = (event: DragEvent) => {
   event.stopPropagation();
 };
 
+const mac = isMacPlatform(navigator.platform);
+const blockHiddenShortcut = (event: KeyboardEvent) => {
+  if (isEditableFocused(event.target) || !hiddenCanvasShortcut(event, mac)) return;
+  event.preventDefault();
+  event.stopPropagation();
+};
+
+/** Excalidraw's menu offers links, locks, frames and the library; the keys cover the rest. */
+const blockContextMenu = (event: MouseEvent) => {
+  if (isEditableFocused(event.target)) return;
+  event.preventDefault();
+  event.stopPropagation();
+};
+
+interface KeptScene {
+  /** The version of the scene last saved, or refused as too large. */
+  version: number;
+  /** A snapshot of the scene last saved. */
+  previous: ReadonlyMap<string, ExcalidrawElement>;
+  /** The change just made put fixed elements back; the next one saves without checking again. */
+  restored: boolean;
+}
+
 function Drawing(props: {
   readonly file: SketchFile;
   readonly opened: OpenedSketch;
   readonly readOnly: boolean;
+  readonly submitting: boolean;
+  readonly saveFailed: boolean;
   readonly grid: boolean;
 }) {
   const { file, opened, readOnly } = props;
   const theme = useRenderedAppearance();
   const api = useRef<ExcalidrawImperativeAPI | null>(null);
-  const saved = useRef<{
-    readonly gate: (version: number, gesture: boolean) => boolean;
-    previous: ReadonlyMap<string, ExcalidrawElement>;
-    restored: boolean;
-  } | null>(null);
+  const kept = useRef<KeptScene | null>(null);
+  const gestureSave = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fitted = useRef(false);
+  const surface = useRef<HTMLDivElement>(null);
+  const [tooLarge, setTooLarge] = useState(false);
   const [initialData] = useState(() => ({
     elements: opened.elements,
     files: opened.files,
@@ -184,9 +249,63 @@ function Drawing(props: {
       gridStep: 2,
       currentItemRoughness: CANVAS_STYLE.roughness,
       currentItemFontFamily: CANVAS_STYLE.fontFamily,
+      currentItemFontSize: CANVAS_STYLE.fontSize,
     },
     scrollToContent: true,
   }));
+
+  const keptScene = () => {
+    if (kept.current === null)
+      kept.current = {
+        version: getSceneVersion(opened.elements),
+        previous: snapshotScene(opened.elements),
+        restored: false,
+      };
+    return kept.current;
+  };
+
+  const save = (elements: ReadonlyArray<ExcalidrawElement>, files: BinaryFiles) => {
+    const scene = keptScene();
+    scene.version = getSceneVersion(elements);
+    const contents = serializeScene(elements, files);
+    const over = sketchTooLarge(contents);
+    setTooLarge(over);
+    if (over) return;
+    scene.previous = snapshotScene(elements);
+    saveSketch(file, contents);
+  };
+
+  const cancelGestureSave = () => {
+    if (gestureSave.current === null) return;
+    clearTimeout(gestureSave.current);
+    gestureSave.current = null;
+  };
+
+  /** Saves the drawing as it is now, mid-gesture or not, with any fixed element put back. */
+  const saveNow = useStableCallback(() => {
+    cancelGestureSave();
+    if (readOnly || api.current === null) return;
+    const elements = api.current.getSceneElementsIncludingDeleted();
+    const scene = keptScene();
+    if (getSceneVersion(elements) === scene.version) return;
+    const fixed = keepFixedElements(elements, opened.reference, scene.previous, nextNonce);
+    save(fixed ?? elements, api.current.getFiles());
+  });
+
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- lets a submit or the page closing save the drawing as it is; let go in a layout cleanup, before Excalidraw unmounts and empties its scene
+  useLayoutEffect(() => {
+    const release = holdSketchWriter(
+      { environmentId: file.environmentId, cwd: file.cwd, relativePath: file.relativePath },
+      saveNow,
+    );
+    const node = surface.current;
+    return () => {
+      release();
+      if (gestureSave.current !== null) clearTimeout(gestureSave.current);
+      // Excalidraw's text editor throws if the canvas goes first; finishing the text ends it.
+      node?.querySelector<HTMLTextAreaElement>("textarea.excalidraw-wysiwyg")?.blur();
+    };
+  }, [file.environmentId, file.cwd, file.relativePath, saveNow]);
 
   const onChange = useStableCallback(
     (elements: ReadonlyArray<ExcalidrawElement>, appState: AppState, files: BinaryFiles) => {
@@ -201,37 +320,62 @@ function Drawing(props: {
         });
       }
       if (readOnly) return;
-      if (saved.current === null)
-        saved.current = {
-          gate: sceneSaveGate(getSceneVersion(opened.elements)),
-          previous: new Map(opened.elements.map((element) => [element.id, element])),
-          restored: false,
-        };
-      const state = saved.current;
-      if (!state.gate(getSceneVersion(elements), gestureUnderWay(appState))) return;
-      // Put back what the learner moved of a fixed element; the change that makes saves the scene.
-      const kept = state.restored
-        ? null
-        : keepFixedElements(elements, opened.reference, state.previous, nextNonce);
-      if (kept !== null && api.current !== null) {
-        state.restored = true;
-        api.current.updateScene({ elements: kept, captureUpdate: CaptureUpdateAction.NEVER });
+      const scene = keptScene();
+      // Selection, scrolling and zooming leave the version as it was.
+      if (getSceneVersion(elements) === scene.version) return;
+      // A gesture holds back putting fixed elements back, never the save.
+      if (gestureUnderWay(appState)) {
+        if (gestureSave.current === null)
+          gestureSave.current = setTimeout(saveNow, GESTURE_SAVE_MS);
         return;
       }
-      state.restored = false;
-      state.previous = new Map(elements.map((element) => [element.id, element]));
-      saveSketch(file, serializeScene(elements, appState, files));
+      cancelGestureSave();
+      // Put back what the learner moved of a fixed element; the change that makes saves the scene.
+      const fixed = scene.restored
+        ? null
+        : keepFixedElements(elements, opened.reference, scene.previous, nextNonce);
+      if (fixed !== null && api.current !== null) {
+        scene.restored = true;
+        api.current.updateScene({ elements: fixed, captureUpdate: CaptureUpdateAction.NEVER });
+        return;
+      }
+      scene.restored = false;
+      save(elements, files);
     },
   );
 
+  const notice = readOnly
+    ? { text: "View only: this drawing was handed in.", alert: false }
+    : props.submitting
+      ? { text: "Sending your drawing…", alert: false }
+      : tooLarge
+        ? {
+            text: "This drawing is too large to save. Undo or erase some of it; the last saved drawing is kept.",
+            alert: true,
+          }
+        : props.saveFailed
+          ? {
+              text: "Your drawing could not be saved. It is tried again when you change it or close the canvas.",
+              alert: true,
+            }
+          : null;
+
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {readOnly ? (
-        <p className="border-b px-3 py-1.5 text-muted-foreground text-xs">
-          View only: this drawing was handed in.
+      {notice === null ? null : (
+        <p
+          role={notice.alert ? "alert" : "status"}
+          className={
+            notice.alert
+              ? "border-b px-3 py-1.5 text-destructive text-xs"
+              : "border-b px-3 py-1.5 text-muted-foreground text-xs"
+          }
+        >
+          {notice.text}
         </p>
-      ) : null}
+      )}
       <div
+        ref={surface}
         role="application"
         aria-label="Drawing canvas"
         aria-roledescription="canvas"
@@ -239,6 +383,8 @@ function Drawing(props: {
         className="relative min-h-0 flex-1"
         onDragOverCapture={blockFileDrop}
         onDropCapture={blockFileDrop}
+        onKeyDownCapture={blockHiddenShortcut}
+        onContextMenuCapture={blockContextMenu}
       >
         <Excalidraw
           excalidrawAPI={(instance) => {
@@ -248,7 +394,7 @@ function Drawing(props: {
           onChange={onChange}
           onPaste={(_data, event) => (event?.clipboardData?.files.length ?? 0) === 0}
           theme={theme}
-          viewModeEnabled={readOnly}
+          viewModeEnabled={readOnly || props.submitting}
           zenModeEnabled={false}
           gridModeEnabled={props.grid}
           objectsSnapModeEnabled={false}

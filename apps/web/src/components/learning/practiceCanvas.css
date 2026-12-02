@@ -20,9 +20,10 @@
   font-family: inherit;
 }
 
-/* What drawing an answer does not need: the file menu, library, help, and the tools past the
-   shapes the starter uses, the pen and the eraser. Below 730 px Excalidraw switches to its phone
-   layout, whose spare tools sit in the misc container. */
+/* What drawing an answer does not need: the file menu, library, help, the tool lock, the hints
+   (one points at the hidden hand tool), and the tools past the shapes the starter uses, the pen
+   and the eraser. Below 730 px Excalidraw switches to its phone layout, whose spare tools sit in
+   the misc container. */
 [data-practice-canvas] .main-menu-trigger,
 [data-practice-canvas] .sidebar-trigger,
 [data-practice-canvas] .help-icon,
@@ -30,7 +31,8 @@
 [data-practice-canvas] .mobile-misc-tools-container,
 [data-practice-canvas] .excalidraw--view-mode .App-bottom-bar,
 [data-practice-canvas] .App-toolbar__divider,
-[data-practice-canvas] [data-testid="toolbar-lock"],
+[data-practice-canvas] .HintViewer,
+[data-practice-canvas] label:has(> [data-testid="toolbar-lock"]),
 [data-practice-canvas] label:has(> [data-testid="toolbar-hand"]),
 [data-practice-canvas] label:has(> [data-testid="toolbar-line"]),
 [data-practice-canvas] label:has(> [data-testid="toolbar-image"]) {

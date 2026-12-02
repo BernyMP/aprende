@@ -55,9 +55,13 @@ function drifted(now: CanvasElement, starter: CanvasElement): boolean {
   if (now.isDeleted !== starter.isDeleted || now.type !== starter.type) return true;
   if (now.type === "text") {
     // A label follows its container, and any text is re-measured when its font loads.
-    const placed = now.containerId != null || (near(now.x, starter.x) && near(now.y, starter.y));
+    const placed =
+      starter.containerId != null
+        ? now.containerId === starter.containerId
+        : now.containerId == null && near(now.x, starter.x) && near(now.y, starter.y);
     return (
       !placed ||
+      !near(now.angle, starter.angle) ||
       (now.originalText ?? now.text) !== (starter.originalText ?? starter.text) ||
       now.fontSize !== starter.fontSize
     );
@@ -84,11 +88,36 @@ function drifted(now: CanvasElement, starter: CanvasElement): boolean {
 
 const bindsTo = (element: CanvasElement, ids: ReadonlySet<string>) =>
   ids.has(element.startBinding?.elementId ?? "") || ids.has(element.endBinding?.elementId ?? "");
+const sameBindings = (a: CanvasElement, b: CanvasElement) =>
+  (a.startBinding?.elementId ?? null) === (b.startBinding?.elementId ?? null) &&
+  (a.endBinding?.elementId ?? null) === (b.endBinding?.elementId ?? null);
+/** Whether `holder` should list `element` among its bound elements. */
+const holds = (holder: CanvasElement, element: CanvasElement) =>
+  !element.isDeleted &&
+  (element.type === "text"
+    ? element.containerId === holder.id
+    : bindsTo(element, new Set([holder.id])));
+
+/**
+ * A copy of the scene to compare later scenes with. Excalidraw edits its element objects, an
+ * arrow's points among them, in place.
+ */
+export function snapshotScene<E extends CanvasElement>(elements: ReadonlyArray<E>) {
+  return new Map(
+    elements.map((element) => [
+      element.id,
+      element.points === undefined
+        ? { ...element }
+        : { ...element, points: element.points.map(([x, y]) => [x, y] as const) },
+    ]),
+  );
+}
 
 /**
  * The scene with every fixed element back as the starter drew it, or null when none moved,
  * resized, turned, was relabelled or deleted. Arrows the learner bound to one stay bound; an arrow
- * dragged along with a fixed element goes back to where it was in `previous`, the scene last kept.
+ * that moving or deleting a fixed element dragged along or let go of goes back to how it was in
+ * `previous`, a snapshot of the scene last kept.
  */
 export function keepFixedElements<E extends CanvasElement>(
   current: ReadonlyArray<E>,
@@ -135,6 +164,7 @@ export function keepFixedElements<E extends CanvasElement>(
     }
   }
   if (restored.size === 0) return null;
+  // An arrow on a fixed element that moving or deleting it moved or let go of.
   const moved = new Set(restored.keys());
   for (const element of current) {
     const before = previous.get(element.id);
@@ -142,28 +172,61 @@ export function keepFixedElements<E extends CanvasElement>(
       restored.has(element.id) ||
       reference.has(element.id) ||
       before === undefined ||
-      !bindsTo(element, moved) ||
-      samePoints(element, before)
+      !(bindsTo(element, moved) || bindsTo(before, moved)) ||
+      (samePoints(element, before) && sameBindings(element, before))
     )
       continue;
     restored.set(element.id, bump(before, element));
   }
   const kept = current.map((element) => restored.get(element.id) ?? element);
   for (const [id, element] of restored) if (!byId.has(id)) kept.push(element);
-  return kept;
+  // Both ends of each binding that the restore made or broke agree.
+  return kept.map((holder) => {
+    if (holder.isDeleted) return holder;
+    const listedBefore = holder.boundElements ?? [];
+    let bound = listedBefore;
+    for (const [id, element] of restored) {
+      const should = holds(holder, element);
+      const was = byId.get(id);
+      const listed = bound.some((entry) => entry.id === id);
+      if (id === holder.id || (was !== undefined && holds(holder, was) === should)) continue;
+      if (listed === should) continue;
+      bound = listed
+        ? bound.filter((entry) => entry.id !== id)
+        : [...bound, { id, type: element.type === "text" ? "text" : "arrow" }];
+    }
+    if (bound === listedBefore) return holder;
+    const agreed = { ...holder, boundElements: bound.length === 0 ? null : bound };
+    return restored.has(holder.id) ? agreed : bump(agreed, holder);
+  });
+}
+
+interface CanvasKey {
+  readonly key: string;
+  readonly code: string;
+  readonly metaKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly altKey: boolean;
+  readonly shiftKey: boolean;
 }
 
 /**
- * Whether a scene at `version` is new work to save. Excalidraw reports selection, scrolling and
- * every pointer move of a drag as changes; only a settled scene with a new version is saved.
+ * Whether a key opens Excalidraw chrome the panel hides: help, search, the export and save
+ * dialogs, links, element locks, the stats, zen, view, grid and snap toggles, and the laser,
+ * frame, hand, line, image and tool-lock tools.
  */
-export function sceneSaveGate(savedVersion: number) {
-  let saved = savedVersion;
-  return (version: number, gestureUnderWay: boolean) => {
-    if (gestureUnderWay || version === saved) return false;
-    saved = version;
-    return true;
-  };
+export function hiddenCanvasShortcut(event: CanvasKey, mac: boolean): boolean {
+  const mod = mac ? event.metaKey : event.ctrlKey;
+  const key = event.key.toLowerCase();
+  if (!mod && !event.altKey)
+    return key === "?" || (!event.shiftKey && ["k", "f", "h", "l", "6", "9", "q"].includes(key));
+  if (mod && !event.altKey)
+    return (
+      ["k", "s"].includes(key) ||
+      event.code === "Quote" ||
+      (event.shiftKey ? ["e", "l"] : ["f"]).includes(key)
+    );
+  return !mod && ["Slash", "KeyZ", "KeyR", "KeyS"].includes(event.code);
 }
 
 const EXPORT_MAX_PX = 2000;
@@ -182,7 +245,8 @@ export interface CanvasSubmitSteps {
   readonly readSketch: () => Promise<
     { readonly contents: string } | { readonly error: string } | null
   >;
-  readonly exportPng: (contents: string) => Promise<Blob>;
+  /** The picture of the sketch; null when nothing is drawn. */
+  readonly exportPng: (contents: string) => Promise<Blob | null>;
   /** Uploads the picture; `release` forgets the upload once the submit is done with it. */
   readonly upload: (
     png: Blob,
@@ -203,13 +267,15 @@ export async function submitCanvas(
   steps: CanvasSubmitSteps,
 ): Promise<string | null> {
   const withoutPicture = (problem: string) => (gaveUp ? steps.submit(undefined) : problem);
+  const drawFirst = "Open the canvas and draw your answer first.";
   if (!(await steps.flush()))
     return withoutPicture("Your drawing is not saved yet. Wait a moment, then submit again.");
   const sketch = await steps.readSketch();
-  if (sketch === null) return withoutPicture("Open the canvas and draw your answer first.");
+  if (sketch === null) return withoutPicture(drawFirst);
   if ("error" in sketch) return withoutPicture(sketch.error);
-  const png = await steps.exportPng(sketch.contents).catch(() => null);
-  if (png === null)
+  const png = await steps.exportPng(sketch.contents).catch(() => undefined);
+  if (png === null) return withoutPicture(drawFirst);
+  if (png === undefined)
     return withoutPicture("Could not make a picture of your drawing. Submit it again.");
   const uploaded = await steps.upload(png);
   if ("error" in uploaded) return withoutPicture(uploaded.error);

@@ -6,8 +6,9 @@ import {
   type CanvasSubmitSteps,
   canvasExportSize,
   fixedReference,
+  hiddenCanvasShortcut,
   keepFixedElements,
-  sceneSaveGate,
+  snapshotScene,
   submitCanvas,
 } from "./practiceCanvas.logic";
 
@@ -108,6 +109,49 @@ describe("keepFixedElements", () => {
       // New versions, so the scene saves and redraws what came back.
       expect(sceneVersion(kept!), name).toBeGreaterThan(sceneVersion(current));
     }
+    // Past the version Excalidraw reached, not the starter's, or the scene keeps what it has.
+    expect(find(keep(edit(starter, "a", { x: 120, version: 9 })), "a")!.version).toBe(10);
+  });
+
+  it("puts back a fixed text or arrow that was moved, restyled, turned, rebound or reshaped", () => {
+    const note: CanvasElement = { ...label("note", "", "Note"), containerId: null, fontSize: 28 };
+    const fixedArrow = arrow("ab", "a", "b");
+    const scene = [...starter.filter((entry) => entry.id !== "ab"), fixedArrow, note, box("mine")];
+    const ref = fixedReference(scene, new Set(["a", "ab", "note"]));
+    const cases: ReadonlyArray<readonly [string, string, ReadonlyArray<CanvasElement>]> = [
+      ["text moved", "note", edit(scene, "note", { x: 90 })],
+      ["text resized", "note", edit(scene, "note", { fontSize: 40 })],
+      ["text turned", "note", edit(scene, "note", { angle: 1 })],
+      [
+        "text put in a box",
+        "note",
+        edit(edit(scene, "note", { containerId: "mine" }), "mine", {
+          boundElements: [{ id: "note", type: "text" }],
+        }),
+      ],
+      [
+        "arrow bent",
+        "ab",
+        edit(scene, "ab", {
+          points: [
+            [0, 0],
+            [188, 40],
+          ],
+        }),
+      ],
+      ["arrow unbound", "ab", edit(scene, "ab", { endBinding: null })],
+      ["arrow rebound", "ab", edit(scene, "ab", { endBinding: { elementId: "mine" } })],
+    ];
+    for (const [name, id, current] of cases) {
+      const kept = keepFixedElements(current, ref, new Map(), () => 7);
+      expect(find(kept, id), name).toMatchObject({
+        ...find(scene, id),
+        version: 2,
+        versionNonce: 7,
+      });
+      // A box that took the fixed text in lets it go.
+      expect(find(kept, "mine")?.boundElements ?? [], name).toEqual([]);
+    }
   });
 
   it("drops a label typed into a fixed element that had none", () => {
@@ -152,22 +196,97 @@ describe("keepFixedElements", () => {
     });
     expect(find(kept, "mine")!.version).toBeGreaterThan(mine.version);
     expect(find(kept, "b")).toBe(find(dragged, "b"));
+
+    // Resizing it leaves an arrow end where it was; that arrow is not touched.
+    const resized = edit(withMine, "a", { width: 300 });
+    expect(find(keep(resized, withMine), "mine")).toBe(find(resized, "mine"));
+  });
+
+  it("puts back an arrow that deleting a fixed element unbound", () => {
+    // Excalidraw deletes the label with the box, and lets go of the arrow's end there.
+    const deleted = edit(
+      edit(edit(starter, "a", { isDeleted: true }), "label:a", { isDeleted: true }),
+      "ab",
+      { startBinding: null },
+    );
+    const kept = keep(deleted, starter);
+    expect(find(kept, "ab")).toMatchObject({
+      startBinding: { elementId: "a" },
+      endBinding: { elementId: "b" },
+    });
+    expect(find(kept, "a")?.boundElements).toEqual(
+      expect.arrayContaining([
+        { id: "label:a", type: "text" },
+        { id: "ab", type: "arrow" },
+      ]),
+    );
+  });
+
+  it("compares with a snapshot that Excalidraw's edits in place do not reach", () => {
+    // Excalidraw changes its element objects in place, so the last kept scene must be a copy.
+    const mine = arrow("mine", "b", "a", { x: 300, y: 300 });
+    const live = structuredClone([
+      ...edit(starter, "a", {
+        boundElements: [...fixedBox.boundElements!, { id: "mine", type: "arrow" }],
+      }),
+      mine,
+    ]);
+    const previous = snapshotScene(live);
+    const box = live.find((entry) => entry.id === "a")! as { x: number };
+    box.x = 140;
+    const dragged = live.find((entry) => entry.id === "mine") as unknown as {
+      x: number;
+      points: Array<[number, number]>;
+    };
+    dragged.x = 320;
+    dragged.points[1]![0] = -60;
+    const kept = keepFixedElements(live, reference, previous, () => 7);
+    expect(find(kept, "mine")).toMatchObject({ x: 300, points: mine.points });
   });
 });
 
-describe("sceneSaveGate", () => {
-  it("hands a scene over only when its version changed and no gesture is under way", () => {
-    const gate = sceneSaveGate(10);
-    // Selection, scrolling and zooming leave the version as it was.
-    expect([gate(10, false), gate(10, false)]).toEqual([false, false]);
-    // Mid-drag, then the drag ends.
-    expect([gate(11, true), gate(12, true), gate(12, false), gate(12, false)]).toEqual([
-      false,
-      false,
-      true,
-      false,
-    ]);
-    expect(gate(13, false)).toBe(true);
+describe("hiddenCanvasShortcut", () => {
+  const press = (key: string, code: string, held: ReadonlyArray<string> = []) => ({
+    key,
+    code,
+    metaKey: held.includes("meta"),
+    ctrlKey: held.includes("ctrl"),
+    altKey: held.includes("alt"),
+    shiftKey: held.includes("shift"),
+  });
+  it.each([
+    ["help", press("?", "Slash", ["shift"]), true],
+    ["laser", press("k", "KeyK"), true],
+    ["frame", press("f", "KeyF"), true],
+    ["hand", press("h", "KeyH"), true],
+    ["line", press("6", "Digit6"), true],
+    ["image", press("9", "Digit9"), true],
+    ["tool lock", press("q", "KeyQ"), true],
+    ["search", press("f", "KeyF", ["meta"]), true],
+    ["save", press("s", "KeyS", ["meta"]), true],
+    ["export", press("E", "KeyE", ["meta", "shift"]), true],
+    ["link", press("k", "KeyK", ["meta"]), true],
+    ["element lock", press("L", "KeyL", ["meta", "shift"]), true],
+    ["grid", press("'", "Quote", ["meta"]), true],
+    ["stats", press("÷", "Slash", ["alt"]), true],
+    ["zen", press("Ω", "KeyZ", ["alt"]), true],
+    ["view mode", press("®", "KeyR", ["alt"]), true],
+    // The drawing's own keys.
+    ["rectangle", press("r", "KeyR"), false],
+    ["text", press("t", "KeyT"), false],
+    ["flip", press("H", "KeyH", ["shift"]), false],
+    ["font picker", press("F", "KeyF", ["shift"]), false],
+    ["duplicate", press("d", "KeyD", ["meta"]), false],
+    ["undo", press("z", "KeyZ", ["meta"]), false],
+    ["copy styles", press("c", "KeyC", ["meta", "alt"]), false],
+  ] as const)("%s", (_name, event, hidden) => {
+    expect(hiddenCanvasShortcut(event, true)).toBe(hidden);
+  });
+
+  it("reads ctrl as the command key off a Mac", () => {
+    expect(hiddenCanvasShortcut(press("f", "KeyF", ["ctrl"]), false)).toBe(true);
+    expect(hiddenCanvasShortcut(press("d", "KeyD", ["ctrl"]), false)).toBe(false);
+    expect(hiddenCanvasShortcut(press("d", "KeyD", ["meta"]), true)).toBe(false);
   });
 });
 
@@ -196,7 +315,9 @@ function steps(overrides: Partial<CanvasSubmitSteps> = {}) {
   const mocks = {
     flush: vi.fn(async () => (order.push("flush"), true)),
     readSketch: vi.fn(async () => (order.push("read"), { contents: '{"elements":[]}' })),
-    exportPng: vi.fn(async (_contents: string) => (order.push("export"), png)),
+    exportPng: vi.fn(
+      async (_contents: string): Promise<Blob | null> => (order.push("export"), png),
+    ),
     upload: vi.fn(async (_png: Blob) => (order.push("upload"), { attachment: picture, release })),
     submit: vi.fn(async (_image: ChatImageAttachment | undefined) => (order.push("submit"), null)),
     ...overrides,
@@ -226,6 +347,7 @@ describe("submitCanvas", () => {
         "Could not read it.",
         [],
       ],
+      ["empty", { exportPng: async () => null }, "draw your answer first", ["read"]],
       [
         "export failed",
         {
@@ -266,6 +388,7 @@ describe("submitCanvas", () => {
 
     for (const override of [
       { readSketch: async () => null },
+      { exportPng: async () => null },
       { upload: async () => ({ error: "did not upload" }) },
       {
         exportPng: async () => {

@@ -33,6 +33,7 @@ import {
   flushSketch,
   loadPracticeCanvasScene,
   readSketch,
+  setSketchSubmitting,
   uploadDrawing,
 } from "./practiceCanvasSketch";
 import type { MatchPick } from "./ProblemCard.logic";
@@ -426,27 +427,36 @@ function OpenProblem(props: {
   const submitCanvasWork = async (gaveUp: boolean) => {
     if (canvas === null) return;
     const { environmentId } = props.threadRef;
-    if (props.markdownCwd === undefined) {
+    const cwd = props.markdownCwd;
+    if (cwd === undefined && !gaveUp) {
       setCanvasError("Open the notebook's folder to hand in a drawing.");
       return;
     }
-    const sketch = { environmentId, cwd: props.markdownCwd, relativePath: canvas.sketch };
+    const handIn = async (canvasImage: ChatImageAttachment | undefined) => {
+      const result = await submitDrawing({
+        environmentId,
+        input: { ...target, gaveUp, ...(canvasImage === undefined ? {} : { canvasImage }) },
+      });
+      return result._tag === "Success" ? null : formatEnvironmentQueryError(result.cause);
+    };
+    const sketch = cwd === undefined ? null : { environmentId, cwd, relativePath: canvas.sketch };
     setCanvasError(null);
     setPending(true);
-    const problemText = await submitCanvas(gaveUp, {
-      flush: () => flushSketch(sketch),
-      readSketch: () => readSketch(sketch, false),
-      exportPng: async (contents) => (await loadPracticeCanvasScene()).sketchPng(contents),
-      upload: (png) => uploadDrawing(environmentId, png),
-      submit: async (canvasImage: ChatImageAttachment | undefined) => {
-        const result = await submitDrawing({
-          environmentId,
-          input: { ...target, gaveUp, ...(canvasImage === undefined ? {} : { canvasImage }) },
-        });
-        return result._tag === "Success" ? null : formatEnvironmentQueryError(result.cause);
-      },
-    });
+    // The canvas stays view only from here until the result is known, and after a success.
+    if (sketch !== null) setSketchSubmitting(sketch, true);
+    const problemText = await (
+      sketch === null
+        ? handIn(undefined)
+        : submitCanvas(gaveUp, {
+            flush: () => flushSketch(sketch),
+            readSketch: () => readSketch(sketch, false),
+            exportPng: async (contents) => (await loadPracticeCanvasScene()).sketchPng(contents),
+            upload: (png) => uploadDrawing(environmentId, png),
+            submit: handIn,
+          })
+    ).catch(() => "Your drawing was not sent. Submit it again.");
     setPending(false);
+    if (problemText !== null && sketch !== null) setSketchSubmitting(sketch, false);
     setCanvasError(problemText);
   };
 

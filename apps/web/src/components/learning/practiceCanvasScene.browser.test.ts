@@ -3,13 +3,15 @@ import { summarizeCanvasScene } from "@aprende/shared/canvasScene";
 import { expect, it } from "vite-plus/test";
 
 import { fixedReference, keepFixedElements } from "./practiceCanvas.logic";
-import { compileStarter, parseScene, serializeScene } from "./practiceCanvasScene";
+import { loadPracticeCanvasScene } from "./practiceCanvasSketch";
 
 const canvas = {
   background: "axes",
   axes: { xLabel: "time", yLabel: "speed", xMin: -2, xMax: 6, yMin: 0, yMax: 30 },
   elements: [
     { id: "box", kind: "box", label: "Client", x: 1, y: 1, fixed: true },
+    // Wraps at the default size, so the box grows to hold it.
+    { id: "long", kind: "box", label: "Cache in front of the database", x: 16, y: 1, fixed: true },
     { id: "oval", kind: "ellipse", label: "Server", x: 10, y: 1, w: 4, h: 3 },
     { id: "gate", kind: "diamond", label: "Ready?", x: 1, y: 8 },
     { id: "plain", kind: "box", x: 10, y: 8 },
@@ -22,18 +24,26 @@ const canvas = {
 } satisfies LearningProblemCanvas;
 
 it("compiles a starter that the server reads as untouched, before and after it is saved", async () => {
+  // Room to record every request; the test runner's modules fill the default 250.
+  performance.setResourceTimingBufferSize(10_000);
+  const { compileStarter, parseScene, serializeScene } = await loadPracticeCanvasScene();
   const { elements, fixedIds } = await compileStarter(canvas);
   // Text is measured in the canvas font, so none of it is cut short when drawn.
   const note = elements.find((element) => element.id === "note")!;
   const nunito = [...document.fonts].filter((face) => face.family.replaceAll('"', "") === "Nunito");
   expect(nunito.some((face) => face.status === "loaded")).toBe(true);
   const context = document.createElement("canvas").getContext("2d")!;
-  context.font = "20px Nunito";
+  context.font = "28px Nunito";
   expect(note.width).toBeCloseTo(context.measureText("Requests arrive here").width, 0);
-  const saved = serializeScene(elements, {}, {});
+  const saved = serializeScene(elements, {});
+  // One line: indenting a long freehand stroke doubles its size.
+  expect(saved).not.toContain("\n");
   const reopened = parseScene(saved);
+  // Compiled in the shape a saved sketch reopens in, so the fixed-element check compares like
+  // with like.
+  expect(reopened.elements).toEqual(elements);
 
-  for (const scene of [JSON.parse(saved), JSON.parse(serializeScene(reopened.elements, {}, {}))]) {
+  for (const scene of [JSON.parse(saved), JSON.parse(serializeScene(reopened.elements, {}))]) {
     const summary = summarizeCanvasScene(scene, canvas)!;
     expect(summary.changed, summary.text).toBe(false);
     expect(summary.text).toContain('arrow "Client" -> "Server", labelled "request"');
@@ -46,4 +56,11 @@ it("compiles a starter that the server reads as untouched, before and after it i
   const reference = fixedReference((await compileStarter(canvas)).elements, fixedIds);
   expect([...reference.keys()]).toEqual(expect.arrayContaining(["box", "label:box", "check"]));
   expect(keepFixedElements(reopened.elements, reference, new Map(), () => 1)).toBeNull();
+  expect(reference.get("long")!.height).toBeGreaterThan(80);
+
+  // Fonts come from the app's own folder; nothing leaves the origin.
+  const away = performance
+    .getEntriesByType("resource")
+    .filter((entry) => !entry.name.startsWith(window.location.origin));
+  expect(away.map((entry) => entry.name)).toEqual([]);
 });

@@ -65,7 +65,7 @@ export function RightPanelSurfaceContent(props: {
         </Suspense>
       );
     case "practice-canvas":
-      // Excalidraw keeps a frame loop while mounted, so a hidden canvas is not kept mounted.
+      // A hidden canvas is unmounted, which saves its drawing; it reopens from the sketch file.
       return visible ? (
         <Suspense fallback={null}>
           <PracticeCanvasPanel

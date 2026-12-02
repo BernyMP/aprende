@@ -1,5 +1,6 @@
 import type { ChatImageAttachment, EnvironmentId } from "@aprende/contracts";
 import { executeAtomQuery } from "@aprende/client-runtime/state/runtime";
+import { create } from "zustand";
 
 import type { ComposerImageAttachment } from "~/composerDraftStore";
 import {
@@ -25,6 +26,53 @@ export interface SketchFile {
 export type SketchRead = { readonly contents: string } | { readonly error: string } | null;
 
 const TOO_LARGE = "Your drawing is over 1 MB, too large to open or send. Undo what made it grow.";
+/** The server reads a project file only up to this size. */
+const SKETCH_MAX_BYTES = 1024 * 1024;
+
+/** Whether a sketch is too large for the server to read back. */
+export function sketchTooLarge(contents: string): boolean {
+  // A UTF-16 code unit is at most three bytes of UTF-8.
+  if (contents.length * 3 <= SKETCH_MAX_BYTES) return false;
+  return new TextEncoder().encode(contents).byteLength > SKETCH_MAX_BYTES;
+}
+
+const sketchKey = (file: SketchFile) =>
+  `${file.environmentId}\u0000${file.cwd}\u0000${file.relativePath}`;
+
+/** An open canvas's way to save its drawing as it is right now. */
+const sketchWriters = new Map<string, () => void>();
+
+/** Lets `flushSketch` save the open canvas's drawing before it writes; returns the release. */
+export function holdSketchWriter(file: SketchFile, write: () => void): () => void {
+  const key = sketchKey(file);
+  sketchWriters.set(key, write);
+  return () => {
+    if (sketchWriters.get(key) === write) sketchWriters.delete(key);
+  };
+}
+
+/** Saves the open canvas's drawing as it is right now, if a canvas has it open. */
+export function writeSketch(file: SketchFile): void {
+  sketchWriters.get(sketchKey(file))?.();
+}
+
+const useSubmittingStore = create<{ readonly sketches: ReadonlySet<string> }>(() => ({
+  sketches: new Set(),
+}));
+
+/** Marks a sketch as being handed in; its canvas stays view only until the result is known. */
+export function setSketchSubmitting(file: SketchFile, value: boolean): void {
+  const key = sketchKey(file);
+  useSubmittingStore.setState(({ sketches }) => {
+    const next = new Set(sketches);
+    if (value) next.add(key);
+    else next.delete(key);
+    return { sketches: next };
+  });
+}
+
+export const useSketchSubmitting = (file: SketchFile) =>
+  useSubmittingStore(({ sketches }) => sketches.has(sketchKey(file)));
 
 /**
  * The sketch as saved, or null when there is none yet. `unsaved` includes edits still waiting to
@@ -48,8 +96,9 @@ export async function readSketch(file: SketchFile, unsaved: boolean): Promise<Sk
   return result.value.truncated ? { error: TOO_LARGE } : { contents: result.value.contents };
 }
 
-/** Writes the sketch's pending edits now; false when some stay unsaved. */
+/** Saves the open canvas's drawing and writes it now; false when some of it stays unsaved. */
 export function flushSketch(file: SketchFile): Promise<boolean> {
+  writeSketch(file);
   const slash = file.relativePath.lastIndexOf("/");
   return flushFileSaveFolder({
     environmentId: file.environmentId,

@@ -1,0 +1,282 @@
+import "~/index.css";
+
+import { EnvironmentId, ThreadId, type LearningProblemCanvasView } from "@aprende/contracts";
+import { summarizeCanvasScene } from "@aprende/shared/canvasScene";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { render } from "../../../test/render";
+
+const h = vi.hoisted(() => ({
+  sketch: null as null | { contents: string },
+  saves: [] as Array<string>,
+  problem: null as unknown,
+  saveListener: null as null | ((path: string, pending: boolean, failed?: true) => void),
+}));
+vi.mock(import("./useLearningThread"), () => ({
+  useLearningThread: (() => ({ problems: [h.problem] })) as never,
+}));
+vi.mock(import("../files/fileSaveSessions"), () => ({
+  useFileSaveSession: ((_target: unknown, listener: typeof h.saveListener) => {
+    h.saveListener = listener;
+  }) as never,
+  changeFileSaveSession: (_target: unknown, contents: string) => void h.saves.push(contents),
+  flushFileSaveFolder: (async () => true) as never,
+}));
+vi.mock(import("../files/projectFilesQueryState"), () => ({
+  setProjectFileQueryData: () => {},
+  getOptimisticProjectFileQueryData: () => null,
+}));
+vi.mock(import("./practiceCanvasSketch"), async (original) => ({
+  ...(await original()),
+  readSketch: async () => h.sketch,
+}));
+
+import PracticeCanvasPanel from "./PracticeCanvasPanel";
+import { flushSketch, setSketchSubmitting } from "./practiceCanvasSketch";
+
+const canvas: LearningProblemCanvasView = {
+  background: "grid",
+  sketch: "practice/draw/sketch.excalidraw",
+  elements: [
+    { id: "a", kind: "box", label: "Client", x: 1, y: 1, fixed: true },
+    { id: "b", kind: "box", label: "Server", x: 10, y: 1 },
+    { id: "ab", kind: "arrow", from: "a", to: "b" },
+    // Wider than the panel, so the canvas zooms out to fit it.
+    { id: "note", kind: "text", label: "A note far off", x: 22, y: 15 },
+  ],
+};
+const environmentId = EnvironmentId.make("environment");
+const sketch = { environmentId, cwd: "/notebook", relativePath: canvas.sketch };
+
+interface SceneElement {
+  readonly id: string;
+  readonly type: string;
+  readonly isDeleted: boolean;
+  readonly x: number;
+  readonly y: number;
+  readonly text?: string;
+  readonly points?: ReadonlyArray<readonly [number, number]>;
+  readonly startBinding?: { readonly elementId: string } | null;
+}
+/** Excalidraw's App, which the panel reaches only through its public API. */
+interface App {
+  readonly state: {
+    readonly zoom: { readonly value: number };
+    readonly scrollX: number;
+    readonly scrollY: number;
+    readonly openDialog: unknown;
+    readonly activeTool: { readonly type: string };
+    readonly editingTextElement: unknown;
+    readonly multiElement: unknown;
+    readonly contextMenu: unknown;
+    readonly currentItemFontSize: number;
+  };
+  readonly scene: { readonly getNonDeletedElements: () => ReadonlyArray<SceneElement> };
+}
+function appOf(node: Element): App {
+  const key = Object.keys(node).find((name) => name.startsWith("__reactFiber$"))!;
+  let fiber = (node as never as Record<string, { stateNode?: Partial<App>; return?: unknown }>)[
+    key
+  ];
+  while (fiber) {
+    if (fiber.stateNode?.scene && fiber.stateNode.state?.zoom) return fiber.stateNode as App;
+    fiber = fiber.return as typeof fiber;
+  }
+  throw new Error("Excalidraw did not mount");
+}
+
+/** Opens the canvas on `sketch`, or on the starter, which it saves, when there is none. */
+async function mount(status = "open", sketch: string | null = null) {
+  h.sketch = sketch === null ? null : { contents: sketch };
+  h.saves.length = 0;
+  h.problem = { id: "p1", status, canvas };
+  await page.viewport(1280, 800);
+  const container = document.createElement("div");
+  container.style.cssText = "width:1000px;height:700px;position:fixed;top:0;left:0";
+  await using stack = new AsyncDisposableStack();
+  const screen = stack.use(
+    await render(
+      <PracticeCanvasPanel
+        environmentId={environmentId}
+        canvas={{
+          id: "practice-canvas:p1",
+          kind: "practice-canvas",
+          threadId: ThreadId.make("t"),
+          problemId: "p1",
+        }}
+        cwd="/notebook"
+      />,
+      { container },
+    ),
+  );
+  await vi.waitFor(() => expect(container.querySelector("canvas.interactive")).not.toBeNull());
+  const interactive = container.querySelector<HTMLCanvasElement>("canvas.interactive")!;
+  const app = appOf(interactive);
+  // Wait for the one-time fit, so scene points map to the same place on screen from now on.
+  await vi.waitFor(() => expect(app.state.zoom.value).toBeLessThan(1));
+  const at = (x: number, y: number) => ({
+    x: (x + app.state.scrollX) * app.state.zoom.value,
+    y: (y + app.state.scrollY) * app.state.zoom.value,
+  });
+  const find = (id: string) => app.scene.getNonDeletedElements().find((entry) => entry.id === id);
+  const lastSaved = () => JSON.parse(h.saves.at(-1)!) as { elements: Array<SceneElement> };
+  const environment = stack.move();
+  return {
+    screen,
+    app,
+    find,
+    lastSaved,
+    click: (x: number, y: number) => userEvent.click(interactive, { position: at(x, y) }),
+    drag: (from: readonly [number, number], to: readonly [number, number]) =>
+      userEvent.dragAndDrop(interactive, interactive, {
+        sourcePosition: at(...from),
+        targetPosition: at(...to),
+      }),
+    focus: () => container.querySelector<HTMLElement>(".excalidraw")!.focus(),
+    [Symbol.asyncDispose]: () => environment.disposeAsync(),
+  };
+}
+
+const arrowEnds = (arrow: SceneElement | undefined) =>
+  arrow?.points?.map(([x, y]) => [Math.round(arrow.x + x), Math.round(arrow.y + y)]);
+
+it("saves text still being typed when the page hides and when the canvas closes", async () => {
+  await using canvasPanel = await mount();
+  // The learner's text starts at the starter's size.
+  expect(canvasPanel.app.state.currentItemFontSize).toBe(28);
+  canvasPanel.focus();
+  await userEvent.keyboard("t");
+  await canvasPanel.click(600, 500);
+  await vi.waitFor(() => expect(canvasPanel.app.state.editingTextElement).not.toBeNull());
+  await userEvent.keyboard("my answer");
+  window.dispatchEvent(new Event("pagehide"));
+  expect(h.saves.at(-1)).toContain("my answer");
+
+  await userEvent.keyboard(" in words");
+  await canvasPanel.screen.unmount();
+  expect(h.saves.at(-1)).toContain("my answer in words");
+});
+
+it("saves an arrow still being drawn point by point when the canvas closes", async () => {
+  await using canvasPanel = await mount();
+  canvasPanel.focus();
+  await userEvent.keyboard("a");
+  await canvasPanel.click(500, 400);
+  await canvasPanel.click(600, 450);
+  await canvasPanel.click(700, 400);
+  await vi.waitFor(() => expect(canvasPanel.app.state.multiElement).not.toBeNull());
+  await canvasPanel.screen.unmount();
+  expect(canvasPanel.lastSaved().elements.filter((entry) => entry.type === "arrow")).toHaveLength(
+    2,
+  );
+});
+
+it("puts back a dragged fixed box and the starter arrow it dragged along", async () => {
+  await using canvasPanel = await mount();
+  const starterArrow = arrowEnds(canvasPanel.find("ab"));
+  // A save of the learner's own first, so the snapshot the canvas compares with is a later one.
+  canvasPanel.focus();
+  await userEvent.keyboard("r");
+  await canvasPanel.drag([500, 400], [620, 480]);
+  await vi.waitFor(() => expect(canvasPanel.lastSaved().elements).toHaveLength(7));
+  // And deleted, so its style panel is gone.
+  await userEvent.keyboard("{Delete}");
+  await vi.waitFor(() => expect(canvasPanel.lastSaved().elements).toHaveLength(6));
+
+  // To the right, clear of the style panel that selecting the box opens.
+  await canvasPanel.drag([120, 80], [560, 380]);
+  await vi.waitFor(() => expect(canvasPanel.find("a")).toMatchObject({ x: 40, y: 40 }));
+  expect(arrowEnds(canvasPanel.find("ab"))).toEqual(starterArrow);
+  const saved = canvasPanel.lastSaved().elements.find((entry) => entry.id === "ab");
+  expect(arrowEnds(saved)).toEqual(starterArrow);
+});
+
+it("hands in an untouched drawing after a fixed box was deleted and came back", async () => {
+  await using canvasPanel = await mount();
+  await canvasPanel.click(120, 80);
+  canvasPanel.focus();
+  await userEvent.keyboard("{Delete}");
+  await vi.waitFor(() =>
+    expect(
+      canvasPanel.lastSaved().elements.find((entry) => entry.id === "ab")?.startBinding,
+    ).toEqual(expect.objectContaining({ elementId: "a" })),
+  );
+  const summary = summarizeCanvasScene(canvasPanel.lastSaved(), canvas)!;
+  expect(summary.changed, summary.text).toBe(false);
+});
+
+it("saves nothing while the drawing is handed in or being handed in", async () => {
+  let starter: string;
+  {
+    await using _canvasPanel = await mount();
+    starter = h.saves[0]!;
+  }
+  // Handed in with the fixed box out of place: it stays as handed in.
+  const handedIn = starter.replace(
+    /"id":"a","type":"rectangle","x":40/,
+    '"id":"a","type":"rectangle","x":240',
+  );
+  expect(handedIn).not.toBe(starter);
+  {
+    await using canvasPanel = await mount("submitted", handedIn);
+    await expect.element(page.getByText("View only: this drawing was handed in.")).toBeVisible();
+    await canvasPanel.drag([480, 80], [480, 380]);
+    expect(canvasPanel.find("a")).toMatchObject({ x: 240 });
+    expect(h.saves).toEqual([]);
+  }
+  await using canvasPanel = await mount();
+  const opened = h.saves.length;
+  setSketchSubmitting(sketch, true);
+  using _done = { [Symbol.dispose]: () => setSketchSubmitting(sketch, false) };
+  await expect.element(page.getByText("Sending your drawing…")).toBeVisible();
+  await canvasPanel.drag([480, 80], [480, 380]);
+  expect(canvasPanel.find("b")).toMatchObject({ x: 400, y: 40 });
+  await flushSketch(sketch);
+  expect(h.saves).toHaveLength(opened);
+});
+
+it("keeps Excalidraw's chrome, a dropped file and an oversize save away from the drawing", async () => {
+  await using canvasPanel = await mount();
+  const opened = h.saves.length;
+  canvasPanel.focus();
+  await userEvent.keyboard("?k");
+  expect(canvasPanel.app.state.openDialog).toBeNull();
+  expect(canvasPanel.app.state.activeTool.type).toBe("selection");
+  const menu = new MouseEvent("contextmenu", {
+    bubbles: true,
+    cancelable: true,
+    button: 2,
+    clientX: 500,
+    clientY: 400,
+  });
+  canvasPanel.screen.container.querySelector("canvas.interactive")!.dispatchEvent(menu);
+  expect(menu.defaultPrevented).toBe(true);
+  expect(canvasPanel.app.state.contextMenu).toBeNull();
+
+  const transfer = new DataTransfer();
+  transfer.items.add(new File(["{}"], "other.excalidraw", { type: "application/json" }));
+  const drop = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer });
+  canvasPanel.screen.container.querySelector("canvas.interactive")!.dispatchEvent(drop);
+  expect(drop.defaultPrevented).toBe(true);
+
+  // Over 1 MiB of text: refused, with the file as last saved kept.
+  canvasPanel.focus();
+  await userEvent.keyboard("t");
+  await canvasPanel.click(600, 500);
+  await vi.waitFor(() => expect(canvasPanel.app.state.editingTextElement).not.toBeNull());
+  const textarea = document.querySelector<HTMLTextAreaElement>("textarea.excalidraw-wysiwyg")!;
+  textarea.value = "x".repeat(1024 * 1024);
+  textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByText(/too large to save/)).toBeVisible();
+  expect(h.saves).toHaveLength(opened);
+});
+
+it("says when a save failed until a later one lands", async () => {
+  await using _canvasPanel = await mount();
+  h.saveListener!(canvas.sketch, true, true);
+  await expect.element(page.getByText(/could not be saved/)).toBeVisible();
+  h.saveListener!(canvas.sketch, false);
+  await expect.element(page.getByText(/could not be saved/)).not.toBeInTheDocument();
+});

@@ -9,7 +9,16 @@ import { shouldTypeToFocusComposer } from "../chat/composerFocusRedirect";
 
 const state = vi.hoisted(() => ({
   command: undefined as undefined | ((call: { readonly input: unknown }) => Promise<unknown>),
+  /** Every permission the card reads is refused. */
+  denied: false,
 }));
+vi.mock(import("@effect/atom-react"), async (original) => {
+  const real = await original();
+  return {
+    ...real,
+    useAtomValue: ((atom: never) => (state.denied ? false : real.useAtomValue(atom))) as never,
+  };
+});
 vi.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: (() => (call: { readonly input: unknown }) => state.command!(call)) as never,
 }));
@@ -25,6 +34,7 @@ vi.mock(import("./practiceCanvasSketch"), () => ({
   readSketch: async () => null,
   uploadDrawing: async () => ({ error: "not in this test" }),
   loadPracticeCanvasScene: async () => ({}) as never,
+  setSketchSubmitting: () => {},
 }));
 
 import { ProblemCard } from "./ProblemCard";
@@ -33,6 +43,7 @@ import { offerFirstFocus, withdrawFirstFocus } from "./waitingCardFocus";
 function setup() {
   const command = vi.fn(async (_call: { readonly input: unknown }) => ({ _tag: "Success" }));
   state.command = command;
+  state.denied = false;
   return { command };
 }
 
@@ -317,6 +328,26 @@ it("answers a canvas problem from the canvas, with first focus on Open canvas", 
     .element(screen.getByRole("alert"))
     .toHaveTextContent("Open the canvas and draw your answer first.");
   expect(state.command).not.toHaveBeenCalled();
+});
+
+it("keeps the canvas closed without write access, and gives up without a folder", async () => {
+  setup();
+  state.denied = true;
+  await using screen = await render(
+    <ProblemCard
+      problem={{ ...canvasProblem, id: "draw-denied" }}
+      threadRef={{ environmentId: EnvironmentId.make("environment"), threadId: problem.threadId }}
+      markdownCwd={undefined}
+      onNextProblem={undefined}
+    />,
+  );
+  await expect.element(screen.getByRole("button", { name: "Open canvas" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Give up" }));
+  await vi.waitFor(() =>
+    expect(state.command).toHaveBeenCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ gaveUp: true }) }),
+    ),
+  );
 });
 
 it("shows a handed-in drawing as a picture, not a canvas", async () => {
