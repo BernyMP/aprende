@@ -1,7 +1,11 @@
+import { CANVAS_CELL_PX, starterElementBox } from "@aprende/shared/canvasScene";
 import {
   isBlankStrandPhrase,
   LEARNING_ASSESSMENT_SUMMARY_MAX_CHARS,
+  LEARNING_CANVAS_GRID_CELLS,
   LEARNING_CHECK_TIMEOUT_SECONDS,
+  LEARNING_MAX_CANVAS_ELEMENTS,
+  LEARNING_MAX_CANVAS_LABEL_CHARS,
   LEARNING_MAX_MATCH_ITEMS,
   LEARNING_MAX_MATCH_OPTION_CHARS,
   LEARNING_MAX_MATCH_OPTIONS,
@@ -20,6 +24,8 @@ import {
   type LearningOutlineOp,
   type LearningOutlineTopic,
   type LearningProblemAttempt,
+  type LearningProblemCanvas,
+  type LearningProblemCanvasView,
   type LearningProblemMode,
   type LearningProblemOutcome,
   type LearningProblemTarget,
@@ -365,6 +371,7 @@ export interface ProblemDraft {
   readonly retestOf?: string | undefined;
   readonly planNodeId?: string | undefined;
   readonly workspace?: WorkspaceDraft | undefined;
+  readonly canvas?: LearningProblemCanvas | undefined;
 }
 
 const LEARNING_MAX_PATH_CHARS = 200;
@@ -479,6 +486,91 @@ function matchDraftProblem(match: MatchDraft, targets: ReadonlyArray<string>): s
   return undefined;
 }
 
+const CANVAS_ELEMENT_ID = /^[A-Za-z0-9_-]{1,40}$/;
+const isGridCell = (value: number | undefined, from: number) =>
+  value !== undefined &&
+  Number.isInteger(value) &&
+  value >= from &&
+  value < LEARNING_CANVAS_GRID_CELLS + from;
+
+/** The reason a canvas's starter drawing cannot be shown, or undefined when it is valid. */
+function canvasDraftProblem(canvas: LearningProblemCanvas): string | undefined {
+  const { axes } = canvas;
+  const elements = canvas.elements ?? [];
+  if (axes !== undefined) {
+    if (canvas.background !== "axes") return 'axes only applies to background "axes".';
+    if (
+      [axes.xLabel, axes.yLabel].some(
+        (label) => (label?.length ?? 0) > LEARNING_MAX_CANVAS_LABEL_CHARS,
+      )
+    )
+      return `Keep each axis label to ${LEARNING_MAX_CANVAS_LABEL_CHARS} characters.`;
+    for (const [axis, min, max] of [
+      ["x", axes.xMin, axes.xMax],
+      ["y", axes.yMin, axes.yMax],
+    ] as const)
+      if (
+        (min !== undefined || max !== undefined) &&
+        !(min !== undefined && max !== undefined && Number.isFinite(min + max) && min < max)
+      )
+        return `Give both ${axis}Min and ${axis}Max, with ${axis}Min below ${axis}Max, or neither.`;
+  }
+  if (elements.length > LEARNING_MAX_CANVAS_ELEMENTS)
+    return `Give at most ${LEARNING_MAX_CANVAS_ELEMENTS} starter elements; the learner draws the rest.`;
+  const ids = new Set<string>();
+  for (const element of elements) {
+    if (!CANVAS_ELEMENT_ID.test(element.id))
+      return `Element id "${element.id}" must be 1 to 40 letters, digits, - or _.`;
+    if (ids.has(element.id)) return `Two starter elements share the id "${element.id}".`;
+    ids.add(element.id);
+    if ((element.label?.length ?? 0) > LEARNING_MAX_CANVAS_LABEL_CHARS)
+      return `Keep each label to ${LEARNING_MAX_CANVAS_LABEL_CHARS} characters: it names one thing.`;
+  }
+  const last = LEARNING_CANVAS_GRID_CELLS - 1;
+  for (const element of elements) {
+    const { id, kind } = element;
+    if (kind === "arrow") {
+      if (
+        element.x !== undefined ||
+        element.y !== undefined ||
+        element.w !== undefined ||
+        element.h !== undefined
+      )
+        return `Arrow "${id}" is placed by from and to, so it takes no x, y, w or h.`;
+      if (element.from === undefined || element.to === undefined)
+        return `Arrow "${id}" needs from and to: the ids of the elements it joins, the same id for a loop.`;
+      for (const end of [element.from, element.to]) {
+        const target = elements.find((other) => other.id === end);
+        if (target === undefined || target.kind === "arrow")
+          return `Arrow "${id}" points at "${end}", which is not a box, ellipse, diamond or text of this canvas.`;
+      }
+      continue;
+    }
+    if (element.from !== undefined || element.to !== undefined)
+      return `Only an arrow takes from and to; "${id}" is a ${kind}.`;
+    if (!isGridCell(element.x, 0) || !isGridCell(element.y, 0))
+      return `Element "${id}" needs x and y: whole grid cells from 0 to ${last}.`;
+    if (kind === "text") {
+      if ((element.label?.trim() ?? "") === "")
+        return `Text element "${id}" needs a label: its words.`;
+      if (element.w !== undefined || element.h !== undefined)
+        return `Only a box, ellipse or diamond takes w and h; "${id}" is text.`;
+    } else if (
+      (element.w !== undefined && !isGridCell(element.w, 1)) ||
+      (element.h !== undefined && !isGridCell(element.h, 1))
+    )
+      return `Element "${id}" w and h must be whole grid cells from 1 to ${LEARNING_CANVAS_GRID_CELLS}.`;
+    const box = starterElementBox(element);
+    if (
+      kind !== "text" &&
+      box !== null &&
+      Math.max(box.x + box.width, box.y + box.height) > LEARNING_CANVAS_GRID_CELLS * CANVAS_CELL_PX
+    )
+      return `Element "${id}" runs off the grid: x + w and y + h must be at most ${LEARNING_CANVAS_GRID_CELLS}. Without w and h a box is 4 by 2 cells, an ellipse 3 by 2 and a diamond 3 by 3.`;
+  }
+  return undefined;
+}
+
 /** The reason a problem cannot be shown, or undefined when it is valid. */
 export function problemDraftProblem(
   draft: ProblemDraft,
@@ -507,6 +599,12 @@ export function problemDraftProblem(
       return "A match is answered by its picks, so it takes no parts or workspace.";
     const matchProblem = matchDraftProblem(draft.match, draft.targets);
     if (matchProblem !== undefined) return matchProblem;
+  }
+  if (draft.canvas !== undefined) {
+    if (parts.length > 0 || draft.workspace !== undefined || draft.match !== undefined)
+      return "A canvas problem is answered in its drawing, so it takes no parts, workspace or match.";
+    const canvasProblem = canvasDraftProblem(draft.canvas);
+    if (canvasProblem !== undefined) return canvasProblem;
   }
   const nodeProblem = planNodeIdProblem(draft.planNodeId, planNodeIds);
   if (nodeProblem !== undefined) return nodeProblem;
@@ -541,14 +639,21 @@ export function solutionProblem(
     readonly text?: string | undefined;
     readonly answers?: ReadonlyArray<string> | undefined;
     readonly picks?: ReadonlyArray<number | null> | undefined;
+    readonly canvasImage?: unknown;
     readonly gaveUp: boolean;
   },
   problem: {
     readonly hasWorkspace: boolean;
+    readonly hasCanvas: boolean;
     readonly partCount: number;
     readonly match: { readonly optionCount: number; readonly itemCount: number } | null;
   },
 ): string | undefined {
+  if (problem.hasCanvas)
+    return input.gaveUp || input.canvasImage !== undefined
+      ? undefined
+      : "Draw your answer, or give up.";
+  if (input.canvasImage !== undefined) return "This problem takes no drawing.";
   if (problem.match !== null) {
     if (input.gaveUp) return undefined;
     const picks = input.picks ?? [];
@@ -651,6 +756,7 @@ export interface StoredProblem {
   readonly retestOf: string | null;
   readonly planNodeId: string | null;
   readonly workspace: LearningProblemWorkspace | null;
+  readonly canvas: LearningProblemCanvasView | null;
 }
 
 const MESSAGE_OUTPUT_CHARS = 16_000;
@@ -711,12 +817,23 @@ function describeMatch(
 }
 
 /** The message that hands the learner's work on a problem back to the tutor as their next turn. */
+/**
+ * What the tutor is told of a canvas drawing: the summary read from its file, or that the file was
+ * too large to read, which only a give-up sends. A submit is refused until there is a summary.
+ */
+export type CanvasDrawingReport = { readonly summary: string } | { readonly tooLarge: true };
+
 export function formatSolutionMessage(
   problem: StoredProblem,
   attempt: LearningProblemAttempt,
   hintsUsed: number,
-  check?: LearningCheckRun,
+  /** The check run on submit, and what was read of a canvas drawing. */
+  extras: {
+    readonly check?: LearningCheckRun | undefined;
+    readonly drawing?: CanvasDrawingReport | undefined;
+  } = {},
 ): string {
+  const { check, drawing } = extras;
   const lines = [
     learningSolutionMessageHeader(problem.id),
     `Problem (${problem.mode}): ${problem.statement}`,
@@ -734,7 +851,29 @@ export function formatSolutionMessage(
   const work = attempt.text?.trim();
   const { workspace } = problem;
   let hasAttempt = !attempt.gaveUp;
-  if (problem.parts.length > 0) {
+  if (problem.canvas !== null) {
+    hasAttempt ||= drawing !== undefined || Boolean(work);
+    const soFar = attempt.gaveUp ? " so far" : "";
+    const picture =
+      attempt.drawing === undefined
+        ? `No picture of their drawing${soFar} was sent.`
+        : `Their drawing${soFar} is attached as an image.`;
+    const gaveUp = attempt.gaveUp ? "They gave up. " : "";
+    if (drawing === undefined)
+      lines.push(work ? "They gave up." : "They gave up without an attempt.");
+    else if ("tooLarge" in drawing)
+      lines.push(`${gaveUp}${picture} The drawing's file is over 1 MB, too large to summarise.`);
+    else
+      lines.push(
+        `${gaveUp}${picture} ${
+          attempt.drawing === undefined
+            ? "This summary, read from the drawing's file, gives its labels and connections, not where things are or what a freehand stroke shows:"
+            : "The picture shows the layout; this summary, read from the drawing's file, gives its labels and connections:"
+        }`,
+        drawing.summary,
+      );
+    if (work) lines.push(`What they wrote${soFar}: ${work}`);
+  } else if (problem.parts.length > 0) {
     const answers = problem.parts.map((_, index) => attempt.answers?.[index]?.trim() ?? "");
     const answered = answers.some((answer) => answer.length > 0);
     hasAttempt ||= answered;

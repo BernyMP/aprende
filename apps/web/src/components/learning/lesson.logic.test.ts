@@ -61,6 +61,7 @@ const problem = (
   modelSolution: null,
   workspace: null,
   match: null,
+  canvas: null,
 });
 
 const lesson = (patch: Partial<LearningThreadState>): LearningThreadState => ({
