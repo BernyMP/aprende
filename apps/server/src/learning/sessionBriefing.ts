@@ -165,7 +165,7 @@ function positionLines(input: BriefingInput): Array<string> {
   const before = topics.slice(Math.max(0, index - MAX_TOPICS_BEFORE), index);
   if (before.length > 0)
     lines.push(
-      `Before it: ${before.map((entry) => `${quote(entry.title, CLIP.listTitle)} (${STATUS[entry.status]})`).join(", ")}`,
+      `Before it: ${before.map((entry) => `${quote(entry.title, CLIP.listTitle)} (${entry.status === "todo" && entry.lessons > 0 ? "in progress" : STATUS[entry.status]})`).join(", ")}`,
     );
   const next = topics[index + 1];
   if (next !== undefined) lines.push(`Next: ${quote(next.title, CLIP.listTitle)}`);

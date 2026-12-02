@@ -143,7 +143,7 @@ function GoalForm(props: {
 
   return (
     <form
-      className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 sm:px-6"
+      className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-1.5 text-sm sm:px-6"
       aria-label="Notebook goal"
       noValidate
       onKeyDown={(event) => {
@@ -184,30 +184,32 @@ function GoalForm(props: {
           onChange={(event) => setGoalText(event.target.value)}
         />
       </div>
-      <label htmlFor={kindId} className="whitespace-nowrap text-muted-foreground">
-        What it is for
-      </label>
-      <div className="w-full sm:w-48">
-        <Select
-          value={goalKind}
-          onValueChange={(next) => {
-            if (typeof next === "string") setGoalKind(next);
-          }}
-        >
-          <SelectTrigger id={kindId} size="sm">
-            <SelectValue>{kindLabel}</SelectValue>
-          </SelectTrigger>
-          <SelectPopup align="start" alignItemWithTrigger={false}>
-            <SelectItem hideIndicator value={FROM_PROFILE}>
-              As in my profile
-            </SelectItem>
-            {Object.entries(GOAL_KIND_LABEL).map(([kind, label]) => (
-              <SelectItem key={kind} hideIndicator value={kind}>
-                {label}
+      <div className="flex w-full items-center gap-2 sm:w-auto">
+        <label htmlFor={kindId} className="whitespace-nowrap text-muted-foreground">
+          What it is for
+        </label>
+        <div className="min-w-0 flex-1 sm:w-48 sm:flex-none">
+          <Select
+            value={goalKind}
+            onValueChange={(next) => {
+              if (typeof next === "string") setGoalKind(next);
+            }}
+          >
+            <SelectTrigger id={kindId} size="sm">
+              <SelectValue>{kindLabel}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="start" alignItemWithTrigger={false}>
+              <SelectItem hideIndicator value={FROM_PROFILE}>
+                As in my profile
               </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
+              {Object.entries(GOAL_KIND_LABEL).map(([kind, label]) => (
+                <SelectItem key={kind} hideIndicator value={kind}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        </div>
       </div>
       <label className="flex items-center gap-2 whitespace-nowrap text-muted-foreground">
         Exam date
@@ -220,6 +222,8 @@ function GoalForm(props: {
             setExamDate(event.target.value);
             setHalfDate(false);
           }}
+          // Clearing a half-typed date leaves the value empty, so no change event comes.
+          onKeyDown={() => setHalfDate(false)}
         />
       </label>
       <span className="flex gap-1">

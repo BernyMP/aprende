@@ -53,4 +53,9 @@ it("cancels on Escape, back to the button that opened it, and never saves half a
   await screen.getByRole("button", { name: "Save" }).click();
   await expect.element(screen.getByText("Finish the exam date or clear it.")).toBeVisible();
   expect(onSave).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByLabelText("Exam date"));
+  await userEvent.keyboard("{Backspace}");
+  await expect
+    .element(screen.getByText("Finish the exam date or clear it."))
+    .not.toBeInTheDocument();
 });

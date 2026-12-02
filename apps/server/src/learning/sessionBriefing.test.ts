@@ -100,6 +100,15 @@ describe("sessionBriefing", () => {
         "This is no substitute for measuring: it is what was recorded, not what they hold today. Measure as usual before you teach; known and learned topics are claims, not checks.",
       ].join("\n"),
     );
+    // A to-do topic with lessons reads as the notebook page shows it.
+    expect(
+      sessionBriefing({
+        ...base,
+        topics: topics.map((topic) =>
+          topic.id === "t-maps" ? { ...topic, status: "todo" as const } : topic,
+        ),
+      }),
+    ).toContain("“Matrices as linear maps” (in progress)");
   });
 
   it.each([
