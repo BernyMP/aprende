@@ -493,12 +493,37 @@ const isGridCell = (value: number | undefined, from: number) =>
   value >= from &&
   value < LEARNING_CANVAS_GRID_CELLS + from;
 
+/**
+ * The draft with what its canvas cannot show dropped rather than refused, since neither changes the
+ * drawing: axes on a background that is not axes, and a size on text, which sizes to its words.
+ */
+export function problemAsMeant(draft: ProblemDraft): ProblemDraft {
+  const { canvas } = draft;
+  if (canvas === undefined) return draft;
+  const { axes, elements, ...rest } = canvas;
+  return {
+    ...draft,
+    canvas: {
+      ...rest,
+      ...(axes !== undefined && canvas.background === "axes" ? { axes } : {}),
+      ...(elements === undefined
+        ? {}
+        : {
+            elements: elements.map((element) => {
+              if (element.kind !== "text") return element;
+              const { w: _w, h: _h, ...text } = element;
+              return text;
+            }),
+          }),
+    },
+  };
+}
+
 /** The reason a canvas's starter drawing cannot be shown, or undefined when it is valid. */
 function canvasDraftProblem(canvas: LearningProblemCanvas): string | undefined {
   const { axes } = canvas;
   const elements = canvas.elements ?? [];
   if (axes !== undefined) {
-    if (canvas.background !== "axes") return 'axes only applies to background "axes".';
     if (
       [axes.xLabel, axes.yLabel].some(
         (label) => (label?.length ?? 0) > LEARNING_MAX_CANVAS_LABEL_CHARS,
@@ -553,8 +578,6 @@ function canvasDraftProblem(canvas: LearningProblemCanvas): string | undefined {
     if (kind === "text") {
       if ((element.label?.trim() ?? "") === "")
         return `Text element "${id}" needs a label: its words.`;
-      if (element.w !== undefined || element.h !== undefined)
-        return `Only a box, ellipse or diamond takes w and h; "${id}" is text.`;
     } else if (
       (element.w !== undefined && !isGridCell(element.w, 1)) ||
       (element.h !== undefined && !isGridCell(element.h, 1))
@@ -912,7 +935,7 @@ export function formatSolutionMessage(
   lines.push(
     problem.parts.length > 0
       ? "Judge each part against your model solution, then call conclude_problem with a verdict that gives each part its own line."
-      : drawing !== undefined
+      : drawing !== undefined && (!("tooLarge" in drawing) || attempt.drawing !== undefined)
         ? "Judge its structure and labels against your model solution, not its neatness, then call conclude_problem."
         : "Judge it against your model solution, then call conclude_problem.",
   );

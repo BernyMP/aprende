@@ -1898,12 +1898,25 @@ it.effect("makes a canvas problem's folder at pose time, keeping it only once sa
     const sent = yield* Ref.make<ReadonlyArray<string>>([]);
     yield* Effect.gen(function* () {
       const learning = yield* LearningService.LearningService;
-      const { problemId } = yield* learning.poseProblem(threadId, canvasProblem);
+      const note = { id: "note", kind: "text" as const, label: "Reads", x: 2, y: 6 };
+      // Axes on a grid and a size on text are dropped, not refused: neither changes the drawing.
+      const { problemId } = yield* learning.poseProblem(threadId, {
+        ...canvasProblem,
+        canvas: {
+          ...canvasProblem.canvas,
+          axes: { xMin: 0, xMax: 24 },
+          elements: [...canvasProblem.canvas.elements, { ...note, w: 3, h: 1 }],
+        },
+      });
       const canvas = (yield* learning.getThreadState(threadId)).problems[0]!.canvas!;
       assert.match(canvas.sketch, /^practice\/read-through-cache-[0-9a-f]{8}\/sketch\.excalidraw$/);
       assert.deepEqual(
         { ...canvas, sketch: undefined },
-        { ...canvasProblem.canvas, sketch: undefined },
+        {
+          ...canvasProblem.canvas,
+          elements: [...canvasProblem.canvas.elements, note],
+          sketch: undefined,
+        },
       );
       // The learner's client writes the sketch; the server only makes its folder.
       const folder = path.join(root, path.dirname(canvas.sketch));
@@ -2009,7 +2022,7 @@ it.effect("hands the tutor the learner's drawing and a summary of it, once there
       assert.equal(learningSolutionMessageProblemId(text!), problemId);
       assert.include(
         text!,
-        `The picture shows the layout; this summary, read from the drawing's file, gives its labels and connections:\n2 boxes, 1 ellipse, 1 arrow\nFrom the starter:\n- box "Server"\n- box "Database"\n- arrow "Server" -> "Database"\nAdded by the learner:\n- ellipse "Cache"\nWhat they wrote: Reads stop at the cache.`,
+        `The picture shows the layout; this summary, read from the drawing itself, gives its labels and connections:\n2 boxes, 1 ellipse, 1 arrow\nFrom the starter:\n- box "Server"\n- box "Database"\n- arrow "Server" -> "Database"\nAdded by the learner:\n- ellipse "Cache"\nWhat they wrote: Reads stop at the cache.`,
       );
       const [[claimed]] = (yield* Ref.get(sentAttachments)) as [[ChatImageAttachment]];
       assert.equal(claimed.mimeType, "image/png");

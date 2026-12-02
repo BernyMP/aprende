@@ -108,6 +108,7 @@ import {
   planProblem,
   practiceFolderName,
   predictFirstProblem,
+  problemAsMeant,
   problemDraftProblem,
   questionDraftProblem,
   shuffleMatch,
@@ -1735,7 +1736,8 @@ export const layer = Layer.effect(
 
     const poseProblem: LearningService["Service"]["poseProblem"] = Effect.fn(
       "LearningService.poseProblem",
-    )(function* (threadId, draft) {
+    )(function* (threadId, posed) {
+      const draft = problemAsMeant(posed);
       const plan = yield* readPlan(threadId).pipe(
         Effect.mapError(dbError("Could not read the plan.")),
       );
