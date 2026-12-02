@@ -350,6 +350,73 @@ describe("summarizeCanvasScene", () => {
         '- arrow "Client" -> "Retry"',
       ],
       [
+        "beside a text, not on it",
+        [
+          drawn([
+            [120, 80],
+            [135, 450],
+          ]),
+          element({ id: "mark", type: "text", text: "?", x: 140, y: 440, width: 20, height: 20 }),
+        ],
+        '- arrow "Client" -> (unattached)',
+      ],
+      [
+        // P drawn joined to Q, then all of it turned half round about their middle, (260, 640).
+        "turned half round with what it joins",
+        [
+          ...shape("p", "rectangle", "P", { x: 320, y: 600, angle: Math.PI }),
+          ...shape("q", "rectangle", "Q", { x: 40, y: 600, angle: Math.PI }),
+          arrow("drawn", null, null, {
+            x: 120,
+            y: 640,
+            points: [
+              [0, 0],
+              [280, 0],
+            ],
+            angle: Math.PI,
+          }),
+        ],
+        '- arrow "P" -> "Q"',
+      ],
+      [
+        // Drawn from A to B, then turned upright about its middle: it ends above and below.
+        "turned off the boxes it was drawn between",
+        [
+          ...shape("a", "rectangle", "A", { x: 40, y: 800 }),
+          ...shape("b", "rectangle", "B", { x: 320, y: 800 }),
+          arrow("drawn", null, null, {
+            x: 120,
+            y: 840,
+            points: [
+              [0, 0],
+              [280, 0],
+            ],
+            angle: Math.PI / 2,
+          }),
+        ],
+        "- arrow (unattached) -> (unattached)",
+      ],
+      [
+        // Its points span 600..800 x 1000..1300; turned a quarter about (700, 1150), it runs from
+        // (850, 1050) to (650, 1250).
+        "a bent arrow turned about the middle of its points",
+        [
+          ...shape("r", "rectangle", "R", { x: 830, y: 1030, width: 40, height: 40 }),
+          ...shape("s", "rectangle", "S", { x: 630, y: 1230, width: 40, height: 40 }),
+          arrow("drawn", null, null, {
+            x: 600,
+            y: 1000,
+            points: [
+              [0, 0],
+              [0, 300],
+              [200, 200],
+            ],
+            angle: Math.PI / 2,
+          }),
+        ],
+        '- arrow "R" -> "S"',
+      ],
+      [
         "not an axis label",
         [
           drawn([

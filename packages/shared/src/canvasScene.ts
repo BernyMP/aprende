@@ -65,14 +65,30 @@ const oneLine = (text: string) => {
 const finite = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
-function readPoints(raw: unknown, x: number | null, y: number | null): ReadonlyArray<Point> {
-  const points = field(raw, "points");
-  if (x === null || y === null || !Array.isArray(points)) return [];
-  return points.flatMap((point) =>
+/** A line's points where Excalidraw draws them: turned by its angle about their middle. */
+function readPoints(
+  raw: unknown,
+  x: number | null,
+  y: number | null,
+  angle: number,
+): ReadonlyArray<Point> {
+  const listed = field(raw, "points");
+  if (x === null || y === null || !Array.isArray(listed)) return [];
+  const points = listed.flatMap((point) =>
     Array.isArray(point) && finite(point[0]) && finite(point[1])
       ? [[x + point[0], y + point[1]] as const]
       : [],
   );
+  const xs = points.map(([px]) => px);
+  const ys = points.map(([, py]) => py);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return points.map(([px, py]) => [
+    (px - cx) * cos - (py - cy) * sin + cx,
+    (px - cx) * sin + (py - cy) * cos + cy,
+  ]);
 }
 
 function readElement(raw: unknown): Element | null {
@@ -81,6 +97,7 @@ function readElement(raw: unknown): Element | null {
   const bound = field(raw, "boundElements");
   const x = numberField(raw, "x");
   const y = numberField(raw, "y");
+  const angle = numberField(raw, "angle") ?? 0;
   return {
     ...core.value,
     // `text` is wrapped to the shape's width; `originalText` is what was typed.
@@ -100,8 +117,8 @@ function readElement(raw: unknown): Element | null {
     y,
     width: numberField(raw, "width"),
     height: numberField(raw, "height"),
-    angle: numberField(raw, "angle") ?? 0,
-    points: readPoints(raw, x, y),
+    angle,
+    points: readPoints(raw, x, y, angle),
   };
 }
 
@@ -168,7 +185,8 @@ const plural = (count: number, kind: string) =>
   `${count} ${kind}${count === 1 ? "" : kind.endsWith("x") ? "es" : "s"}`;
 const MOVE_TOLERANCE_PX = CANVAS_CELL_PX / 4;
 
-// What an arrow can join, and how far off its outline an end still counts as on it.
+// What an arrow can join, and how far off a shape's outline an end still counts as on it. A
+// text has none: learners write labels beside arrows.
 const JOINABLE_TYPES = new Set(["rectangle", "ellipse", "diamond", "text"]);
 const JOIN_MARGIN_PX = MOVE_TOLERANCE_PX;
 
@@ -176,12 +194,13 @@ const JOIN_MARGIN_PX = MOVE_TOLERANCE_PX;
 function covers(element: Element, [px, py]: Point): boolean {
   const { x, y, width, height } = element;
   if (x === null || y === null || width === null || height === null) return false;
+  const margin = element.type === "text" ? 0 : JOIN_MARGIN_PX;
   const cx = x + width / 2;
   const cy = y + height / 2;
   const cos = Math.cos(element.angle);
   const sin = Math.sin(element.angle);
-  const dx = Math.abs((px - cx) * cos + (py - cy) * sin) / (Math.abs(width) / 2 + JOIN_MARGIN_PX);
-  const dy = Math.abs((py - cy) * cos - (px - cx) * sin) / (Math.abs(height) / 2 + JOIN_MARGIN_PX);
+  const dx = Math.abs((px - cx) * cos + (py - cy) * sin) / (Math.abs(width) / 2 + margin);
+  const dy = Math.abs((py - cy) * cos - (px - cx) * sin) / (Math.abs(height) / 2 + margin);
   if (element.type === "ellipse") return dx * dx + dy * dy <= 1;
   if (element.type === "diamond") return dx + dy <= 1;
   return dx <= 1 && dy <= 1;
