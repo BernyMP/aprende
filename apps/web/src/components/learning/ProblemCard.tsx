@@ -46,6 +46,9 @@ interface WorkDraft {
 
 // The timeline unmounts rows scrolled out of view; keep unsent work until it is submitted.
 const workDrafts = new Map<string, WorkDraft>();
+// Matches graded while focus was in their card; the graded outcome takes focus when it mounts,
+// since the open card it was in, Submit included, goes away.
+const focusOutcome = new Set<string>();
 // And keep the last check run of each problem, for the same reason.
 const lastRuns = new Map<string, LearningCheckRun>();
 
@@ -64,6 +67,7 @@ export function ProblemCard(props: {
         problem.status === "skipped" && "opacity-60",
       )}
       aria-label="Practice problem"
+      data-problem={problem.id}
     >
       <div className="flex items-center gap-2">
         <p className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
@@ -378,6 +382,12 @@ function OpenProblem(props: {
         : draft.text.trim().length > 0;
   const submit = async (gaveUp: boolean) => {
     if (pending) return;
+    // Before Submit disables and drops focus; the graded view can arrive before the result.
+    if (
+      match !== null &&
+      document.activeElement?.closest(`[data-problem="${CSS.escape(problem.id)}"]`)
+    )
+      focusOutcome.add(problem.id);
     setPending(true);
     if (!gaveUp && !(await saveWorkspace(props.threadRef, props.markdownCwd, problem.workspace))) {
       setPending(false);
@@ -399,8 +409,10 @@ function OpenProblem(props: {
               : {}),
       },
     });
-    if (result._tag === "Failure") setPending(false);
-    else workDrafts.delete(problem.id);
+    if (result._tag === "Failure") {
+      focusOutcome.delete(problem.id);
+      setPending(false);
+    } else workDrafts.delete(problem.id);
   };
 
   const hintsLeft = problem.hintCount - problem.hintsUsed;
@@ -532,7 +544,14 @@ function ConcludedProblem(props: {
   return (
     <div className="mt-3 flex flex-col gap-3 text-sm">
       {graded ? (
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+        <div
+          ref={(element) => {
+            if (element !== null && focusOutcome.delete(problem.id))
+              element.focus({ preventScroll: true });
+          }}
+          tabIndex={-1}
+          className="flex flex-wrap items-center gap-x-2.5 gap-y-1 outline-none"
+        >
           {badge}
           <span className="font-semibold">
             <LabelMarkdown text={conclusion.verdict} />

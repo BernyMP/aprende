@@ -134,6 +134,21 @@ it("asks one item at a time on a narrow card, then reviews the picks", async () 
   await expect.element(first).toBeVisible();
   await expect.element(submit).toBeDisabled();
 
+  // A held key repeats: the repeats neither pick nor press, or one press would answer every item.
+  const held = (key: string) =>
+    first
+      .getByRole("radio", { name: "In the cloud" })
+      .element()
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true }),
+      );
+  (first.getByRole("radio", { name: "In the cloud" }).element() as HTMLElement).focus();
+  expect(held("2")).toBe(false);
+  expect(held("Enter")).toBe(false);
+  await expect
+    .element(first.getByRole("radio", { name: "Of the cloud" }))
+    .toHaveAttribute("aria-checked", "false");
+
   // A pick moves on with focus on the next item's choices, where a number key picks: on a
   // plain element, the chat's type-to-focus would take the digit.
   await first.getByRole("radio", { name: "Of the cloud" }).click();
@@ -175,4 +190,44 @@ it("keeps focus on the same item when the card crosses the grid's width", async 
   screen.container.style.width = "720px";
   await expect.element(second.getByRole("radio", { name: "In the cloud" })).toHaveFocus();
   await expect.element(screen.getByText("Answer 1 more to submit")).toBeVisible();
+});
+
+it("keeps focus in the card when a submit from the keyboard grades the match", async () => {
+  setup();
+  const id = "submit-focus";
+  const container = document.createElement("div");
+  container.style.width = "720px";
+  const card = (view: LearningProblemView) => (
+    <ProblemCard
+      problem={view}
+      threadRef={{ environmentId: EnvironmentId.make("environment"), threadId: problem.threadId }}
+      markdownCwd={undefined}
+      onNextProblem={undefined}
+    />
+  );
+  await using screen = await render(card({ ...problem, id }), { container });
+  await screen.getByRole("radio", { name: "In the cloud" }).first().click();
+  await screen.getByRole("radio", { name: "I don't know" }).last().click();
+  (screen.getByRole("button", { name: "Submit" }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+
+  // The app grades a match at once; the open card, and the focused Submit with it, goes away.
+  await screen.rerender(
+    card({
+      ...problem,
+      id,
+      status: "concluded",
+      attempt: { gaveUp: false, picks: [0, null] } as never,
+      conclusion: { outcome: "partial", verdict: "1 of 2 right.", retest: false } as never,
+      match: {
+        options: problem.match!.options,
+        items: [
+          { ...problem.match!.items[0]!, answer: 0, correct: true },
+          { ...problem.match!.items[1]!, answer: 1, correct: false },
+        ],
+      },
+    }),
+  );
+  await expect.element(screen.getByText("1 of 2 right.")).toBeVisible();
+  expect(screen.container.contains(document.activeElement)).toBe(true);
 });

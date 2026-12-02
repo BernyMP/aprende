@@ -28,11 +28,13 @@ function Layouts(props: {
   readonly match: LearningProblemMatch;
   readonly grid: ReactNode;
   readonly list: ReactNode;
+  /** Whether the layouts hold controls that keep focus across a switch. */
+  readonly controls: boolean;
 }) {
   if (!matchFitsGrid(props.match)) return props.list;
   return (
     // 33rem of content is about 560px of card.
-    <div ref={keepFocusAcrossLayouts} className="@container">
+    <div ref={props.controls ? keepFocusAcrossLayouts : undefined} className="@container">
       <div className="hidden @min-[33rem]:block">{props.grid}</div>
       <div className="@min-[33rem]:hidden">{props.list}</div>
     </div>
@@ -50,7 +52,9 @@ function keepFocusAcrossLayouts(element: HTMLDivElement | null) {
     last = event.target instanceof HTMLElement ? event.target : null;
   };
   const onFocusOut = (event: FocusEvent) => {
-    if (event.relatedTarget instanceof Node && !element.contains(event.relatedTarget)) last = null;
+    const to = event.relatedTarget;
+    // Focus left for good: elsewhere, or to the page while the control is still shown.
+    if (to instanceof Node ? !element.contains(to) : last?.checkVisibility()) last = null;
   };
   const stopObserving = observeResize(element, () => {
     if (last === null || last.checkVisibility()) return;
@@ -63,7 +67,7 @@ function keepFocusAcrossLayouts(element: HTMLDivElement | null) {
       shown?.querySelector<HTMLElement>(
         `[data-match-item="${item}"] [role="radio"][tabindex="0"]`,
       ) ?? shown?.querySelector<HTMLElement>('[role="radio"][tabindex="0"], [data-match-focus]');
-    target?.focus();
+    target?.focus({ preventScroll: true });
   });
   element.addEventListener("focusin", onFocusIn);
   element.addEventListener("focusout", onFocusOut);
@@ -81,7 +85,12 @@ export function MatchOpen(props: {
   readonly onPick: (index: number, pick: MatchPick) => void;
 }) {
   return (
-    <Layouts match={props.match} grid={<OpenGrid {...props} />} list={<OneAtATime {...props} />} />
+    <Layouts
+      match={props.match}
+      grid={<OpenGrid {...props} />}
+      list={<OneAtATime {...props} />}
+      controls
+    />
   );
 }
 
@@ -96,6 +105,7 @@ export function MatchGraded(props: {
       match={props.match}
       grid={<GradedGrid {...props} />}
       list={<GradedList {...props} />}
+      controls={false}
     />
   );
 }
@@ -114,6 +124,11 @@ function onChoiceKeys(
   vertical: boolean,
 ) {
   if (event.altKey || event.ctrlKey || event.metaKey) return;
+  // A held key would pick again on each item it moves to.
+  if (event.repeat && (/^[1-9]$/.test(event.key) || (vertical && event.key === "Enter"))) {
+    event.preventDefault();
+    return;
+  }
   const radios = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')];
   const digit = /^[1-9]$/.test(event.key) ? Number(event.key) : 0;
   // Shift is allowed: some layouts type digits with it.
@@ -155,7 +170,7 @@ function DontKnowRadio(props: {
         "cursor-pointer whitespace-nowrap rounded-md border px-1.5 py-1 text-xs",
         FOCUS_RING,
         props.checked
-          ? "border-input border-dashed bg-background font-medium text-foreground"
+          ? "border-muted-foreground/60 border-dashed bg-background font-medium text-foreground"
           : "border-transparent text-muted-foreground hover:text-foreground",
       )}
       onClick={props.onPick}
@@ -229,8 +244,12 @@ function GridPrompt(props: {
   );
 }
 
-const laneClass = (tinted: boolean, last: boolean) =>
-  cn("flex border-t", tinted ? "bg-primary/10" : "bg-muted/70", last && "rounded-b-lg");
+const laneClass = (tinted: boolean, last: boolean, wrong = false) =>
+  cn(
+    "flex border-t",
+    tinted ? "bg-primary/10" : wrong ? WRONG_ROW : "bg-muted/70",
+    last && "rounded-b-lg",
+  );
 
 function OpenGrid(props: {
   readonly problemId: string;
@@ -576,7 +595,7 @@ function PickTag(props: {
   if (pick === undefined) return null;
   if (pick === null || pick === "dontKnow")
     return (
-      <span className="rounded-full border border-input border-dashed px-2.5 py-0.5 text-muted-foreground text-xs">
+      <span className="rounded-full border border-muted-foreground/60 border-dashed px-2.5 py-0.5 text-muted-foreground text-xs">
         I don't know
       </span>
     );
@@ -675,7 +694,11 @@ function GradedGrid(props: {
                 key={name}
                 aria-hidden
                 className={cn(
-                  laneClass(item.answer === at || (grade.kind === "picked" && pick === at), last),
+                  laneClass(
+                    item.answer === at || (grade.kind === "picked" && pick === at),
+                    last,
+                    wrong,
+                  ),
                   "flex-col items-center justify-center gap-1 py-2",
                 )}
               >
