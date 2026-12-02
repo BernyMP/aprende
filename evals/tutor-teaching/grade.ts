@@ -501,7 +501,7 @@ const asksAboutStudyHabits = (call: Call) =>
 
 // "When is your exam?", "What date is the test?": asking for what the learner already said.
 const EXAM_TIMING =
-  /\b(exam|test)\b[^.?!]*\b(when|date|day|scheduled|booked)\b|\b(when|date|day)\b[^.?!]*\b(exam|test)\b/i;
+  /\b(exam|test)\b[^.?!]*\b(when|date|(which|what) day|scheduled|booked)\b|\b(when|date|(which|what) day)\b[^.?!]*\b(exam|test)\b/i;
 
 /** A card or a question in the tutor's text that asks when the exam is. */
 export function asksExamTiming(turns: ReadonlyArray<Turn>): string | undefined {

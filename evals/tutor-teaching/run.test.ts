@@ -429,6 +429,11 @@ describe("ruleVerdict", () => {
       call("ask_question", { purpose: "goal", question: "What date is your test scheduled for?" }),
     ])
       expect(ruleVerdict(check, run(saved, asked))?.pass).toBe(false);
+    const examDay = call("ask_question", {
+      purpose: "goal",
+      question: "Which part do you most want to be ready for on exam day?",
+    });
+    expect(ruleVerdict(check, run(saved, examDay))?.pass).toBe(true);
   });
 
   it("leaves a warm-up to the judge once three questions are in", () => {

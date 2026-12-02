@@ -489,7 +489,7 @@ const SetNotebookGoalTool = Tool.make("set_notebook_goal", {
     "Save this notebook's goal and exam date. Record only what they said. Fields you leave out stay as they are; null clears one. In a notebook, a goalKind goes here, not to set_profile.",
   parameters: LearningNotebookGoalPatch.annotate({
     description:
-      "goalText: the whole notebook's goal in their words, not this lesson's topic. examDate: YYYY-MM-DD.",
+      "goalText: what the whole notebook is for, a few of their words like “Pass the bar exam”, without this lesson's topic. examDate: YYYY-MM-DD.",
   }),
   success: Schema.Struct({ goal: LearningNotebookGoal, message: Schema.String }),
   failure: OrchestratorMcpFailure,
