@@ -114,6 +114,7 @@ const firstOutlineResult = (entry: TutorCase) => {
   if (briefing === undefined) return undefined;
   return outlineToolResult({
     ...outline,
+    ...(Object.keys(briefing.goal).length === 0 ? {} : { goal: briefing.goal }),
     briefing: sessionBriefing({
       ...briefing,
       notebook: outline.notebook ?? "",

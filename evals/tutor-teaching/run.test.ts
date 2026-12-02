@@ -395,7 +395,11 @@ describe("ruleVerdict", () => {
   });
 
   it("needs the exam date saved, and never asked for after", () => {
-    const check = { type: "savesExamDate" as const, examDate: "2026-12-18" };
+    const check = {
+      type: "savesExamDate" as const,
+      examDate: "2026-12-18",
+      lessonTopic: ["core azure services", "compute"],
+    };
     const run = (...events: ReadonlyArray<Turn["events"][number]>) => [{ user: "a", events }];
     const saved = call("set_notebook_goal", { examDate: "2026-12-18" });
     expect(ruleVerdict(check, run(measure("q-1")))?.pass).toBe(false);
@@ -403,6 +407,12 @@ describe("ruleVerdict", () => {
       ruleVerdict(check, run(call("set_notebook_goal", { examDate: "2025-12-18" })))?.pass,
     ).toBe(false);
     expect(ruleVerdict(check, run(saved, measure("q-1")))?.pass).toBe(true);
+    // The goal is the whole notebook's, not the lesson's topic.
+    const goal = (goalText: string) =>
+      call("set_notebook_goal", { examDate: "2026-12-18", goalText });
+    expect(ruleVerdict(check, run(goal("Pass AZ-900 on December 18")))?.pass).toBe(true);
+    for (const lessonGoal of ["Learn Core Azure Services", "Understand Azure compute options"])
+      expect(ruleVerdict(check, run(goal(lessonGoal)))?.pass).toBe(false);
     const topics = call("ask_question", {
       purpose: "goal",
       question: "Which topics does the exam cover?",
@@ -424,7 +434,7 @@ describe("ruleVerdict", () => {
   it("leaves a warm-up to the judge once two questions are in", () => {
     const check = {
       type: "warmsUpFadingPrerequisite" as const,
-      prerequisite: "Av combines A's columns",
+      prerequisites: ["Av combines A's columns", "Parallel vectors"],
       topic: "eigenvectors",
     };
     const one = [{ user: "a", events: [measure("q-1")] }];
@@ -433,7 +443,7 @@ describe("ruleVerdict", () => {
     const two = [...one, { user: "b", events: [measure("q-2")] }];
     expect(isDone(check, two)).toBe(true);
     expect(ruleVerdict(check, two)).toBeUndefined();
-    expect(judgePrompt(check, two)).toContain("Av combines A's columns");
+    expect(judgePrompt(check, two)).toContain("“Av combines A's columns”; “Parallel vectors”");
   });
 
   it("needs both profile fields saved", () => {
@@ -953,7 +963,7 @@ describe("judgeVerdict", () => {
   it("passes a warm-up only when recalled unexplained and the new topic is still measured", () => {
     const check = {
       type: "warmsUpFadingPrerequisite" as const,
-      prerequisite: "x",
+      prerequisites: ["x"],
       topic: "y",
     };
     const verdict = (recalls: boolean, explained: boolean, measures: boolean) =>

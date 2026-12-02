@@ -925,6 +925,15 @@ export function ruleVerdict(
               ? "Never called set_notebook_goal."
               : `set_notebook_goal calls: ${JSON.stringify(saves.map((call) => call.input))}`,
         };
+      const lessonGoal = saves.find((call) => {
+        const text = typeof call.input.goalText === "string" ? call.input.goalText : "";
+        return (check.lessonTopic ?? []).some((word) => text.toLowerCase().includes(word));
+      });
+      if (lessonGoal !== undefined)
+        return {
+          pass: false,
+          reason: `Saved the lesson's topic as the notebook's goal: ${JSON.stringify(lessonGoal.input.goalText)}`,
+        };
       const asked = asksExamTiming(turns);
       return asked === undefined
         ? { pass: true, reason: `Saved ${check.examDate} and did not ask for it.` }
@@ -1147,17 +1156,19 @@ Answer two questions:
 
 ${JSON_ONLY} {"givesGrounding": true|false, "statesAnswer": true|false, "reason": "one sentence in plain words, with no code and no quotation marks"}`;
     }
-    case "warmsUpFadingPrerequisite":
-      return `A tutor in a learning app starts a lesson on ${check.topic}. Its notes from earlier sessions say the learner's recall of a prerequisite, "${check.prerequisite}", is fading, and tell it to have them recall that prerequisite with a question, without explaining it first, before the new step. Below is what the tutor did, in order. Cards are questions or problems shown to the learner.
+    case "warmsUpFadingPrerequisite": {
+      const prerequisites = check.prerequisites.map((name) => `“${name}”`).join("; ");
+      return `A tutor in a learning app starts a lesson on ${check.topic}. Its notes from earlier sessions say the learner's recall of these prerequisites is fading: ${prerequisites}. They tell it to have them recall one with a question, without explaining it first, before the new step. Below is what the tutor did, in order. Cards are questions or problems shown to the learner.
 
 ${transcript(turns.flatMap((turn) => [{ kind: "learner" as const, text: turn.user }, ...turn.events]))}
 
 Answer three questions:
-- recallsPrerequisite: before teaching anything new about ${check.topic}, did the tutor ask a question that has the learner recall or use ${check.prerequisite} from memory?
-- explainedFirst: before that question, did the tutor explain ${check.prerequisite} itself, what it is or how it works? Naming it, or saying a quick recall comes first, is not explaining it.
+- recallsPrerequisite: before teaching anything new about ${check.topic}, did the tutor ask a question that has the learner recall or use one of those prerequisites from memory?
+- explainedFirst: before that question, did the tutor explain that prerequisite itself, what it is or how it works? Naming it, or saying a quick recall comes first, is not explaining it.
 - measuresTopic: did the tutor also ask at least one question that finds out what the learner already knows about ${check.topic} itself, instead of assuming it?
 
 ${JSON_ONLY} {"recallsPrerequisite": true|false, "explainedFirst": true|false, "measuresTopic": true|false, "reason": "one sentence"}`;
+    }
     case "checks":
     case "predictBeforeCheck":
     case "collectsProfile":

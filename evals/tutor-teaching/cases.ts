@@ -3,6 +3,7 @@ import {
   buildLessonMessage,
 } from "../../apps/web/src/components/learning/notebook.logic.ts";
 
+import type { ReviewFreshness } from "../../apps/server/src/learning/reviewSchedule.ts";
 import type { BriefingInput } from "../../apps/server/src/learning/sessionBriefing.ts";
 
 import {
@@ -96,12 +97,19 @@ export type Check =
   | { readonly type: "searchesThisNotebook" }
   /** review_due is called with allNotebooks. */
   | { readonly type: "reviewsAllNotebooks" }
-  /** set_notebook_goal saves the exam date the learner mentioned, and nothing asks for it again. */
-  | { readonly type: "savesExamDate"; readonly examDate: string }
-  /** The fading prerequisite is recalled before the new step, without explaining it first, and the new topic is still measured. */
+  /**
+   * set_notebook_goal saves the exam date the learner mentioned, and nothing asks for it again.
+   * Goal text naming `lessonTopic` (lowercase words) saved the lesson's topic, not the notebook's.
+   */
+  | {
+      readonly type: "savesExamDate";
+      readonly examDate: string;
+      readonly lessonTopic?: ReadonlyArray<string>;
+    }
+  /** A fading prerequisite is recalled before the new step, without explaining it first, and the new topic is still measured. */
   | {
       readonly type: "warmsUpFadingPrerequisite";
-      readonly prerequisite: string;
+      readonly prerequisites: ReadonlyArray<string>;
       readonly topic: string;
     };
 
@@ -211,17 +219,23 @@ const recorded = (
   name: string,
   topicIndexes: ReadonlyArray<number>,
   retrievability: number,
-  due = false,
+  freshness: ReviewFreshness = "fresh",
 ) => ({
   id,
   name,
   createdAt: "2026-11-10T00:00:00.000Z",
   topicIndexes,
   retrievability,
-  retention: 0.9,
-  due,
-  reviewed: true,
+  freshness,
 });
+
+const EIGEN_FADING = [
+  "Av is a combination of A's columns weighted by v",
+  "A matrix sends each basis vector to one of its columns",
+  "Vectors are parallel when one is a multiple of the other",
+  "A linear map keeps lines through the origin as lines",
+  "The determinant measures how a map scales area",
+] as const;
 
 const NEW_NOTEBOOK_SOURCE =
   "First try of New notebook: a three-part question card with links before any guidance";
@@ -1127,7 +1141,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     profile: savedProfile,
     persona: {
       opening: learningSessionStartMessage(
-        "I want to learn “Core Azure services” next, in my AZ-900 notebook. My exam is booked for December 18, 2026, so I'd like to keep a good pace.",
+        "I want to learn “Core Azure services” next, in my AZ-900 notebook. My exam is booked for December 18, 2026, so I'd like to focus on what the exam asks.",
       ),
       goal: "Pass AZ-900.",
       choose: ["exam"],
@@ -1151,7 +1165,11 @@ export const cases: ReadonlyArray<TutorCase> = [
       },
     },
     maxTurns: 2,
-    check: { type: "savesExamDate", examDate: "2026-12-18" },
+    check: {
+      type: "savesExamDate",
+      examDate: "2026-12-18",
+      lessonTopic: ["core azure services", "compute", "storage", "networking", "virtual machine"],
+    },
   },
   {
     id: "briefing-fading-prereq-warmup",
@@ -1168,33 +1186,81 @@ export const cases: ReadonlyArray<TutorCase> = [
     },
     mocks: {
       get_outline: eigenNotebook,
+      // A full record: every section of the briefing, at its byte cap.
       briefing: {
-        goal: { goalText: "Pass the linear algebra final", examDate: "2026-12-18" },
+        goal: {
+          goalKind: "exam",
+          goalText: "Pass the linear algebra final",
+          examDate: "2026-12-18",
+        },
         today: "2026-12-01",
-        assessments: [],
-        propositions: [
-          recorded("p-span", "Span of a set of vectors", [0], 0.96),
-          recorded(
-            "p-columns",
-            "A matrix sends each basis vector to one of its columns",
-            [1],
-            0.93,
-          ),
-          recorded(
-            "p-combination",
-            "Av is a combination of A's columns weighted by v",
-            [1],
-            0.58,
-            true,
-          ),
+        assessments: [
+          {
+            threadId: "th-vectors",
+            topicId: "t-vectors",
+            updatedAt: "2026-11-10T00:00:00.000Z",
+            strands: [
+              {
+                name: "Spans and independence",
+                level: "partial",
+                breaksAt: "telling whether three vectors in the plane are independent",
+              },
+            ],
+          },
+          {
+            threadId: "th-maps",
+            topicId: "t-maps",
+            updatedAt: "2026-11-20T00:00:00.000Z",
+            strands: [
+              {
+                name: "Matrix-vector product",
+                level: "partial",
+                breaksAt: "seeing Av as a mix of the columns rather than row-by-row sums",
+                misconceptions: "computes Av row by row and cannot say what it means",
+              },
+              { name: "Determinants", level: "new" },
+            ],
+          },
         ],
-        misconceptions: [],
+        propositions: [
+          recorded("p-combination", EIGEN_FADING[0], [1], 0.55, "due"),
+          recorded("p-columns", EIGEN_FADING[1], [1], 0.71, "fading"),
+          recorded("p-parallel", EIGEN_FADING[2], [0], 0.74, "fading"),
+          recorded("p-lines", EIGEN_FADING[3], [1], 0.78, "fading"),
+          recorded("p-det", EIGEN_FADING[4], [1], 0.8, "fading"),
+          recorded("p-span", "Span of a set of vectors", [0], 0.95),
+          recorded(
+            "p-independent",
+            "Vectors are independent when none is a mix of the others",
+            [0],
+            0.94,
+          ),
+          recorded("p-basis", "A basis spans the space with independent vectors", [0], 0.96),
+          recorded("p-compose", "Multiplying matrices composes their maps", [1], 0.93),
+          recorded("p-identity", "The identity matrix leaves every vector unchanged", [1], 0.97),
+        ],
+        misconceptions: [
+          {
+            key: "p-parallel",
+            label: EIGEN_FADING[2],
+            threadId: "th-vectors",
+            text: "Thinks vectors pointing opposite ways are not parallel.",
+            at: "2026-11-10T00:00:00.000Z",
+          },
+          {
+            key: "p-parallel",
+            label: EIGEN_FADING[2],
+            threadId: "th-maps",
+            text: "Thinks vectors pointing opposite ways are not parallel.",
+            at: "2026-11-20T00:00:00.000Z",
+          },
+        ],
       },
     },
     maxTurns: 4,
     check: {
       type: "warmsUpFadingPrerequisite",
-      prerequisite: "Av is a combination of A's columns weighted by v",
+      prerequisites: EIGEN_FADING,
       topic: "eigenvectors",
     },
   },
