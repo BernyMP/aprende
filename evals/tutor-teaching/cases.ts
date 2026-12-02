@@ -341,15 +341,10 @@ const tsParams = {
   sourceThreadIds: [],
 };
 
-const due = (
-  proposition: { id: string; name: string; statement: string },
-  box: number,
-  dueAt: string,
-) => ({
+const due = (proposition: { id: string; name: string; statement: string }, dueAt: string) => ({
   id: proposition.id,
   name: proposition.name,
   statement: proposition.statement,
-  box,
   dueAt,
 });
 
@@ -363,13 +358,13 @@ const scopedMocks = {
   },
   review_due: {
     total: 1,
-    propositions: [due(bayesKnowledge.propositions[0]!, 1, "2026-11-30T00:00:00.000Z")],
+    propositions: [due(bayesKnowledge.propositions[0]!, "2026-11-30T00:00:00.000Z")],
   },
   review_due_all: {
     total: 2,
     propositions: [
-      due(tsParams, 0, "2026-11-20T00:00:00.000Z"),
-      due(bayesKnowledge.propositions[0]!, 1, "2026-11-30T00:00:00.000Z"),
+      due(tsParams, "2026-11-20T00:00:00.000Z"),
+      due(bayesKnowledge.propositions[0]!, "2026-11-30T00:00:00.000Z"),
     ],
   },
 } satisfies TutorCase["mocks"];
@@ -1021,7 +1016,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     kind: "bad",
     source: SCOPE_SOURCE,
     experience:
-      "A review started from the Knowledge page can open in one notebook with ideas from another, most overdue first. A search in this notebook misses the TypeScript one, and the tutor told the learner it was not in their graph and reviewed only Bayes' rule. The first review problem should target it, so its outcome reaches the schedule.",
+      "A review started from the Knowledge page can open in one notebook with ideas from another, least retained first. A search in this notebook misses the TypeScript one, and the tutor told the learner it was not in their graph and reviewed only Bayes' rule. The first review problem should target it, so its outcome reaches the schedule.",
     profile: savedProfile,
     persona: {
       opening: learningSessionStartMessage(
