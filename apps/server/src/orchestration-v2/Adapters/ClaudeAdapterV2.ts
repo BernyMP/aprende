@@ -170,6 +170,7 @@ import {
   type CompiledClaudeModelSelection,
 } from "../../claudeModelOptions.ts";
 import * as ServerConfig from "../../config.ts";
+import * as TutorInstructions from "../../learning/TutorInstructions.ts";
 import { DEFAULT_TUTOR_PROMPT, readTutorInstructions } from "../../learning/tutorPrompt.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@aprende/provider-core/server/pathExpansion";
@@ -1960,6 +1961,7 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__aprende__propose_outline",
   "mcp__aprende__mark_topic_learned",
   "mcp__aprende__name_notebook",
+  "mcp__aprende__set_notebook_goal",
   "mcp__aprende__html_preview",
   "mcp__aprende__html_render",
 ];
@@ -4834,6 +4836,8 @@ export interface ClaudeAdapterV2Options {
   readonly attachmentsDir: string;
   /** Where the learner's tutor prompt override lives; without it the bundled prompt is used. */
   readonly stateDir?: string;
+  /** A session's tutor instructions; when set, it replaces reading them from `stateDir`. */
+  readonly tutorInstructions?: TutorInstructions.TutorInstructions["Service"]["read"];
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly random: SecureRandom.SecureRandom["Service"];
@@ -10837,13 +10841,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             path,
           });
           const tutorPrompt =
-            adapterOptions.stateDir === undefined
-              ? undefined
-              : yield* readTutorInstructions({
-                  fileSystem,
-                  path,
-                  stateDir: adapterOptions.stateDir,
-                });
+            adapterOptions.tutorInstructions !== undefined
+              ? yield* adapterOptions.tutorInstructions(turnInput.threadId)
+              : adapterOptions.stateDir === undefined
+                ? undefined
+                : yield* readTutorInstructions({
+                    fileSystem,
+                    path,
+                    stateDir: adapterOptions.stateDir,
+                  });
           const closedExistingNativeThreadId = existing !== null ? existing.nativeThreadId : null;
           if (existing !== null) {
             yield* existing.query.close.pipe(Effect.ignore);
@@ -12319,6 +12325,7 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       environment: claudeEnvironment,
       attachmentsDir: serverConfig.attachmentsDir,
       stateDir: serverConfig.stateDir,
+      ...(yield* TutorInstructions.adapterOption),
       fileSystem,
       path,
       random,

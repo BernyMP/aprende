@@ -19,6 +19,7 @@ export const LEARNING_TOOL_NAMES = [
   "propose_outline",
   "mark_topic_learned",
   "name_notebook",
+  "set_notebook_goal",
 ] as const;
 export type LearningToolName = (typeof LEARNING_TOOL_NAMES)[number];
 
@@ -467,11 +468,95 @@ export const LearningLessonTopic = Schema.Struct({
 });
 export type LearningLessonTopic = typeof LearningLessonTopic.Type;
 
+/** What the learner is after. Not a learning style: it changes the path, never the checks. */
+export const LearnerGoalKind = Schema.Literals(["understanding", "exam", "skill", "gist"]);
+export type LearnerGoalKind = typeof LearnerGoalKind.Type;
+
+const CALENDAR_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** A day on the learner's calendar, with no time or zone: "2026-12-18". */
+export const LearningCalendarDate = Schema.String.check(
+  Schema.makeFilter(
+    (value: string) => {
+      const parts = CALENDAR_DATE.exec(value);
+      if (parts === null) return false;
+      const [year, month, day] = parts.slice(1).map(Number) as [number, number, number];
+      const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+      const length = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+      return length !== undefined && day >= 1 && day <= length;
+    },
+    { expected: "a date written YYYY-MM-DD" },
+  ),
+);
+
+export const LEARNING_NOTEBOOK_GOAL_MAX_CHARS = 200;
+
+const notebookGoalFields = {
+  goalKind: LearnerGoalKind,
+  goalText: TrimmedNonEmptyString.check(Schema.isMaxLength(LEARNING_NOTEBOOK_GOAL_MAX_CHARS)),
+  examDate: LearningCalendarDate,
+};
+
+/** What the learner is after in one notebook; a field is missing until it is set. */
+export const LearningNotebookGoal = Schema.Struct({
+  goalKind: Schema.optional(notebookGoalFields.goalKind),
+  goalText: Schema.optional(notebookGoalFields.goalText),
+  examDate: Schema.optional(notebookGoalFields.examDate),
+});
+export type LearningNotebookGoal = typeof LearningNotebookGoal.Type;
+
+export const isEmptyNotebookGoal = (goal: LearningNotebookGoal) =>
+  goal.goalKind === undefined && goal.goalText === undefined && goal.examDate === undefined;
+
+// Days since 1970-01-01, by Howard Hinnant's days_from_civil, so no Date and no zone.
+const dayNumber = (date: string) => {
+  const [year, month, day] = date.split("-").map(Number) as [number, number, number];
+  const y = month <= 2 ? year - 1 : year;
+  const era = Math.floor(y / 400);
+  const yearOfEra = y - era * 400;
+  const dayOfYear = Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1;
+  const dayOfEra =
+    yearOfEra * 365 + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100) + dayOfYear;
+  return era * 146_097 + dayOfEra - 719_468;
+};
+
+/** Whole days from one calendar date to another; negative when `to` comes first. */
+export const calendarDaysBetween = (from: string, to: string) => dayNumber(to) - dayNumber(from);
+
+/** A partial change: a missing field stays as it is, and null clears it. */
+export const LearningNotebookGoalPatch = Schema.Struct({
+  goalKind: Schema.optional(Schema.NullOr(notebookGoalFields.goalKind)),
+  goalText: Schema.optional(Schema.NullOr(notebookGoalFields.goalText)),
+  examDate: Schema.optional(Schema.NullOr(notebookGoalFields.examDate)),
+});
+export type LearningNotebookGoalPatch = typeof LearningNotebookGoalPatch.Type;
+
+export const LearningSetNotebookGoalInput = Schema.Struct({
+  projectId: ProjectId,
+  ...LearningNotebookGoalPatch.fields,
+});
+export type LearningSetNotebookGoalInput = typeof LearningSetNotebookGoalInput.Type;
+
+/**
+ * How the ideas a topic's lessons recorded stand for review: how many there are, how many are
+ * due, how many fall due soon, and how many were never reviewed. Topics with none are left out.
+ */
+export const LearningTopicReview = Schema.Struct({
+  topicId: TopicId,
+  propositions: Schema.Int,
+  due: Schema.Int,
+  fading: Schema.Int,
+  untested: Schema.Int,
+});
+export type LearningTopicReview = typeof LearningTopicReview.Type;
+
 export const LearningNotebook = Schema.Struct({
   outline: LearningOutline,
   lessons: Schema.Array(LearningLessonTopic),
   /** The proposal waiting for the learner, if any. */
   proposal: Schema.NullOr(LearningOutlineProposal),
+  goal: LearningNotebookGoal,
+  topicReviews: Schema.Array(LearningTopicReview),
 });
 export type LearningNotebook = typeof LearningNotebook.Type;
 
@@ -706,10 +791,6 @@ export const LearningSnoozeReviewInput = Schema.Struct({
   ),
 });
 export type LearningSnoozeReviewInput = typeof LearningSnoozeReviewInput.Type;
-
-/** What the learner is after. Not a learning style: it changes the path, never the checks. */
-export const LearnerGoalKind = Schema.Literals(["understanding", "exam", "skill", "gist"]);
-export type LearnerGoalKind = typeof LearnerGoalKind.Type;
 
 /** How often the learner expects to come back. It sets the first spaced-review interval. */
 export const LearnerReturnCadence = Schema.Literals([

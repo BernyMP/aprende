@@ -1449,6 +1449,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:learning:set-lesson-topic",
       tag: WS_METHODS.learningSetLessonTopic,
     }),
+    setNotebookGoal: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:learning:set-notebook-goal",
+      tag: WS_METHODS.learningSetNotebookGoal,
+    }),
     refreshUsageRates: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-usage-rates",
       tag: WS_METHODS.serverRefreshUsageRates,

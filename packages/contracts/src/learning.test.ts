@@ -1,7 +1,10 @@
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  calendarDaysBetween,
   isBlankStrandPhrase,
+  LearningCalendarDate,
   learningStrandLevel,
   planNodeMastery,
   type LearningProblemOutcome,
@@ -155,5 +158,36 @@ describe("planNodeMastery", () => {
       "shaky",
       undefined,
     ]);
+  });
+});
+
+const isCalendarDate = Schema.is(LearningCalendarDate);
+
+describe("LearningCalendarDate", () => {
+  it.each([
+    ["2026-12-18", true],
+    ["2028-02-29", true],
+    ["2026-02-29", false],
+    ["2100-02-29", false],
+    ["2026-04-31", false],
+    ["2026-13-01", false],
+    ["2026-12-00", false],
+    ["2026-12-18T00:00:00Z", false],
+  ])("accepts %s: %s", (value, valid) => {
+    expect(isCalendarDate(value)).toBe(valid);
+  });
+});
+
+describe("calendarDaysBetween", () => {
+  it.each([
+    ["2026-12-01", "2026-12-18", 17],
+    ["2026-12-18", "2026-12-18", 0],
+    ["2026-12-19", "2026-12-18", -1],
+    ["2026-12-31", "2027-01-01", 1],
+    ["2028-02-28", "2028-03-01", 2],
+    ["2100-02-28", "2100-03-01", 1],
+    ["1999-12-31", "2000-03-01", 61],
+  ])("from %s to %s is %i", (from, to, days) => {
+    expect(calendarDaysBetween(from, to)).toBe(days);
   });
 });

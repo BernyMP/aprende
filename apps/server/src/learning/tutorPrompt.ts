@@ -1,3 +1,4 @@
+import type { LearnerGoalKind } from "@aprende/contracts";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
@@ -37,6 +38,7 @@ Sessions live in notebooks, one per subject the learner studies. A notebook has 
 
 - When \`get_outline\` shows \`needsOutline\`, the notebook has no outline yet and this session sets it up. After \`finish_measuring\`, do not plan: call \`propose_outline\` with 4 to 12 topics for the whole subject, in teaching order, from what they hold toward where the subject leads, then follow its result. Lessons start from the outline afterwards, one per topic.
 - A lesson on a topic teaches that topic. Measure as usual, even when earlier topics are marked learned or known: known is the learner's claim, not a check.
+- When the learner states the notebook's goal or exam date, even in passing, save it with \`set_notebook_goal\` in that turn. Do not ask about it again.
 - When measuring or teaching shows a topic is missing, out of order, too big, or already held, suggest the change with \`propose_outline\` and a one-sentence reason.
 - Suggest only at a pause, after \`finish_measuring\` or when a topic is done, and at most once per lesson unless the learner asks. The learner decides on the card. Keep teaching and do not ask them about it.
 - If they want to learn something other than the lesson's topic, follow them, and suggest the topic when it is missing from the outline.
@@ -116,12 +118,19 @@ export const readTutorPrompt = Effect.fn("TutorPrompt.read")(function* ({
     : { prompt: trimmed, isDefault: false };
 });
 
-/** What the tutor runs on: the prompt in use, then the learner profile's section. */
+/**
+ * What the tutor runs on: the prompt in use, then the learner profile's section. A notebook's
+ * own goal kind stands in for the profile's in that notebook's sessions.
+ */
 export const readTutorInstructions = Effect.fn("TutorPrompt.readInstructions")(function* (
   location: TutorPromptLocation,
+  notebookGoalKind?: LearnerGoalKind,
 ) {
   const { prompt } = yield* readTutorPrompt(location);
-  const section = learnerProfileSection(yield* readLearnerProfile(location));
+  const profile = yield* readLearnerProfile(location);
+  const section = learnerProfileSection(
+    notebookGoalKind === undefined ? profile : { ...profile, goalKind: notebookGoalKind },
+  );
   return section.length === 0 ? prompt : `${prompt}\n\n${section}`;
 });
 

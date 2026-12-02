@@ -174,6 +174,8 @@ import {
   LearnerProfile,
   LearningSnoozeReviewInput,
   LearningEditOutlineInput,
+  LearningNotebookGoal,
+  LearningSetNotebookGoalInput,
   LearningNotebook,
   LearningOutline,
   LearningResolveProposalInput,
@@ -259,6 +261,7 @@ export const WS_METHODS = {
   learningEditOutline: "learning.editOutline",
   learningResolveProposal: "learning.resolveProposal",
   learningSetLessonTopic: "learning.setLessonTopic",
+  learningSetNotebookGoal: "learning.setNotebookGoal",
 
   subscribeServerConfig: "subscribeServerConfig",
   subscribeServerLifecycle: "subscribeServerLifecycle",
@@ -850,6 +853,12 @@ const WsLearningSetLessonTopicRpc = Rpc.make(WS_METHODS.learningSetLessonTopic, 
   error: LearningRpcError,
 });
 
+const WsLearningSetNotebookGoalRpc = Rpc.make(WS_METHODS.learningSetNotebookGoal, {
+  payload: LearningSetNotebookGoalInput,
+  success: LearningNotebookGoal,
+  error: LearningRpcError,
+});
+
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
   payload: Schema.Struct({}),
   success: AuthAccessStreamEvent,
@@ -913,6 +922,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsLearningSetProfileRpc,
   WsLearningSubscribeNotebookRpc,
   WsLearningEditOutlineRpc,
+  WsLearningSetNotebookGoalRpc,
   WsLearningResolveProposalRpc,
   WsLearningSetLessonTopicRpc,
   WsServerReportClientActivityRpc,

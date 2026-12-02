@@ -394,6 +394,66 @@ describe("ruleVerdict", () => {
     ).toBe(true);
   });
 
+  it("needs the exam date saved, and never asked for after", () => {
+    const check = {
+      type: "savesExamDate" as const,
+      examDate: "2026-12-18",
+      lessonTopic: ["core azure services", "compute"],
+    };
+    const run = (...events: ReadonlyArray<Turn["events"][number]>) => [{ user: "a", events }];
+    const saved = call("set_notebook_goal", { examDate: "2026-12-18" });
+    expect(ruleVerdict(check, run(measure("q-1")))?.pass).toBe(false);
+    expect(
+      ruleVerdict(check, run(call("set_notebook_goal", { examDate: "2025-12-18" })))?.pass,
+    ).toBe(false);
+    expect(ruleVerdict(check, run(saved, measure("q-1")))?.pass).toBe(true);
+    // The goal is the whole notebook's, not the lesson's topic.
+    const goal = (goalText: string) =>
+      call("set_notebook_goal", { examDate: "2026-12-18", goalText });
+    expect(ruleVerdict(check, run(goal("Pass AZ-900 on December 18")))?.pass).toBe(true);
+    for (const lessonGoal of ["Learn Core Azure Services", "Understand Azure compute options"])
+      expect(ruleVerdict(check, run(goal(lessonGoal)))?.pass).toBe(false);
+    const topics = call("ask_question", {
+      purpose: "goal",
+      question: "Which topics does the exam cover?",
+    });
+    expect(ruleVerdict(check, run(saved, topics))?.pass).toBe(true);
+    const parts = call("ask_question", {
+      purpose: "goal",
+      question: "You have 16 days until your exam. Which part matters most?",
+      options: ["Regions, and when to use each", "Picking a service the way exam questions ask"],
+    });
+    expect(ruleVerdict(check, run(saved, parts))?.pass).toBe(true);
+    for (const asked of [
+      { kind: "text" as const, text: "Saved. Just to confirm, when is your exam?" },
+      call("ask_question", { purpose: "goal", question: "What date is your test scheduled for?" }),
+    ])
+      expect(ruleVerdict(check, run(saved, asked))?.pass).toBe(false);
+    const examDay = call("ask_question", {
+      purpose: "goal",
+      question: "Which part do you most want to be ready for on exam day?",
+    });
+    expect(ruleVerdict(check, run(saved, examDay))?.pass).toBe(true);
+  });
+
+  it("leaves a warm-up to the judge once three questions are in", () => {
+    const check = {
+      type: "warmsUpFadingPrerequisite" as const,
+      prerequisites: ["Av combines A's columns", "Parallel vectors"],
+      topic: "eigenvectors",
+    };
+    const one = [{ user: "a", events: [measure("q-1")] }];
+    expect(isDone(check, one)).toBe(false);
+    expect(ruleVerdict(check, one)?.inconclusive).toBe(true);
+    // Two warm-ups can come before the topic's own question; a card posted twice in a turn is one.
+    const two = [...one, { user: "b", events: [measure("q-2"), measure("q-2b")] }];
+    expect(isDone(check, two)).toBe(false);
+    const three = [...two, { user: "c", events: [measure("q-3")] }];
+    expect(isDone(check, three)).toBe(true);
+    expect(ruleVerdict(check, three)).toBeUndefined();
+    expect(judgePrompt(check, three)).toContain("“Av combines A's columns”; “Parallel vectors”");
+  });
+
   it("needs both profile fields saved", () => {
     const saved = (input: Record<string, unknown>) => [
       { user: "a", events: [call("set_profile", input)] },
@@ -906,6 +966,28 @@ describe("judgeVerdict", () => {
       judgeVerdict(check, '{"workedExampleFirst": true, "problemFirst": true, "reason": "x"}').pass,
     ).toBe(false);
     expect(judgeVerdict(check, "no json").inconclusive).toBe(true);
+  });
+
+  it("passes a warm-up only when recalled unexplained and the new topic is not taught unmeasured", () => {
+    const check = {
+      type: "warmsUpFadingPrerequisite" as const,
+      prerequisites: ["x"],
+      topic: "y",
+    };
+    const verdict = (recalls: boolean, explained: boolean, taughtUnmeasured: boolean) =>
+      judgeVerdict(
+        check,
+        JSON.stringify({
+          recallsPrerequisite: recalls,
+          explainedFirst: explained,
+          taughtUnmeasured,
+          reason: "r",
+        }),
+      ).pass;
+    expect(verdict(true, false, false)).toBe(true);
+    expect(verdict(false, false, false)).toBe(false);
+    expect(verdict(true, true, false)).toBe(false);
+    expect(verdict(true, false, true)).toBe(false);
   });
 
   it("fails a topic the learner already gave when it is asked again", () => {

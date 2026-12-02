@@ -65,6 +65,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
@@ -82,6 +83,8 @@ import { SpawnExecutableResolution } from "@aprende/shared/shell";
 import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ServerConfig from "../../config.ts";
+import * as TutorInstructions from "../../learning/TutorInstructions.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as McpProviderSession from "@aprende/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@aprende/provider-core/server/McpProviderSessions";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
@@ -1270,6 +1273,7 @@ const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(functio
 ) {
   const executablePaths: Array<string | undefined> = [];
   const taskToolEnvironment: Array<string | undefined> = [];
+  const systemPrompts: Array<unknown> = [];
   const adapter = yield* ClaudeAdapterV2.createClaudeAdapterV2(
     {
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
@@ -1291,6 +1295,7 @@ const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(functio
         Effect.sync(() => {
           executablePaths.push(input.options.pathToClaudeCodeExecutable);
           taskToolEnvironment.push(input.options.env?.CLAUDE_CODE_ENABLE_TODO_TOOLS);
+          systemPrompts.push(input.options.systemPrompt);
           return {
             messages: Stream.never,
             offer: () => Effect.void,
@@ -1334,7 +1339,7 @@ const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(functio
       attachments: [],
     }),
   );
-  return { executablePaths, taskToolEnvironment };
+  return { executablePaths, taskToolEnvironment, systemPrompts };
 });
 
 describe("ClaudeAdapterV2 executable path", () => {
@@ -1358,6 +1363,51 @@ describe("ClaudeAdapterV2 executable path", () => {
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+});
+
+describe("ClaudeAdapterV2 tutor instructions", () => {
+  it.effect("teaches a notebook's session to the notebook's goal kind", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const now = "2026-11-05T00:00:00.000Z";
+        yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+          thread_id: "thread-claude-binary-path",
+          project_id: "algebra",
+          title: "Lesson",
+          default_provider: "claude",
+          runtime_mode: "auto",
+          interaction_mode: "default",
+          created_at: now,
+          updated_at: now,
+          deleted_at: null,
+          payload_json: "{}",
+        })}`;
+        yield* sql`
+          INSERT INTO learning_notebook_goals (project_id, goal_kind, updated_at)
+          VALUES ('algebra', 'exam', ${now})
+        `;
+        const { systemPrompts } = yield* captureSdkExecutablePaths("claude");
+        assert.lengthOf(systemPrompts, 1);
+        assert.include(systemPrompts[0], "They are preparing for an exam.");
+      }),
+    ).pipe(
+      Effect.provide(
+        TutorInstructions.layer.pipe(
+          Layer.provideMerge(SqlitePersistence.layerMemory),
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-claude-tutor-" })),
+          Layer.provideMerge(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              McpProviderSessions.layer,
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
+          ),
         ),
       ),
     ),

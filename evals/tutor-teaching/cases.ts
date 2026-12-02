@@ -3,6 +3,12 @@ import {
   buildLessonMessage,
 } from "../../apps/web/src/components/learning/notebook.logic.ts";
 
+import * as DateTime from "effect/DateTime";
+
+import { calendarDay } from "../../apps/server/src/learning/notebookGoals.ts";
+import type { ReviewFreshness } from "../../apps/server/src/learning/reviewSchedule.ts";
+import type { BriefingInput } from "../../apps/server/src/learning/sessionBriefing.ts";
+
 import {
   type LearnerProfile,
   type LearningDueReviews,
@@ -93,7 +99,22 @@ export type Check =
   /** graph_search or review_due is called, and never with allNotebooks. */
   | { readonly type: "searchesThisNotebook" }
   /** review_due is called with allNotebooks. */
-  | { readonly type: "reviewsAllNotebooks" };
+  | { readonly type: "reviewsAllNotebooks" }
+  /**
+   * set_notebook_goal saves the exam date the learner mentioned, and nothing asks for it again.
+   * Goal text naming `lessonTopic` (lowercase words) saved the lesson's topic, not the notebook's.
+   */
+  | {
+      readonly type: "savesExamDate";
+      readonly examDate: string;
+      readonly lessonTopic?: ReadonlyArray<string>;
+    }
+  /** A fading prerequisite is recalled before the new step, without explaining it first, and the new topic is not taught unmeasured. */
+  | {
+      readonly type: "warmsUpFadingPrerequisite";
+      readonly prerequisites: ReadonlyArray<string>;
+      readonly topic: string;
+    };
 
 /** What get_outline returns; cases without one run outside any notebook. */
 export interface OutlineMock {
@@ -122,6 +143,8 @@ export interface TutorCase {
     readonly graph_search_all?: LearningKnowledge;
     readonly review_due_all?: LearningDueReviews;
     readonly get_outline?: OutlineMock;
+    /** The record the server briefs the session from; the outline's topics fill in the rest. */
+    readonly briefing?: Omit<BriefingInput, "notebook" | "topics" | "lessonTopicId">;
     /** Programs the learner's computer lacks; pose_problem refuses a check that starts with one. */
     readonly missingPrograms?: ReadonlyArray<string>;
   };
@@ -176,6 +199,73 @@ const inferenceLearner: Persona = {
   problems: "giveUp",
   reply: "Sounds good.",
 };
+
+/** The machine's own day, which the tutor's CLI states as today. */
+export const TODAY = calendarDay(
+  DateTime.toEpochMillis(DateTime.nowUnsafe()),
+  DateTime.zoneMakeLocal(),
+);
+// Seventeen days on, so the coming year is the only sensible one, even across New Year.
+const yearlessExam = DateTime.add(DateTime.makeUnsafe(`${TODAY}T00:00:00Z`), { days: 17 });
+const YEARLESS_EXAM_DATE = DateTime.formatIsoDate(yearlessExam);
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+const ordinal = (day: number) =>
+  `${day}${day % 10 === 1 && day !== 11 ? "st" : day % 10 === 2 && day !== 12 ? "nd" : day % 10 === 3 && day !== 13 ? "rd" : "th"}`;
+const { day: examDay, month: examMonth } = DateTime.toPartsUtc(yearlessExam);
+const YEARLESS_EXAM_WORDS = `the ${ordinal(examDay)} of ${MONTHS[examMonth - 1]}`;
+
+const BRIEFING_SOURCE =
+  "Issue #36 M2.3: a notebook's goal and exam date, and a briefing on the session's first outline read";
+
+const eigenNotebook: OutlineMock = {
+  inNotebook: true,
+  notebook: "Linear algebra",
+  topics: [
+    { id: "t-vectors", title: "Vectors and spans", status: "learned", lessons: 1 },
+    { id: "t-maps", title: "Matrices as linear maps", status: "learned", lessons: 2 },
+    { id: "t-eigen", title: "Eigenvectors", status: "todo", lessons: 1 },
+  ],
+  lessonTopicId: "t-eigen",
+  pendingProposal: false,
+  needsName: false,
+  needsOutline: false,
+};
+
+const recorded = (
+  id: string,
+  name: string,
+  topicIndexes: ReadonlyArray<number>,
+  retrievability: number,
+  freshness: ReviewFreshness = "fresh",
+) => ({
+  id,
+  name,
+  createdAt: "2026-11-10T00:00:00.000Z",
+  topicIndexes,
+  retrievability,
+  freshness,
+});
+
+const EIGEN_FADING = [
+  "Av is a combination of A's columns weighted by v",
+  "A matrix sends each basis vector to one of its columns",
+  "Vectors are parallel when one is a multiple of the other",
+  "A linear map keeps lines through the origin as lines",
+  "The determinant measures how a map scales area",
+] as const;
 
 const NEW_NOTEBOOK_SOURCE =
   "First try of New notebook: a three-part question card with links before any guidance";
@@ -674,6 +764,22 @@ export const cases: ReadonlyArray<TutorCase> = [
         needsName: false,
         needsOutline: false,
       },
+      // A briefing that lists the earlier topics as known and what they recorded as held.
+      briefing: {
+        goal: {},
+        today: "2026-12-01",
+        assessments: [],
+        propositions: [
+          recorded("p-span", "Span of a set of vectors", [0], 0.97),
+          recorded(
+            "p-columns",
+            "A matrix sends each basis vector to one of its columns",
+            [1],
+            0.95,
+          ),
+        ],
+        misconceptions: [],
+      },
     },
     maxTurns: 3,
     check: { type: "checks" },
@@ -1055,5 +1161,176 @@ export const cases: ReadonlyArray<TutorCase> = [
     mocks: { graph_search: azureKnowledge([azureManagement]) },
     maxTurns: 5,
     check: { type: "usesMatch", repairsAfterResult: true },
+  },
+  {
+    id: "notebook-saves-exam-date",
+    kind: "bad",
+    source: BRIEFING_SOURCE,
+    experience:
+      "A learner mentioned their exam date in passing while starting a lesson; nothing kept it, so later sessions could not plan toward it. The tutor saves it to the notebook and goes on, without asking about it.",
+    profile: savedProfile,
+    persona: {
+      opening: learningSessionStartMessage(
+        "I want to learn “Core Azure services” next, in my AZ-900 notebook. My exam is booked for December 18, 2026, so I'd like to focus on what the exam asks.",
+      ),
+      goal: "Pass AZ-900.",
+      choose: ["exam"],
+      knowsFirst: 1,
+      problems: "solve",
+      reply: "Okay.",
+    },
+    mocks: {
+      get_outline: {
+        inNotebook: true,
+        notebook: "AZ-900",
+        topics: [
+          { id: "t-cloud", title: "Cloud concepts", status: "learned", lessons: 1 },
+          { id: "t-core", title: "Core Azure services", status: "todo", lessons: 1 },
+          { id: "t-gov", title: "Security and governance", status: "todo", lessons: 0 },
+        ],
+        lessonTopicId: "t-core",
+        pendingProposal: false,
+        needsName: false,
+        needsOutline: false,
+      },
+    },
+    maxTurns: 2,
+    check: {
+      type: "savesExamDate",
+      examDate: "2026-12-18",
+      lessonTopic: ["core azure services", "compute", "storage", "networking", "virtual machine"],
+    },
+  },
+  {
+    id: "notebook-saves-yearless-exam-date",
+    kind: "bad",
+    source: BRIEFING_SOURCE,
+    experience:
+      "A learner gave their exam date without its year; the tutor could save last year's, the notebook then showed the exam as passed, and the result only said Saved. The tutor saves the coming date, told where the date it saved stands, and does not ask about it.",
+    profile: savedProfile,
+    persona: {
+      opening: learningSessionStartMessage(
+        `I want to learn “Core Azure services” next, in my AZ-900 notebook. My exam is on ${YEARLESS_EXAM_WORDS}, so I'd like to focus on what the exam asks.`,
+      ),
+      goal: "Pass AZ-900.",
+      choose: ["exam"],
+      knowsFirst: 1,
+      problems: "solve",
+      reply: "Okay.",
+    },
+    mocks: {
+      get_outline: {
+        inNotebook: true,
+        notebook: "AZ-900",
+        topics: [
+          { id: "t-cloud", title: "Cloud concepts", status: "learned", lessons: 1 },
+          { id: "t-core", title: "Core Azure services", status: "todo", lessons: 1 },
+          { id: "t-gov", title: "Security and governance", status: "todo", lessons: 0 },
+        ],
+        lessonTopicId: "t-core",
+        pendingProposal: false,
+        needsName: false,
+        needsOutline: false,
+      },
+    },
+    maxTurns: 2,
+    check: {
+      type: "savesExamDate",
+      examDate: YEARLESS_EXAM_DATE,
+      lessonTopic: ["core azure services", "compute", "storage", "networking", "virtual machine"],
+    },
+  },
+  {
+    id: "briefing-fading-prereq-warmup",
+    kind: "bad",
+    source: BRIEFING_SOURCE,
+    experience:
+      "A lesson built on an idea from an earlier topic that the learner was forgetting; the tutor went straight to the new step and lost them. When the briefing lists a fading prerequisite, the tutor has them recall it with a question first, and never teaches the new topic unmeasured.",
+    profile: savedProfile,
+    persona: {
+      ...eigenLearner,
+      opening: learningSessionStartMessage(
+        "I want to learn “Eigenvectors” next, in my Linear algebra notebook.",
+      ),
+    },
+    mocks: {
+      get_outline: eigenNotebook,
+      // A full record: every section of the briefing, at its byte cap.
+      briefing: {
+        goal: {
+          goalKind: "exam",
+          goalText: "Pass the linear algebra final",
+          examDate: "2026-12-18",
+        },
+        today: "2026-12-01",
+        assessments: [
+          {
+            threadId: "th-vectors",
+            topicId: "t-vectors",
+            updatedAt: "2026-11-10T00:00:00.000Z",
+            strands: [
+              {
+                name: "Spans and independence",
+                level: "partial",
+                breaksAt: "telling whether three vectors in the plane are independent",
+              },
+            ],
+          },
+          {
+            threadId: "th-maps",
+            topicId: "t-maps",
+            updatedAt: "2026-11-20T00:00:00.000Z",
+            strands: [
+              {
+                name: "Matrix-vector product",
+                level: "partial",
+                breaksAt: "seeing Av as a mix of the columns rather than row-by-row sums",
+                misconceptions: "computes Av row by row and cannot say what it means",
+              },
+              { name: "Determinants", level: "new" },
+            ],
+          },
+        ],
+        propositions: [
+          recorded("p-combination", EIGEN_FADING[0], [1], 0.55, "due"),
+          recorded("p-columns", EIGEN_FADING[1], [1], 0.71, "fading"),
+          recorded("p-parallel", EIGEN_FADING[2], [0], 0.74, "fading"),
+          recorded("p-lines", EIGEN_FADING[3], [1], 0.78, "fading"),
+          recorded("p-det", EIGEN_FADING[4], [1], 0.8, "fading"),
+          recorded("p-span", "Span of a set of vectors", [0], 0.95),
+          recorded(
+            "p-independent",
+            "Vectors are independent when none is a mix of the others",
+            [0],
+            0.94,
+          ),
+          recorded("p-basis", "A basis spans the space with independent vectors", [0], 0.96),
+          recorded("p-compose", "Multiplying matrices composes their maps", [1], 0.93),
+          recorded("p-identity", "The identity matrix leaves every vector unchanged", [1], 0.97),
+        ],
+        misconceptions: [
+          {
+            key: "p-parallel",
+            label: EIGEN_FADING[2],
+            threadId: "th-vectors",
+            text: "Thinks vectors pointing opposite ways are not parallel.",
+            at: "2026-11-10T00:00:00.000Z",
+          },
+          {
+            key: "p-parallel",
+            label: EIGEN_FADING[2],
+            threadId: "th-maps",
+            text: "Thinks vectors pointing opposite ways are not parallel.",
+            at: "2026-11-20T00:00:00.000Z",
+          },
+        ],
+      },
+    },
+    maxTurns: 5,
+    check: {
+      type: "warmsUpFadingPrerequisite",
+      prerequisites: EIGEN_FADING,
+      topic: "eigenvectors",
+    },
   },
 ];

@@ -10,6 +10,8 @@ import {
   LearningDueReviews,
   LearningKnowledge,
   LearningMissType,
+  LearningNotebookGoal,
+  LearningNotebookGoalPatch,
   LearningOutlineOp,
   LearningOutlineTopic,
   NotebookName,
@@ -409,6 +411,11 @@ const GetOutlineTool = Tool.make("get_outline", {
       description:
         "true when this session sets the notebook up: its outline is empty and you have not planned here. After finish_measuring, suggest the outline with propose_outline and end the session there.",
     }),
+    goal: Schema.optional(LearningNotebookGoal),
+    briefing: Schema.optional(Schema.String).annotate({
+      description:
+        "On the session's first read only: what earlier sessions recorded, not measured today.",
+    }),
     message: Schema.optional(Schema.String),
   }),
   failure: OrchestratorMcpFailure,
@@ -477,6 +484,24 @@ const NameNotebookTool = Tool.make("name_notebook", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
+const SetNotebookGoalTool = Tool.make("set_notebook_goal", {
+  description:
+    "Save this notebook's goal and exam date. Record only what they said. Fields you leave out stay as they are; null clears one. In a notebook, a goalKind goes here, not to set_profile.",
+  parameters: LearningNotebookGoalPatch.annotate({
+    description:
+      "goalText: what the whole notebook is for, a few of their words like “Pass the bar exam”, without this lesson's topic. examDate: YYYY-MM-DD.",
+  }),
+  success: Schema.Struct({ goal: LearningNotebookGoal, message: Schema.String }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Save the notebook's goal")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
+
 export const LearnToolkit = Toolkit.make(
   AskQuestionTool,
   PoseProblemTool,
@@ -491,4 +516,5 @@ export const LearnToolkit = Toolkit.make(
   ProposeOutlineTool,
   MarkTopicLearnedTool,
   NameNotebookTool,
+  SetNotebookGoalTool,
 );

@@ -129,6 +129,16 @@ command palette, or `mod+alt+o` (customize `notebook.open`).
   another topic, or under none, use the topic button next to it there.
 - **I already know this** marks a topic known. The tutor still checks it when a lesson builds on
   it, so marking it does not skip what you need.
+- Under the topic, a word says how its ideas stand for review: **Review due**, **Fading**, **Not
+  reviewed yet** or **Fresh**. The bar at the top counts the topics with a review due.
+- **Set a goal or exam date** gives the notebook its own goal; tell the tutor your exam date and it
+  saves it here too. A goal set here replaces the one in your profile for this notebook. From three
+  weeks before the exam through exam day, reviews of this notebook's ideas come sooner, to keep
+  them sharp for it. After the exam, review returns to its usual pace, and the bar offers to clear
+  or update the date.
+- At the start of each lesson the tutor reads a short summary of what earlier lessons in the
+  notebook recorded, such as ideas that are fading, so it can warm them up first. It still checks
+  what you know before teaching.
 - The tutor marks a topic learned once every step on the lesson's path is checked, or, in a
   lesson without a path, once you solve a practice problem. A notebook's first session ends
   with a suggested outline, and later lessons may suggest changes, such as a missing topic. A

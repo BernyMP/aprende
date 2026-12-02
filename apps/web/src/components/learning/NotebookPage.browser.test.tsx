@@ -19,6 +19,7 @@ function row(onStart: () => void) {
         environmentId={EnvironmentId.make("environment")}
         topic={topic}
         progress="todo"
+        freshness={null}
         latestLesson={undefined}
         canMoveUp={false}
         canMoveDown
