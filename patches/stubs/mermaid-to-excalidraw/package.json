@@ -1,0 +1,9 @@
+{
+  "name": "@excalidraw/mermaid-to-excalidraw",
+  "version": "2.2.2",
+  "private": true,
+  "description": "Stands in for Excalidraw's mermaid converter, which the practice canvas does not use.",
+  "license": "MIT",
+  "type": "module",
+  "main": "index.js"
+}
