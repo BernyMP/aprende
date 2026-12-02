@@ -298,7 +298,7 @@ pnpmfileChecksum: sha256-vlsqUtIUiSxOaHQb0Ys0IamBQ5Z0d4bDqS1Hdp1etks=
 
 patchedDependencies:
   '@effect/vitest@4.1.2': 299510b71c36537a832a67e9d160a5f112a5f326a29e95c41cb45fc8234e47c7
-  '@excalidraw/excalidraw@0.18.1': 63daa2f5f2caf687f5bad39b38924c737c19a1af3875c01427a44deb970e8aa5
+  '@excalidraw/excalidraw@0.18.1': 65f1166bf1e20b50bd90435ed907ef94e174f4ba741999e6bc83aa537b716ed9
   '@ff-labs/fff-node@0.11.0': cb25e600b9a651d016154b745d08891757d562b96eca55ab52d59e2f00067902
   '@legendapp/list@3.3.5': 6cbdacd8c380d9a5afb9f73d4198dc2cc44be6ef28a955b1183c781469307896
   '@pierre/diffs@1.6.1': 322ac5f5db8b5715189c010802047f8235c3a45d8ed5ca0ba60fac266e2eba34
@@ -538,7 +538,7 @@ importers:
         version: 4.1.2(effect@4.1.2)(react@19.3.0)(scheduler@0.28.0)
       '@excalidraw/excalidraw':
         specifier: 0.18.1
-        version: 0.18.1(patch_hash=63daa2f5f2caf687f5bad39b38924c737c19a1af3875c01427a44deb970e8aa5)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        version: 0.18.1(patch_hash=65f1166bf1e20b50bd90435ed907ef94e174f4ba741999e6bc83aa537b716ed9)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@fontsource-variable/inter':
         specifier: ^5.3.0
         version: 5.3.0
@@ -7872,7 +7872,7 @@ snapshots:
     dependencies:
       '@types/json-schema': 7.0.15
 
-  '@excalidraw/excalidraw@0.18.1(patch_hash=63daa2f5f2caf687f5bad39b38924c737c19a1af3875c01427a44deb970e8aa5)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+  '@excalidraw/excalidraw@0.18.1(patch_hash=65f1166bf1e20b50bd90435ed907ef94e174f4ba741999e6bc83aa537b716ed9)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
       '@braintree/sanitize-url': 6.0.2
       '@excalidraw/laser-pointer': 1.3.1

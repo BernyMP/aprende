@@ -144,13 +144,12 @@
         {
           "licenseId": "OFL-1.1",
           "preamble": [
-            "Unmodified fonts served with the drawing canvas: Assistant, Cascadia Code, Excalifont, Liberation Sans, Lilita One, Nunito, Virgil and Xiaolai, each under the SIL Open Font License 1.1 by its authors."
+            "Unmodified fonts served with the drawing canvas: Assistant, Cascadia Code, Excalifont, Lilita One, Nunito, Virgil and Xiaolai, each under the SIL Open Font License 1.1 by its authors."
           ],
           "copyrights": [
             "Assistant: Copyright 2020 The Assistant Project Authors (https://github.com/hafontia/Assistant). Copyright 2010 The Source Sans Pro Authors (https://github.com/adobe-fonts/source-sans-pro), with Reserved Font Name 'Source'.",
             "Cascadia Code: Copyright (c) 2019 - Present, Microsoft Corporation, with Reserved Font Name Cascadia Code.",
             "Excalifont: Copyright (c) 2024 by Excalidraw.",
-            "Liberation Sans: Digitized data copyright (c) 2010 Google Corporation, with Reserved Font Arimo, Tinos and Cousine. Copyright (c) 2012 Red Hat, Inc., with Reserved Font Name Liberation.",
             "Lilita One: Copyright (c) 2011 Juan Montoreano (juan@remolacha.biz), with Reserved Font Names \"Lilita One\".",
             "Nunito: Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito).",
             "Virgil: Copyright (c) 2021 - Present, Ellinor Rapp, with Reserved Font Name Virgil.",

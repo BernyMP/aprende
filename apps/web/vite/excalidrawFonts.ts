@@ -8,6 +8,8 @@ import type { Plugin } from "vite-plus";
 
 /** Where the app serves Excalidraw's fonts; `EXCALIDRAW_ASSET_PATH` in the app points here. */
 const FONTS_ROUTE = "/excalidraw/fonts/";
+/** Liberation Sans is only for Excalidraw's server-side export, and its licence is unclear. */
+const UNSHIPPED_FOLDER = "Liberation";
 
 /**
  * Serves the canvas fonts from the app's own origin, in dev and in the built `dist` the server
@@ -25,6 +27,10 @@ export function excalidrawFontsPlugin(): Plugin {
       server.middlewares.use(FONTS_ROUTE, (request, response, next) => {
         const relative = decodeURIComponent((request.url ?? "").split("?")[0] ?? "");
         const file = NodePath.join(fontsDir, relative);
+        if (NodePath.relative(fontsDir, file).split(NodePath.sep)[0] === UNSHIPPED_FOLDER) {
+          response.statusCode = 404;
+          return response.end();
+        }
         if (
           !file.startsWith(fontsDir + NodePath.sep) ||
           !NodeFS.statSync(file, { throwIfNoEntry: false })?.isFile()
@@ -42,9 +48,11 @@ export function excalidrawFontsPlugin(): Plugin {
       for (const entry of files) {
         if (!entry.isFile()) continue;
         const file = NodePath.join(entry.parentPath, entry.name);
+        const parts = NodePath.relative(fontsDir, file).split(NodePath.sep);
+        if (parts[0] === UNSHIPPED_FOLDER) continue;
         this.emitFile({
           type: "asset",
-          fileName: `${FONTS_ROUTE.slice(1)}${NodePath.relative(fontsDir, file).split(NodePath.sep).join("/")}`,
+          fileName: `${FONTS_ROUTE.slice(1)}${parts.join("/")}`,
           source: await NodeFSP.readFile(file),
         });
       }

@@ -58,6 +58,17 @@ it("compiles a starter that the server reads as untouched, before and after it i
   expect(keepFixedElements(reopened.elements, reference, new Map(), () => 1)).toBeNull();
   expect(reference.get("long")!.height).toBeGreaterThan(80);
 
+  // Liberation Sans is not shipped, and a stack that names it (the font probes do) stops at the
+  // app's 404 instead of Excalidraw's CDN.
+  const liberation = () =>
+    performance
+      .getEntriesByType("resource")
+      .filter((entry) => entry.name.includes("/Liberation/"))
+      .map((entry) => (entry as PerformanceResourceTiming).responseStatus);
+  expect(liberation()).toEqual([]);
+  await document.fonts.load('16px "Liberation Sans"', "a").catch(() => []);
+  expect(liberation()).toEqual([404]);
+
   // Fonts come from the app's own folder; nothing leaves the origin.
   const away = performance
     .getEntriesByType("resource")
