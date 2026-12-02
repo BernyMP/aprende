@@ -37,7 +37,7 @@ layer("095_LearningProblemCanvas", (it) => {
       assert.deepStrictEqual(
         plan.map((row) => row.detail),
         [
-          "SEARCH learning_proposition_sources USING INDEX learning_proposition_sources_thread_idx (thread_id=?)",
+          "SEARCH learning_proposition_sources USING COVERING INDEX learning_proposition_sources_thread_idx (thread_id=?)",
         ],
       );
     }),

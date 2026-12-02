@@ -7,6 +7,6 @@ export default Effect.gen(function* () {
   // The primary key leads with the idea, so reading one session's ideas scanned every source.
   yield* sql`
     CREATE INDEX learning_proposition_sources_thread_idx
-    ON learning_proposition_sources(thread_id)
+    ON learning_proposition_sources(thread_id, proposition_id)
   `;
 });
