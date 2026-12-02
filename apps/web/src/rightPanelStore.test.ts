@@ -133,6 +133,12 @@ describe("rightPanelStore", () => {
       "file:notes.md",
       ["file:notes.md", "lesson"],
     ]);
+    // An open panel with no tabs shows the Lesson tab.
+    store.toggleVisibility(refA);
+    store.autoOpenLesson(refA);
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
+      "lesson",
+    );
     // A panel the learner hid stays hidden.
     store.openFile(refC, "notes.md");
     store.close(refC);

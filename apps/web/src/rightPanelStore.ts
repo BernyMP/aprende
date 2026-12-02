@@ -448,7 +448,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return { lessonAutoOpenedByThreadKey };
           return {
             ...automaticUpdate(state, threadKey, (thread) =>
-              upsertSurface(thread, singletonSurface("lesson"), !thread.isOpen),
+              upsertSurface(
+                thread,
+                singletonSurface("lesson"),
+                !thread.isOpen || thread.activeSurfaceId === null,
+              ),
             ),
             lessonAutoOpenedByThreadKey,
           };

@@ -221,7 +221,7 @@ import {
   isInWaitingCard,
   offerFirstFocus,
   takeOfferedFocus,
-  waitingCardControl,
+  waitingCardOnReturn,
 } from "./learning/waitingCardFocus";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import { RevertConfirmHost } from "./chat/ChatOverlayHosts";
@@ -1551,7 +1551,7 @@ export default function ChatView(props: ChatViewProps) {
   };
   const focusFirstTargetStable = useStableCallback(focusFirstTarget);
   const refocusOnReturn = () => {
-    const card = activeThread ? waitingCardControl(activeThread.id) : null;
+    const card = activeThread ? waitingCardOnReturn(activeThread.id) : null;
     if (card === null) focusComposer();
     else card.focus({ preventScroll: true });
   };

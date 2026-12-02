@@ -317,6 +317,7 @@ const json = (body: unknown, status = 200) =>
 
 // Keyed by thread id: a live thread subscription's queue, for pushing events to it.
 const threadSubscribers = new Map<string, Queue.Queue<OrchestrationV2ThreadStreamItem>>();
+const learningSubscribers = new Map<string, Queue.Queue<LearningThreadState>>();
 let threads: ReadonlyArray<FakeThread> = [];
 let sequence = 1;
 
@@ -368,7 +369,14 @@ const handlers: Record<string, (input: never) => unknown> = {
   },
   [WS_METHODS.learningSubscribeThread]: (input: { readonly threadId: ThreadId }) => {
     const learning = threads.find((candidate) => candidate.id === input.threadId)?.learning;
-    return learning === undefined ? Stream.never : subscribe([learning]);
+    if (learning === undefined) return Stream.never;
+    return subscribe([learning], (queue) => {
+      learningSubscribers.set(input.threadId, queue);
+      return () => {
+        if (learningSubscribers.get(input.threadId) === queue)
+          learningSubscribers.delete(input.threadId);
+      };
+    });
   },
   [WS_METHODS.subscribeServerConfig]: () =>
     subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig }]),
@@ -447,6 +455,13 @@ export function installFakeEnvironment(fixtures: ReadonlyArray<FakeThread>): Dis
       threads = [];
     },
   };
+}
+
+/** Delivers the thread's next learning record, as the server does when the tutor changes it. */
+export async function pushLearning(state: LearningThreadState): Promise<void> {
+  const queue = learningSubscribers.get(state.threadId);
+  if (!queue) throw new Error(`No live learning subscription for ${state.threadId}`);
+  await Effect.runPromise(Queue.offer(queue, state));
 }
 
 type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];

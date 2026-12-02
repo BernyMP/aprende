@@ -1,5 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef } from "@aprende/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@aprende/client-runtime/environment";
 import { RunId, ThreadId, type LearningQuestionView } from "@aprende/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@aprende/contracts/settings";
 import type * as Context from "effect/Context";
@@ -12,12 +12,14 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
   installFakeEnvironment,
   learningCardItem,
+  pushLearning,
   run,
   userItem,
   type FakeDriver,
@@ -71,9 +73,9 @@ it("a new draft does not load its reserved thread before the server lists it", a
 });
 
 /** A lesson whose tutor asked a question, open or already answered. */
-function lessonThread(status: "open" | "answered"): FakeThread {
-  const id = ThreadId.make(`lesson-${status}`);
-  const runId = RunId.make(`lesson-${status}-run`);
+function lessonThread(status: "open" | "answered", name: string = status): FakeThread {
+  const id = ThreadId.make(`lesson-${name}`);
+  const runId = RunId.make(`lesson-${name}-run`);
   const question: LearningQuestionView = {
     id: "q-1",
     threadId: id,
@@ -155,3 +157,93 @@ it.each(["open", "answered"] as const)(
     await expect.element(composer).toHaveTextContent("Why?");
   },
 );
+
+/** Desktop width: the right panel sits beside the conversation and window focus is managed. */
+async function desktopViewport(): Promise<AsyncDisposable> {
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(1400, 900);
+  return { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+}
+
+it("returning to the window focuses the waiting card, or the composer when it holds a draft", async () => {
+  await using _viewport = await desktopViewport();
+  const thread = lessonThread("open", "return");
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const composer = page.getByTestId("composer-editor");
+  const answer = page.getByRole("radio", { name: /A must come before B/ });
+  const leaveAndReturn = () => {
+    (document.activeElement as HTMLElement).blur();
+    window.dispatchEvent(new Event("focus"));
+  };
+  await expect.element(answer).toHaveFocus();
+  leaveAndReturn();
+  await expect.element(answer).toHaveFocus();
+
+  await userEvent.click(composer);
+  await userEvent.keyboard("Why?");
+  leaveAndReturn();
+  await expect.element(composer).toHaveFocus();
+});
+
+const PLAN = {
+  nodes: [{ id: "edges", title: "Edges" }],
+  edges: [],
+  version: 1,
+  updatedAt: "2026-03-17T19:12:28.000Z",
+};
+
+it.each([
+  { opensWith: "no plan", panel: "opens the Lesson panel", opened: "lesson" },
+  { opensWith: "a plan", panel: "leaves the panel shut", opened: undefined },
+])("a plan arriving in a lesson opened with $opensWith $panel", async ({ opensWith, opened }) => {
+  await using _viewport = await desktopViewport();
+  const fixture = lessonThread("open", opensWith.replace(" ", "-"));
+  const thread =
+    opensWith === "a plan"
+      ? { ...fixture, learning: { ...fixture.learning!, plan: PLAN } }
+      : fixture;
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  // The card comes from the learning record, so the record has loaded.
+  await expect.element(page.getByText("What does an edge mean?")).toBeVisible();
+
+  const learning = thread.learning!;
+  await pushLearning({
+    ...learning,
+    plan: { ...PLAN, version: 2 },
+    questions: learning.questions.map((question) => ({ ...question, prompt: "And a path?" })),
+  });
+  await expect.element(page.getByText("And a path?")).toBeVisible();
+  await expect
+    .poll(
+      () =>
+        selectActiveRightPanelSurface(
+          useRightPanelStore.getState().byThreadKey,
+          scopeThreadRef(ENVIRONMENT_ID, thread.id),
+        )?.id,
+    )
+    .toBe(opened);
+});

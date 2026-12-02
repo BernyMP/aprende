@@ -1151,13 +1151,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const waitingCard = useWaitingCard(
     typeof composerDraftTarget === "string" ? null : composerDraftTarget,
   );
+  const cardWaits =
+    waitingCard != null && !isComposerApprovalState && activePendingProgress === null;
+  const waitingCardPlaceholder = cardWaits ? `Stuck? Ask about this ${waitingCard}…` : null;
   // The card is where the learner answers; the composer stays usable for a side question.
-  const stepsBackForCard =
-    waitingCard != null &&
-    !isComposerFocused &&
-    prompt.trim().length === 0 &&
-    !isComposerApprovalState &&
-    activePendingProgress === null;
+  const stepsBackForCard = cardWaits && !isComposerFocused && prompt.trim().length === 0;
   const showComposerTopDrawer =
     pendingUserInputs.length > 0 ||
     (!isComposerCollapsedMobile && showPlanFollowUpPrompt && activeProposedPlan !== null);
@@ -3151,7 +3149,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   {prompt.trim() ||
                     (showProviderUnavailable
                       ? "Enable a provider in Settings"
-                      : "Ask the tutor anything...")}
+                      : (waitingCardPlaceholder ?? "Ask the tutor anything..."))}
                 </button>
                 {collapsedComposerImagePreviews}
                 <button
@@ -3312,11 +3310,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                               ? "Choose a notebook above to start a lesson"
                               : showProviderUnavailable
                                 ? "Enable a provider in Settings to send a message"
-                                : waitingCard === "question"
-                                  ? "Stuck? Ask about this question…"
-                                  : waitingCard === "problem"
-                                    ? "Stuck? Ask about this problem…"
-                                    : DEFAULT_COMPOSER_PLACEHOLDER
+                                : (waitingCardPlaceholder ?? DEFAULT_COMPOSER_PLACEHOLDER)
                     }
                     disabled={
                       projectSelectionRequired ||

@@ -37,8 +37,10 @@ const selectLessonPanelAvailable = (result: ThreadResult) => lessonPanelAvailabl
 export const useLessonPanelAvailable = (threadRef: ScopedThreadRef | null | undefined) =>
   useEnvironmentQuerySelector(learningThreadAtom(threadRef), selectLessonPanelAvailable);
 
-const selectHasPlan = (result: ThreadResult): boolean | undefined =>
-  result._tag === "Initial" ? undefined : (stateOf(result)?.plan ?? null) !== null;
+const selectHasPlan = (result: ThreadResult): boolean | undefined => {
+  const state = stateOf(result);
+  return state === null ? undefined : state.plan !== null;
+};
 
 /** Whether the lesson has a plan; undefined until its learning record has loaded. */
 export const useLessonHasPlan = (threadRef: ScopedThreadRef | null | undefined) =>

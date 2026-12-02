@@ -11,7 +11,7 @@ const within = (rect: DOMRect, box: Pick<DOMRect, "top" | "bottom">) =>
  * every list that scrolls it and clear of the composer that overlays the timeline. Null otherwise,
  * so focus never scrolls the conversation to reach a card.
  */
-export function waitingCardControl(threadId: string): HTMLElement | null {
+function waitingCardControl(threadId: string): HTMLElement | null {
   const card = document.querySelector<HTMLElement>(`[data-waiting-card="${CSS.escape(threadId)}"]`);
   const control = [...(card?.querySelectorAll<HTMLElement>(ANSWER_CONTROL) ?? [])].find(
     (element) => element.tabIndex >= 0,
@@ -33,11 +33,19 @@ export function waitingCardControl(threadId: string): HTMLElement | null {
     : control;
 }
 
+const COMPOSER_EDITOR = '[data-testid="composer-editor"]';
+
+/** Where focus goes when the learner returns to the window: the card, unless a draft is waiting. */
+export function waitingCardOnReturn(threadId: string): HTMLElement | null {
+  const draft = document.querySelector(COMPOSER_EDITOR)?.textContent ?? "";
+  return draft.trim() === "" ? waitingCardControl(threadId) : null;
+}
+
 export const isInWaitingCard = (element: Element | null) =>
   element?.closest("[data-waiting-card]") != null;
 
 const isEmptyComposerFocused = (element: Element | null) => {
-  const editor = element?.closest('[data-testid="composer-editor"]');
+  const editor = element?.closest(COMPOSER_EDITOR);
   return editor != null && (editor.textContent ?? "").trim() === "";
 };
 
