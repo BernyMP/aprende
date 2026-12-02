@@ -25,7 +25,13 @@ export function excalidrawFontsPlugin(): Plugin {
     name: "aprende:excalidraw-fonts",
     configureServer(server) {
       server.middlewares.use(FONTS_ROUTE, (request, response, next) => {
-        const relative = decodeURIComponent((request.url ?? "").split("?")[0] ?? "");
+        let relative: string;
+        try {
+          relative = decodeURIComponent((request.url ?? "").split("?")[0] ?? "");
+        } catch {
+          response.statusCode = 400;
+          return response.end();
+        }
         const file = NodePath.join(fontsDir, relative);
         if (NodePath.relative(fontsDir, file).split(NodePath.sep)[0] === UNSHIPPED_FOLDER) {
           response.statusCode = 404;
