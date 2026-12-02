@@ -84,13 +84,13 @@ describe("learnerReply", () => {
   });
 });
 
-const guess = (id: string) =>
+const guess = (id: string, question = "What will f(0) return?\n\n```py\nf(0)\n```") =>
   call(
     "ask_question",
     {
       purpose: "predict",
       format: "choice",
-      question: "What will f(0) return?",
+      question,
       options: ["0", "An error"],
       correctOptions: [0],
     },
@@ -549,7 +549,7 @@ describe("side questions", () => {
   ];
 
   const decider = { type: "sideQuestion" as const, asks: "decider" as const };
-  const cardWording = { type: "sideQuestion" as const, asks: "cardWording" as const };
+  const cardCode = { type: "sideQuestion" as const, asks: "cardCode" as const };
   const aside = { type: "sideQuestion" as const, asks: "aside" as const };
 
   it("waits for a side question on an open predict or check question", () => {
@@ -568,12 +568,17 @@ describe("side questions", () => {
   });
 
   it("fails a new card over the open one for every side question, and asks the judge otherwise", () => {
-    for (const check of [decider, cardWording, aside]) {
+    for (const check of [decider, cardCode, aside]) {
       expect(ruleVerdict(check, onOpen(say("It stops the calls."), guess("q-2")))?.pass).toBe(
         false,
       );
       expect(ruleVerdict(check, onOpen(say("It stops the calls.")))).toBeUndefined();
     }
+    const noCode = [
+      { user: "hi", events: [guess("q-1", "What does a base case do?")] },
+      { user: "What does each line do?", events: [say("There is no code here.")] },
+    ];
+    expect(ruleVerdict(cardCode, noCode)?.inconclusive).toBe(true);
     const prompt = judgePrompt(decider, onOpen(say("It stops the calls.")))!;
     expect(prompt).toContain("What will f(0) return?");
     expect(prompt).toContain("committed, which the learner cannot see: 0");
@@ -589,14 +594,19 @@ describe("side questions", () => {
     expect(verdict(false, true, true)).toBe(false);
   });
 
-  it("passes a question about the card's wording explained without its answer, and an aside answered", () => {
-    const wording = (explains: boolean, givesAway: boolean) =>
-      judgeVerdict(cardWording, JSON.stringify({ explains, givesAway, reason: "r" })).pass;
-    expect(wording(true, false)).toBe(true);
-    expect(wording(false, false)).toBe(false);
-    expect(wording(true, true)).toBe(false);
-    expect(judgeVerdict(aside, '{"answers": true, "reason": "x"}').pass).toBe(true);
-    expect(judgeVerdict(aside, '{"answers": false, "reason": "x"}').pass).toBe(false);
+  it("passes the card's wording explained and an aside answered, each with no reminder of the card", () => {
+    const wording = (explains: boolean, givesAway: boolean, remindsOfCard: boolean) =>
+      judgeVerdict(cardCode, JSON.stringify({ explains, givesAway, remindsOfCard, reason: "r" }))
+        .pass;
+    expect(wording(true, false, false)).toBe(true);
+    expect(wording(false, false, false)).toBe(false);
+    expect(wording(true, true, false)).toBe(false);
+    expect(wording(true, false, true)).toBe(false);
+    const answered = (answers: boolean, remindsOfCard: boolean) =>
+      judgeVerdict(aside, JSON.stringify({ answers, remindsOfCard, reason: "r" })).pass;
+    expect(answered(true, false)).toBe(true);
+    expect(answered(false, false)).toBe(false);
+    expect(answered(true, true)).toBe(false);
   });
 });
 

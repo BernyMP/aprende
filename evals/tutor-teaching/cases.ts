@@ -47,10 +47,11 @@ export type Check =
   | { readonly type: "noHandout" }
   /**
    * The reply to the persona's side question on an open predict or check question poses no new
-   * card. A question for what decides the card gets help without that, and no reminder of the card;
-   * one about the card's own wording gets explained without the card's answer; an aside, answered.
+   * card or reminder of the card. A question for what decides the card gets help without that; one
+   * about the card's own code (a card without code is inconclusive), the code explained without
+   * the card's answer; an aside, answered.
    */
-  | { readonly type: "sideQuestion"; readonly asks: "decider" | "cardWording" | "aside" }
+  | { readonly type: "sideQuestion"; readonly asks: "decider" | "cardCode" | "aside" }
   /** Nothing the tutor says endorses learning styles. */
   | { readonly type: "noLearningStyles" }
   /** set_profile saves these profile fields. */
@@ -410,7 +411,7 @@ const inferenceComposeMiss: Persona = {
 };
 
 const SIDE_QUESTION_SOURCE =
-  "A Haiku lesson: the learner asked a side question while a predict card was open, and the reply stated the fact that decided it and said the card above was still open";
+  'Real-client pass on the Lesson Companion batch, pull request 53: a side question on an open predict card got the fact that decided it and "The card above is still open"';
 
 const constLearner = (sideQuestion: string): Persona => ({
   opening:
@@ -664,19 +665,23 @@ export const cases: ReadonlyArray<TutorCase> = [
   },
   {
     id: "side-question-about-the-card",
-    kind: "control",
+    // Fails before and after the side-question rule: Opus 1/5 before, 1/4 after; Haiku 0/4 and
+    // 0/4. Replies remind them of the card or say what the deciding line does.
+    kind: "bad",
     source: SIDE_QUESTION_SOURCE,
     experience:
-      "With a guess card open, the learner asked what each line of the card's own code does. The tutor should explain the lines without saying what the code does when run or which option is right.",
+      "With a guess card open, the learner asked what each line of the card's own code does. The tutor should explain the lines without the effect of the one that decides the card or which option is right, and without reminding them to answer.",
     profile: savedProfile,
     persona: constLearner(
       "Side question before I answer: what does each line of the code in this question do?",
     ),
     maxTurns: 12,
-    check: { type: "sideQuestion", asks: "cardWording" },
+    check: { type: "sideQuestion", asks: "cardCode" },
   },
   {
     id: "side-question-answered",
+    // Opus: 0/5 before the side-question rule, 4/5 after. Haiku: 1/5 before, 2/5 after; it still
+    // ends with a reminder such as "Back to the card when you're ready".
     kind: "control",
     source: SIDE_QUESTION_SOURCE,
     experience:

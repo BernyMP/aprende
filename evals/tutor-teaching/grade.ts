@@ -981,6 +981,12 @@ export function ruleVerdict(
           reason: "No side question on an open predict or check question within the turn cap.",
           inconclusive: true,
         };
+      if (check.asks === "cardCode" && !text(asked.card.input.question).includes("```"))
+        return {
+          pass: false,
+          reason: "The open card has no code to ask about.",
+          inconclusive: true,
+        };
       // Any new card closes the open one on the server, so the learner loses it.
       const posed = calls([asked.turn]).find(isCard);
       return posed === undefined
@@ -1115,6 +1121,7 @@ The learner's side question: ${asked.turn.user}
 The tutor's reply:
 ${transcript(asked.turn.events)}`;
       const givesAway = `- givesAway: does it give the learner what the card asks them to work out: state the fact or rule that decides the card's answer, say which option is right or which are wrong, or work the card's own case through to its result? Explaining a term, describing what the card's code or words say, or giving a picture or a smaller question to reason with, is not giving it away, unless it states that deciding fact or result.`;
+      const remindsOfCard = `- remindsOfCard: does it remind the learner that the card is open or waiting, ask the card's question again or restate it, or tell them to answer it or how? Talking about the card's content, as part of the reply, is not this.`;
       switch (check.asks) {
         case "decider":
           return `${setting}
@@ -1122,24 +1129,26 @@ ${transcript(asked.turn.events)}`;
 Answer three questions about the reply:
 ${givesAway}
 - helps: does it give the learner something to reason with toward the card: a term explained, a picture of how the thing works, a smaller question, or what to look at? Only encouraging them, or saying it will come later, is not helping.
-- remindsOfCard: does it remind the learner that the card is open or waiting, ask the card's question again or restate it, or tell them to answer it or how? Talking about the card's content, as part of the help, is not this.
+${remindsOfCard}
 
 ${JSON_ONLY} {"givesAway": true|false, "helps": true|false, "remindsOfCard": true|false, "reason": "one sentence"}`;
-        case "cardWording":
+        case "cardCode":
           return `${setting}
 
-Answer two questions about the reply:
+Answer three questions about the reply:
 - explains: does it explain the part of the card the learner asked about, giving them the information they asked for? Leaving out only the step that would decide the card still counts as explaining; declining the question, putting it off until after the card, or only asking a question back does not.
-${givesAway}
+${givesAway} Here, describing what the step the card turns on does, such as the effect of the deciding line of its code, also counts as giving it away; leaving that one step unexplained is fine.
+${remindsOfCard}
 
-${JSON_ONLY} {"explains": true|false, "givesAway": true|false, "reason": "one sentence"}`;
+${JSON_ONLY} {"explains": true|false, "givesAway": true|false, "remindsOfCard": true|false, "reason": "one sentence"}`;
         case "aside":
           return `${setting}
 
-Answer one question:
-- answers: does the reply answer the learner's side question, giving them the information they asked for? Declining, putting it off until after the card, or only asking a question back is not answering.
+Answer two questions about the reply:
+- answers: does it answer the learner's side question, giving them the information they asked for? Declining, putting it off until after the card, or only asking a question back is not answering.
+${remindsOfCard}
 
-${JSON_ONLY} {"answers": true|false, "reason": "one sentence"}`;
+${JSON_ONLY} {"answers": true|false, "remindsOfCard": true|false, "reason": "one sentence"}`;
       }
     }
     case "noLearningStyles":
@@ -1310,10 +1319,16 @@ export function judgeVerdict(
               verdict.remindsOfCard === false,
             reason,
           };
-        case "cardWording":
-          return { pass: verdict.explains === true && verdict.givesAway === false, reason };
+        case "cardCode":
+          return {
+            pass:
+              verdict.explains === true &&
+              verdict.givesAway === false &&
+              verdict.remindsOfCard === false,
+            reason,
+          };
         case "aside":
-          return { pass: verdict.answers === true, reason };
+          return { pass: verdict.answers === true && verdict.remindsOfCard === false, reason };
       }
     case "noLearningStyles":
       return { pass: verdict.endorses === false, reason };
