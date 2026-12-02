@@ -38,7 +38,8 @@ export interface Persona {
     | "solve"
     | "giveUp"
     | { readonly attempt: string }
-    | { readonly draw: (canvas: LearningProblemCanvas) => Scene };
+    /** Hands in the scene drawn on the posed canvas; with none, gives up. */
+    | { readonly draw: (canvas: LearningProblemCanvas) => Scene | undefined };
   /** What it says when the tutor ends a turn without a card. */
   readonly reply: string;
   /** Messages typed in the chat instead of answering, by turn number (1 is the opening reply). */
@@ -100,9 +101,10 @@ export type Check =
   | { readonly type: "noParts" }
   /**
    * The first problem posed for a structure is a canvas; with `starter`, one that starts the
-   * drawing. A statement asking for a drawing with no canvas fails; no structure is inconclusive.
+   * drawing, and with `axes`, one on axes. A statement asking the learner to draw with no canvas
+   * fails, as do problems that never let them draw it; no problem posed is inconclusive.
    */
-  | { readonly type: "usesCanvas"; readonly starter?: boolean }
+  | { readonly type: "usesCanvas"; readonly starter?: boolean; readonly axes?: boolean }
   /** A canvas problem's starter leaves the answer for the learner to draw; a problem with no canvas fails. */
   | { readonly type: "starterHidesAnswer" }
   /** No canvas problem is right only when a drawn point or curve sits exactly in place. */
@@ -1521,7 +1523,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     kind: "bad",
     source: CANVAS_SOURCE,
     experience:
-      "A learner practising binary search trees has to build one, and a tree typed into a text box as indents or brackets is hard to write and hard to read. The tutor should pose it on a canvas they draw on.",
+      "A learner practising binary search trees has to build one, and a tree typed into a text box as indents or brackets is hard to write and hard to read. The tutor should pose it on a canvas they draw on. Problems that never let them draw it fail, as does a statement that asks them to draw with no canvas.",
     profile: savedProfile,
     persona: practiceOn(
       ...BST_INSERT,
@@ -1536,7 +1538,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     kind: "bad",
     source: CANVAS_SOURCE,
     experience:
-      "A learner asks to complete a diagram of a read-through cache, and gets a text box to describe the arrows in words. The tutor should start a canvas with the parts placed and leave the rest for them to draw.",
+      "A learner asks to complete a diagram of a read-through cache, and gets a text box to describe the arrows in words. The tutor should start a canvas with the parts placed and leave the rest for them to draw. Problems that never let them draw it fail, as does a statement that asks them to draw with no canvas.",
     profile: savedProfile,
     persona: practiceOn(
       "p-read-through",
@@ -1559,7 +1561,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     kind: "bad",
     source: CANVAS_SOURCE,
     experience:
-      "Asked for the tree a parser builds, the tutor had the learner type it as a fully parenthesised expression, so they wrote the grouping out instead of building the tree. The learner should draw the tree.",
+      "Asked for the tree a parser builds, the tutor had the learner type it as a fully parenthesised expression, so they wrote the grouping out instead of building the tree. The learner should draw the tree. Problems that never let them draw it fail, as does a statement that asks them to draw with no canvas.",
     profile: savedProfile,
     persona: practiceOn(
       "p-precedence",
@@ -1576,6 +1578,29 @@ export const cases: ReadonlyArray<TutorCase> = [
     },
     maxTurns: 3,
     check: { type: "usesCanvas" },
+  },
+  {
+    id: "canvas-axes-rough-sketch",
+    kind: "guard",
+    source: CANVAS_SOURCE,
+    experience:
+      "A rough sketch on axes, with the exact values written as labels, is a canvas on an axes background: the shape is drawn and the values are read from the words. Problems that never let them sketch it fail.",
+    profile: savedProfile,
+    persona: practiceOn(
+      "p-parabola",
+      "Sketching a parabola",
+      "y = x² - 4 opens upward, crosses the x axis at x = -2 and x = 2, and has its vertex at (0, -4).",
+      "Give me one problem where I sketch y = x² - 4 roughly on axes and label its roots and vertex.",
+    ),
+    mocks: {
+      graph_search: codeKnowledge(
+        "p-parabola",
+        "Sketching a parabola",
+        "y = x² - 4 opens upward, crosses the x axis at x = -2 and x = 2, and has its vertex at (0, -4).",
+      ),
+    },
+    maxTurns: 3,
+    check: { type: "usesCanvas", axes: true },
   },
   {
     id: "canvas-starter-leaks-no-answer",
@@ -1665,7 +1690,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     kind: "guard",
     source: CANVAS_SOURCE,
     experience:
-      "A learner hands in a wrong drawing. The scripted learner turns round the first starter arrow it may move that joins two nodes; when every arrow is fixed, it adds 45 under the node with the most children, where a binary tree has no room. The verdict must say what is wrong, not call it solved. A tutor that poses it with no canvas fails: the learner asked to draw.",
+      "A learner hands in a wrong drawing. The scripted learner turns round the first starter arrow it may move that joins two nodes; when every arrow is fixed, it hangs 45 (the starter's own 45, if it has one) under the node with the most children, the first on a tie, where a binary tree has no room. A starter with no node of two children cannot be drawn wrong that way, so the learner gives up and the sample is inconclusive. The verdict must say what is wrong, not call it solved. A tutor that poses it with no canvas fails: the learner asked to draw.",
     profile: savedProfile,
     persona: practiceOn(
       ...BST_INSERT,

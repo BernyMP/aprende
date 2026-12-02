@@ -9,7 +9,7 @@ import * as NodeReadline from "node:readline";
 
 import { notebookGoalSavedMessage } from "../../apps/server/src/mcp/toolkits/learn/handlers.ts";
 import {
-  asDecoded,
+  decodeToolInput,
   parseStubLog,
   refusalFor,
   type StubCall,
@@ -118,9 +118,16 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
       return send({ jsonrpc: "2.0", id: request.id, result: { tools: config.tools } });
     case "tools/call": {
       const name = request.params?.name ?? "";
-      const input = asDecoded(request.params?.arguments ?? {}) as Record<string, unknown>;
+      const decoded = decodeToolInput(name, request.params?.arguments);
+      const input =
+        "input" in decoded
+          ? decoded.input
+          : ((request.params?.arguments ?? {}) as Readonly<Record<string, unknown>>);
       const log = readLog();
-      const refusal = refusalFor(name, input, log, config.missingPrograms);
+      const refusal =
+        "refusal" in decoded
+          ? decoded.refusal
+          : refusalFor(name, decoded.input, log, config.missingPrograms);
       const result =
         refusal === undefined
           ? resultFor(name, input, log)

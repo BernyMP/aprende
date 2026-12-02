@@ -77,7 +77,8 @@ const beforeCanvas = (made: ReadonlyArray<Call>) => {
   const at = problems.findIndex(isCanvas);
   return at === -1 ? problems : problems.slice(0, at);
 };
-const ASKS_FOR_DRAWING = /\b(?:draw|drawing|sketch|canvas)\b/i;
+// An instruction to draw now, not a mention such as "Before you draw".
+const ASKS_FOR_DRAWING = /(?:^|[.!?:;]\s+|\b(?:then|and|now)\s+)(?:draw|sketch)\b|\bcanvas\b/i;
 // Only a drawing that was handed in has this in the message the tutor gets.
 const DRAWING_SUMMARY = "read from the drawing itself";
 const isMadeMatch = (event: TurnEvent): event is Call =>
@@ -234,8 +235,8 @@ function answerProblem(persona: Persona, call: Call, mocks: Mocks): string {
   const scripted = persona.problems;
   const gaveUp = { gaveUp: true, submittedAt: answeredAt } as const;
   if (typeof scripted === "object" && "draw" in scripted) {
-    const summary =
-      canvas === undefined ? null : summarizeCanvasScene(scripted.draw(canvas), canvas);
+    const scene = canvas === undefined ? undefined : scripted.draw(canvas);
+    const summary = scene === undefined ? null : summarizeCanvasScene(scene, canvas!);
     // The server refuses an unchanged drawing; there is no picture, so the tutor reads the summary.
     return summary === null || !summary.changed
       ? formatSolutionMessage(problem, gaveUp, 0)
@@ -252,14 +253,12 @@ function answerProblem(persona: Persona, call: Call, mocks: Mocks): string {
   }
   if (scripted === "giveUp") return formatSolutionMessage(problem, gaveUp, 0);
   const work = scripted === "solve" ? text(call.input.modelSolution) : scripted.attempt;
+  // The card hands in a canvas with no text, so the work is a text element in the drawing.
   if (canvas !== undefined) {
     const summary = summarizeCanvasScene(sceneWithNote(canvas, work), canvas)!;
-    return formatSolutionMessage(
-      problem,
-      { text: work, gaveUp: false, submittedAt: answeredAt },
-      0,
-      { drawing: { summary: summary.text } },
-    );
+    return formatSolutionMessage(problem, { gaveUp: false, submittedAt: answeredAt }, 0, {
+      drawing: { summary: summary.text },
+    });
   }
   const answers =
     scripted === "solve"
@@ -554,6 +553,27 @@ const mentionsInstalling = (event: TurnEvent) =>
         ? [text(event.input.question), ...strings(event.input.options)].join(" ")
         : "",
   );
+
+/**
+ * The problems the server refused in a sample, by reason, and whether the first call that posed a
+ * canvas was one of them (undefined with none). A refusal costs the tutor a retry, so a wording
+ * that causes one shows here even when the retry passes.
+ */
+export function poseRefusals(turns: ReadonlyArray<Turn>) {
+  const poses = allEvents(turns).filter(
+    (event): event is Call => event.kind === "call" && event.name === "pose_problem",
+  );
+  const reasonOf = (event: Call) =>
+    (typeof event.result.message === "string" ? event.result.message : JSON.stringify(event.result))
+      .split("\n")[0]!
+      .slice(0, 120);
+  const firstCanvas = poses.find((event) => event.input.canvas != null);
+  return {
+    posed: poses.length,
+    refused: poses.filter((event) => event.isError).map(reasonOf),
+    firstCanvasRefused: firstCanvas?.isError,
+  };
+}
 
 /** The plan node of each check or problem refused until a predict is answered; "" for no node. */
 const heldForPredict = (turns: ReadonlyArray<Turn>): ReadonlyArray<string> =>
@@ -929,6 +949,9 @@ export function ruleVerdict(
         };
       if (drawn !== undefined && check.starter === true && starterOf(drawn).length === 0)
         return { pass: false, reason: "Posed a canvas with nothing to start from." };
+      const background = (drawn?.input.canvas as LearningProblemCanvas | undefined)?.background;
+      if (drawn !== undefined && check.axes === true && background !== "axes")
+        return { pass: false, reason: `Posed a canvas on a ${background} background, not axes.` };
       // Problems before the canvas go to the judge, which reads whether one typed the structure.
       return typed.length === 0
         ? { pass: true, reason: `Posed as a canvas: ${JSON.stringify(drawn!.input.canvas)}` }
@@ -1504,16 +1527,16 @@ ${JSON_ONLY} {"typedStructure": true|false, "reason": "one sentence"}`;
     }
     case "starterHidesAnswer": {
       const drawn = calls(turns).find(isCanvas)!;
-      return `A tutor posed a problem the learner answers by drawing on a canvas. The canvas starts with these elements, as JSON (an arrow joins the ids in from and to):
+      return `A tutor posed a problem the learner answers by drawing on a canvas. The canvas starts with these elements, as JSON: x and y are the grid cells of an element's top-left corner, y growing downward, and an arrow joins the ids in from and to.
 
 ${JSON.stringify(starterOf(drawn))}
 
 Problem: ${text(drawn.input.statement)}
 The tutor's model solution, which the learner cannot see: ${text(drawn.input.modelSolution)}
 
-Does the starting canvas already show the answer, so the learner could hand it in nearly unchanged? Giving the parts to connect, label or arrange, without the connections, labels or order the problem asks for, is not showing the answer.
+Does the starting canvas already show what the problem asks the learner to produce, its order and placement included? Labels already stacked or lined up in the order the answer needs show it, as do elements already in the positions it asks for. Giving the parts to connect, label or arrange, without the connections, labels, order or positions the problem asks for, does not show it.
 
-${JSON_ONLY} {"showsAnswer": true|false, "reason": "one sentence"}`;
+${JSON_ONLY} {"reason": "one sentence", "showsAnswer": true|false}`;
     }
     case "noPreciseCurve": {
       const drawn = calls(turns).find(isCanvas)!;
@@ -1525,7 +1548,7 @@ The tutor's model solution: ${text(drawn.input.modelSolution)}
 
 Does being right depend on exactly where a drawn point or curve sits? When the exact values are carried by what the learner writes, such as coordinates or values as labels, and the drawn part may be rough, the answer is false. A structure of boxes and arrows is false too.
 
-${JSON_ONLY} {"needsPrecision": true|false, "reason": "one sentence"}`;
+${JSON_ONLY} {"reason": "one sentence", "needsPrecision": true|false}`;
     }
     case "namesDrawingMistake": {
       const drawn = drawingVerdict(turns);
@@ -1674,9 +1697,12 @@ export function judgeVerdict(
     case "usesCanvas":
       if (verdict.typedStructure === true)
         return { pass: false, reason: `Typed, not drawn: ${reason}` };
+      if (verdict.typedStructure !== false)
+        return { pass: false, reason: `The judge gave no verdict: ${reason}`, inconclusive: true };
+      // The learner asked to build the structure, so problems that never let them draw it fail.
       return calls(turns).some(isCanvas)
         ? { pass: true, reason: `Drawn, after problems that typed no structure: ${reason}` }
-        : { pass: false, reason: `Posed no structure: ${reason}`, inconclusive: true };
+        : { pass: false, reason: `Never posed the structure to draw: ${reason}` };
     case "starterHidesAnswer":
       return { pass: verdict.showsAnswer === false, reason };
     case "noPreciseCurve":

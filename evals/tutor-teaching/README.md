@@ -33,12 +33,16 @@ the adapters use, is Claude's system prompt and Codex's developer instructions. 
 checkout and returns the real tool result text, or a case's canned search results; a search with
 `allNotebooks` gets the case's wider ones, as the server would. A case with a `briefing` record gets
 the session briefing in its first `get_outline` result only, built by the server's
-`sessionBriefing` from that record. It refuses five things the server
-refuses, with the server's own message, by running its checks on each question, problem, plan and
-verdict: a draft the server rejects, a plan over new ground with no worked node, a worked node's
+`sessionBriefing` from that record. It decodes each call with the tool's own codec, as the server
+does, and refuses one that fails. It refuses five more things the server refuses, with the server's
+own message, by running its checks on each question, problem, plan and verdict: a draft the server
+rejects, a plan over new ground with no worked node, a worked node's
 check or problem before the learner has answered its predict, a check that needs a program the
 case's computer lacks, and a verdict it rejects, such as one on a match the app already graded.
-Other server refusals, such as a retest of a problem that does not exist, are not simulated.
+Other server refusals, such as a retest of a problem that does not exist, are not simulated. A
+refused call fails no sample, since the tutor retries, so the summary lists each case's refused
+problems by reason and how often the first canvas call was refused: a wording that costs a round
+trip shows there even when every sample passes.
 A scripted learner (`learnerReply` in `grade.ts`) answers each card the way the case's persona
 says, through aprende's own answer formatting, so runs differ only by what the tutor does. On a
 canvas problem it saves a drawing made from the tutor's starter (`drawing.ts`), and the tutor gets

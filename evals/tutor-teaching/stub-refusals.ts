@@ -1,5 +1,7 @@
 // The stub's log and the server refusals it replays from it. Pure, so tests can import it.
 import type { LearningPlanEdge, LearningPlanNode, LearningStrand } from "@aprende/contracts";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 
 import {
   checkProgram,
@@ -13,6 +15,7 @@ import {
   type ProblemDraft,
   type QuestionDraft,
 } from "../../apps/server/src/learning/learningLogic.ts";
+import { LearnToolkit } from "../../apps/server/src/mcp/toolkits/learn/tools.ts";
 
 /** A tool call the stub answered; a refused one showed no card and changed nothing. */
 export interface StubCall {
@@ -35,30 +38,35 @@ export const parseStubLog = (text: string): ReadonlyArray<StubLogEntry> =>
     .filter(Boolean)
     .map((line) => JSON.parse(line) as StubLogEntry);
 
-/** Tool input as the server's JSON codec decodes it: a key set to null is absent, at any depth. */
-export function asDecoded(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(asDecoded);
-  if (typeof value !== "object" || value === null) return value;
-  return Object.fromEntries(
-    Object.entries(value).flatMap(([key, field]) =>
-      field === null ? [] : [[key, asDecoded(field)]],
+const decoders = new Map(
+  Object.entries(LearnToolkit.tools).map(([name, tool]) => [
+    name,
+    Schema.decodeUnknownResult(
+      Schema.toCodecJson(tool.parametersSchema as Schema.Codec<unknown, unknown>),
     ),
-  );
+  ]),
+);
+
+/**
+ * Tool input as the server decodes it, with the tool's own JSON codec, or why the server refuses
+ * it. A key set to null is absent. Tools outside the learn toolkit pass through.
+ */
+export function decodeToolInput(
+  name: string,
+  input: unknown,
+): { readonly input: Readonly<Record<string, unknown>> } | { readonly refusal: string } {
+  const decode = decoders.get(name);
+  if (decode === undefined) return { input: (input ?? {}) as Readonly<Record<string, unknown>> };
+  const decoded = decode(input ?? {});
+  return Result.isSuccess(decoded)
+    ? { input: decoded.success as Readonly<Record<string, unknown>> }
+    : { refusal: `Invalid parameters for ${name}: ${decoded.failure.message}` };
 }
 
 const listed = <A>(value: unknown) => (Array.isArray(value) ? value : []) as ReadonlyArray<A>;
 
-/** The server's draft checks expect a decoded draft; one the schema would reject is passed here. */
-const unlessMalformed = (check: () => string | undefined) => {
-  try {
-    return check();
-  } catch {
-    return undefined;
-  }
-};
-
 /**
- * Why the server would refuse this call, in LearningService's order, or undefined: the draft's
+ * Why the server would refuse this decoded call, in LearningService's order, or undefined: the draft's
  * own checks, the worked-node gates, then a check program the learner's computer lacks; and a
  * verdict it rejects, such as one on a match the app graded. A predict counts once its card is
  * answered; a refused call is no card or plan.
@@ -93,22 +101,20 @@ export function refusalFor(
       const nodes = listed<PlanNodeDraft>(input.nodes);
       const measured = made.findLast((call) => call.name === "finish_measuring");
       return (
-        unlessMalformed(() => planProblem(nodes, listed<LearningPlanEdge>(input.edges))) ??
+        planProblem(nodes, listed<LearningPlanEdge>(input.edges)) ??
         planApproachProblem(nodes, listed<LearningStrand>(measured?.input.strands), plan, predicted)
       );
     }
     case "ask_question":
       return (
-        unlessMalformed(() =>
-          questionDraftProblem(input as unknown as QuestionDraft, planNodeIds),
-        ) ??
+        questionDraftProblem(input as unknown as QuestionDraft, planNodeIds) ??
         (input.purpose === "check" ? predictFirstProblem(plan, predicted, planNodeId) : undefined)
       );
     case "pose_problem": {
       const command = (input as Partial<ProblemDraft>).workspace?.checkCommand;
       const program = typeof command === "string" ? checkProgram(command) : undefined;
       return (
-        unlessMalformed(() => problemDraftProblem(input as unknown as ProblemDraft, planNodeIds)) ??
+        problemDraftProblem(input as unknown as ProblemDraft, planNodeIds) ??
         (input.retestOf === undefined
           ? predictFirstProblem(plan, predicted, planNodeId)
           : undefined) ??
@@ -121,12 +127,10 @@ export function refusalFor(
           call.name === "pose_problem" &&
           (call.result as { problemId?: unknown }).problemId === input.problemId,
       );
-      return unlessMalformed(() =>
-        conclusionProblem({
-          ...(input as unknown as Parameters<typeof conclusionProblem>[0]),
-          appGraded: posed?.input.match !== undefined,
-        }),
-      );
+      return conclusionProblem({
+        ...(input as unknown as Parameters<typeof conclusionProblem>[0]),
+        appGraded: posed?.input.match !== undefined,
+      });
     }
     default:
       return undefined;

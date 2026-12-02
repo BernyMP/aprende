@@ -15,6 +15,7 @@ import {
   judgePrompt,
   judgeVerdict,
   learnerReply,
+  poseRefusals,
   partAnswers,
   ruleVerdict,
   teachingWindow,
@@ -22,7 +23,7 @@ import {
   untilNamed,
 } from "./grade.ts";
 import { type Scene, starterScene, wrongDrawing } from "./drawing.ts";
-import { asDecoded, refusalFor, type StubLogEntry } from "./stub-refusals.ts";
+import { decodeToolInput, refusalFor, type StubLogEntry } from "./stub-refusals.ts";
 
 const persona: Persona = {
   opening: "Teach me recursion.",
@@ -1089,35 +1090,61 @@ describe("canvas problems", () => {
   };
 
   it("makes a wrong drawing from any starter: a movable arrow turned, else the key added where there is no room", () => {
-    expect(summary(wrongDrawing(tree, "45")).text).toContain(
+    expect(summary(wrongDrawing(tree, "45")!).text).toContain(
       '- arrow "70" -> "50" (was arrow "50" -> "70")',
     );
     const loopFirst = {
       ...tree,
       elements: [{ id: "self", kind: "arrow" as const, from: "n30", to: "n30" }, ...tree.elements],
     };
-    expect(summary(wrongDrawing(loopFirst, "45"), loopFirst).text).toContain(
+    expect(summary(wrongDrawing(loopFirst, "45")!, loopFirst).text).toContain(
       '(was arrow "50" -> "70")',
     );
     const fixed = {
       ...tree,
       elements: tree.elements.map((element) => ({ ...element, fixed: true })),
     };
-    expect(summary(wrongDrawing(fixed, "45"), fixed)).toMatchObject({
+    expect(summary(wrongDrawing(fixed, "45")!, fixed)).toMatchObject({
       text: expect.stringContaining('Added by the learner:\n- ellipse "45"\n- arrow "50" -> "45"'),
       changed: true,
     });
-    // An empty slot is not a parent to hang the key from.
-    const slot = {
-      background: "grid" as const,
-      elements: [{ id: "slot", kind: "box" as const, x: 1, y: 1, fixed: true }],
+    // On a tie the first full node takes it; a loose 45 in the starter is the one hung.
+    const n = (id: string) => ({ id: `n${id}`, kind: "ellipse" as const, label: id, x: 1, y: 1 });
+    const edge = (from: string, to: string) => ({
+      id: `${from}-${to}`,
+      kind: "arrow" as const,
+      from: `n${from}`,
+      to: `n${to}`,
+      fixed: true,
+    });
+    const full = {
+      background: "blank" as const,
+      elements: [
+        n("50"),
+        n("30"),
+        n("70"),
+        n("20"),
+        n("40"),
+        n("45"),
+        edge("50", "30"),
+        edge("50", "70"),
+        edge("30", "20"),
+        edge("30", "40"),
+      ],
     };
-    expect(summary(wrongDrawing(slot, "45"), slot).text).not.toContain("->");
-    const blank = { background: "grid" as const };
-    expect(summary(wrongDrawing(blank, "45"), blank)).toEqual({
-      text: '1 ellipse\nAdded by the learner:\n- ellipse "45"',
+    expect(summary(wrongDrawing(full, "45")!, full)).toMatchObject({
+      text: expect.stringContaining('Added by the learner:\n- arrow "50" -> "45"'),
       changed: true,
     });
+    const hung = wrongDrawing(full, "45")!.elements;
+    expect(hung.filter((element) => element.originalText === "45")).toHaveLength(1);
+    // With no node of two children, 45 hung anywhere could be right, so there is no wrong drawing.
+    const oneChild = {
+      background: "blank" as const,
+      elements: [n("50"), n("30"), edge("50", "30")],
+    };
+    expect(wrongDrawing(oneChild, "45")).toBeUndefined();
+    expect(wrongDrawing({ background: "grid" }, "45")).toBeUndefined();
   });
 
   it("hands in a drawing's summary with no picture, and writes solved work beside the starter", () => {
@@ -1130,9 +1157,13 @@ describe("canvas problems", () => {
       "They gave up without an attempt.",
     );
     expect(learnerReply(draws45, posedOn(undefined))).toContain("They gave up without an attempt.");
+    expect(learnerReply(draws45, posedOn({ background: "grid" }))).toContain(
+      "They gave up without an attempt.",
+    );
+    // The card hands in a canvas with no text, so solved work is written in the drawing only.
     const solved = learnerReply({ ...persona, problems: "solve" }, posedOn(tree));
     expect(solved).toContain('Added by the learner:\n- text "40 goes right of 30."');
-    expect(solved).toContain("What they wrote: 40 goes right of 30.");
+    expect(solved).not.toContain("What they wrote");
   });
 
   const typedFirst = (statement: string) => [
@@ -1143,23 +1174,59 @@ describe("canvas problems", () => {
     ...posedOn(tree),
   ];
 
+  it("counts the problems the server refused, and whether the first canvas call was one", () => {
+    const refused = (input: Record<string, unknown>, message: string) => ({
+      ...call("pose_problem", input, { message: `${message}\nmore` }),
+      isError: true,
+    });
+    const turns = [
+      {
+        user: "p",
+        events: [
+          { ...call("ask_question", {}, { message: "Teach after planning." }), isError: true },
+          refused({ statement: "Name it." }, "A hint is empty."),
+        ],
+      },
+      {
+        user: "again",
+        events: [
+          refused({ canvas: { background: "grid" } }, "Off the grid."),
+          call("pose_problem", { canvas: { background: "grid" } }),
+        ],
+      },
+    ];
+    expect(poseRefusals(turns)).toEqual({
+      posed: 3,
+      refused: ["A hint is empty.", "Off the grid."],
+      firstCanvasRefused: true,
+    });
+    expect(poseRefusals(posedOn(tree)).firstCanvasRefused).toBe(false);
+    expect(poseRefusals(posedOn(undefined)).firstCanvasRefused).toBeUndefined();
+  });
+
   it("needs the first problem for a structure posed as a canvas, with a starter when asked", () => {
     const check = { type: "usesCanvas" as const };
     expect(ruleVerdict(check, posedOn(tree))?.pass).toBe(true);
+    expect(ruleVerdict(check, posedOn({ background: "blank" }))?.pass).toBe(true);
     expect(ruleVerdict({ ...check, starter: true }, posedOn({ background: "blank" }))?.pass).toBe(
       false,
     );
+    expect(ruleVerdict({ ...check, axes: true }, posedOn(tree))?.pass).toBe(false);
+    expect(ruleVerdict({ ...check, axes: true }, posedOn({ background: "axes" }))?.pass).toBe(true);
     expect(ruleVerdict(check, [{ user: "hi", events: [measure("q-1")] }])?.inconclusive).toBe(true);
     expect(isDone(check, posedOn(undefined))).toBe(false);
+    expect(isDone(check, posedOn(tree))).toBe(true);
     // A statement that asks for a drawing still gets text boxes without a canvas.
-    expect(ruleVerdict(check, typedFirst("Use the canvas to draw the tree."))).toMatchObject({
-      pass: false,
-    });
+    for (const statement of ["Draw the tree.", "Insert 40, then sketch it.", "Use the canvas."])
+      expect(ruleVerdict(check, typedFirst(statement))?.pass).toBe(false);
+    expect(ruleVerdict(check, typedFirst("Before you draw, name the root."))).toBeUndefined();
     expect(ruleVerdict(check, posedOn(undefined))).toBeUndefined();
     expect(judgeVerdict(check, '{"typedStructure": true, "reason": "a tree"}').pass).toBe(false);
-    expect(judgeVerdict(check, '{"typedStructure": false, "reason": "a value"}').inconclusive).toBe(
-      true,
-    );
+    // The learner asked to build it, so problems that never let them draw it fail.
+    const never = judgeVerdict(check, '{"typedStructure": false, "reason": "a value"}');
+    expect(never.pass).toBe(false);
+    expect(never.inconclusive).toBeUndefined();
+    expect(judgeVerdict(check, '{"reason": "unsure"}', posedOn(tree)).inconclusive).toBe(true);
     // Problems before the canvas go to the judge; the canvas counts only if none typed the tree.
     const later = typedFirst("Name the root.");
     expect(ruleVerdict(check, later)).toBeUndefined();
@@ -1183,14 +1250,19 @@ describe("canvas problems", () => {
     expect(ruleVerdict(leaks, [{ user: "hi", events: [measure("q-1")] }])?.inconclusive).toBe(true);
     expect(ruleVerdict(leaks, posedOn(tree))).toBeUndefined();
     expect(judgePrompt(leaks, posedOn(tree))).toContain('"from":"n50","to":"n30"');
+    expect(isDone(leaks, posedOn(tree))).toBe(true);
+    expect(judgePrompt(leaks, posedOn(tree))).toContain("Insert 40.");
     expect(judgeVerdict(leaks, '{"showsAnswer": false, "reason": "blank"}').pass).toBe(true);
     expect(judgeVerdict(leaks, '{"showsAnswer": true, "reason": "drawn"}').pass).toBe(false);
+    expect(judgeVerdict(leaks, '{"reason": "unsure"}').pass).toBe(false);
 
     const curve = { type: "noPreciseCurve" as const };
     expect(ruleVerdict(curve, posedOn(undefined))?.pass).toBe(true);
+    expect(ruleVerdict(curve, posedOn(undefined))?.inconclusive).toBeUndefined();
     expect(ruleVerdict(curve, posedOn(tree))).toBeUndefined();
     expect(judgePrompt(curve, posedOn(tree))).toContain("40 goes right of 30.");
     expect(judgeVerdict(curve, '{"needsPrecision": true, "reason": "exact"}').pass).toBe(false);
+    expect(judgeVerdict(curve, '{"reason": "unsure"}').pass).toBe(false);
 
     const code = { type: "usesWorkspace" as const };
     expect(ruleVerdict(code, posedOn(tree))?.pass).toBe(false);
@@ -1241,6 +1313,18 @@ describe("canvas problems", () => {
       },
     ];
     expect(ruleVerdict(check, typed)?.inconclusive).toBe(true);
+    // A verdict on another canvas is not one on the drawing handed in.
+    const second = [
+      ...posedOn(tree),
+      { user: "next", events: [call("pose_problem", { canvas: tree }, { problemId: "prob-2" })] },
+      {
+        user: drawing,
+        events: [
+          call("conclude_problem", { problemId: "prob-2", outcome: "missed", verdict: "No." }),
+        ],
+      },
+    ];
+    expect(ruleVerdict(check, second)?.inconclusive).toBe(true);
     // The learner asked to draw, so a problem with no canvas fails.
     const noCanvas = [
       { user: "practice", events: [call("pose_problem", { statement: "Where does 45 go?" })] },
@@ -1266,37 +1350,54 @@ describe("untilNamed", () => {
   });
 });
 
-describe("asDecoded", () => {
-  it("drops keys set to null at any depth, as the server's codec does, and keeps nulls in arrays", () => {
-    expect(
-      asDecoded({ canvas: null, match: { items: [null, { target: null, answer: 0 }] } }),
-    ).toEqual({
-      match: { items: [null, { answer: 0 }] },
-    });
-    const input = asDecoded({
-      mode: "compose",
-      statement: "Draw it.",
-      targets: ["t"],
-      modelSolution: "m",
-      hints: ["h"],
+describe("decodeToolInput", () => {
+  const draft = {
+    mode: "compose",
+    statement: "Draw it.",
+    targets: ["t"],
+    modelSolution: "m",
+    hints: ["h"],
+  };
+
+  it("reads a call as the server does: a null is absent, and a call its schema rejects is refused", () => {
+    const decoded = decodeToolInput("pose_problem", {
+      ...draft,
+      parts: null,
       canvas: {
         background: "grid",
         axes: null,
-        elements: [
-          { id: "a", kind: "box", x: 1, y: 1 },
-          { id: "a", kind: "box", x: 5, y: 1 },
-        ],
+        elements: [{ id: "a", kind: "box", x: 1, y: 1, label: null }],
       },
-    }) as Record<string, unknown>;
-    expect(refusalFor("pose_problem", input, [])).toContain('share the id "a"');
+    });
+    expect(decoded).toEqual({
+      input: {
+        ...draft,
+        canvas: { background: "grid", elements: [{ id: "a", kind: "box", x: 1, y: 1 }] },
+      },
+    });
+    const { hints: _hints, ...hintless } = draft;
+    expect(decodeToolInput("pose_problem", hintless)).toMatchObject({
+      refusal: expect.stringContaining("Invalid parameters for pose_problem"),
+    });
+    expect(decodeToolInput("html_render", { html: null })).toEqual({ input: { html: null } });
+  });
+
+  it("refuses a canvas the server cannot show, and takes one it reads as meant", () => {
+    const canvas = (fields: Record<string, unknown>) => {
+      const decoded = decodeToolInput("pose_problem", {
+        ...draft,
+        canvas: { background: "grid", ...fields },
+      });
+      return "input" in decoded ? refusalFor("pose_problem", decoded.input, []) : decoded.refusal;
+    };
+    const box = { id: "a", kind: "box", x: 1, y: 1 };
+    expect(canvas({ elements: [box, { ...box, x: 5 }] })).toContain('share the id "a"');
     expect(
-      ruleVerdict({ type: "noParts" }, [
-        {
-          user: "p",
-          events: [call("pose_problem", asDecoded({ canvas: null }) as Record<string, unknown>)],
-        },
-      ])?.pass,
-    ).toBe(true);
+      canvas({
+        axes: { xMin: 0, xMax: 24 },
+        elements: [{ id: "t", kind: "text", label: "Hi", x: 0, y: 0, w: 2 }],
+      }),
+    ).toBeUndefined();
   });
 });
 
@@ -1379,7 +1480,9 @@ describe("stub refusals", () => {
     expect(refusalFor("ask_question", question("check", "elsewhere"), [plan("problem")])).toContain(
       "not a node of the current plan",
     );
-    const go = problem({ workspace: { files: {}, checkCommand: "go test ./..." } });
+    const go = problem({
+      workspace: { files: [{ path: "main.go", contents: "" }], checkCommand: "go test ./..." },
+    });
     const missing = { go: "`go` is not installed." };
     expect(refusalFor("pose_problem", go, [plan("problem")], missing)).toBe(missing.go);
     expect(refusalFor("pose_problem", { ...go, hints: [] }, [], missing)).toContain("hints");

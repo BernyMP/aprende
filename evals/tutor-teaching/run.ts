@@ -33,11 +33,12 @@ import {
   judgePrompt,
   judgeVerdict,
   learnerReply,
+  poseRefusals,
   ruleVerdict,
   type Turn,
   type TurnEvent,
 } from "./grade.ts";
-import { asDecoded, type StubAnswer } from "./stub-refusals.ts";
+import { decodeToolInput, type StubAnswer } from "./stub-refusals.ts";
 import type { StubConfig } from "./stub-mcp.ts";
 
 const { values } = NodeUtil.parseArgs({
@@ -405,11 +406,12 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
           stub.logFile,
           `${JSON.stringify({ answered } satisfies StubAnswer)}\n`,
         );
-      const events = (await tutorTurn(message)).map((event) =>
-        event.kind === "call"
-          ? { ...event, input: asDecoded(event.input) as Readonly<Record<string, unknown>> }
-          : event,
-      );
+      // Graded as the server reads it; a call it cannot decode was refused and is not graded.
+      const events = (await tutorTurn(message)).map((event) => {
+        if (event.kind !== "call") return event;
+        const decoded = decodeToolInput(event.name, event.input);
+        return "input" in decoded ? { ...event, input: decoded.input } : event;
+      });
       turns.push({ user: message, events });
       if (isDone(entry.check, turns)) break;
       message = learnerReply(entry.persona, turns, entry.mocks);
@@ -495,6 +497,32 @@ for (const entry of selected) {
   const verdict = rows.length === 0 ? "error" : passed * 2 > rows.length ? "pass" : "FAIL";
   lines.push(`| ${entry.id} | ${entry.kind} | ${passed}/${rows.length} | ${verdict} |`);
 }
+// A refused problem informs and fails nothing: the tutor retries, so a pass can hide a round trip.
+const refusalRows = selected.flatMap((entry) => {
+  const sampled = results
+    .filter((result) => result.case === entry.id)
+    .map((result) => poseRefusals(result.turns));
+  const posed = sampled.reduce((total, sample) => total + sample.posed, 0);
+  if (posed === 0) return [];
+  const refused = sampled.flatMap((sample) => sample.refused);
+  const reasons = new Map<string, number>();
+  for (const reason of refused) reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+  const canvases = sampled.filter((sample) => sample.firstCanvasRefused !== undefined);
+  const firstRefused = canvases.filter((sample) => sample.firstCanvasRefused === true).length;
+  const listed = [...reasons].map(
+    ([reason, count]) => `${count}× ${reason.replaceAll("|", "\\|")}`,
+  );
+  return [
+    `| ${entry.id} | ${refused.length}/${posed} | ${canvases.length === 0 ? "-" : `${firstRefused}/${canvases.length}`} | ${listed.join("; ") || "-"} |`,
+  ];
+});
+if (refusalRows.length > 0)
+  lines.push(
+    "",
+    "| Case | pose_problem refused | First canvas call refused | Reasons |",
+    "| --- | --- | --- | --- |",
+    ...refusalRows,
+  );
 const cost = results.reduce((total, result) => total + result.costUsd, 0);
 const errors = results.filter((result) => result.error !== undefined);
 lines.push(
