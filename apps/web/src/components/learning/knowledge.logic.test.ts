@@ -5,7 +5,6 @@ import {
   buildPracticeMessage,
   defaultKeepId,
   defaultPracticeProjectId,
-  includedIdeas,
   knowledgeSubject,
   propositionMatches,
   reviewDueLabel,
@@ -182,21 +181,6 @@ describe("the knowledge page's subject", () => {
     expect(
       [null, "algebra", "chemistry"].map((subject) => taughtInSubject(idea, subject, sessions)),
     ).toEqual([true, true, false]);
-  });
-});
-
-describe("includedIdeas", () => {
-  it("lists what each idea took in, oldest merge first", () => {
-    const included = includedIdeas([
-      { id: "a", name: "Span", into: "keep" },
-      { id: "b", name: "Spans", into: "other" },
-      { id: "c", name: "Linear span", into: "keep" },
-    ]);
-    expect(included.get("keep")).toEqual([
-      { id: "a", name: "Span" },
-      { id: "c", name: "Linear span" },
-    ]);
-    expect(included.get("b")).toBeUndefined();
   });
 });
 

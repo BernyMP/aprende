@@ -46,7 +46,6 @@ import {
   defaultKeepId,
   defaultPracticeProjectId,
   dueForReview,
-  includedIdeas,
   knowledgeSubject,
   propositionMatches,
   taughtInSubject,
@@ -127,10 +126,23 @@ function useIdeaCommands(environmentId: EnvironmentId) {
   return {
     busy,
     can,
-    edit: (id: string, name: string, statement: string) =>
-      run("Could not save the idea", () =>
-        commands.edit({ environmentId, input: { id, name, statement } }),
-      ),
+    edit: async (
+      idea: Pick<LearningProposition, "id" | "name" | "statement">,
+      name: string,
+      statement: string,
+    ) => {
+      const write = (next: { readonly name: string; readonly statement: string }) =>
+        run("Could not save the idea", () =>
+          commands.edit({ environmentId, input: { id: idea.id, ...next } }),
+        );
+      const saved = await write({ name, statement });
+      if (saved)
+        offerUndo(
+          `Edited “${name}”`,
+          () => void write({ name: idea.name, statement: idea.statement }),
+        );
+      return saved;
+    },
     delete: async (idea: Pick<LearningProposition, "id" | "name">) => {
       const deleted = await run("Could not delete the idea", () =>
         commands.delete({ environmentId, input: { ids: [idea.id] } }),
@@ -148,7 +160,7 @@ function useIdeaCommands(environmentId: EnvironmentId) {
       );
       if (merged)
         offerUndo(`Merged into “${keep.name}”`, async () => {
-          for (const id of mergeIds) if (!(await unmerge(id))) return;
+          for (const id of mergeIds) await unmerge(id);
         });
       return merged;
     },
@@ -204,14 +216,14 @@ function KnowledgeList(props: {
   const view = props.search.view ?? "all";
   const sessionsById = new Map(sessions.map((session) => [session.threadId, session]));
   const reviewsById = new Map(reviews.map((review) => [review.propositionId, review]));
-  const due = dueForReview(propositions, reviews);
+  const allDue = dueForReview(propositions, reviews);
   const propositionsById = new Map(propositions.map((entry) => [entry.id, entry]));
-  const included = includedIdeas(merged);
   const subjects = projects.filter((project) =>
     sessions.some((session) => session.projectId === project.id),
   );
   const subject = subjects.length > 1 ? knowledgeSubject(props.search.subject, subjects) : null;
-  const visible = (view === "due" ? due : propositions).filter(
+  const due = allDue.filter((proposition) => taughtInSubject(proposition, subject, sessions));
+  const visible = (view === "due" ? allDue : propositions).filter(
     (proposition) =>
       proposition.id === revealed ||
       (propositionMatches(proposition, search) && taughtInSubject(proposition, subject, sessions)),
@@ -252,6 +264,9 @@ function KnowledgeList(props: {
 
   const selection = propositions.filter((proposition) => selected.has(proposition.id));
   const reviewBatch = due.slice(0, LEARNING_REVIEW_BATCH_SIZE);
+  const reviewProjectId =
+    projects.find((project) => project.id === subject)?.id ??
+    defaultPracticeProjectId(reviewBatch, sessions);
 
   const changeSnooze = (propositionId: string, days: number | null) =>
     void snooze({
@@ -365,7 +380,7 @@ function KnowledgeList(props: {
           }
           selection={reviewBatch}
           projects={projects}
-          defaultProjectId={defaultPracticeProjectId(reviewBatch, sessions)}
+          defaultProjectId={reviewProjectId}
           onDone={() => setView(undefined)}
         />
       ) : null}
@@ -418,7 +433,7 @@ function KnowledgeList(props: {
                 propositionsById={propositionsById}
                 sessionsById={sessionsById}
                 review={reviewsById.get(proposition.id)}
-                included={included.get(proposition.id) ?? []}
+                included={merged.filter((entry) => entry.into === proposition.id)}
                 onSnooze={(days) => changeSnooze(proposition.id, days)}
                 checked={selected.has(proposition.id)}
                 onCheckedChange={(checked) => toggle(proposition.id, checked)}
@@ -426,7 +441,7 @@ function KnowledgeList(props: {
                 busy={ideas.busy}
                 onEdit={
                   ideas.can.edit
-                    ? (name, statement) => ideas.edit(proposition.id, name, statement)
+                    ? (name, statement) => ideas.edit(proposition, name, statement)
                     : null
                 }
                 onDelete={ideas.can.delete ? () => void deleteIdea(proposition) : null}

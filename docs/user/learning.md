@@ -165,7 +165,7 @@ Open an idea's **…** menu to **Edit** its name and wording or **Delete** it. S
 the same idea twice: select both and choose **Merge**, then pick the one to keep. The others become
 part of it, with their sessions and reviews, and it shows what it **Includes**; **Unmerge** splits
 one back out. A merge never pushes back a review: the kept idea comes due no later than the
-earliest of them.
+earliest of those you have reviewed, and a copy you never reviewed changes nothing.
 
 **Undo** in the message that follows a delete or merge reverses it. Deleted ideas leave the tutor's
 view and your reviews, and wait under **Deleted**, where **Restore** brings one back with its

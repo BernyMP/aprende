@@ -2,7 +2,6 @@ import {
   byLeastRetained,
   LEARNING_REVIEW_BATCH_SIZE,
   type LearningKnowledgeSession,
-  type LearningKnowledgeView,
   type LearningProposition,
   type LearningReview,
   type LearningStudyToday,
@@ -143,19 +142,6 @@ export function taughtInSubject(
   return sessions.some(
     (session) => session.projectId === subject && sourceIds.has(session.threadId),
   );
-}
-
-/** The ideas merged into each idea, oldest merge first, keyed by the idea that kept them. */
-export function includedIdeas(
-  merged: LearningKnowledgeView["merged"],
-): ReadonlyMap<string, ReadonlyArray<{ readonly id: string; readonly name: string }>> {
-  const byKeeper = new Map<string, Array<{ readonly id: string; readonly name: string }>>();
-  for (const entry of merged)
-    byKeeper.set(entry.into, [
-      ...(byKeeper.get(entry.into) ?? []),
-      { id: entry.id, name: entry.name },
-    ]);
-  return byKeeper;
 }
 
 /** The idea a merge keeps unless the learner picks another: the one recorded first. */
