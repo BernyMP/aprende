@@ -127,6 +127,12 @@ export function keepFixedElements<E extends CanvasElement>(
         now,
       ),
     );
+    // Excalidraw moves a label with its container but never re-centres it when the container returns.
+    for (const { id: labelId } of labels) {
+      const label = reference.get(labelId);
+      if (label !== undefined && !restored.has(labelId))
+        restored.set(labelId, bump(label, byId.get(labelId)));
+    }
   }
   if (restored.size === 0) return null;
   const moved = new Set(restored.keys());

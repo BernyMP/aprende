@@ -87,7 +87,8 @@ describe("keepFixedElements", () => {
 
   it("puts back a fixed element that was moved, resized, turned, relabelled or deleted", () => {
     const cases: ReadonlyArray<readonly [string, ReadonlyArray<CanvasElement>]> = [
-      ["moved", edit(starter, "a", { x: 120, y: 200 })],
+      // A label moves with its container.
+      ["moved", edit(edit(starter, "a", { x: 120, y: 200 }), "label:a", { x: 140, y: 220 })],
       ["resized", edit(starter, "a", { width: 300 })],
       ["turned", edit(starter, "a", { angle: 1 })],
       ["relabelled", edit(starter, "label:a", { text: "B", originalText: "B" })],
@@ -98,7 +99,12 @@ describe("keepFixedElements", () => {
       const kept = keep(current);
       expect(find(kept, "a"), name).toMatchObject({ x: 40, y: 40, width: 160, angle: 0 });
       expect(find(kept, "a")?.isDeleted, name).toBe(false);
-      expect(find(kept, "label:a"), name).toMatchObject({ text: "A", isDeleted: false });
+      expect(find(kept, "label:a"), name).toMatchObject({
+        text: "A",
+        isDeleted: false,
+        x: 60,
+        y: 60,
+      });
       // New versions, so the scene saves and redraws what came back.
       expect(sceneVersion(kept!), name).toBeGreaterThan(sceneVersion(current));
     }
