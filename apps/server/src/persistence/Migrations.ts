@@ -97,6 +97,7 @@ import Migration0090 from "./Migrations/090_LearningProblemMatch.ts";
 import Migration0091 from "./Migrations/091_LearningGraphScope.ts";
 import Migration0092 from "./Migrations/092_LearningFsrs.ts";
 import Migration0093 from "./Migrations/093_LearningNotebookGoals.ts";
+import Migration0094 from "./Migrations/094_LearningPropositionLifecycle.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -193,6 +194,7 @@ const migrationEntries = [
   [91, "LearningGraphScope", Migration0091],
   [92, "LearningFsrs", Migration0092],
   [93, "LearningNotebookGoals", Migration0093],
+  [94, "LearningPropositionLifecycle", Migration0094],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
