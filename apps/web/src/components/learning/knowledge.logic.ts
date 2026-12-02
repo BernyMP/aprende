@@ -70,32 +70,35 @@ export function defaultPracticeProjectId(
 }
 
 /**
- * Home's Today: a row per notebook Home shows with ideas due, in Home's order, and every other
- * due idea counted together. Null when there is nothing to review and no lesson to offer.
+ * Home's Today: a row per notebook Home lists with ideas due, the most due first, then by name, so
+ * rows stay put while the learner looks. The server decides which ideas fall outside every listed
+ * notebook (`loose`). Null when nothing is due.
  */
-export function todaysStudy<Notebook extends { readonly id: ProjectId }>(
+export function todaysStudy<Notebook extends { readonly id: ProjectId; readonly title: string }>(
   study: LearningStudyToday,
   notebooks: ReadonlyArray<Notebook>,
-  hasNextLesson: boolean,
 ) {
-  const rows = notebooks.flatMap((notebook) => {
-    const entry = study.notebooks.find((candidate) => candidate.projectId === notebook.id);
-    return entry === undefined ? [] : [{ notebook, due: entry.due, batch: entry.batch }];
-  });
-  const shown = new Set(rows.map((row) => row.notebook.id));
-  const otherDue = study.notebooks.reduce(
-    (sum, entry) => (shown.has(entry.projectId) ? sum : sum + entry.due),
-    study.loose.due,
-  );
-  return rows.length === 0 && otherDue === 0 && !hasNextLesson ? null : { rows, otherDue };
+  const rows = notebooks
+    .flatMap((notebook) => {
+      const entry = study.notebooks.find((candidate) => candidate.projectId === notebook.id);
+      return entry === undefined ? [] : [{ notebook, due: entry.due, batch: entry.batch }];
+    })
+    .toSorted(
+      (left, right) =>
+        right.due - left.due || left.notebook.title.localeCompare(right.notebook.title),
+    );
+  const otherDue = study.loose.due;
+  return rows.length === 0 && otherDue === 0 ? null : { rows, otherDue };
 }
 
+export const ideasToReview = (count: number) =>
+  count === 1 ? "1 idea to review" : `${count} ideas to review`;
+
+/** A notebook row's count: one session reviews up to a batch. */
 export const reviewDueLabel = (due: number) =>
   due > LEARNING_REVIEW_BATCH_SIZE
     ? `${LEARNING_REVIEW_BATCH_SIZE} of ${due} ideas to review`
-    : due === 1
-      ? "1 idea to review"
-      : `${due} ideas to review`;
+    : ideasToReview(due);
 
 /** Minutes for one review session of these, rounded up, at least one. */
 export const reviewMinutes = (due: number, secondsPerIdea: number) =>

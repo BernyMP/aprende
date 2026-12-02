@@ -24,10 +24,10 @@ import {
   HomeStatusBar,
   TutorStateLabel,
 } from "./HomeChrome";
-import { notebookToResume } from "./notebook.logic";
 import { TodaysStudy } from "./TodaysStudy";
 import { useNewNotebook } from "./useNewNotebook";
-import { useNotebookStep } from "./useNotebook";
+import { notebookLessons, notebookNextStep, notebookToResume } from "./notebook.logic";
+import { useNotebook } from "./useNotebook";
 import { useStartLesson } from "./useStartLesson";
 
 const NO_THREADS: ReadonlyArray<EnvironmentThreadShell> = [];
@@ -36,7 +36,7 @@ const SECTION_HEADING_CLASS = "font-medium text-muted-foreground text-xs upperca
 const notebookKey = (project: EnvironmentProject) => `${project.environmentId}:${project.id}`;
 
 /**
- * Where aprende opens: what to study today, how to start, the notebook studied last, the rest,
+ * Where aprende opens: what is due today, how to start, the notebook studied last, the rest,
  * then the quick questions still in use. It is also where search, Knowledge and Settings are found.
  */
 export function NotebooksHome(props: {
@@ -70,12 +70,7 @@ export function NotebooksHome(props: {
         </WorkspacePageHeader>
         <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex max-w-4xl flex-col gap-8 px-4 py-10 sm:px-6">
-            <TodaysStudy
-              notebooks={props.notebooks}
-              recent={recent}
-              recentThreads={recent === undefined ? NO_THREADS : threadsOf(recent)}
-              headingClassName={SECTION_HEADING_CLASS}
-            />
+            <TodaysStudy notebooks={props.notebooks} headingClassName={SECTION_HEADING_CLASS} />
             <header className="flex flex-col items-center gap-2 text-center">
               <h1 className="font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
                 What do you want to learn?
@@ -145,7 +140,7 @@ function NotebookCard(props: {
   readonly featured?: boolean;
 }) {
   const { project } = props;
-  const { notebook, lessons, step } = useNotebookStep(project, props.threads);
+  const notebook = useNotebook(project.environmentId, project.id);
   // Re-renders each minute so "2h ago" stays current.
   useNowMinute();
   const startLesson = useStartLesson();
@@ -157,9 +152,19 @@ function NotebookCard(props: {
   const unnamed = project.title === NEW_NOTEBOOK_TITLE;
 
   const topics = notebook?.outline.topics ?? [];
+  const lessonState = notebookLessons(props.threads, {
+    environmentId: project.environmentId,
+    projectId: project.id,
+    links: notebook?.lessons ?? [],
+  });
   const learned = topics.filter((topic) => topic.status === "learned").length;
   const known = topics.filter((topic) => topic.status === "known").length;
-  const lastStudied = lessons
+  const step = notebookNextStep({
+    topics,
+    hasProposal: notebook?.proposal != null,
+    ...lessonState,
+  });
+  const lastStudied = lessonState.lessons
     .map((thread) => thread.latestUserMessageAt ?? thread.createdAt)
     .toSorted()
     .at(-1);
@@ -175,7 +180,7 @@ function NotebookCard(props: {
         >
           {project.title}
         </Link>
-        <TutorStateLabel threads={lessons} />
+        <TutorStateLabel threads={lessonState.lessons} />
         {lastStudied === undefined ? null : (
           <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
             {formatRelativeTimeLabel(lastStudied)}
