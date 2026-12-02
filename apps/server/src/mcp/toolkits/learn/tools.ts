@@ -1,7 +1,6 @@
 import {
   LEARNING_CANVAS_GRID_CELLS,
   LEARNING_CHECK_TIMEOUT_SECONDS,
-  LEARNING_MAX_CANVAS_ELEMENTS,
   LEARNING_MAX_MATCH_ITEMS,
   LEARNING_MAX_MATCH_OPTIONS,
   LEARNING_MAX_OPTIONS,
@@ -131,7 +130,7 @@ const PoseProblemTool = Tool.make("pose_problem", {
     }),
     modelSolution: Text.annotate({
       description:
-        "A complete worked solution; with parts, a numbered list with the answer to each; with a canvas, the labels and connections to expect. Shown after you conclude.",
+        "A complete worked solution; with parts, a numbered list with the answer to each; with a canvas, the labels, connections or shape to expect. Shown after you conclude.",
     }),
     hints: Schema.Array(Text).annotate({
       description:
@@ -171,7 +170,7 @@ const PoseProblemTool = Tool.make("pose_problem", {
     ),
     canvas: Schema.optional(
       LearningProblemCanvas.annotate({
-        description: `When the answer is a structure: a tree, a flow, a labelled diagram, points or a rough sketch on axes; never have them type one out as links, indents or brackets. Not for a definition (text), code (workspace), a pairing or sorting (match), or a point or curve that must be exact (ask for its values). x, y, w and h count whole cells of a ${LEARNING_CANVAS_GRID_CELLS} by ${LEARNING_CANVAS_GRID_CELLS} grid from the top left. At most ${LEARNING_MAX_CANVAS_ELEMENTS} elements. An arrow joins the ids in from and to, the same id for a loop. fixed: they cannot move or delete it. axes only with background axes. Leave the answer out of the starter; a hand-in that only recolours, resizes or rotates is refused.`,
+        description: `When the answer is a structure: a tree, a flow, a labelled diagram, points or a rough sketch on axes; never have them type one out as links, indents or brackets. Not for a definition (text), code (workspace), a pairing or sorting (match), or a point or curve whose exact position is the answer (have them write its values). x, y, w and h count whole cells of a ${LEARNING_CANVAS_GRID_CELLS} by ${LEARNING_CANVAS_GRID_CELLS} grid from the top left; axes span the grid, xMin to xMax left to right and yMin to yMax bottom to top. An arrow joins the ids in from and to, the same id for a loop. fixed: they cannot move or delete it. Leave the answer out of the starter; a hand-in that only recolours, resizes or rotates is refused.`,
       }),
     ),
   }),

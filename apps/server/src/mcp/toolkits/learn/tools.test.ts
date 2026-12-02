@@ -7,7 +7,7 @@ const tool = LearnToolkit.tools.pose_problem;
 // McpHttpServer registers each tool with its JSON codec.
 const decode = Schema.decodeUnknownSync(Schema.toCodecJson(tool.parametersSchema));
 
-it("passes a posed canvas on to the service", () => {
+it("decodes a posed canvas from pose_problem's arguments", () => {
   const canvas = {
     background: "axes",
     axes: { xLabel: "t (s)", xMin: 0, xMax: 10 },
