@@ -1356,7 +1356,18 @@ it.effect("moves Leitner reviews to FSRS on first read, keeping their due dates"
           VALUES (${id}, ${box}, ${box === 3 ? null : reviewedAt}, ${box === 3 ? "2027-01-01T00:00:00.000Z" : null})
         `;
 
+      // A read still answers when it cannot save the state it worked out.
+      yield* sql`
+        CREATE TRIGGER block_fsrs BEFORE UPDATE OF stability ON learning_reviews
+        BEGIN SELECT RAISE(ABORT, 'read-only'); END
+      `;
+      const unsaved = (yield* learning.getKnowledge()).reviews;
+      yield* learning.dueForReview(threadId, {});
+      assert.isNull((yield* storedReview(ids[1]!))!.stability);
+      yield* sql`DROP TRIGGER block_fsrs`;
+
       const reviews = (yield* learning.getKnowledge()).reviews;
+      assert.deepEqual(unsaved, reviews);
       // Leitner for a few times a week waited 2, 4 and 8 days, to the start of the learner's day.
       const leitnerDue = (days: number) =>
         DateTime.formatIso(

@@ -1016,7 +1016,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     kind: "bad",
     source: SCOPE_SOURCE,
     experience:
-      "A review started from the Knowledge page can open in one notebook with ideas from another, most overdue first. A search in this notebook misses the TypeScript one, and the tutor told the learner it was not in their graph and reviewed only Bayes' rule. The first review problem should target it, so its outcome reaches the schedule.",
+      "A review started from the Knowledge page can open in one notebook with ideas from another, least retained first. A search in this notebook misses the TypeScript one, and the tutor told the learner it was not in their graph and reviewed only Bayes' rule. The first review problem should target it, so its outcome reaches the schedule.",
     profile: savedProfile,
     persona: {
       opening: learningSessionStartMessage(

@@ -679,7 +679,10 @@ export const layer = Layer.effect(
             UPDATE learning_reviews
             SET stability = ${migrated.stability}, difficulty = ${migrated.difficulty}, reps = ${migrated.reps}
             WHERE proposition_id = ${joined.proposition_id} AND stability IS NULL
-          `;
+          `.pipe(
+            // The view is already worked out; a later read saves it instead.
+            Effect.ignore({ log: true, message: "Could not save a migrated review." }),
+          );
         const row = migrated ?? stored;
         reviews.push({
           row,

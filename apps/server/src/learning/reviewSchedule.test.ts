@@ -367,15 +367,72 @@ describe("nextReview", () => {
           outcome: "solved",
           now: "2026-11-11T12:00:00.000Z",
         }),
-      ).toMatchObject({ ...initialState("good"), reps: 1 });
+      ).toMatchObject({ stability: held.stability, reps: 1 });
     });
   });
 
-  it("migrates a Leitner row before moving it", () => {
-    const leitner = { ...NEW_REVIEW, box: 3, lastReviewedAt };
-    expect(nextReview({ ...base, row: leitner, outcome: "partial" })).toEqual({
-      ...migrateLeitner(leitner, undefined),
-      lastReviewedAt: now,
+  describe("a clean solve never brings a review sooner", () => {
+    const taught = "2026-01-01T12:00:00.000Z";
+    const at = (days: number) =>
+      DateTime.formatIso(DateTime.makeUnsafe(Date.parse(taught) + days * DAY_MS));
+    const cadences = ["daily", "fewTimesAWeek", "weekly", "occasionally"] as const;
+    const step = (
+      row: ReviewRow,
+      cadence: LearnerReturnCadence,
+      outcome: "solved" | "partial" | "missed",
+      days: number,
+    ) =>
+      nextReview({
+        ...base,
+        row,
+        createdAt: taught,
+        outcome,
+        cadence,
+        now: at(days),
+      }) ?? row;
+    const dueOf = (row: ReviewRow, cadence: LearnerReturnCadence) =>
+      Date.parse(view({ createdAt: taught, row, cadence }).dueAt);
+
+    it("after a missed first review, under an occasional cadence", () => {
+      const missed = step(NEW_REVIEW, "occasionally", "missed", 10);
+      const solved = step(missed, "occasionally", "solved", 10.5);
+      expect(dueOf(solved, "occasionally")).toBeGreaterThanOrEqual(dueOf(missed, "occasionally"));
+    });
+
+    it("after a Leitner box 0 migrated at a weekly cadence", () => {
+      const migrated = migrateLeitner({ ...NEW_REVIEW, lastReviewedAt: at(3) }, "weekly")!;
+      const solved = step(migrated, "weekly", "solved", 4);
+      expect(solved.stability).toBeGreaterThanOrEqual(migrated.stability!);
+      expect(dueOf(solved, "weekly")).toBeGreaterThanOrEqual(dueOf(migrated, "weekly"));
+    });
+
+    it.each(
+      cadences.flatMap((cadence) => {
+        const starts: Record<string, ReviewRow> = {
+          "never reviewed": NEW_REVIEW,
+          held: step(NEW_REVIEW, cadence, "partial", 15),
+          "good first": step(NEW_REVIEW, cadence, "solved", 1),
+          "missed first": step(NEW_REVIEW, cadence, "missed", 1),
+          "missed then good": step(step(NEW_REVIEW, cadence, "missed", 1), cadence, "solved", 2),
+          "good then missed": step(step(NEW_REVIEW, cadence, "solved", 1), cadence, "missed", 4),
+          ...Object.fromEntries(
+            [0, 1, 2, 3].map((box) => [
+              `Leitner box ${box}`,
+              migrateLeitner({ ...NEW_REVIEW, box, lastReviewedAt: at(1) }, cadence)!,
+            ]),
+          ),
+        };
+        return Object.entries(starts).flatMap(([start, row]) =>
+          [0.5, 1, 2, 4, 9, 30].map((after) => ({ cadence, start, row, after })),
+        );
+      }),
+    )("$cadence, $start, solved $after days later", ({ cadence, row, after }) => {
+      const last =
+        row.lastReviewedAt === null
+          ? 0
+          : (Date.parse(row.lastReviewedAt) - Date.parse(taught)) / DAY_MS;
+      const solved = step(row, cadence, "solved", last + after);
+      expect(dueOf(solved, cadence)).toBeGreaterThanOrEqual(dueOf(row, cadence));
     });
   });
 });

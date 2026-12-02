@@ -66,6 +66,15 @@ const reference: ReadonlyArray<{
     ],
     intervals: { 0.9: [2, 11, 1, 1, 2], 0.8: [8, 36, 5, 1, 6] },
   },
+  {
+    // Stability divided by e^(w17 * w18) is the smaller of the two after a lapse this late.
+    name: "again, then again 400 days later",
+    reviews: [
+      [0, "again", 0.212, 6.4133],
+      [400, "again", 0.20176634, 8.80630447],
+    ],
+    intervals: { 0.9: [1, 1], 0.8: [1, 1] },
+  },
 ];
 
 describe("FSRS-6 against py-fsrs", () => {

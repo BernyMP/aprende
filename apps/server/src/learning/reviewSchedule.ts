@@ -94,7 +94,9 @@ function scheduleOf(row: ReviewRow, createdAt: string, cadence: LearnerReturnCad
       stability: stabilityForInterval(firstDays, retention),
       days: firstDays,
     };
-  const floor = row.reps <= 1 ? firstDays : 1;
+  // Only before a lapse, so a missed first review comes back on its FSRS interval and a later
+  // Good can only push it out.
+  const floor = row.lapses === 0 && row.reps <= 1 ? firstDays : 1;
   return {
     from: Date.parse(row.lastReviewedAt),
     stability: row.stability,
@@ -104,7 +106,8 @@ function scheduleOf(row: ReviewRow, createdAt: string, cadence: LearnerReturnCad
 
 /**
  * Computed on read, so a new return cadence applies to every proposition at once. Reviews fall
- * due at the start of the learner's day, so the hour they last studied does not matter.
+ * due at the start of the learner's day, so the hour they last studied does not matter. A row
+ * reviewed under Leitner must go through `migrateLeitner` first, here and in `nextReview`.
  */
 export function reviewView(input: {
   readonly propositionId: string;
@@ -114,7 +117,7 @@ export function reviewView(input: {
   readonly nowMs: number;
   readonly zone: DateTime.TimeZone;
 }): LearningReview {
-  const row = migrateLeitner(input.row, input.cadence) ?? input.row;
+  const { row } = input;
   const { from, stability, days } = scheduleOf(row, input.createdAt, input.cadence);
   const snoozed =
     row.snoozedUntil === null ? Number.NEGATIVE_INFINITY : Date.parse(row.snoozedUntil);
@@ -157,7 +160,7 @@ export function nextReview(input: {
   readonly cadence: LearnerReturnCadence | undefined;
   readonly now: string;
 }): ReviewRow | null {
-  const row = migrateLeitner(input.row, input.cadence) ?? input.row;
+  const { row } = input;
   const nowMs = Date.parse(input.now);
   const reviewed = (changes: Partial<ReviewRow>): ReviewRow => ({
     ...row,
@@ -166,9 +169,13 @@ export function nextReview(input: {
     snoozedUntil: null,
   });
   const graded = (grade: Grade) => {
+    const first = initialState(grade);
+    // A held or migrated wait already set is never shortened by a correct answer.
     const memory =
       row.reps === 0 || row.stability === null || row.difficulty === null
-        ? initialState(grade)
+        ? grade === "good"
+          ? { ...first, stability: Math.max(first.stability, row.stability ?? 0) }
+          : first
         : nextState(
             { stability: row.stability, difficulty: row.difficulty },
             (nowMs - Date.parse(row.lastReviewedAt ?? input.createdAt)) / DAY_MS,
