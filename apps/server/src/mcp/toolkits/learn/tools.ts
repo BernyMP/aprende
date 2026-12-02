@@ -353,7 +353,7 @@ const GraphRecordTool = Tool.make("graph_record", {
 
 const ReviewDueTool = Tool.make("review_due", {
   description:
-    "List the propositions due for spaced review in this notebook, most overdue first. Review them with pose_problem, naming their ids in targets: each problem's outcome schedules the next review.",
+    "List the propositions due for spaced review in this notebook, least retained first. Review them with pose_problem, naming their ids in targets: each problem's outcome schedules the next review.",
   parameters: Schema.Struct({
     limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),
     allNotebooks: AllNotebooks,

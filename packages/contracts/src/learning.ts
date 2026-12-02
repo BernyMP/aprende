@@ -656,18 +656,24 @@ export const LearningKnowledgeSession = Schema.Struct({
 export type LearningKnowledgeSession = typeof LearningKnowledgeSession.Type;
 
 /**
- * Where a proposition stands in spaced review. `dueAt` already counts a snooze; `box` is its
- * Leitner box, and each box doubles the wait.
+ * Where a proposition stands in spaced review. `dueAt` already counts a snooze. `retrievability`
+ * is the FSRS estimate of recalling it now, 0 to 1, for ordering; it is never shown to the learner.
  */
 export const LearningReview = Schema.Struct({
   propositionId: TrimmedNonEmptyString,
-  box: Schema.Int,
   dueAt: IsoDateTime,
   due: Schema.Boolean,
+  retrievability: Schema.Number,
   lastReviewedAt: Schema.NullOr(IsoDateTime),
   snoozedUntil: Schema.NullOr(IsoDateTime),
 });
 export type LearningReview = typeof LearningReview.Type;
+
+/** Due reviews in the order to take them: the most likely forgotten first, then the earliest due. */
+export const byLeastRetained = (
+  left: Pick<LearningReview, "retrievability" | "dueAt">,
+  right: Pick<LearningReview, "retrievability" | "dueAt">,
+) => left.retrievability - right.retrievability || left.dueAt.localeCompare(right.dueAt);
 
 export const LearningKnowledgeView = Schema.Struct({
   ...LearningKnowledge.fields,
@@ -676,7 +682,7 @@ export const LearningKnowledgeView = Schema.Struct({
 });
 export type LearningKnowledgeView = typeof LearningKnowledgeView.Type;
 
-/** What `review_due` gives the tutor: the most overdue first, up to its limit. */
+/** What `review_due` gives the tutor: the most likely forgotten first, up to its limit. */
 export const LearningDueReviews = Schema.Struct({
   total: Schema.Int,
   propositions: Schema.Array(
@@ -684,7 +690,6 @@ export const LearningDueReviews = Schema.Struct({
       id: TrimmedNonEmptyString,
       name: Schema.String,
       statement: Schema.String,
-      box: Schema.Int,
       dueAt: IsoDateTime,
     }),
   ),

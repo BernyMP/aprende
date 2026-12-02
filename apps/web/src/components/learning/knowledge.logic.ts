@@ -1,8 +1,9 @@
-import type {
-  LearningKnowledgeSession,
-  LearningProposition,
-  LearningReview,
-  ProjectId,
+import {
+  byLeastRetained,
+  type LearningKnowledgeSession,
+  type LearningProposition,
+  type LearningReview,
+  type ProjectId,
 } from "@aprende/contracts";
 import { foldSearchQuery } from "@aprende/shared/paletteSearch";
 
@@ -40,7 +41,7 @@ export function buildPracticeMessage(
   return [opening, "", ...lines].join("\n");
 }
 
-/** Due propositions, the most overdue first. */
+/** Due propositions, the most likely forgotten first. */
 export function dueForReview(
   propositions: ReadonlyArray<LearningProposition>,
   reviews: ReadonlyArray<LearningReview>,
@@ -48,7 +49,7 @@ export function dueForReview(
   const byId = new Map(propositions.map((proposition) => [proposition.id, proposition]));
   return reviews
     .filter((review) => review.due)
-    .toSorted((left, right) => left.dueAt.localeCompare(right.dueAt))
+    .toSorted(byLeastRetained)
     .flatMap((review) => {
       const proposition = byId.get(review.propositionId);
       return proposition === undefined ? [] : [proposition];
