@@ -334,11 +334,28 @@ function Drawing(props: {
     gestureSave.current = null;
   };
 
-  /** Saves the drawing as it is now, mid-gesture or not, with any fixed element put back. */
-  const saveNow = useStableCallback(() => {
+  /**
+   * Ends an arrow being drawn point by point as Enter would: bound to the boxes its ends are on.
+   * React gives no key to a canvas it is taking away, so a close finishes nothing.
+   */
+  const finishArrow = useStableCallback(() => {
+    if (readOnly || api.current?.getAppState().multiElement == null) return;
+    surface.current
+      ?.querySelector(".excalidraw")
+      ?.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+
+  /**
+   * Saves the drawing as it is now, mid-gesture or not, with any fixed element put back. For a
+   * hand-in or the page going it finishes an arrow under way; otherwise the learner may still be
+   * drawing it, and it is saved without the point that follows the pointer.
+   */
+  const saveNow = useStableCallback((finish: boolean) => {
     cancelGestureSave();
     if (readOnly || api.current === null) return;
     const appState = api.current.getAppState();
+    if (finish) finishArrow();
+    // A finished arrow has no point following the pointer, so this leaves it as it is.
     const elements = withoutPreviewPoint(api.current.getSceneElementsIncludingDeleted(), {
       multiElement: appState.multiElement,
       touch: appState.lastPointerDownWith === "touch",
@@ -355,7 +372,7 @@ function Drawing(props: {
   useLayoutEffect(() => {
     const release = holdSketchWriter(
       { environmentId: file.environmentId, cwd: file.cwd, relativePath: file.relativePath },
-      saveNow,
+      () => saveNow(true),
     );
     const node = surface.current;
     return () => {
@@ -364,6 +381,16 @@ function Drawing(props: {
       node?.querySelector<HTMLTextAreaElement>("textarea.excalidraw-wysiwyg")?.blur();
     };
   }, [file.environmentId, file.cwd, file.relativePath, saveNow]);
+
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- finishes an arrow under way when the learner presses outside the canvas, as on its close button: the close itself comes too late to finish it
+  useEffect(() => {
+    const finishOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && surface.current?.contains(event.target)) return;
+      finishArrow();
+    };
+    window.addEventListener("pointerdown", finishOutside, true);
+    return () => window.removeEventListener("pointerdown", finishOutside, true);
+  }, [finishArrow]);
 
   const onChange = useStableCallback(
     (elements: ReadonlyArray<ExcalidrawElement>, appState: AppState, files: BinaryFiles) => {
@@ -402,7 +429,7 @@ function Drawing(props: {
       // A gesture holds back putting fixed elements back, never the save.
       if (gestureUnderWay(appState)) {
         if (gestureSave.current === null)
-          gestureSave.current = setTimeout(saveNow, GESTURE_SAVE_MS);
+          gestureSave.current = setTimeout(() => saveNow(false), GESTURE_SAVE_MS);
         return;
       }
       cancelGestureSave();

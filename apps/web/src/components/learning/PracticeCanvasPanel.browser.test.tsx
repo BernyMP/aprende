@@ -69,6 +69,8 @@ interface SceneElement {
   readonly originalText?: string;
   readonly points?: ReadonlyArray<readonly [number, number]>;
   readonly startBinding?: { readonly elementId: string } | null;
+  readonly endBinding?: { readonly elementId: string } | null;
+  readonly boundElements?: ReadonlyArray<{ readonly id: string; readonly type: string }> | null;
   readonly elbowed?: boolean;
   readonly locked?: boolean;
 }
@@ -254,15 +256,47 @@ it("saves text still being typed when the page hides and when the canvas closes"
   expect(h.saves.at(-1)).toContain("my answer? in words");
 });
 
-it("saves an arrow still being drawn point by point when the canvas closes", async () => {
+it("saves an arrow still being drawn point by point a second on, and when the canvas closes", async () => {
   await using canvasPanel = await mount();
   canvasPanel.focus();
   await userEvent.keyboard("a");
-  await canvasPanel.click(500, 400);
-  await canvasPanel.click(600, 460);
-  await canvasPanel.click(700, 400);
-  await canvasPanel.hover(900, 200);
+  using _timers = fakeTimers();
+  for (const [x, y] of [
+    [500, 400],
+    [600, 460],
+    [700, 400],
+  ] as const) {
+    canvasPanel.pointer("pointermove", x, y);
+    vi.advanceTimersToNextFrame();
+    canvasPanel.pointer("pointerdown", x, y);
+    await vi.waitFor(() => expect(canvasPanel.app.state.cursorButton).toBe("down"));
+    canvasPanel.pointer("pointerup", x, y);
+    await vi.waitFor(() => {
+      expect(canvasPanel.app.state.cursorButton).toBe("up");
+      expect(canvasPanel.app.state.multiElement).not.toBeNull();
+    });
+  }
+  canvasPanel.pointer("pointermove", 900, 200);
+  vi.advanceTimersToNextFrame();
   await vi.waitFor(() => expect(canvasPanel.app.state.multiElement).not.toBeNull());
+  const drawing = h.saves.length;
+  vi.advanceTimersByTime(1000);
+  expect(h.saves).toHaveLength(drawing + 1);
+  // Saved without the point that follows the pointer, and still being drawn.
+  const saved = canvasPanel
+    .lastSaved()
+    .elements.find((entry) => entry.type === "arrow" && entry.id !== "ab");
+  expect(arrowEnds(saved)).toEqual([
+    [500, 400],
+    [600, 460],
+    [700, 400],
+  ]);
+  // Its end still follows the pointer.
+  canvasPanel.pointer("pointermove", 880, 220);
+  vi.advanceTimersToNextFrame();
+  await vi.waitFor(() =>
+    expect(arrowEnds(canvasPanel.find(saved!.id))?.at(-1)).toEqual([880, 220]),
+  );
   await canvasPanel.screen.unmount();
   const arrows = canvasPanel.lastSaved().elements.filter((entry) => entry.type === "arrow");
   expect(arrows).toHaveLength(2);
@@ -272,6 +306,54 @@ it("saves an arrow still being drawn point by point when the canvas closes", asy
     [600, 460],
     [700, 400],
   ]);
+});
+
+it("hands in an arrow left unfinished between two boxes as joining them", async () => {
+  // Right of the style panel that choosing the arrow opens.
+  const apart: LearningProblemCanvasView = {
+    ...canvas,
+    elements: [
+      { id: "a", kind: "box", label: "Client", x: 12, y: 6, fixed: true },
+      { id: "b", kind: "box", label: "Server", x: 20, y: 6 },
+      { id: "start", kind: "text", label: "Requests start here", x: 0, y: 0 },
+      canvas.elements!.at(-1)!,
+    ],
+  };
+  for (const leave of ["hand in", "close from outside", "hide the page"] as const) {
+    await using canvasPanel = await mount("open", null, null, apart);
+    canvasPanel.focus();
+    await userEvent.keyboard("a");
+    // Point by point from the client box's edge to the server box's, the pointer then off both.
+    await canvasPanel.click(632, 280);
+    await canvasPanel.click(808, 280);
+    await canvasPanel.hover(700, 500);
+    await vi.waitFor(() => expect(canvasPanel.app.state.multiElement).not.toBeNull());
+    if (leave === "hand in") {
+      setSketchSubmitting(sketch, true);
+      setSketchSubmitting(sketch, false);
+    } else if (leave === "close from outside") {
+      // A press on the panel's close button, or anywhere off the canvas.
+      document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      await canvasPanel.screen.unmount();
+    } else window.dispatchEvent(new Event("pagehide"));
+    const { elements } = canvasPanel.lastSaved();
+    const drawn = elements.find((entry) => entry.type === "arrow")!;
+    expect(drawn, leave).toMatchObject({
+      startBinding: { elementId: "a" },
+      endBinding: { elementId: "b" },
+    });
+    // Both sides of the binding, as a finished arrow has them.
+    for (const box of ["a", "b"])
+      expect(
+        elements.find((entry) => entry.id === box)?.boundElements,
+        `${leave}: ${box}`,
+      ).toContainEqual({
+        id: drawn.id,
+        type: "arrow",
+      });
+    const summary = summarizeCanvasScene({ elements }, apart)!.text;
+    expect(summary, leave).toContain('arrow "Client" -> "Server"');
+  }
 });
 
 it("puts back a dragged fixed box and the starter arrow it dragged along", async () => {
@@ -486,7 +568,7 @@ it("saves nothing while the drawing is handed in or being handed in", async () =
     await expect.element(page.getByText(notice)).toBeVisible();
   }
   await using canvasPanel = await mount();
-  // An arrow still being drawn is handed in as it is, and its end then follows the pointer.
+  // An arrow still being drawn is finished as it is handed in, and nothing after it is saved.
   canvasPanel.focus();
   await userEvent.keyboard("a");
   await canvasPanel.click(500, 400);
