@@ -60,9 +60,13 @@ const useSubmittingStore = create<{ readonly sketches: ReadonlySet<string> }>(()
   sketches: new Set(),
 }));
 
-/** Marks a sketch as being handed in; its canvas stays view only until the result is known. */
+/**
+ * Marks a sketch as being handed in: its open canvas saves the drawing one last time, then stays
+ * view only and saves nothing until the result is known.
+ */
 export function setSketchSubmitting(file: SketchFile, value: boolean): void {
   const key = sketchKey(file);
+  if (value) writeSketch(file);
   useSubmittingStore.setState(({ sketches }) => {
     const next = new Set(sketches);
     if (value) next.add(key);
@@ -73,6 +77,10 @@ export function setSketchSubmitting(file: SketchFile, value: boolean): void {
 
 export const useSketchSubmitting = (file: SketchFile) =>
   useSubmittingStore(({ sketches }) => sketches.has(sketchKey(file)));
+
+/** Whether a sketch is being handed in, as of now rather than the last render. */
+export const sketchSubmitting = (file: SketchFile) =>
+  useSubmittingStore.getState().sketches.has(sketchKey(file));
 
 /**
  * The sketch as saved, or null when there is none yet. `unsaved` includes edits still waiting to
@@ -96,7 +104,10 @@ export async function readSketch(file: SketchFile, unsaved: boolean): Promise<Sk
   return result.value.truncated ? { error: TOO_LARGE } : { contents: result.value.contents };
 }
 
-/** Saves the open canvas's drawing and writes it now; false when some of it stays unsaved. */
+/**
+ * Saves the open canvas's drawing, unless it is being handed in, and writes it now; false when
+ * some of it stays unsaved.
+ */
 export function flushSketch(file: SketchFile): Promise<boolean> {
   writeSketch(file);
   const slash = file.relativePath.lastIndexOf("/");

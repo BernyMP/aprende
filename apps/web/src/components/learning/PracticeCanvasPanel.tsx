@@ -32,6 +32,7 @@ import {
   hiddenCanvasShortcut,
   keepFixedElements,
   snapshotScene,
+  withoutPreviewPoint,
 } from "./practiceCanvas.logic";
 import { CANVAS_STYLE, compileStarter, parseScene, serializeScene } from "./practiceCanvasScene";
 import {
@@ -39,6 +40,7 @@ import {
   holdSketchWriter,
   readSketch,
   type SketchFile,
+  sketchSubmitting,
   sketchTooLarge,
   useSketchSubmitting,
   writeSketch,
@@ -89,7 +91,8 @@ async function openSketch(
   const [sketch, starter] = await Promise.all([readSketch(file, true), compileStarter(canvas)]);
   const reference = fixedReference(starter.elements, starter.fixedIds);
   if (sketch === null) {
-    if (!readOnly) saveSketch(file, serializeScene(starter.elements, {}));
+    if (!readOnly && !sketchSubmitting(file))
+      saveSketch(file, serializeScene(starter.elements, {}));
     return { elements: starter.elements, files: {}, reference };
   }
   if ("error" in sketch) return sketch;
@@ -285,6 +288,8 @@ function Drawing(props: {
   };
 
   const save = (elements: ReadonlyArray<ExcalidrawElement>, files: BinaryFiles) => {
+    // Handing in saved the drawing last; the file stays what the picture is made from.
+    if (sketchSubmitting(file)) return;
     const scene = keptScene();
     scene.version = getSceneVersion(elements);
     const contents = serializeScene(elements, files);
@@ -305,11 +310,17 @@ function Drawing(props: {
   const saveNow = useStableCallback(() => {
     cancelGestureSave();
     if (readOnly || api.current === null) return;
-    const elements = api.current.getSceneElementsIncludingDeleted();
+    const appState = api.current.getAppState();
+    const elements = withoutPreviewPoint(api.current.getSceneElementsIncludingDeleted(), {
+      multiElement: appState.multiElement,
+      touch: appState.lastPointerDownWith === "touch",
+    });
     const scene = keptScene();
     if (getSceneVersion(elements) === scene.version) return;
     const fixed = keepFixedElements(elements, opened.reference, scene.previous, nextNonce);
     save(fixed ?? elements, api.current.getFiles());
+    // The canvas still shows what the save put back; no later change may match the saved version.
+    if (fixed !== null) scene.version = Number.NaN;
   });
 
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- lets a submit or the page closing save the drawing as it is; let go in a layout cleanup, before Excalidraw unmounts and empties its scene

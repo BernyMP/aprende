@@ -10,6 +10,7 @@ import {
   keepFixedElements,
   snapshotScene,
   submitCanvas,
+  withoutPreviewPoint,
 } from "./practiceCanvas.logic";
 
 const base = {
@@ -289,6 +290,40 @@ describe("keepFixedElements", () => {
     dragged.points[1]![0] = -60;
     const kept = keepFixedElements(live, reference, previous, () => 7);
     expect(find(kept, "mine")).toMatchObject({ x: 300, points: mine.points });
+  });
+});
+
+describe("withoutPreviewPoint", () => {
+  it("leaves out the point that follows the pointer, as finishing the arrow does", () => {
+    const committed = [100, 60] as const;
+    const drawn = box("drawn", {
+      type: "arrow",
+      points: [[0, 0], committed, [400, -200]],
+      lastCommittedPoint: committed,
+    });
+    const scene = [box("a"), drawn];
+    const drawing = { multiElement: drawn, touch: false };
+    expect(withoutPreviewPoint(scene, drawing)).toEqual([
+      box("a"),
+      { ...drawn, points: [[0, 0], committed], width: 100, height: 60 },
+    ]);
+    // Its first segment not placed yet: nothing is left to keep.
+    const started = {
+      ...drawn,
+      points: [
+        [0, 0],
+        [80, 20],
+      ] as const,
+      lastCommittedPoint: null,
+    };
+    expect(withoutPreviewPoint([box("a"), started], { ...drawing, multiElement: started })).toEqual(
+      [box("a")],
+    );
+    // On touch the last point is the last tap; a finished point and no arrow at all stay too.
+    expect(withoutPreviewPoint(scene, { ...drawing, touch: true })).toBe(scene);
+    const placed = { ...drawn, points: [[0, 0], committed] as const };
+    expect(withoutPreviewPoint([placed], { ...drawing, multiElement: placed })).toEqual([placed]);
+    expect(withoutPreviewPoint(scene, { multiElement: null, touch: false })).toBe(scene);
   });
 });
 

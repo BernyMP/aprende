@@ -5,7 +5,7 @@ import { summarizeCanvasScene } from "@aprende/shared/canvasScene";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { fakeTimers, render } from "../../../test/render";
 
 const h = vi.hoisted(() => ({
   sketch: null as null | { contents: string },
@@ -53,6 +53,7 @@ const sketch = { environmentId, cwd: "/notebook", relativePath: canvas.sketch };
 
 interface SceneElement {
   readonly id: string;
+  readonly version?: number;
   readonly type: string;
   readonly isDeleted: boolean;
   readonly x: number;
@@ -81,6 +82,8 @@ interface App {
     readonly currentItemFontSize: number;
     readonly showHyperlinkPopup: unknown;
     readonly errorMessage: unknown;
+    readonly cursorButton: string;
+    readonly selectedElementsAreBeingDragged: boolean;
   };
   readonly scene: { readonly getNonDeletedElements: () => ReadonlyArray<SceneElement> };
 }
@@ -132,6 +135,9 @@ async function mount(status = "open", sketch: string | null = null) {
   const find = (id: string) => app.scene.getNonDeletedElements().find((entry) => entry.id === id);
   const lastSaved = () =>
     JSON.parse(h.saves.at(-1)!) as { elements: Array<SceneElement>; files: object };
+  // Synthetic pointers have no capture to take.
+  interactive.setPointerCapture = () => {};
+  interactive.releasePointerCapture = () => {};
   const environment = stack.move();
   return {
     screen,
@@ -139,6 +145,22 @@ async function mount(status = "open", sketch: string | null = null) {
     find,
     lastSaved,
     click: (x: number, y: number) => userEvent.click(interactive, { position: at(x, y) }),
+    hover: (x: number, y: number) => userEvent.hover(interactive, { position: at(x, y) }),
+    /** One step of a mouse gesture, without the waits a real one takes. */
+    pointer: (type: "pointerdown" | "pointermove" | "pointerup", x: number, y: number) =>
+      interactive.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          pointerId: 1,
+          pointerType: "mouse",
+          isPrimary: true,
+          button: type === "pointermove" ? -1 : 0,
+          buttons: type === "pointerup" ? 0 : 1,
+          clientX: at(x, y).x,
+          clientY: at(x, y).y,
+        }),
+      ),
     drag: (from: readonly [number, number], to: readonly [number, number]) =>
       userEvent.dragAndDrop(interactive, interactive, {
         sourcePosition: at(...from),
@@ -186,13 +208,19 @@ it("saves an arrow still being drawn point by point when the canvas closes", asy
   canvasPanel.focus();
   await userEvent.keyboard("a");
   await canvasPanel.click(500, 400);
-  await canvasPanel.click(600, 450);
+  await canvasPanel.click(600, 460);
   await canvasPanel.click(700, 400);
+  await canvasPanel.hover(900, 200);
   await vi.waitFor(() => expect(canvasPanel.app.state.multiElement).not.toBeNull());
   await canvasPanel.screen.unmount();
-  expect(canvasPanel.lastSaved().elements.filter((entry) => entry.type === "arrow")).toHaveLength(
-    2,
-  );
+  const arrows = canvasPanel.lastSaved().elements.filter((entry) => entry.type === "arrow");
+  expect(arrows).toHaveLength(2);
+  // Without the point that follows the pointer, as finishing the arrow would leave it.
+  expect(arrowEnds(arrows.find((entry) => entry.id !== "ab"))).toEqual([
+    [500, 400],
+    [600, 460],
+    [700, 400],
+  ]);
 });
 
 it("puts back a dragged fixed box and the starter arrow it dragged along", async () => {
@@ -213,6 +241,32 @@ it("puts back a dragged fixed box and the starter arrow it dragged along", async
   expect(arrowEnds(canvasPanel.find("ab"))).toEqual(starterArrow);
   const saved = canvasPanel.lastSaved().elements.find((entry) => entry.id === "ab");
   expect(arrowEnds(saved)).toEqual(starterArrow);
+});
+
+it("saves a long drag of a fixed box with the box put back, and puts it back when it ends", async () => {
+  await using canvasPanel = await mount();
+  canvasPanel.pointer("pointerdown", 120, 80);
+  await vi.waitFor(() => expect(canvasPanel.app.state.cursorButton).toBe("down"));
+  using _timers = fakeTimers();
+  const move = (x: number) => {
+    canvasPanel.pointer("pointermove", x, 80);
+    vi.advanceTimersToNextFrame();
+    expect(canvasPanel.find("a")!.x).toBe(x - 80);
+  };
+  for (const x of [140, 160, 180, 200]) move(x);
+  // The canvas hears of the drag once React renders it, and starts its save timer then.
+  await vi.waitFor(() => expect(canvasPanel.app.state.selectedElementsAreBeingDragged).toBe(true));
+  const opened = h.saves.length;
+  vi.advanceTimersByTime(1000);
+  expect(h.saves).toHaveLength(opened + 1);
+  expect(canvasPanel.lastSaved().elements.find((entry) => entry.id === "a")).toMatchObject({
+    x: 40,
+  });
+  // Each step moves the box, its label and its arrow on by one version: the scene now adds up to
+  // what the save put back.
+  move(220);
+  canvasPanel.pointer("pointerup", 220, 80);
+  await vi.waitFor(() => expect(canvasPanel.find("a")).toMatchObject({ x: 40, y: 40 }));
 });
 
 it("hands in an untouched drawing after a fixed box was deleted and came back", async () => {
@@ -249,14 +303,26 @@ it("saves nothing while the drawing is handed in or being handed in", async () =
     expect(h.saves).toEqual([]);
   }
   await using canvasPanel = await mount();
+  // An arrow still being drawn is handed in as it is, and its end then follows the pointer.
+  canvasPanel.focus();
+  await userEvent.keyboard("a");
+  await canvasPanel.click(500, 400);
+  await canvasPanel.click(600, 450);
+  await canvasPanel.hover(700, 300);
   const opened = h.saves.length;
   setSketchSubmitting(sketch, true);
   using _done = { [Symbol.dispose]: () => setSketchSubmitting(sketch, false) };
   await expect.element(page.getByText("Sending your drawing…")).toBeVisible();
+  expect(h.saves).toHaveLength(opened + 1);
+  await canvasPanel.hover(300, 560);
   await canvasPanel.drag([480, 80], [480, 380]);
   expect(canvasPanel.find("b")).toMatchObject({ x: 400, y: 40 });
   await flushSketch(sketch);
-  expect(h.saves).toHaveLength(opened);
+  await canvasPanel.screen.unmount();
+  expect(h.saves).toHaveLength(opened + 1);
+  // Opened with no sketch while one is handed in, it shows the starter without saving it.
+  await using _reopened = await mount("open", null);
+  expect(h.saves).toEqual([]);
 });
 
 it("keeps Excalidraw's chrome, a dropped file and an oversize save away from the drawing", async () => {

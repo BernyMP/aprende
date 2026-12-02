@@ -19,8 +19,35 @@ export interface CanvasElement {
   readonly originalText?: string;
   readonly fontSize?: number;
   readonly points?: ReadonlyArray<readonly [number, number]>;
+  readonly lastCommittedPoint?: readonly [number, number] | null;
   readonly startBinding?: { readonly elementId: string } | null;
   readonly endBinding?: { readonly elementId: string } | null;
+}
+
+/**
+ * The scene with a line or arrow still being drawn point by point as finishing it would leave it:
+ * without the point that follows the pointer, and gone when no segment is left. Excalidraw keeps
+ * that point on touch, where it is the last tap.
+ */
+export function withoutPreviewPoint<E extends CanvasElement>(
+  elements: ReadonlyArray<E>,
+  drawing: { readonly multiElement: { readonly id: string } | null; readonly touch: boolean },
+): ReadonlyArray<E> {
+  const id = drawing.multiElement?.id;
+  const line = elements.find((element) => element.id === id);
+  if (drawing.touch || line?.points === undefined) return elements;
+  if (line.points.at(-1) === line.lastCommittedPoint) return elements;
+  const kept = line.points.slice(0, -1);
+  if (kept.length < 2) return elements.filter((element) => element !== line);
+  const xs = kept.map(([x]) => x);
+  const ys = kept.map(([, y]) => y);
+  const finished = {
+    ...line,
+    points: kept,
+    width: Math.max(...xs) - Math.min(...xs),
+    height: Math.max(...ys) - Math.min(...ys),
+  };
+  return elements.map((element) => (element === line ? finished : element));
 }
 
 /** The starter's fixed elements and their labels, as the starter compiled them. */
