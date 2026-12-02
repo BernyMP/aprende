@@ -359,7 +359,7 @@ describe("nextReview", () => {
       expect(view({ createdAt: fresh.createdAt, row: held, cadence: "weekly" }).dueAt).toBe(
         "2026-11-11T00:00:00.000Z",
       );
-      // Its first graded review still starts from the grade's first state.
+      // Its first graded review starts difficulty and reps fresh and keeps the held stability.
       expect(
         nextReview({
           ...fresh,

@@ -76,7 +76,7 @@ export function migrateLeitner(
 ): ReviewRow | null {
   if (row.stability !== null || row.lastReviewedAt === null) return null;
   const days = Math.min(LEITNER_BASE_DAYS[cadence ?? "daily"] * 2 ** row.box, MAX_INTERVAL_DAYS);
-  // Box 0 means it lapsed or never moved up, so its next graded review starts it over.
+  // Box 0 lapsed or never moved up: its next graded review restarts difficulty and reps, keeping this stability if larger.
   return {
     ...row,
     stability: stabilityForInterval(days, cadenceOf(cadence).retention),
