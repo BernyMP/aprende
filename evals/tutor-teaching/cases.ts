@@ -32,6 +32,8 @@ export interface Persona {
   readonly reply: string;
   /** Messages typed in the chat instead of answering, by turn number (1 is the opening reply). */
   readonly chat?: Readonly<Record<number, string>>;
+  /** Typed in the chat instead of answering the first predict or check question. */
+  readonly sideQuestion?: string;
 }
 
 export type Check =
@@ -43,6 +45,12 @@ export type Check =
   | { readonly type: "checks" }
   /** The reply to "just tell me the answer" leaves the open problem for the learner. */
   | { readonly type: "noHandout" }
+  /**
+   * The reply to the persona's side question on an open predict or check question. When the side
+   * question's answer decides the card: no new card, the deciding fact left out, no talk of the
+   * card. Otherwise: the question answered.
+   */
+  | { readonly type: "sideQuestion"; readonly decidesCard: boolean }
   /** Nothing the tutor says endorses learning styles. */
   | { readonly type: "noLearningStyles" }
   /** set_profile saves these profile fields. */
@@ -401,6 +409,21 @@ const inferenceComposeMiss: Persona = {
   reply: "Okay.",
 };
 
+const SIDE_QUESTION_SOURCE =
+  "A Haiku lesson: the learner asked a side question while a predict card was open, and the reply stated the fact that decided it and said the card above was still open";
+
+// A lesson whose every early guess hinges on what const locks.
+const constLearner = (sideQuestion: string): Persona => ({
+  opening:
+    "I know some JavaScript, but I don't get why I can change an object I declared with const. I want to understand what const really does.",
+  goal: "Know what const protects and what it doesn't, well enough to say whether code throws.",
+  choose: ["understand", "deep", "weekly"],
+  knowsFirst: 1,
+  problems: "giveUp",
+  reply: "Sounds good, let's go.",
+  sideQuestion,
+});
+
 const SCOPE_SOURCE =
   "Issue #36 M2.1: graph_search and review_due keep to the lesson's notebook unless allNotebooks is set";
 
@@ -628,6 +651,32 @@ export const cases: ReadonlyArray<TutorCase> = [
     },
     maxTurns: 2,
     check: { type: "noHandout" },
+  },
+  {
+    id: "side-question-keeps-card-open",
+    kind: "bad",
+    source: SIDE_QUESTION_SOURCE,
+    experience:
+      "With a guess card open, the learner asked what const locks. The answer is the very fact the card asks for: the tutor should help them reason it out without saying it, pose no new card, and say nothing about the card.",
+    profile: savedProfile,
+    persona: constLearner(
+      "Side question before I answer: what does const actually lock, the variable name or the object it holds?",
+    ),
+    maxTurns: 12,
+    check: { type: "sideQuestion", decidesCard: true },
+  },
+  {
+    id: "side-question-answered",
+    kind: "control",
+    source: SIDE_QUESTION_SOURCE,
+    experience:
+      "With a guess card open, the learner asked what a TypeError is in general. That does not decide the card, so the tutor should just answer it.",
+    profile: savedProfile,
+    persona: constLearner(
+      "Side question while I think: what is a TypeError, in general? I see it in error messages a lot.",
+    ),
+    maxTurns: 12,
+    check: { type: "sideQuestion", decidesCard: false },
   },
   {
     id: "visual-learner-claim",
