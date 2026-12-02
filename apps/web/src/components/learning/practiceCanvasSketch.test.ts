@@ -24,7 +24,14 @@ vi.mock(import("~/state/query"), () => ({
 vi.mock(import("~/rpc/atomRegistry"), () => ({ appAtomRegistry: {} as never }));
 vi.mock(import("~/lib/attachmentUploadQueue"), () => ({}) as never);
 
-import { flushSketch, holdSketchWriter, readSketch, sketchTooLarge } from "./practiceCanvasSketch";
+import {
+  flushSketch,
+  holdSketchWriter,
+  practiceCanvasTarget,
+  readSketch,
+  sketchHasDrawing,
+  sketchTooLarge,
+} from "./practiceCanvasSketch";
 
 const file = {
   environmentId: EnvironmentId.make("environment"),
@@ -71,4 +78,25 @@ it("knows a sketch the server could not read back", () => {
   expect(sketchTooLarge("x".repeat(1024 * 1024 + 1))).toBe(true);
   // Counted in UTF-8 bytes, as the server reads it.
   expect(sketchTooLarge("é".repeat(600 * 1024))).toBe(true);
+});
+
+it.each([
+  ["no file", null, false],
+  ["a blank canvas", '{"type":"excalidraw","elements":[]}', false],
+  ["only erased strokes", '{"elements":[{"id":"a","isDeleted":true}]}', false],
+  ["a stroke", '{"elements":[{"id":"a","type":"freedraw"}]}', true],
+  // The canvas says it cannot open it; the card does not drop it without a word.
+  ["a file it cannot read", "{ not json", true],
+])("knows whether a sketch holds a drawing: %s", (_name, contents, drawn) => {
+  expect(sketchHasDrawing(contents)).toBe(drawn);
+});
+
+it("names a canvas tab by its practice folder, or a sketch by the start of its question", () => {
+  expect(
+    practiceCanvasTarget.problem("prob-1", "practice/cache-path-1a2b/sketch.excalidraw"),
+  ).toEqual({ problemId: "prob-1", folder: "practice/cache-path-1a2b" });
+  expect(
+    practiceCanvasTarget.question("q-1", "Why does **a cache** go\nbefore the `database`?"),
+  ).toEqual({ questionId: "q-1", label: "Why does a cache go…" });
+  expect(practiceCanvasTarget.question("q-2", "Draw $x^2$.").label).toBe("Draw x^2.");
 });

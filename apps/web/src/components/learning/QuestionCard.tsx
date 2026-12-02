@@ -1,14 +1,36 @@
-import type { LearningQuestionView, ScopedThreadRef } from "@aprende/contracts";
-import { CheckIcon } from "lucide-react";
-import { useState } from "react";
+import type {
+  ChatImageAttachment,
+  EnvironmentId,
+  LearningQuestionView,
+  ScopedThreadRef,
+} from "@aprende/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { CheckIcon, PencilLineIcon } from "lucide-react";
+import { useEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { projectEnvironment } from "~/state/projects";
+import { formatEnvironmentQueryError } from "~/state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
+import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
+import { HandedInPicture } from "./HandedInPicture";
+import {
+  noteSketchDrawn,
+  practiceCanvasTarget,
+  questionSketchPath,
+  readSketch,
+  sketchDrawn,
+  sketchHasDrawing,
+  useSketchDrawn,
+  writeSketch,
+} from "./practiceCanvasSketch";
 import { OPTION_MARKDOWN_PLUGINS } from "./QuestionCard.logic";
+import { handInSketch } from "./sketchHandIn";
 import { waitingCardProps } from "./waitingCardFocus";
 
 const PURPOSE_LABEL: Record<LearningQuestionView["purpose"], string> = {
@@ -37,6 +59,7 @@ export function QuestionCard(props: {
   readonly question: LearningQuestionView;
   readonly threadRef: ScopedThreadRef;
   readonly markdownCwd: string | undefined;
+  readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
   const { question } = props;
   return (
@@ -52,9 +75,18 @@ export function QuestionCard(props: {
       </p>
       <ChatMarkdown text={question.prompt} cwd={props.markdownCwd} />
       {question.status === "open" ? (
-        <OpenQuestion question={question} threadRef={props.threadRef} />
+        <OpenQuestion
+          question={question}
+          threadRef={props.threadRef}
+          markdownCwd={props.markdownCwd}
+        />
       ) : question.status === "answered" ? (
-        <AnsweredQuestion question={question} markdownCwd={props.markdownCwd} />
+        <AnsweredQuestion
+          question={question}
+          environmentId={props.threadRef.environmentId}
+          markdownCwd={props.markdownCwd}
+          onImageExpand={props.onImageExpand}
+        />
       ) : (
         <p className="mt-2 text-muted-foreground text-sm">Replaced by a newer question.</p>
       )}
@@ -65,15 +97,48 @@ export function QuestionCard(props: {
 function OpenQuestion(props: {
   readonly question: LearningQuestionView;
   readonly threadRef: ScopedThreadRef;
+  readonly markdownCwd: string | undefined;
 }) {
   const { question } = props;
+  const { environmentId } = props.threadRef;
   const [selected, setSelected] = useState<ReadonlyArray<number>>([]);
   const [text, setText] = useState("");
   const [pending, setPending] = useState(false);
+  const [sendingSketch, setSendingSketch] = useState(false);
+  const [sketchError, setSketchError] = useState<string | null>(null);
   const answer = useAtomCommand(serverEnvironment.answerLearningQuestion, {
     label: "answer question",
   });
+  const answerWithSketch = useAtomCommand(serverEnvironment.answerLearningQuestion, {
+    label: "answer with your sketch",
+    reportFailure: false,
+  });
   const graded = question.purpose !== "goal";
+  // A recall answer the tutor grades may come with a sketch, the learner's own file.
+  const sketches = question.format === "recall" && graded;
+  const canDraw = useAtomValue(projectEnvironment.writeFile.permissionAtom(environmentId));
+  const cwd = props.markdownCwd;
+  const sketch =
+    sketches && canDraw !== false && cwd !== undefined
+      ? { environmentId, cwd, relativePath: questionSketchPath(question.id) }
+      : null;
+  const drawn = useSketchDrawn(sketch);
+
+  const sketchCwd = sketch?.cwd ?? null;
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- reads once whether the question's sketch file, in the environment, already holds a drawing
+  useEffect(() => {
+    if (sketchCwd === null) return;
+    const file = { environmentId, cwd: sketchCwd, relativePath: questionSketchPath(question.id) };
+    if (sketchDrawn(file) !== undefined) return;
+    let current = true;
+    void readSketch(file, true).then((read) => {
+      if (current && (read === null || !("error" in read)))
+        noteSketchDrawn(file, sketchHasDrawing(read?.contents ?? null));
+    });
+    return () => {
+      current = false;
+    };
+  }, [environmentId, sketchCwd, question.id]);
 
   const toggle = (index: number) =>
     setSelected((current) =>
@@ -84,8 +149,43 @@ function OpenQuestion(props: {
         : [index],
     );
 
+  const submitSketch = async (file: NonNullable<typeof sketch>) => {
+    setSketchError(null);
+    setPending(true);
+    setSendingSketch(true);
+    const words = text.trim().length > 0;
+    const problem = await handInSketch(file, {
+      anyway: false,
+      blank: words ? null : "Write an answer or draw a sketch first.",
+      submit: async (image: ChatImageAttachment | undefined) => {
+        const result = await answerWithSketch({
+          environmentId,
+          input: {
+            threadId: props.threadRef.threadId,
+            questionId: question.id,
+            selectedOptions: [],
+            dontKnow: false,
+            ...(words ? { text } : {}),
+            ...(image === undefined ? {} : { sketch: image }),
+          },
+        });
+        return result._tag === "Success" ? null : formatEnvironmentQueryError(result.cause);
+      },
+    });
+    setSendingSketch(false);
+    if (problem === null) return;
+    setPending(false);
+    setSketchError(problem);
+  };
+
   const submit = async (dontKnow: boolean) => {
     if (pending) return;
+    if (!dontKnow && sketch !== null) {
+      // Saves what an open canvas shows, so whether anything is drawn is known as of now.
+      writeSketch(sketch);
+      if (sketchDrawn(sketch) !== false) return submitSketch(sketch);
+    }
+    setSketchError(null);
     setPending(true);
     const result = await answer({
       environmentId: props.threadRef.environmentId,
@@ -100,7 +200,8 @@ function OpenQuestion(props: {
     if (result._tag === "Failure") setPending(false);
   };
 
-  const ready = question.format === "choice" ? selected.length > 0 : text.trim().length > 0;
+  const ready =
+    question.format === "choice" ? selected.length > 0 : text.trim().length > 0 || drawn === true;
 
   return (
     <form
@@ -158,8 +259,25 @@ function OpenQuestion(props: {
       )}
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" type="submit" disabled={!ready || pending}>
-          Answer
+          {sendingSketch ? "Sending your sketch…" : "Answer"}
         </Button>
+        {sketches ? (
+          <Button
+            size="sm"
+            type="button"
+            variant="outline"
+            disabled={canDraw === false}
+            onClick={() =>
+              useRightPanelStore.getState().openPracticeCanvas(props.threadRef, {
+                threadId: props.threadRef.threadId,
+                ...practiceCanvasTarget.question(question.id, question.prompt),
+              })
+            }
+          >
+            <PencilLineIcon />
+            Sketch
+          </Button>
+        ) : null}
         {graded ? (
           <Button
             size="sm"
@@ -171,14 +289,24 @@ function OpenQuestion(props: {
             I don't know
           </Button>
         ) : null}
+        {drawn === true ? (
+          <span className="text-muted-foreground text-xs">Your sketch goes with your answer.</span>
+        ) : null}
       </div>
+      {sketchError !== null ? (
+        <p role="alert" className="text-destructive text-sm">
+          {sketchError}
+        </p>
+      ) : null}
     </form>
   );
 }
 
 function AnsweredQuestion(props: {
   readonly question: LearningQuestionView;
+  readonly environmentId: EnvironmentId;
   readonly markdownCwd: string | undefined;
+  readonly onImageExpand: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
   const { question } = props;
   const answer = question.answer;
@@ -232,9 +360,21 @@ function AnsweredQuestion(props: {
             );
           })}
         </ul>
-      ) : answer.text !== undefined ? (
-        <blockquote className="border-l-2 pl-3">{answer.text}</blockquote>
-      ) : null}
+      ) : (
+        <>
+          {answer.sketch !== undefined ? (
+            <HandedInPicture
+              picture={answer.sketch}
+              name="Your sketch"
+              environmentId={props.environmentId}
+              onImageExpand={props.onImageExpand}
+            />
+          ) : null}
+          {answer.text !== undefined ? (
+            <blockquote className="border-l-2 pl-3">{answer.text}</blockquote>
+          ) : null}
+        </>
+      )}
       {answer.dontKnow || answer.correct !== null ? (
         <p className="text-muted-foreground">
           {answer.dontKnow

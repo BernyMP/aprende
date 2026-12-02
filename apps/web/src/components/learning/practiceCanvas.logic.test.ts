@@ -509,10 +509,13 @@ function steps(overrides: Partial<CanvasSubmitSteps> = {}) {
   return { mocks, order, release };
 }
 
+const drawFirst = { anyway: false, blank: "Open the canvas and draw your answer first." };
+const giveUp = { anyway: true, blank: null };
+
 describe("submitCanvas", () => {
   it("saves, reads the saved sketch, pictures it, uploads it once, then submits", async () => {
     const { mocks, order, release } = steps();
-    expect(await submitCanvas(false, mocks)).toBeNull();
+    expect(await submitCanvas(mocks, drawFirst)).toBeNull();
     expect(order).toEqual(["flush", "read", "export", "upload", "submit", "release"]);
     expect(mocks.exportPng).toHaveBeenCalledWith('{"elements":[]}');
     expect(mocks.submit).toHaveBeenCalledWith(picture);
@@ -557,7 +560,7 @@ describe("submitCanvas", () => {
     ];
     for (const [name, override, message, ran] of cases) {
       const { mocks, order } = steps(override);
-      expect(await submitCanvas(false, mocks), name).toContain(message);
+      expect(await submitCanvas(mocks, drawFirst), name).toContain(message);
       expect(
         order.filter((step) => step !== "flush"),
         name,
@@ -567,7 +570,7 @@ describe("submitCanvas", () => {
 
   it("gives up with a picture when there is one, and without one when there is not", async () => {
     const drawn = steps();
-    expect(await submitCanvas(true, drawn.mocks)).toBeNull();
+    expect(await submitCanvas(drawn.mocks, giveUp)).toBeNull();
     expect(drawn.mocks.submit).toHaveBeenCalledWith(picture);
 
     for (const override of [
@@ -581,8 +584,20 @@ describe("submitCanvas", () => {
       },
     ] satisfies ReadonlyArray<Partial<CanvasSubmitSteps>>) {
       const { mocks } = steps(override);
-      expect(await submitCanvas(true, mocks)).toBeNull();
+      expect(await submitCanvas(mocks, giveUp)).toBeNull();
       expect(mocks.submit).toHaveBeenCalledWith(undefined);
     }
+  });
+
+  it("sends words alone when nothing is drawn, and stops when a drawing cannot go", async () => {
+    const wordsGo = { anyway: false, blank: null };
+    for (const override of [{ readSketch: async () => null }, { exportPng: async () => null }]) {
+      const { mocks } = steps(override);
+      expect(await submitCanvas(mocks, wordsGo)).toBeNull();
+      expect(mocks.submit).toHaveBeenCalledWith(undefined);
+    }
+    const { mocks } = steps({ upload: async () => ({ error: "did not upload" }) });
+    expect(await submitCanvas(mocks, wordsGo)).toBe("did not upload");
+    expect(mocks.submit).not.toHaveBeenCalled();
   });
 });

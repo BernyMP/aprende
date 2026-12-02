@@ -481,22 +481,27 @@ export interface CanvasSubmitSteps {
 }
 
 /**
- * Hands in a canvas problem: the saved sketch, pictured afresh. Returns what to tell the learner
- * when it stops, or null once submitted. Giving up never stops for want of a picture.
+ * Hands in a sketch: the saved file, pictured afresh. Returns what to tell the learner when it
+ * stops, or null once submitted.
  */
 export async function submitCanvas(
-  gaveUp: boolean,
   steps: CanvasSubmitSteps,
+  options: {
+    /** Hands in without a picture when one cannot be made, as giving up does. */
+    readonly anyway: boolean;
+    /** What to say when nothing is drawn; null hands in without a picture. */
+    readonly blank: string | null;
+  },
 ): Promise<string | null> {
-  const withoutPicture = (problem: string) => (gaveUp ? steps.submit(undefined) : problem);
-  const drawFirst = "Open the canvas and draw your answer first.";
+  const withoutPicture = (problem: string | null) =>
+    options.anyway || problem === null ? steps.submit(undefined) : problem;
   if (!(await steps.flush()))
     return withoutPicture("Your drawing is not saved yet. Wait a moment, then submit again.");
   const sketch = await steps.readSketch();
-  if (sketch === null) return withoutPicture(drawFirst);
+  if (sketch === null) return withoutPicture(options.blank);
   if ("error" in sketch) return withoutPicture(sketch.error);
   const png = await steps.exportPng(sketch.contents).catch(() => undefined);
-  if (png === null) return withoutPicture(drawFirst);
+  if (png === null) return withoutPicture(options.blank);
   if (png === undefined)
     return withoutPicture("Could not make a picture of your drawing. Submit it again.");
   const uploaded = await steps.upload(png);

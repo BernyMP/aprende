@@ -48,7 +48,12 @@ export function LearningTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     const question = state.questions.find((entry) => entry.id === row.recordId);
     return question === undefined ? null : (
       <div className="min-w-0 px-1">
-        <QuestionCard question={question} threadRef={ctx.threadRef} markdownCwd={ctx.markdownCwd} />
+        <QuestionCard
+          question={question}
+          threadRef={ctx.threadRef}
+          markdownCwd={ctx.markdownCwd}
+          onImageExpand={ctx.onImageExpand}
+        />
       </div>
     );
   }

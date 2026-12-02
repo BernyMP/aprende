@@ -6,6 +6,8 @@ import type {
   EnvironmentId,
   LearningProblemCanvasView,
   LearningProblemView,
+  LearningQuestionView,
+  LearningThreadState,
 } from "@aprende/contracts";
 import {
   CaptureUpdateAction,
@@ -48,6 +50,8 @@ import { CANVAS_STYLE, compileStarter, parseScene, serializeScene } from "./prac
 import {
   flushSketch,
   holdSketchWriter,
+  noteSketchDrawn,
+  questionSketchPath,
   readSketch,
   type SketchFile,
   sketchSubmitting,
@@ -57,7 +61,13 @@ import {
 } from "./practiceCanvasSketch";
 import { useLearningThread } from "./useLearningThread";
 
-/** A canvas problem's drawing, in the learner's sketch file. The card holds its controls. */
+/** A blank canvas, as a recall question's sketch starts. */
+const BLANK_CANVAS = { background: "blank", elements: [] } as const;
+
+/**
+ * A canvas problem's drawing, or a recall question's sketch, in the learner's sketch file. The
+ * card holds its controls.
+ */
 export default function PracticeCanvasPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly canvas: PracticeCanvasSurface;
@@ -65,21 +75,46 @@ export default function PracticeCanvasPanel(props: {
 }) {
   const state = useLearningThread(scopeThreadRef(props.environmentId, props.canvas.threadId));
   if (state === null) return null;
-  const problem = state.problems.find((entry) => entry.id === props.canvas.problemId);
-  if (problem?.canvas == null) return <Notice>This problem is no longer in the lesson.</Notice>;
+  const target = canvasTarget(state, props.canvas);
+  if (target === null)
+    return (
+      <Notice>
+        {"questionId" in props.canvas
+          ? "This question is no longer in the lesson."
+          : "This problem is no longer in the lesson."}
+      </Notice>
+    );
   if (props.cwd === undefined) return <Notice>Open the notebook's folder to draw.</Notice>;
   return (
     <CanvasEditor
-      key={`${props.cwd}\u0000${problem.canvas.sketch}`}
+      key={`${props.cwd}\u0000${target.canvas.sketch}`}
       file={{
         environmentId: props.environmentId,
         cwd: props.cwd,
-        relativePath: problem.canvas.sketch,
+        relativePath: target.canvas.sketch,
       }}
-      canvas={problem.canvas}
-      viewOnly={viewOnlyNotice(problem)}
+      canvas={target.canvas}
+      viewOnly={target.viewOnly}
     />
   );
+}
+
+/** What the canvas draws in, and why it is view only; null when its card is gone. */
+function canvasTarget(
+  state: Pick<LearningThreadState, "problems" | "questions">,
+  canvas: PracticeCanvasSurface,
+): { readonly canvas: LearningProblemCanvasView; readonly viewOnly: ViewOnly | null } | null {
+  if ("questionId" in canvas) {
+    const question = state.questions.find((entry) => entry.id === canvas.questionId);
+    if (question === undefined) return null;
+    return {
+      canvas: { ...BLANK_CANVAS, sketch: questionSketchPath(question.id) },
+      viewOnly: questionViewOnly(question),
+    };
+  }
+  const problem = state.problems.find((entry) => entry.id === canvas.problemId);
+  if (problem?.canvas == null) return null;
+  return { canvas: problem.canvas, viewOnly: problemViewOnly(problem) };
 }
 
 interface ViewOnly {
@@ -89,13 +124,23 @@ interface ViewOnly {
 }
 
 /** Why the drawing can no longer change, or null while the problem is open. */
-function viewOnlyNotice(problem: LearningProblemView): ViewOnly | null {
+function problemViewOnly(problem: LearningProblemView): ViewOnly | null {
   if (problem.status === "open") return null;
   if (problem.status === "skipped")
     return { text: "View only: this problem was skipped.", handedIn: false };
   if (problem.attempt?.gaveUp === true)
     return { text: "View only: you gave up on this problem.", handedIn: true };
   return { text: "View only: this drawing was handed in.", handedIn: true };
+}
+
+/** Why the sketch can no longer change, or null while the question is open. */
+function questionViewOnly(question: LearningQuestionView): ViewOnly | null {
+  if (question.status === "open") return null;
+  if (question.status === "skipped")
+    return { text: "View only: this question was replaced.", handedIn: false };
+  if (question.answer?.sketch !== undefined)
+    return { text: "View only: this sketch was handed in with your answer.", handedIn: true };
+  return { text: "View only: you answered without this sketch.", handedIn: false };
 }
 
 function Notice(props: { readonly children: string }) {
@@ -118,12 +163,13 @@ async function openSketch(
   const reference = fixedReference(starter.elements, starter.fixedIds);
   if (sketch === null) {
     if (!readOnly && !sketchSubmitting(file))
-      saveSketch(file, serializeScene(starter.elements, {}));
+      saveSketch(file, serializeScene(starter.elements, {}), starter.elements);
     return { elements: starter.elements, files: {}, reference };
   }
   if ("error" in sketch) return sketch;
   try {
     const scene = parseScene(sketch.contents);
+    noteSketchDrawn(file, hasDrawing(scene.elements));
     return { elements: scene.elements, files: scene.files, reference };
   } catch {
     return {
@@ -132,9 +178,17 @@ async function openSketch(
   }
 }
 
-function saveSketch(file: SketchFile, contents: string) {
+const hasDrawing = (elements: ReadonlyArray<ExcalidrawElement>) =>
+  elements.some((element) => !element.isDeleted);
+
+function saveSketch(
+  file: SketchFile,
+  contents: string,
+  elements: ReadonlyArray<ExcalidrawElement>,
+) {
   setProjectFileQueryData(file.environmentId, file.cwd, file.relativePath, contents);
   changeFileSaveSession(file, contents);
+  noteSketchDrawn(file, hasDrawing(elements));
 }
 
 function CanvasEditor(props: {
@@ -344,7 +398,7 @@ function Drawing(props: {
     setTooLarge(over);
     if (over) return;
     scene.previous = snapshotScene(elements);
-    saveSketch(file, contents);
+    saveSketch(file, contents, elements);
   };
 
   const cancelGestureSave = () => {

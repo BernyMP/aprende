@@ -16,6 +16,34 @@ import { formatEnvironmentQueryError } from "~/state/query";
 import { flushFileSaveFolder } from "../files/fileSaveSessions";
 import { getOptimisticProjectFileQueryData } from "../files/projectFilesQueryState";
 
+/** Where a recall question's sketch is saved, under the session folder. */
+export const questionSketchPath = (questionId: string) =>
+  `practice/sketches/${questionId}.excalidraw`;
+
+const TAB_LABEL_CHARS = 24;
+
+/** What a canvas tab draws in: a canvas problem's sketch, or a recall question's. */
+export const practiceCanvasTarget = {
+  problem: (problemId: string, sketch: string) => ({
+    problemId,
+    folder: sketch.slice(0, sketch.lastIndexOf("/")),
+  }),
+  /** Labelled by the start of the question, in plain words. */
+  question: (questionId: string, prompt: string) => {
+    const words = prompt
+      .replace(/[`*_#>$[\]()]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    return {
+      questionId,
+      label:
+        words.length <= TAB_LABEL_CHARS
+          ? words
+          : `${words.slice(0, TAB_LABEL_CHARS).replace(/\s+\S*$/, "")}…`,
+    };
+  },
+};
+
 /** A canvas problem's sketch file: `relativePath` under the session folder `cwd`. */
 export interface SketchFile {
   readonly environmentId: EnvironmentId;
@@ -61,6 +89,44 @@ export function holdSketchWriter(file: SketchFile, write: () => boolean): () => 
 export function writeSketch(file: SketchFile): boolean {
   return sketchWriters.get(sketchKey(file))?.() ?? true;
 }
+
+/** Whether a saved sketch holds anything drawn. One that cannot be read counts: it is not dropped. */
+export function sketchHasDrawing(contents: string | null): boolean {
+  if (contents === null) return false;
+  try {
+    const scene: unknown = JSON.parse(contents);
+    const elements =
+      typeof scene === "object" && scene !== null ? Reflect.get(scene, "elements") : null;
+    if (!Array.isArray(elements)) return true;
+    return elements.some(
+      (element: unknown) =>
+        typeof element !== "object" ||
+        element === null ||
+        Reflect.get(element, "isDeleted") !== true,
+    );
+  } catch {
+    return true;
+  }
+}
+
+const useDrawnStore = create<{ readonly drawn: ReadonlyMap<string, boolean> }>(() => ({
+  drawn: new Map(),
+}));
+
+/** Records whether a sketch holds anything drawn, as last saved or read. */
+export function noteSketchDrawn(file: SketchFile, drawn: boolean): void {
+  const key = sketchKey(file);
+  if (useDrawnStore.getState().drawn.get(key) === drawn) return;
+  useDrawnStore.setState(({ drawn: before }) => ({ drawn: new Map(before).set(key, drawn) }));
+}
+
+/** Whether a sketch holds anything drawn; undefined until it was read or saved. */
+export const useSketchDrawn = (file: SketchFile | null) =>
+  useDrawnStore(({ drawn }) => (file === null ? undefined : drawn.get(sketchKey(file))));
+
+/** As `useSketchDrawn`, as of now rather than the last render. */
+export const sketchDrawn = (file: SketchFile) =>
+  useDrawnStore.getState().drawn.get(sketchKey(file));
 
 const useSubmittingStore = create<{ readonly sketches: ReadonlySet<string> }>(() => ({
   sketches: new Set(),
