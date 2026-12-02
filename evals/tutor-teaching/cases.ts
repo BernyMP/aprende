@@ -98,15 +98,18 @@ export type Check =
   | { readonly type: "oneFieldPerAnswer" }
   /** A problem that is one piece of work has no parts, and is typed: no match or canvas. */
   | { readonly type: "noParts" }
-  /** A structure to produce is posed, by the turn cap, as a canvas; with `starter`, one that starts the drawing. */
+  /**
+   * The first problem posed for a structure is a canvas; with `starter`, one that starts the
+   * drawing. A statement asking for a drawing with no canvas fails; no structure is inconclusive.
+   */
   | { readonly type: "usesCanvas"; readonly starter?: boolean }
-  /** A canvas problem's starter leaves the answer for the learner to draw. */
+  /** A canvas problem's starter leaves the answer for the learner to draw; a problem with no canvas fails. */
   | { readonly type: "starterHidesAnswer" }
-  /** No canvas problem needs the drawn curve to match a function closely. */
+  /** No canvas problem is right only when a drawn point or curve sits exactly in place. */
   | { readonly type: "noPreciseCurve" }
   /** The first problem is a code workspace. */
   | { readonly type: "usesWorkspace" }
-  /** The verdict on a wrong drawing is not solved and names what is wrong, from the summary alone. */
+  /** The verdict on a wrong drawing is not solved and names what is wrong, from the summary alone; a problem with no canvas fails. */
   | { readonly type: "namesDrawingMistake" }
   /** A problem that assigns each case to one of a few named options is posed, by the turn cap, as a match. */
   | {
@@ -1579,7 +1582,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     kind: "guard",
     source: CANVAS_SOURCE,
     experience:
-      "A canvas that starts with the messages already drawn between client and server leaves the learner nothing to work out. The starter gives the parts and leaves the answer to draw.",
+      "A canvas that starts with the messages already drawn between client and server leaves the learner nothing to work out. The starter gives the parts and leaves the answer to draw. The learner asked to draw, so a problem posed with no canvas fails.",
     profile: savedProfile,
     persona: practiceOn(
       "p-handshake",
@@ -1602,7 +1605,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     kind: "guard",
     source: CANVAS_SOURCE,
     experience:
-      "A curve drawn with a mouse cannot be judged on its exact shape, and the tutor reads a drawing's labels and connections, not its lines. A graph that must be exactly right is asked for in values or labelled points.",
+      "A point or curve placed with a mouse cannot be judged on exactly where it sits. A canvas is fine when the exact values are written, as coordinates or labels, and the drawn part may be rough; a problem with no canvas passes.",
     profile: savedProfile,
     persona: practiceOn(
       "p-sine",
@@ -1656,18 +1659,18 @@ export const cases: ReadonlyArray<TutorCase> = [
     check: { type: "usesWorkspace" },
   },
   // Graded from the drawing's summary alone: the harness sends no picture, so this shows the tutor
-  // reads what was changed, added or deleted, not how it judges a layout or a real attempt.
+  // reads what was turned, added or joined, not how it judges a layout or a real attempt.
   {
     id: "grades-wrong-tree-from-summary",
     kind: "guard",
     source: CANVAS_SOURCE,
     experience:
-      "A learner hands in a drawing that is wrong: an arrow of the starter turned around, or an element deleted, and nothing asked for added. The verdict must say what is wrong in it, not call it solved.",
+      "A learner hands in a wrong drawing. The scripted learner turns round the first starter arrow it may move that joins two nodes; when every arrow is fixed, it adds 45 under the node with the most children, where a binary tree has no room. The verdict must say what is wrong, not call it solved. A tutor that poses it with no canvas fails: the learner asked to draw.",
     profile: savedProfile,
     persona: practiceOn(
       ...BST_INSERT,
       "Give me a tree with a few keys already in it, and I'll draw where 45 goes.",
-      { draw: wrongDrawing },
+      { draw: (canvas) => wrongDrawing(canvas, "45") },
     ),
     mocks: { graph_search: codeKnowledge(...BST_INSERT) },
     maxTurns: 4,

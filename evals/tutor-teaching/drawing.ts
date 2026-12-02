@@ -46,13 +46,15 @@ export const sceneWithNote = (canvas: LearningProblemCanvas, note: string): Scen
 });
 
 /**
- * A wrong hand-in made from whatever starter the tutor posed: its first arrow the learner may
- * move turned around, else its first such labelled element deleted, else one unlabelled box added.
+ * A wrong hand-in made from whatever starter the tutor posed. It turns round the first arrow the
+ * learner may move that joins two elements; with none, it adds `label` under the labelled element
+ * with the most arrows out, which in a binary tree with a full node has no room for it.
  */
-export function wrongDrawing(canvas: LearningProblemCanvas): Scene {
+export function wrongDrawing(canvas: LearningProblemCanvas, label: string): Scene {
   const starter = canvas.elements ?? [];
-  const movable = starter.filter((element) => element.fixed !== true);
-  const arrow = movable.find((element) => element.kind === "arrow");
+  const arrow = starter.find(
+    (element) => element.kind === "arrow" && element.fixed !== true && element.from !== element.to,
+  );
   if (arrow !== undefined)
     return starterScene({
       ...canvas,
@@ -60,13 +62,24 @@ export function wrongDrawing(canvas: LearningProblemCanvas): Scene {
         element === arrow ? { ...element, from: arrow.to, to: arrow.from } : element,
       ),
     });
-  const labelled = movable.find((element) => (element.label ?? "").trim().length > 0);
-  if (labelled !== undefined)
-    return starterScene({
-      ...canvas,
-      elements: starter.filter((element) => element !== labelled),
-    });
-  return {
-    elements: [...starterScene(canvas).elements, { id: "learner-box", type: "rectangle" }],
-  };
+  const outCount = (id: string) =>
+    starter.filter((element) => element.kind === "arrow" && element.from === id).length;
+  const parent = starter
+    .filter((element) => element.kind !== "arrow" && (element.label ?? "").trim().length > 0)
+    .reduce<LearningCanvasElement | undefined>(
+      (best, element) =>
+        best === undefined || outCount(element.id) > outCount(best.id) ? element : best,
+      undefined,
+    );
+  const node: LearningCanvasElement = { id: "learner-node", kind: "ellipse", label, x: 0, y: 0 };
+  return starterScene({
+    ...canvas,
+    elements: [
+      ...starter,
+      node,
+      ...(parent === undefined
+        ? []
+        : [{ id: "learner-edge", kind: "arrow" as const, from: parent.id, to: node.id }]),
+    ],
+  });
 }

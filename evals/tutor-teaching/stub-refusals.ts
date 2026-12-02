@@ -35,6 +35,17 @@ export const parseStubLog = (text: string): ReadonlyArray<StubLogEntry> =>
     .filter(Boolean)
     .map((line) => JSON.parse(line) as StubLogEntry);
 
+/** Tool input as the server's JSON codec decodes it: a key set to null is absent, at any depth. */
+export function asDecoded(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(asDecoded);
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([key, field]) =>
+      field === null ? [] : [[key, asDecoded(field)]],
+    ),
+  );
+}
+
 const listed = <A>(value: unknown) => (Array.isArray(value) ? value : []) as ReadonlyArray<A>;
 
 /** The server's draft checks expect a decoded draft; one the schema would reject is passed here. */

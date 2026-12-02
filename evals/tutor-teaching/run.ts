@@ -37,7 +37,7 @@ import {
   type Turn,
   type TurnEvent,
 } from "./grade.ts";
-import type { StubAnswer } from "./stub-refusals.ts";
+import { asDecoded, type StubAnswer } from "./stub-refusals.ts";
 import type { StubConfig } from "./stub-mcp.ts";
 
 const { values } = NodeUtil.parseArgs({
@@ -405,7 +405,11 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
           stub.logFile,
           `${JSON.stringify({ answered } satisfies StubAnswer)}\n`,
         );
-      const events = await tutorTurn(message);
+      const events = (await tutorTurn(message)).map((event) =>
+        event.kind === "call"
+          ? { ...event, input: asDecoded(event.input) as Readonly<Record<string, unknown>> }
+          : event,
+      );
       turns.push({ user: message, events });
       if (isDone(entry.check, turns)) break;
       message = learnerReply(entry.persona, turns, entry.mocks);
@@ -416,7 +420,7 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
       const prompt = judgePrompt(entry.check, turns)!;
       const judged = await judge(directory, prompt);
       costUsd += judged.costUsd;
-      verdict = judgeVerdict(entry.check, judged.text);
+      verdict = judgeVerdict(entry.check, judged.text, turns);
     }
     // A sample that never reached what the check grades counts as an error, not a fail.
     if ("inconclusive" in verdict && verdict.inconclusive === true)

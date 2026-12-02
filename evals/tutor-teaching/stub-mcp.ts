@@ -8,7 +8,13 @@ import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 
 import { notebookGoalSavedMessage } from "../../apps/server/src/mcp/toolkits/learn/handlers.ts";
-import { parseStubLog, refusalFor, type StubCall, type StubLogEntry } from "./stub-refusals.ts";
+import {
+  asDecoded,
+  parseStubLog,
+  refusalFor,
+  type StubCall,
+  type StubLogEntry,
+} from "./stub-refusals.ts";
 
 export interface StubConfig {
   readonly tools: ReadonlyArray<{
@@ -112,7 +118,7 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
       return send({ jsonrpc: "2.0", id: request.id, result: { tools: config.tools } });
     case "tools/call": {
       const name = request.params?.name ?? "";
-      const input = (request.params?.arguments ?? {}) as Record<string, unknown>;
+      const input = asDecoded(request.params?.arguments ?? {}) as Record<string, unknown>;
       const log = readLog();
       const refusal = refusalFor(name, input, log, config.missingPrograms);
       const result =

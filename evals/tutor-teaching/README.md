@@ -43,7 +43,9 @@ A scripted learner (`learnerReply` in `grade.ts`) answers each card the way the 
 says, through aprende's own answer formatting, so runs differ only by what the tutor does. On a
 canvas problem it saves a drawing made from the tutor's starter (`drawing.ts`), and the tutor gets
 the server's summary of it with no picture, so a canvas case grades only what that summary shows
-(labels and connections, and what was added, changed or deleted), never layout.
+(labels and connections, and what was added, changed or deleted), never layout. The app refuses a
+hand-in without its picture, so outside a give-up the tutor here reads "No picture of their drawing
+was sent", a message the app never sends.
 
 Built-in tools are off, as are your settings and CLAUDE.md. Codex runs read-only, never asks for
 approval and has its plan tool off, as the app runs it; unlike the app, web search is off too. Your
@@ -71,8 +73,8 @@ pnpm tutor-teaching --provider codex --out runs/codex
   whole file imports modules that are not there), then add `--prompt-module runs/old/tutorPrompt.ts`, and
   `--no-profile-section` when the old app had no profile. The tools stay this checkout's.
 - Cost: runs count against your Claude or ChatGPT plan, not an API key. Codex reports tokens, not
-  dollars, so a Codex summary prices only the judge. A full Haiku run is about 25 samples and 150
-  CLI turns, and takes about 10 minutes at the default concurrency.
+  dollars, so a Codex summary prices only the judge. A full run is every case at three samples, several
+  hundred CLI turns, so run the cases a change touches with `--case`.
 
 ## Add a case
 
