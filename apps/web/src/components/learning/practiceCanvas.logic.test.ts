@@ -1,4 +1,5 @@
 import type { ChatImageAttachment } from "@aprende/contracts";
+import { routeArrow } from "@aprende/shared/canvasStarter";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -159,6 +160,20 @@ describe("keepFixedElements", () => {
     }
   });
 
+  it("puts the copy an Alt drag leaves under a fixed box where the drag ended", () => {
+    // Excalidraw drags the original and leaves the copy, label and all, where it was.
+    const altDragged = [
+      ...edit(edit(starter, "a", { x: 140, y: 200 }), "label:a", { x: 160, y: 220 }),
+      box("copy", { boundElements: [{ id: "copy-label", type: "text" }] }),
+      label("copy-label", "copy", "A"),
+    ];
+    const kept = keep(altDragged, starter);
+    expect(find(kept, "a")).toMatchObject({ x: 40, y: 40 });
+    expect(find(kept, "copy")).toMatchObject({ x: 140, y: 200 });
+    expect(find(kept, "copy-label")).toMatchObject({ x: 160, y: 220 });
+    expect(find(kept, "copy")!.version).toBeGreaterThan(1);
+  });
+
   it("drops a label typed into a fixed element that had none", () => {
     const plain = [box("p", { boundElements: null })];
     const ref = fixedReference(plain, new Set(["p"]));
@@ -233,23 +248,100 @@ describe("keepFixedElements", () => {
     });
   });
 
-  it("lets a fixed arrow bend and follow the boxes it joins", () => {
-    const ref = fixedReference(starter, new Set(["ab"]));
-    const bent = edit(starter, "ab", {
-      points: [
-        [0, 0],
-        [94, 60],
-        [188, 0],
+  it("keeps a fixed arrow on the starter's route between its boxes, however it moved", () => {
+    const loopRoute = routeArrow({ ...fixedBox, kind: "box" }, null);
+    const scene = [
+      ...edit(starter, "ab", { boundElements: [{ id: "label:ab", type: "text" }] }),
+      label("label:ab", "ab", "sends", { x: 0, y: 0, width: 60, height: 30 }),
+      arrow("loop", "a", "a", { ...loopRoute, width: 61, height: 40 }),
+    ];
+    const ref = fixedReference(scene, new Set(["a", "ab", "loop"]));
+    const routed = (current: ReadonlyArray<CanvasElement>, to: string | null) => {
+      const ends = [find(current, "a")!, to === null ? null : find(current, to)!] as const;
+      return routeArrow({ ...ends[0], kind: "box" }, ends[1] && { ...ends[1], kind: "box" });
+    };
+    // The starter's geometry, label and all.
+    const centred = keepFixedElements(scene, ref, new Map(), () => 7)!;
+    expect(find(centred, "label:ab")).toMatchObject({ x: 270, y: 65 });
+    const placed = edit(centred, "label:ab", { version: 1 });
+    expect(keepFixedElements(placed, ref, new Map(), () => 7)).toBeNull();
+
+    const down = (element: CanvasElement) => ({ ...element, y: element.y + 300 });
+    const cases: ReadonlyArray<readonly [string, ReadonlyArray<CanvasElement>]> = [
+      [
+        "bent",
+        edit(placed, "ab", {
+          points: [
+            [0, 0],
+            [94, 60],
+            [188, 0],
+          ],
+        }),
       ],
-    });
-    const followed = edit(edit(starter, "b", { y: 340 }), "ab", {
-      points: [
-        [0, 0],
-        [188, 300],
+      ["dragged by itself", edit(edit(placed, "ab", { x: 256, y: 130 }), "loop", { x: 9 })],
+      // Excalidraw drags an arrow's end with its box: the fixed box goes back, the arrows with it.
+      [
+        "dragged with its fixed box",
+        edit(
+          edit(edit(placed, "a", { y: 340 }), "ab", {
+            y: 334,
+            points: [
+              [0, 0],
+              [245, -208],
+            ],
+          }),
+          "loop",
+          {
+            points: [
+              [0, 0],
+              [74, -314],
+              [134, -314],
+              [134, -274],
+              [6, 0],
+            ],
+          },
+        ),
       ],
-    });
-    for (const current of [bent, followed])
-      expect(keepFixedElements(current, ref, new Map(), () => 7)).toBeNull();
+      [
+        "following a box that moved",
+        edit(edit(placed, "b", { y: 340 }), "ab", {
+          points: [
+            [0, 0],
+            [188, 300],
+          ],
+        }),
+      ],
+      ["all dragged down", placed.map(down)],
+    ];
+    for (const [name, current] of cases) {
+      const kept = keepFixedElements(current, ref, new Map(placed.map((e) => [e.id, e])), () => 7)!;
+      expect(kept, name).not.toBeNull();
+      expect(find(kept, "a"), name).toMatchObject({ x: 40, y: 40 });
+      for (const [id, to] of [
+        ["ab", "b"],
+        ["loop", null],
+      ] as const) {
+        const { x, y, points } = routed(kept, to);
+        expect(find(kept, id), `${name}: ${id}`).toMatchObject({ x, y, points });
+      }
+      expect(find(kept, "ab")!.version, name).toBeGreaterThan(find(current, "ab")!.version);
+      // Its label sits on its middle, as Excalidraw puts an arrow's label.
+      const ab = find(kept, "ab")!;
+      const [endX, endY] = ab.points!.at(-1)!;
+      expect(find(kept, "label:ab"), name).toMatchObject({
+        x: ab.x + endX / 2 - 30,
+        y: ab.y + endY / 2 - 15,
+      });
+    }
+    // A fixed arrow made an elbow arrow is put back too.
+    const elbowed = keepFixedElements(
+      edit(placed, "ab", { elbowed: true }),
+      ref,
+      new Map(),
+      () => 7,
+    );
+    expect(find(elbowed, "ab")).toMatchObject({ x: 206, y: 80, version: 2 });
+    expect(find(elbowed, "ab")!.elbowed).toBeFalsy();
   });
 
   it("routes an arrow again between where its ends are once a fixed element is back", () => {
@@ -261,6 +353,35 @@ describe("keepFixedElements", () => {
       find(keep(dragged, starter), "a")!,
       down(find(starter, "b")!),
     );
+
+    // A learner's arrow keeps the points between its ends; only the end on the box that stayed
+    // moved moves.
+    const bent = arrow("mine", "a", "b", {
+      x: 120,
+      y: 120,
+      points: [
+        [0, 0],
+        [180, 180],
+        [360, -8],
+      ],
+    });
+    const withBent = [
+      ...edit(starter, "a", {
+        boundElements: [...fixedBox.boundElements!, { id: "mine", type: "arrow" }],
+      }),
+      bent,
+    ];
+    expect(find(keep(withBent.map(down), withBent), "mine")).toMatchObject({
+      x: 120,
+      y: 120,
+      width: 360,
+      height: 292,
+      points: [
+        [0, 0],
+        [180, 180],
+        [360, 292],
+      ],
+    });
 
     // A fixed arrow put back while one of its boxes is elsewhere runs to where that box is now.
     const ref = fixedReference(starter, new Set(["ab"]));

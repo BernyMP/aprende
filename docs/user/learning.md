@@ -81,7 +81,8 @@ Some problems are answered with a drawing, such as a diagram, a graph or a sketc
 **Open canvas** opens a drawing canvas beside the lesson, with the tutor's starting picture on it.
 Draw with the shapes, arrows, text and pen in its toolbar; on a trackpad, two fingers move around
 the page and a pinch zooms. Parts of the starting picture that the tutor fixed in place snap back if
-you move or delete them, but you can still draw arrows to them. Your drawing saves itself as you
+you move or delete them, but you can still draw arrows to them; a fixed arrow follows a box you are
+free to move. Your drawing saves itself as you
 draw, in `sketch.excalidraw` in a new folder under `practice/`, and is there when you come back.
 **Submit** sends the tutor a picture of what you drew; the canvas does not need to be open.
 Once you hand it in, the card shows that picture and the canvas stays open for you to look at, but

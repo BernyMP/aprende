@@ -22,6 +22,7 @@ export interface CanvasElement {
   readonly lastCommittedPoint?: readonly [number, number] | null;
   readonly startBinding?: { readonly elementId: string } | null;
   readonly endBinding?: { readonly elementId: string } | null;
+  readonly elbowed?: boolean;
 }
 
 /**
@@ -103,12 +104,13 @@ function drifted(now: CanvasElement, starter: CanvasElement): boolean {
       !near(now.y, starter.y) ||
       !near(now.width, starter.width) ||
       !near(now.height, starter.height));
-  // A fixed arrow keeps what it joins; its shape follows the boxes it joins.
+  // A fixed arrow keeps what it joins; where it runs is checked once its boxes are back.
   const joins = starter.startBinding != null || starter.endBinding != null;
   return (
     boxMoved ||
     !near(now.angle, starter.angle) ||
     (!joins && !samePoints(now, starter)) ||
+    (now.elbowed ?? false) !== (starter.elbowed ?? false) ||
     (now.startBinding?.elementId ?? null) !== (starter.startBinding?.elementId ?? null) ||
     (now.endBinding?.elementId ?? null) !== (starter.endBinding?.elementId ?? null) ||
     textsNow.length !== textsThen.length ||
@@ -132,17 +134,43 @@ const SHAPE_KINDS: Readonly<Record<string, "box" | "ellipse" | "diamond">> = {
   ellipse: "ellipse",
   diamond: "diamond",
 };
-const sameBox = (a: CanvasElement | undefined, b: CanvasElement | undefined) =>
-  a !== undefined &&
-  b !== undefined &&
-  near(a.x, b.x) &&
-  near(a.y, b.y) &&
-  near(a.width, b.width) &&
-  near(a.height, b.height);
+const centre = (element: CanvasElement) =>
+  [element.x + element.width / 2, element.y + element.height / 2] as const;
+
+/** A line through `absolute` points, as Excalidraw keeps one: from its first, with its extent. */
+function linePoints(absolute: ReadonlyArray<readonly [number, number]>) {
+  const [[x, y]] = absolute as [readonly [number, number]];
+  const points = absolute.map(([px, py]) => [px - x, py - y] as const);
+  const xs = points.map(([px]) => px);
+  const ys = points.map(([, py]) => py);
+  return {
+    x,
+    y,
+    points,
+    width: Math.max(...xs) - Math.min(...xs),
+    height: Math.max(...ys) - Math.min(...ys),
+  };
+}
+
+/** `arrow` where the starter draws it between its ends as they are now; null when one is gone. */
+function routedArrow<E extends CanvasElement>(
+  arrow: E,
+  at: (id: string) => CanvasElement | undefined,
+): E | null {
+  const from = arrow.startBinding == null ? undefined : at(arrow.startBinding.elementId);
+  const to = arrow.endBinding == null ? undefined : at(arrow.endBinding.elementId);
+  if (from === undefined || to === undefined || from.isDeleted || to.isDeleted) return null;
+  const end = (element: CanvasElement) => ({
+    ...element,
+    kind: SHAPE_KINDS[element.type] ?? "box",
+  });
+  const { x, y, points } = routeArrow(end(from), from.id === to.id ? null : end(to));
+  return { ...arrow, ...linePoints(points.map(([px, py]) => [x + px, y + py] as const)) };
+}
 
 /**
- * `arrow` laid out as in `before` while both its ends are where they were then, or else routed
- * between the boxes of its ends now, as the starter draws arrows. `at` finds an element now.
+ * `arrow` laid out as in `before`, with each end moved as far as the box it is on moved since;
+ * routed as the starter draws arrows when there is no `before`. `at` finds an element now.
  */
 function placeArrow<E extends CanvasElement>(
   arrow: E,
@@ -150,37 +178,56 @@ function placeArrow<E extends CanvasElement>(
   at: (id: string) => CanvasElement | undefined,
   previous: ReadonlyMap<string, CanvasElement>,
 ): E {
-  const ids = [arrow.startBinding?.elementId, arrow.endBinding?.elementId];
-  const ends = ids.map((id) => (id === undefined ? undefined : at(id)));
-  const [from, to] = ends;
-  const stayed = ids.every(
-    (id, index) => id === undefined || sameBox(ends[index], previous.get(id)),
-  );
-  if (before?.points !== undefined && stayed)
-    return {
-      ...arrow,
-      x: before.x,
-      y: before.y,
-      points: before.points,
-      width: before.width,
-      height: before.height,
-    };
-  if (from === undefined || to === undefined || from.isDeleted || to.isDeleted) return arrow;
-  const end = (element: CanvasElement) => ({
-    ...element,
-    kind: SHAPE_KINDS[element.type] ?? "box",
-  });
-  const { x, y, points } = routeArrow(end(from), from.id === to.id ? null : end(to));
-  const xs = points.map(([px]) => px);
-  const ys = points.map(([, py]) => py);
-  return {
-    ...arrow,
-    x,
-    y,
-    points,
-    width: Math.max(...xs) - Math.min(...xs),
-    height: Math.max(...ys) - Math.min(...ys),
+  if (before?.points === undefined || before.points.length < 2)
+    return routedArrow(arrow, at) ?? arrow;
+  const shift = (binding: { readonly elementId: string } | null | undefined) => {
+    const now = binding == null ? undefined : at(binding.elementId);
+    const then = binding == null ? undefined : previous.get(binding.elementId);
+    if (now === undefined || then === undefined || now.isDeleted) return [0, 0] as const;
+    const [nx, ny] = centre(now);
+    const [tx, ty] = centre(then);
+    return [nx - tx, ny - ty] as const;
   };
+  const absolute = before.points.map(([px, py]) => [before.x + px, before.y + py] as const);
+  const moveEnd = (index: number, [dx, dy]: readonly [number, number]) => {
+    const [px, py] = absolute[index]!;
+    absolute[index] = [px + dx, py + dy];
+  };
+  moveEnd(0, shift(arrow.startBinding));
+  moveEnd(absolute.length - 1, shift(arrow.endBinding));
+  return { ...arrow, ...linePoints(absolute) };
+}
+
+/** `label` where Excalidraw puts an arrow's: on its middle point, or its middle segment's middle. */
+function centredLabel<E extends CanvasElement>(arrow: CanvasElement, label: E): E {
+  const points = arrow.points ?? [];
+  const middle = (points.length - 1) / 2;
+  const [ax, ay] = points[Math.floor(middle)] ?? [0, 0];
+  const [bx, by] = points[Math.ceil(middle)] ?? [0, 0];
+  return {
+    ...label,
+    x: arrow.x + (ax + bx) / 2 - label.width / 2,
+    y: arrow.y + (ay + by) / 2 - label.height / 2,
+  };
+}
+
+/**
+ * The starter with each arrow routed between the elements it joins, label centred, as the canvas
+ * keeps fixed arrows. Excalidraw's conversion nudges an arrow's ends and leaves it where its boxes
+ * were before they grew to hold their labels.
+ */
+export function routeStarterArrows<E extends CanvasElement>(elements: ReadonlyArray<E>) {
+  const byId = new Map(elements.map((element) => [element.id, element]));
+  for (const element of elements) {
+    const route = element.type === "arrow" ? routedArrow(element, (id) => byId.get(id)) : null;
+    if (route === null) continue;
+    byId.set(element.id, route);
+    for (const labelId of textIds(route)) {
+      const label = byId.get(labelId);
+      if (label !== undefined) byId.set(labelId, centredLabel(route, label));
+    }
+  }
+  return elements.map((element) => byId.get(element.id)!);
 }
 
 /**
@@ -199,10 +246,10 @@ export function snapshotScene<E extends CanvasElement>(elements: ReadonlyArray<E
 }
 
 /**
- * The scene with fixed elements back as the starter drew them, or null when none drifted. A
- * fixed arrow keeps its ends and label; its shape follows them. An arrow a restore dragged or let
- * go of gets its ends back and runs as in `previous`, the scene last kept, while its ends stay
- * put, or else between where they are now.
+ * The scene with fixed elements back as the starter drew them, or null when it already is. A
+ * fixed arrow keeps its ends and label, and runs where the starter would draw it between where its
+ * boxes are now. An arrow a restore dragged or let go of gets its ends back and runs as in
+ * `previous`, the scene last kept, with each end moved as far as its box moved since.
  */
 export function keepFixedElements<E extends CanvasElement>(
   current: ReadonlyArray<E>,
@@ -247,8 +294,22 @@ export function keepFixedElements<E extends CanvasElement>(
       if (label !== undefined && !restored.has(labelId))
         restored.set(labelId, bump(label, byId.get(labelId)));
     }
+    // An Alt drag moves the original and leaves its copy under it: the copy goes where it ended.
+    if (now === undefined || now.isDeleted || starter.points !== undefined) continue;
+    for (const copy of current) {
+      if (reference.has(copy.id) || copy.isDeleted || copy.type !== starter.type) continue;
+      if (!(near(copy.x, starter.x) && near(copy.y, starter.y))) continue;
+      if (!(near(copy.width, starter.width) && near(copy.height, starter.height))) continue;
+      for (const element of [copy, ...textIds(copy).flatMap((textId) => byId.get(textId) ?? [])])
+        restored.set(
+          element.id,
+          bump(
+            { ...element, x: element.x + now.x - starter.x, y: element.y + now.y - starter.y },
+            element,
+          ),
+        );
+    }
   }
-  if (restored.size === 0) return null;
   // An arrow on a fixed element that moving or deleting it moved or let go of keeps its ends;
   // where it runs follows where they are now.
   const moved = new Set(restored.keys());
@@ -273,14 +334,27 @@ export function keepFixedElements<E extends CanvasElement>(
     };
     restored.set(element.id, bump(placeArrow(rebound, before, at, previous), element));
   }
-  // A fixed arrow put back runs between where its ends are now.
-  for (const [id, element] of restored)
-    if (
-      reference.has(id) &&
-      !element.isDeleted &&
-      (element.startBinding != null || element.endBinding != null)
-    )
-      restored.set(id, placeArrow(element, previous.get(id), at, previous));
+  // Whatever moved it: its box, itself, a drag of everything or an undo.
+  for (const [id, starter] of reference) {
+    if (starter.startBinding == null && starter.endBinding == null) continue;
+    const now = at(id);
+    const route = now === undefined || now.isDeleted ? null : routedArrow(now, at);
+    if (now === undefined || route === null || samePoints(route, now)) continue;
+    restored.set(id, restored.has(id) ? route : bump(route, now));
+  }
+  // Excalidraw places an arrow's label when it draws the arrow, and never again.
+  for (const id of new Set([...restored.keys(), ...reference.keys()])) {
+    const line = at(id);
+    if (line?.points === undefined || line.isDeleted) continue;
+    for (const labelId of textIds(line)) {
+      const text = at(labelId);
+      if (text === undefined || text.isDeleted || text.containerId !== id) continue;
+      const placed = centredLabel(line, text);
+      if (near(placed.x, text.x) && near(placed.y, text.y)) continue;
+      restored.set(labelId, restored.has(labelId) ? placed : bump(placed, text));
+    }
+  }
+  if (restored.size === 0) return null;
   const kept = current.map((element) => restored.get(element.id) ?? element);
   for (const [id, element] of restored) if (!byId.has(id)) kept.push(element);
   // Both ends of each binding that the restore made or broke agree.

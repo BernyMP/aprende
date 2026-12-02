@@ -11,7 +11,7 @@ import {
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { BinaryFiles } from "@excalidraw/excalidraw/types";
 
-import { canvasExportSize } from "./practiceCanvas.logic";
+import { canvasExportSize, routeStarterArrows } from "./practiceCanvas.logic";
 
 /**
  * How everything drawn on a practice canvas starts out: clean lines and a plain font, at the size
@@ -74,7 +74,7 @@ function convertStarter(canvas: LearningProblemCanvas) {
     return { ...element, id, boundElements, ...(text ? { x: text.x, y: text.y } : {}) };
   });
   // In the shape a saved sketch reopens in, so the two compare field for field.
-  return { elements: restoreElements(compiled, null), fixedIds };
+  return { elements: restoreElements(routeStarterArrows(compiled), null), fixedIds };
 }
 
 export interface CanvasScene {

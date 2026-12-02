@@ -7,7 +7,12 @@ import type {
   LearningProblemCanvasView,
   LearningProblemView,
 } from "@aprende/contracts";
-import { CaptureUpdateAction, Excalidraw, getSceneVersion } from "@excalidraw/excalidraw";
+import {
+  CaptureUpdateAction,
+  Excalidraw,
+  getSceneVersion,
+  mutateElement,
+} from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type {
   AppState,
@@ -394,6 +399,11 @@ function Drawing(props: {
       if (fixed !== null && api.current !== null) {
         scene.restored = true;
         api.current.updateScene({ elements: fixed, captureUpdate: CaptureUpdateAction.NEVER });
+        // Excalidraw routes an elbow arrow when its points change, not when a scene is set.
+        const before = new Map(elements.map((element) => [element.id, element]));
+        for (const element of fixed)
+          if ("elbowed" in element && element.elbowed && before.get(element.id) !== element)
+            mutateElement(element, { points: element.points });
         return;
       }
       scene.restored = false;

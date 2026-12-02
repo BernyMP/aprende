@@ -2,6 +2,7 @@ import "~/index.css";
 
 import { EnvironmentId, ThreadId, type LearningProblemCanvasView } from "@aprende/contracts";
 import { summarizeCanvasScene } from "@aprende/shared/canvasScene";
+import { routeArrow } from "@aprende/shared/canvasStarter";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -66,6 +67,7 @@ interface SceneElement {
   readonly originalText?: string;
   readonly points?: ReadonlyArray<readonly [number, number]>;
   readonly startBinding?: { readonly elementId: string } | null;
+  readonly elbowed?: boolean;
 }
 /** Excalidraw's App, which the panel reaches only through its public API. */
 interface App {
@@ -101,10 +103,15 @@ function appOf(node: Element): App {
 }
 
 /** Opens the canvas on `sketch`, or on the starter, which it saves, when there is none. */
-async function mount(status = "open", sketch: string | null = null, attempt: object | null = null) {
+async function mount(
+  status = "open",
+  sketch: string | null = null,
+  attempt: object | null = null,
+  spec = canvas,
+) {
   h.sketch = sketch === null ? null : { contents: sketch };
   h.saves.length = 0;
-  h.problem = { id: "p1", status, canvas, attempt };
+  h.problem = { id: "p1", status, canvas: spec, attempt };
   await page.viewport(1280, 800);
   const container = document.createElement("div");
   container.style.cssText = "width:1000px;height:700px;position:fixed;top:0;left:0";
@@ -261,6 +268,108 @@ it("puts back a dragged fixed box and the starter arrow it dragged along", async
   await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
   await vi.waitFor(() => expect(canvasPanel.app.scene.getNonDeletedElements()).toHaveLength(7));
   expect(canvasPanel.find("a")).toMatchObject({ x: 40, y: 40 });
+});
+
+it("keeps each fixed arrow on its route between its boxes, whatever moved it", async () => {
+  const joined: LearningProblemCanvasView = {
+    ...canvas,
+    elements: [
+      { id: "a", kind: "box", label: "Client", x: 1, y: 1, fixed: true },
+      { id: "b", kind: "box", label: "Server", x: 10, y: 1 },
+      { id: "ab", kind: "arrow", from: "a", to: "b", label: "sends", fixed: true },
+      { id: "loop", kind: "arrow", from: "a", to: "a", fixed: true },
+      canvas.elements!.at(-1)!,
+    ],
+  };
+  await using canvasPanel = await mount("open", null, null, joined);
+  const expectOnRoute = (elements: ReadonlyArray<SceneElement>, when: string) => {
+    const at = (id: string) => elements.find((entry) => entry.id === id)!;
+    const end = (element: SceneElement) => ({ ...element, kind: "box" as const });
+    expect(at("a"), when).toMatchObject({ x: 40, y: 40 });
+    for (const [id, to] of [
+      ["ab", "b"],
+      ["loop", null],
+    ] as const) {
+      const { x, y, points } = routeArrow(end(at("a")), to === null ? null : end(at(to)));
+      const route = points.map(([px, py]) => [Math.round(x + px), Math.round(y + py)]);
+      expect(arrowEnds(at(id)), `${when}: ${id}`).toEqual(route);
+    }
+    const arrow = at("ab");
+    const label = at("label:ab");
+    const [endX, endY] = arrow.points!.at(-1)!;
+    expect(label.x + label.width / 2, when).toBeCloseTo(arrow.x + endX / 2, 0);
+    expect(label.y + label.height / 2, when).toBeCloseTo(arrow.y + endY / 2, 0);
+    const summary = summarizeCanvasScene({ elements }, joined)!.text;
+    expect(summary, when).toContain('arrow "Client" -> "Server", labelled "sends"');
+    expect(summary, when).toContain('arrow "Client" -> itself');
+    expect(summary, when).not.toContain("(was");
+  };
+  const settled = (when: string) =>
+    vi.waitFor(() => {
+      expectOnRoute(canvasPanel.app.scene.getNonDeletedElements(), when);
+      expectOnRoute(canvasPanel.lastSaved().elements, when);
+    });
+  const deselect = async () => {
+    canvasPanel.focus();
+    await userEvent.keyboard("{Escape}");
+  };
+  await settled("opened");
+  await canvasPanel.drag([120, 80], [560, 380]);
+  await settled("its fixed box dragged");
+  await deselect();
+  await canvasPanel.drag([480, 80], [480, 380]);
+  await settled("the other box dragged");
+  await deselect();
+  await canvasPanel.drag([250, 80], [250, 560]);
+  await settled("the arrow dragged");
+  await deselect();
+  await userEvent.keyboard(`{${mod}>}a{/${mod}}`);
+  await canvasPanel.drag([480, 380], [700, 200]);
+  await settled("everything dragged");
+  await deselect();
+  await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+  await settled("undone");
+});
+
+it("lets Excalidraw route a learner's elbow arrow again once a fixed box is put back", async () => {
+  // Right of the style panel that a chosen tool or a selection opens.
+  const right: LearningProblemCanvasView = {
+    ...canvas,
+    elements: [
+      { id: "a", kind: "box", label: "Client", x: 12, y: 6, fixed: true },
+      { id: "b", kind: "box", label: "Server", x: 20, y: 6 },
+      { id: "start", kind: "text", label: "Requests start here", x: 0, y: 0 },
+      canvas.elements!.at(-1)!,
+    ],
+  };
+  await using canvasPanel = await mount("open", null, null, right);
+  canvasPanel.focus();
+  // The arrow key's second press switches to elbow arrows.
+  await userEvent.keyboard("aa");
+  await canvasPanel.drag([600, 312], [880, 312]);
+  await userEvent.keyboard("{Escape}v");
+  await userEvent.keyboard(`{${mod}>}a{/${mod}}`);
+  // Diagonally, so that the end the box takes along leaves no segment square.
+  await canvasPanel.drag([880, 260], [1040, 380]);
+  await vi.waitFor(() => expect(canvasPanel.find("a")).toMatchObject({ x: 480, y: 240 }));
+  const square = (arrow: SceneElement | undefined) => {
+    const points = arrowEnds(arrow)!;
+    return points.slice(1).every(([x, y], index) => {
+      const [px, py] = points[index]!;
+      return x === px || y === py;
+    });
+  };
+  const elbow = (elements: ReadonlyArray<SceneElement>) =>
+    elements.find((entry) => entry.type === "arrow");
+  await vi.waitFor(() => {
+    for (const elements of [
+      canvasPanel.app.scene.getNonDeletedElements(),
+      canvasPanel.lastSaved().elements,
+    ]) {
+      expect(elbow(elements)).toMatchObject({ elbowed: true, startBinding: { elementId: "a" } });
+      expect(square(elbow(elements)), JSON.stringify(arrowEnds(elbow(elements)))).toBe(true);
+    }
+  });
 });
 
 it("saves a long drag of a fixed box with the box put back, and puts it back when it ends", async () => {
