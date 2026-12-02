@@ -3,6 +3,7 @@ import { canvasStarter } from "@aprende/shared/canvasStarter";
 import {
   convertToExcalidrawElements,
   exportToBlob,
+  exportToCanvas,
   FONT_FAMILY,
   restore,
   restoreElements,
@@ -23,7 +24,18 @@ const labelId = (containerId: string) => `label:${containerId}`;
  * The starter drawing as Excalidraw elements, and the ids of its fixed elements. Every element
  * keeps its starter id and lands on the box the server's summary expects it on.
  */
-export function compileStarter(canvas: LearningProblemCanvas) {
+export async function compileStarter(canvas: LearningProblemCanvas) {
+  // Text is measured in whatever font is loaded, and a loaded font never re-measures it.
+  // Exporting is Excalidraw's only public way to load the fonts a scene uses.
+  await exportToCanvas({
+    elements: convertStarter(canvas).elements,
+    files: null,
+    getDimensions: () => ({ width: 1, height: 1, scale: 1 }),
+  });
+  return convertStarter(canvas);
+}
+
+function convertStarter(canvas: LearningProblemCanvas) {
   const { elements, fixedIds } = canvasStarter(canvas);
   const styled = elements.map((element) => ({
     ...element,

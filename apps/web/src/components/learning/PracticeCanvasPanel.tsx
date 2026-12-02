@@ -59,7 +59,7 @@ async function openSketch(
   canvas: LearningProblemCanvasView,
   readOnly: boolean,
 ): Promise<OpenedSketch | { readonly error: string }> {
-  const [sketch, starter] = [await readSketch(file, true), compileStarter(canvas)];
+  const [sketch, starter] = await Promise.all([readSketch(file, true), compileStarter(canvas)]);
   const reference = fixedReference(starter.elements, starter.fixedIds);
   if (sketch === null) {
     if (!readOnly) saveSketch(file, serializeScene(starter.elements, {}, {}));
@@ -174,6 +174,7 @@ function Drawing(props: {
     previous: ReadonlyMap<string, ExcalidrawElement>;
     restored: boolean;
   } | null>(null);
+  const fitted = useRef(false);
   const [initialData] = useState(() => ({
     elements: opened.elements,
     files: opened.files,
@@ -189,12 +190,23 @@ function Drawing(props: {
 
   const onChange = useStableCallback(
     (elements: ReadonlyArray<ExcalidrawElement>, appState: AppState, files: BinaryFiles) => {
+      // The panel is narrower than the starter's grid; show all of it once the scene is in.
+      if (!fitted.current && api.current !== null) {
+        fitted.current = true;
+        api.current.scrollToContent(undefined, {
+          fitToViewport: true,
+          viewportZoomFactor: 0.85,
+          maxZoom: 1,
+          animate: false,
+        });
+      }
       if (readOnly) return;
-      saved.current ??= {
-        gate: sceneSaveGate(getSceneVersion(opened.elements)),
-        previous: new Map(opened.elements.map((element) => [element.id, element])),
-        restored: false,
-      };
+      if (saved.current === null)
+        saved.current = {
+          gate: sceneSaveGate(getSceneVersion(opened.elements)),
+          previous: new Map(opened.elements.map((element) => [element.id, element])),
+          restored: false,
+        };
       const state = saved.current;
       if (!state.gate(getSceneVersion(elements), gestureUnderWay(appState))) return;
       // Put back what the learner moved of a fixed element; the change that makes saves the scene.

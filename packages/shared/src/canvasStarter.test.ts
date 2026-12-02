@@ -40,8 +40,8 @@ describe("canvasStarter", () => {
     const arrow = byId({ elements }).get("ab")!;
     expect(arrow).toMatchObject({ start: { id: "a" }, end: { id: "b" }, label: { text: "calls" } });
     if (arrow.type !== "arrow") throw new Error("not an arrow");
-    const a = starterElementBox(elements[0])!;
-    const b = starterElementBox(elements[1])!;
+    const a = starterElementBox(elements[0]!)!;
+    const b = starterElementBox(elements[1]!)!;
     const end = arrow.points.at(-1)!;
     // Level boxes: it leaves a's right side and stops short of b's left side.
     expect(arrow.x).toBeGreaterThan(a.x + a.width);
@@ -56,7 +56,7 @@ describe("canvasStarter", () => {
     const loop = byId({ elements }).get("loop")!;
     expect(loop).toMatchObject({ start: { id: "c" }, end: { id: "c" } });
     if (loop.type !== "arrow") throw new Error("not an arrow");
-    const box = starterElementBox(elements[2])!;
+    const box = starterElementBox(elements[2]!)!;
     const points = loop.points.map(([x, y]) => [loop.x + x, loop.y + y] as const);
     expect(points.length).toBeGreaterThan(2);
     expect(points[0]![1]).toBeLessThan(box.y);

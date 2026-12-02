@@ -21,8 +21,15 @@ const canvas = {
   ],
 } satisfies LearningProblemCanvas;
 
-it("compiles a starter that the server reads as untouched, before and after it is saved", () => {
-  const { elements, fixedIds } = compileStarter(canvas);
+it("compiles a starter that the server reads as untouched, before and after it is saved", async () => {
+  const { elements, fixedIds } = await compileStarter(canvas);
+  // Text is measured in the canvas font, so none of it is cut short when drawn.
+  const note = elements.find((element) => element.id === "note")!;
+  const nunito = [...document.fonts].filter((face) => face.family.replaceAll('"', "") === "Nunito");
+  expect(nunito.some((face) => face.status === "loaded")).toBe(true);
+  const context = document.createElement("canvas").getContext("2d")!;
+  context.font = "20px Nunito";
+  expect(note.width).toBeCloseTo(context.measureText("Requests arrive here").width, 0);
   const saved = serializeScene(elements, {}, {});
   const reopened = parseScene(saved);
 
@@ -36,7 +43,7 @@ it("compiles a starter that the server reads as untouched, before and after it i
   }
 
   // Reopening the saved sketch leaves every fixed element where the rule wants it.
-  const reference = fixedReference(compileStarter(canvas).elements, fixedIds);
+  const reference = fixedReference((await compileStarter(canvas)).elements, fixedIds);
   expect([...reference.keys()]).toEqual(expect.arrayContaining(["box", "label:box", "check"]));
   expect(keepFixedElements(reopened.elements, reference, new Map(), () => 1)).toBeNull();
 });

@@ -21,11 +21,14 @@
 }
 
 /* What drawing an answer does not need: the file menu, library, help, and the tools past the
-   shapes the starter uses, the pen and the eraser. */
+   shapes the starter uses, the pen and the eraser. Below 730 px Excalidraw switches to its phone
+   layout, whose spare tools sit in the misc container. */
 [data-practice-canvas] .main-menu-trigger,
 [data-practice-canvas] .sidebar-trigger,
 [data-practice-canvas] .help-icon,
 [data-practice-canvas] .App-toolbar__extra-tools-trigger,
+[data-practice-canvas] .mobile-misc-tools-container,
+[data-practice-canvas] .excalidraw--view-mode .App-bottom-bar,
 [data-practice-canvas] .App-toolbar__divider,
 [data-practice-canvas] [data-testid="toolbar-lock"],
 [data-practice-canvas] label:has(> [data-testid="toolbar-hand"]),
