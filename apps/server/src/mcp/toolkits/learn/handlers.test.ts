@@ -80,7 +80,6 @@ it.effect("tells the tutor in pose_problem's reply what the server dropped from 
     const text = result.content[0];
     expect(result.isError).not.toBe(true);
     const { message } = JSON.parse(text?.type === "text" ? text.text : "{}");
-    expect(message).toContain(note);
-    expect(message).toContain(LearnHandlers.LEARN_TOOL_MESSAGES.pose_problem);
+    expect(message).toBe(`${note} ${LearnHandlers.LEARN_TOOL_MESSAGES.pose_problem}`);
   }).pipe(Effect.provide(layer)),
 );
