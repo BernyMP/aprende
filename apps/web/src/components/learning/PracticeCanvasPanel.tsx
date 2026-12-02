@@ -255,12 +255,18 @@ const allowPaste: NonNullable<ExcalidrawProps["onPaste"]> = (data) =>
 const mac = isMacPlatform(navigator.platform);
 /**
  * The keys whose effect no state can undo: clearing the canvas asks first in a dialog Excalidraw
- * holds outside its state, and the browser saves the page on the command key's s.
+ * holds outside its state, and the browser saves the page on the command key's s and prints it on
+ * its p, which Excalidraw answers with a notice about a palette the canvas does not have. The app
+ * takes its own p first when it has a use for it.
  */
 const blockUnguardedKeys = (event: KeyboardEvent) => {
   if (!(mac ? event.metaKey : event.ctrlKey)) return;
-  if (event.key.toLowerCase() === "s") event.preventDefault();
-  else if ((event.key === "Backspace" || event.key === "Delete") && !typingIn(event.target)) {
+  const key = event.key.toLowerCase();
+  if (key === "s") event.preventDefault();
+  else if (
+    (key === "p" && !event.shiftKey && !event.altKey) ||
+    ((key === "backspace" || key === "delete") && !typingIn(event.target))
+  ) {
     event.preventDefault();
     event.stopPropagation();
   }

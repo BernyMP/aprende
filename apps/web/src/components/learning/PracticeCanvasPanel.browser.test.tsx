@@ -789,6 +789,14 @@ it("shuts whatever Excalidraw opens off the task, however it opened", async () =
     expect(press(key, key, ["mod"]).defaultPrevented, key).toBe(true);
     await expectShut(canvasPanel, `clear with ${key}`);
   }
+  // Printing, with no use for the key in the app: no print dialog, and no notice from Excalidraw
+  // about a palette the canvas does not have.
+  expect(press("p", "KeyP", ["mod"]).defaultPrevented).toBe(true);
+  press("r", "KeyR");
+  await vi.waitFor(() => expect(canvasPanel.app.state.activeTool.type).toBe("rectangle"));
+  expect(canvasPanel.app.state.toast).toBeNull();
+  press("v", "KeyV");
+  await vi.waitFor(() => expect(canvasPanel.app.state.activeTool.type).toBe("selection"));
 
   // The context menu, by the right button and by a long press of a finger.
   offTask.take();
