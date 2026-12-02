@@ -167,7 +167,7 @@ part of it, with their sessions and reviews, and it shows what it **Includes**; 
 one back out. A merge never pushes back a review: the kept idea comes due no later than the
 earliest of those you have reviewed, and a copy you never reviewed changes nothing.
 
-**Undo** in the message that follows a delete or merge reverses it. Deleted ideas leave the tutor's
+**Undo** in the message that follows an edit, delete or merge reverses it. Deleted ideas leave the tutor's
 view and your reviews, and wait under **Deleted**, where **Restore** brings one back with its
 review schedule.
 

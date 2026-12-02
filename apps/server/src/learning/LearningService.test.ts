@@ -2653,6 +2653,26 @@ it.effect("reads a merged idea as its survivor everywhere until it is unmerged",
       assert.deepEqual(yield* storedReview(spanning), survivorReview);
       assert.deepEqual(yield* learning.getKnowledge(), unmerged);
 
+      // Merged in turn, the inner idea stays inside its keeper, and deleting the outer one hides all three.
+      yield* learning.mergePropositions({ keepId: combination, mergeIds: [span] });
+      yield* learning.mergePropositions({ keepId: spanning, mergeIds: [combination] });
+      assert.deepEqual((yield* learning.getKnowledge()).merged, [
+        { id: combination, name: "Linear combination", into: spanning },
+      ]);
+      assert.equal(
+        yield* refusalOf(learning.unmergeProposition({ id: span })),
+        `"Linear combination" is merged into another idea. Unmerge it first.`,
+      );
+      yield* learning.deletePropositions({ ids: [spanning] });
+      assert.deepEqual(yield* notebook.search(), [basis]);
+      assert.deepEqual(yield* notebook.due, [basis]);
+      assert.equal(yield* notebook.topicCount, 1);
+      yield* learning.restorePropositions({ ids: [spanning] });
+      yield* learning.unmergeProposition({ id: combination });
+      yield* learning.unmergeProposition({ id: span });
+      assert.deepEqual(yield* storedReview(spanning), survivorReview);
+      assert.deepEqual(yield* learning.getKnowledge(), unmerged);
+
       yield* learning.deletePropositions({ ids: [basis] });
       assert.equal(
         yield* refusalOf(learning.mergePropositions({ keepId: spanning, mergeIds: [basis] })),
