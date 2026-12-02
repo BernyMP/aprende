@@ -62,17 +62,25 @@ describe("file save sessions", () => {
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
   });
 
-  it("writes a folder's pending edits at once and resolves when they are saved", async () => {
+  it("writes a file's or a folder's pending edits at once and resolves when they are saved", async () => {
     using h = setup();
     const other = { ...target, relativePath: "practice-other/file.txt" };
     const inFolder = { ...target, relativePath: "practice/main.py" };
+    const sibling = { ...target, relativePath: "practice/notes.md" };
     h.sessions.acquire(inFolder, h.onPendingChange);
     h.sessions.acquire(other, h.onPendingChange);
+    h.sessions.acquire(sibling, h.onPendingChange);
     h.sessions.change(inFolder, "print(1)");
     h.sessions.change(other, "elsewhere");
+    h.sessions.change(sibling, "later");
+    expect(await h.sessions.flushFile(inFolder)).toBe(true);
+    expect(h.writes()).toEqual([[inFolder, "print(1)"]]);
     const folder = { ...target, folder: "practice", files: ["main.py"] };
     expect(await h.sessions.flushFolder(folder)).toBe(true);
-    expect(h.writes()).toEqual([[inFolder, "print(1)"]]);
+    expect(h.writes()).toEqual([
+      [inFolder, "print(1)"],
+      [sibling, "later"],
+    ]);
 
     // A failed write reports the folder unsaved, so nothing runs against stale files.
     h.persist.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("disk full")));
