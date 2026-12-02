@@ -411,9 +411,7 @@ const GetOutlineTool = Tool.make("get_outline", {
       description:
         "true when this session sets the notebook up: its outline is empty and you have not planned here. After finish_measuring, suggest the outline with propose_outline and end the session there.",
     }),
-    goal: Schema.optional(LearningNotebookGoal).annotate({
-      description: "The notebook's goal as saved; never ask for what it holds.",
-    }),
+    goal: Schema.optional(LearningNotebookGoal),
     briefing: Schema.optional(Schema.String).annotate({
       description:
         "On the session's first read only: what earlier sessions recorded, not measured today.",
@@ -488,7 +486,7 @@ const NameNotebookTool = Tool.make("name_notebook", {
 
 const SetNotebookGoalTool = Tool.make("set_notebook_goal", {
   description:
-    "Save this notebook's goal and exam date when the learner says them, in passing or on a card. Record only what they said. Fields you leave out stay as they are; null clears one. A goalKind here replaces their profile's in this notebook.",
+    "Save this notebook's goal and exam date. Record only what they said. Fields you leave out stay as they are; null clears one. In a notebook, a goalKind goes here, not to set_profile.",
   parameters: LearningNotebookGoalPatch.annotate({
     description:
       "goalText: the whole notebook's goal in their words, not this lesson's topic. examDate: YYYY-MM-DD.",

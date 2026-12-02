@@ -21,7 +21,7 @@ import {
   outlineToolResult,
 } from "../../apps/server/src/mcp/toolkits/learn/handlers.ts";
 import { LearnToolkit } from "../../apps/server/src/mcp/toolkits/learn/tools.ts";
-import { cases, type TutorCase } from "./cases.ts";
+import { cases, TODAY, type TutorCase } from "./cases.ts";
 import {
   buildCodexExecArgs,
   type CodexExecOutput,
@@ -151,6 +151,7 @@ const stubConfig = (entry: TutorCase): StubConfig => ({
     html_render: { message: "The learner sees the render now." },
     html_preview: { message: "Previewed." },
   },
+  today: TODAY,
   missingPrograms: Object.fromEntries(
     (entry.mocks?.missingPrograms ?? []).map((program) => [
       program,

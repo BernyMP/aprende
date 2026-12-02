@@ -7,6 +7,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 
+import { notebookGoalSavedMessage } from "../../apps/server/src/mcp/toolkits/learn/handlers.ts";
 import { parseStubLog, refusalFor, type StubCall, type StubLogEntry } from "./stub-refusals.ts";
 
 export interface StubConfig {
@@ -26,6 +27,8 @@ export interface StubConfig {
   readonly results: Readonly<Record<string, unknown>>;
   /** Programs the learner's computer lacks, each with the failure pose_problem gives for it. */
   readonly missingPrograms?: Readonly<Record<string, string>>;
+  /** The learner's day, YYYY-MM-DD: the one the tutor's CLI states as today. */
+  readonly today: string;
 }
 
 const config = JSON.parse(NodeFS.readFileSync(process.env.STUB_CONFIG!, "utf8")) as StubConfig;
@@ -70,13 +73,16 @@ const resultFor = (name: string, input: unknown, log: ReadonlyArray<StubLogEntry
     return { problemId: `prob-${number}`, message: config.results[name] };
   if (name === "set_plan")
     return { version: 1, message: config.results[variantOf(name, input, log)] };
-  if (name === "set_notebook_goal")
+  if (name === "set_notebook_goal") {
+    const fields = input as Record<string, unknown>;
     return {
-      goal: Object.fromEntries(
-        Object.entries(input as Record<string, unknown>).filter(([, value]) => value !== null),
+      goal: Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null)),
+      message: notebookGoalSavedMessage(
+        typeof fields.examDate === "string" ? fields.examDate : undefined,
+        config.today,
       ),
-      message: config.results[name],
     };
+  }
   const canned = config.results[variantOf(name, input, log)];
   return typeof canned === "string" ? { message: canned } : (canned ?? { message: "Done." });
 };

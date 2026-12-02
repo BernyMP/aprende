@@ -33,12 +33,17 @@ export const LEARN_TOOL_MESSAGES = {
   mark_topic_learned: "The learner sees the topic marked learned in their notebook.",
   name_notebook: "The learner sees the new name now. Go on: measure where they stand.",
   get_outline_needs_name:
-    "The learner just created this notebook. Before measuring, find out what is still missing: what they want to learn, then what it is for, skipping what goal already holds. One short goal question per card, about one thing: ask which exam, then when, never both at once. Save the goal and any exam date they give with set_notebook_goal, then name it with name_notebook.",
+    "The learner just created this notebook. Before measuring, find out what is still missing: what they want to learn, then what it is for. One short goal question per card, about one thing: ask which exam, then when, never both at once. Then name it with name_notebook.",
   get_outline_needs_outline:
     "The outline is empty, so this session sets the notebook up. Find the goal and measure as usual. After finish_measuring, suggest an outline for the whole subject with propose_outline instead of planning.",
-  set_notebook_goal:
-    "Saved for this notebook; the learner sees it on the notebook page. A goalKind applies from the next session. Do not ask for these again.",
+  set_notebook_goal: "Saved; the learner sees it on their notebook page.",
 } as const;
+
+/** What set_notebook_goal answers: an exam date comes back placed against the learner's day. */
+export const notebookGoalSavedMessage = (examDate: string | null | undefined, today: string) =>
+  typeof examDate === "string"
+    ? `${LEARN_TOOL_MESSAGES.set_notebook_goal} ${savedExamNote(examDate, today)}`
+    : LEARN_TOOL_MESSAGES.set_notebook_goal;
 
 /** What get_outline answers, with the nudge for a session that sets its notebook up. */
 export const outlineToolResult = (outline: LearningService.TutorOutline) => {
@@ -206,14 +211,7 @@ const handlers = {
       const { goal, today } = yield* learning
         .setNotebookGoal({ threadId }, input)
         .pipe(Effect.mapError(toFailure));
-      const message = LEARN_TOOL_MESSAGES.set_notebook_goal;
-      return {
-        goal,
-        message:
-          typeof input.examDate === "string"
-            ? `${savedExamNote(input.examDate, today)} ${message}`
-            : message,
-      };
+      return { goal, message: notebookGoalSavedMessage(input.examDate, today) };
     }),
   ),
 } satisfies McpToolAccess.Handlers<typeof LearnToolkit.tools>;

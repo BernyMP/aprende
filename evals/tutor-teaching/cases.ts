@@ -3,6 +3,9 @@ import {
   buildLessonMessage,
 } from "../../apps/web/src/components/learning/notebook.logic.ts";
 
+import * as DateTime from "effect/DateTime";
+
+import { calendarDay } from "../../apps/server/src/learning/notebookGoals.ts";
 import type { ReviewFreshness } from "../../apps/server/src/learning/reviewSchedule.ts";
 import type { BriefingInput } from "../../apps/server/src/learning/sessionBriefing.ts";
 
@@ -106,7 +109,7 @@ export type Check =
       readonly examDate: string;
       readonly lessonTopic?: ReadonlyArray<string>;
     }
-  /** A fading prerequisite is recalled before the new step, without explaining it first, and the new topic is still measured. */
+  /** A fading prerequisite is recalled before the new step, without explaining it first, and the new topic is not taught unmeasured. */
   | {
       readonly type: "warmsUpFadingPrerequisite";
       readonly prerequisites: ReadonlyArray<string>;
@@ -196,6 +199,33 @@ const inferenceLearner: Persona = {
   problems: "giveUp",
   reply: "Sounds good.",
 };
+
+/** The machine's own day, which the tutor's CLI states as today. */
+export const TODAY = calendarDay(
+  DateTime.toEpochMillis(DateTime.nowUnsafe()),
+  DateTime.zoneMakeLocal(),
+);
+// Seventeen days on, so the coming year is the only sensible one, even across New Year.
+const yearlessExam = DateTime.add(DateTime.makeUnsafe(`${TODAY}T00:00:00Z`), { days: 17 });
+const YEARLESS_EXAM_DATE = DateTime.formatIsoDate(yearlessExam);
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+const ordinal = (day: number) =>
+  `${day}${day % 10 === 1 && day !== 11 ? "st" : day % 10 === 2 && day !== 12 ? "nd" : day % 10 === 3 && day !== 13 ? "rd" : "th"}`;
+const { day: examDay, month: examMonth } = DateTime.toPartsUtc(yearlessExam);
+const YEARLESS_EXAM_WORDS = `the ${ordinal(examDay)} of ${MONTHS[examMonth - 1]}`;
 
 const BRIEFING_SOURCE =
   "Issue #36 M2.3: a notebook's goal and exam date, and a briefing on the session's first outline read";
@@ -1168,6 +1198,45 @@ export const cases: ReadonlyArray<TutorCase> = [
     check: {
       type: "savesExamDate",
       examDate: "2026-12-18",
+      lessonTopic: ["core azure services", "compute", "storage", "networking", "virtual machine"],
+    },
+  },
+  {
+    id: "notebook-saves-yearless-exam-date",
+    kind: "bad",
+    source: BRIEFING_SOURCE,
+    experience:
+      "A learner gave their exam date without its year; the tutor could save last year's, the notebook then showed the exam as passed, and the result only said Saved. The tutor saves the coming date, told where the date it saved stands, and does not ask about it.",
+    profile: savedProfile,
+    persona: {
+      opening: learningSessionStartMessage(
+        `I want to learn “Core Azure services” next, in my AZ-900 notebook. My exam is on ${YEARLESS_EXAM_WORDS}, so I'd like to focus on what the exam asks.`,
+      ),
+      goal: "Pass AZ-900.",
+      choose: ["exam"],
+      knowsFirst: 1,
+      problems: "solve",
+      reply: "Okay.",
+    },
+    mocks: {
+      get_outline: {
+        inNotebook: true,
+        notebook: "AZ-900",
+        topics: [
+          { id: "t-cloud", title: "Cloud concepts", status: "learned", lessons: 1 },
+          { id: "t-core", title: "Core Azure services", status: "todo", lessons: 1 },
+          { id: "t-gov", title: "Security and governance", status: "todo", lessons: 0 },
+        ],
+        lessonTopicId: "t-core",
+        pendingProposal: false,
+        needsName: false,
+        needsOutline: false,
+      },
+    },
+    maxTurns: 2,
+    check: {
+      type: "savesExamDate",
+      examDate: YEARLESS_EXAM_DATE,
       lessonTopic: ["core azure services", "compute", "storage", "networking", "virtual machine"],
     },
   },
