@@ -38,6 +38,7 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
   if (!surface || typeof surface.id !== "string") return false;
   switch (surface.kind) {
     case "files":
+    case "lesson":
       return surface.id === surface.kind;
     case "file":
       return (

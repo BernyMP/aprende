@@ -8,7 +8,7 @@ import { resolveStorage } from "./lib/storage";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import type { ChatFileAttachment } from "./types";
 
-const RIGHT_PANEL_KINDS = ["files", "file", "side-chat", "practice-terminal"] as const;
+const RIGHT_PANEL_KINDS = ["files", "file", "side-chat", "practice-terminal", "lesson"] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
 export type RightPanelSurface =
@@ -18,6 +18,7 @@ export type RightPanelSurface =
       /** Set when breadcrumbs moved a folder browser up to the workspace root. */
       folderTrail?: string;
     }
+  | { id: "lesson"; kind: "lesson" }
   | {
       id: `file:${string}` | `attachment:${string}`;
       kind: "file";
@@ -71,7 +72,15 @@ interface RightPanelStoreState {
   userActionRevisionByThreadKey: Record<string, number>;
   /** Bumped by each user close; closed tabs are remembered for reopening. */
   closeRevisionByThreadKey: Record<string, number>;
+  /** Threads whose Lesson panel already opened by itself, once their plan arrived. */
+  lessonAutoOpenedByThreadKey: Record<string, true>;
   open: (ref: ScopedThreadRef, kind: SingletonPanelKind) => void;
+  /**
+   * Opens the Lesson panel once per thread, without moving focus. A learner who arranged this
+   * thread's panels keeps them: an open panel gains the tab behind its active one, and a panel
+   * they closed stays closed.
+   */
+  autoOpenLesson: (ref: ScopedThreadRef) => void;
   openSideChat: (ref: ScopedThreadRef, threadId: ThreadId) => void;
   openPracticeTerminal: (
     ref: ScopedThreadRef,
@@ -126,6 +135,8 @@ const singletonSurface = (kind: SingletonPanelKind): RightPanelSurface => {
   switch (kind) {
     case "files":
       return { id: "files", kind };
+    case "lesson":
+      return { id: "lesson", kind };
   }
 };
 
@@ -420,6 +431,28 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             upsertSurface(current, singletonSurface(kind)),
           ),
         ),
+      lessonAutoOpenedByThreadKey: {},
+      autoOpenLesson: (ref) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          if (state.lessonAutoOpenedByThreadKey[threadKey]) return state;
+          const lessonAutoOpenedByThreadKey = {
+            ...state.lessonAutoOpenedByThreadKey,
+            [threadKey]: true as const,
+          };
+          const current = state.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
+          const arranged =
+            (state.closeRevisionByThreadKey[threadKey] ?? 0) > 0 ||
+            (!current.isOpen && current.surfaces.length > 0);
+          if (arranged || current.surfaces.some((surface) => surface.kind === "lesson"))
+            return { lessonAutoOpenedByThreadKey };
+          return {
+            ...automaticUpdate(state, threadKey, (thread) =>
+              upsertSurface(thread, singletonSurface("lesson"), !thread.isOpen),
+            ),
+            lessonAutoOpenedByThreadKey,
+          };
+        }),
       openSideChat: (ref, threadId) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) =>
@@ -676,7 +709,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             !(threadKey in state.byThreadKey) &&
             !(threadKey in state.threadPanelVisibilityByThreadKey) &&
             !(threadKey in state.userActionRevisionByThreadKey) &&
-            !(threadKey in state.closeRevisionByThreadKey)
+            !(threadKey in state.closeRevisionByThreadKey) &&
+            !(threadKey in state.lessonAutoOpenedByThreadKey)
           ) {
             return state;
           }
@@ -687,11 +721,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             state.userActionRevisionByThreadKey;
           const { [threadKey]: _closeRevision, ...closeRevisionByThreadKey } =
             state.closeRevisionByThreadKey;
+          const { [threadKey]: _autoOpened, ...lessonAutoOpenedByThreadKey } =
+            state.lessonAutoOpenedByThreadKey;
           return {
             byThreadKey,
             threadPanelVisibilityByThreadKey,
             userActionRevisionByThreadKey,
             closeRevisionByThreadKey,
+            lessonAutoOpenedByThreadKey,
           };
         }),
     }),
@@ -703,6 +740,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       ),
       partialize: (state) => ({
         byThreadKey: state.byThreadKey,
+        lessonAutoOpenedByThreadKey: state.lessonAutoOpenedByThreadKey,
         threadPanelVisibilityByThreadKey: Object.fromEntries(
           Object.entries(state.threadPanelVisibilityByThreadKey).flatMap(
             ([threadKey, visibility]) =>
