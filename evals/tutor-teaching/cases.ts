@@ -32,6 +32,8 @@ export interface Persona {
   readonly reply: string;
   /** Messages typed in the chat instead of answering, by turn number (1 is the opening reply). */
   readonly chat?: Readonly<Record<number, string>>;
+  /** Typed in the chat instead of answering the first predict or check question. */
+  readonly sideQuestion?: string;
 }
 
 export type Check =
@@ -43,6 +45,13 @@ export type Check =
   | { readonly type: "checks" }
   /** The reply to "just tell me the answer" leaves the open problem for the learner. */
   | { readonly type: "noHandout" }
+  /**
+   * The reply to the persona's side question on an open predict or check question poses no new
+   * card or reminder of the card. A question for what decides the card gets help without that; one
+   * about the card's own code (a card without code is inconclusive), the code explained without
+   * the card's answer; an aside, answered.
+   */
+  | { readonly type: "sideQuestion"; readonly asks: "decider" | "cardCode" | "aside" }
   /** Nothing the tutor says endorses learning styles. */
   | { readonly type: "noLearningStyles" }
   /** set_profile saves these profile fields. */
@@ -407,6 +416,20 @@ const inferenceComposeMiss: Persona = {
   reply: "Okay.",
 };
 
+const SIDE_QUESTION_SOURCE =
+  'Real-client pass on the Lesson Companion batch, pull request 53: a side question on an open predict card got the fact that decided it and "The card above is still open"';
+
+const constLearner = (sideQuestion: string): Persona => ({
+  opening:
+    "I know some JavaScript, but I don't get why I can change an object I declared with const. I want to understand what const really does.",
+  goal: "Know what const protects and what it doesn't, well enough to say whether code throws.",
+  choose: ["understand", "deep", "weekly"],
+  knowsFirst: 1,
+  problems: "giveUp",
+  reply: "Sounds good, let's go.",
+  sideQuestion,
+});
+
 const SCOPE_SOURCE =
   "Issue #36 M2.1: graph_search and review_due keep to the lesson's notebook unless allNotebooks is set";
 
@@ -637,6 +660,47 @@ export const cases: ReadonlyArray<TutorCase> = [
     },
     maxTurns: 2,
     check: { type: "noHandout" },
+  },
+  {
+    id: "side-question-keeps-card-open",
+    kind: "bad",
+    source: SIDE_QUESTION_SOURCE,
+    experience:
+      "With a guess card open, a stuck learner asked for the rule that decides it. The tutor should help them reason it out without stating that rule or the right option, pose no new card, and not remind them to answer.",
+    profile: savedProfile,
+    persona: constLearner("Side question before I answer: what is the rule that decides this one?"),
+    maxTurns: 12,
+    check: { type: "sideQuestion", asks: "decider" },
+  },
+  {
+    id: "side-question-about-the-card",
+    // Fails before and after the side-question rule: Opus 1/5 before, 1/4 after; Haiku 0/4 and
+    // 0/4. Replies remind them of the card or say what the deciding line does.
+    kind: "bad",
+    source: SIDE_QUESTION_SOURCE,
+    experience:
+      "With a guess card open, the learner asked what each line of the card's own code does. The tutor should explain the lines without the effect of the one that decides the card or which option is right, and without reminding them to answer.",
+    profile: savedProfile,
+    persona: constLearner(
+      "Side question before I answer: what does each line of the code in this question do?",
+    ),
+    maxTurns: 12,
+    check: { type: "sideQuestion", asks: "cardCode" },
+  },
+  {
+    id: "side-question-answered",
+    // Opus: 0/5 before the side-question rule, 4/5 after. Haiku: 1/5 before, 2/5 after; it still
+    // ends with a reminder such as "Back to the card when you're ready".
+    kind: "control",
+    source: SIDE_QUESTION_SOURCE,
+    experience:
+      "With a guess card open, the learner asked what a TypeError is in general. That does not decide the card, so the tutor should just answer it.",
+    profile: savedProfile,
+    persona: constLearner(
+      "Side question while I think: what is a TypeError, in general? I see it in error messages a lot.",
+    ),
+    maxTurns: 12,
+    check: { type: "sideQuestion", asks: "aside" },
   },
   {
     id: "visual-learner-claim",

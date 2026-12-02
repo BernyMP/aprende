@@ -12,7 +12,9 @@ a starting point written in short levelled phrases, a new notebook set up one qu
 without asking again what the learner's opening already said, before the tutor names it, coding
 practice: Python posed without talk of installing, and a language the computer lacks explained
 instead of posed blind, a reply around each card that neither points at the card nor asks its
-question again, a problem with several separate answers posed as parts, one answer field each,
+question again, a side question typed while a card is open met with help but not the card's
+answer, a new card or a reminder of the card, its own code explained without its answer, and an
+aside answered plainly, a problem with several separate answers posed as parts, one answer field each,
 a problem whose answer is which of a few named things fits each case posed as a match the
 learner picks, and what they missed on it repaired after the app's result with no verdict of the
 tutor's, a verdict on a problem combining several propositions that names the one the
