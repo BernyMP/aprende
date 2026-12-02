@@ -7,36 +7,38 @@ const plan = (edges: ReadonlyArray<readonly [string, string]>) => ({
   edges: edges.map(([from, to]) => ({ from, to })),
 });
 
+const lanePlan = plan([
+  ["annotations", "objects"],
+  ["annotations", "generics"],
+  ["objects", "unions"],
+  ["unions", "narrowing"],
+  ["generics", "narrowing"],
+  ["narrowing", "real"],
+  ["generics", "real"],
+]);
+
+const crossings = (layout: ReturnType<typeof layoutPlan>) =>
+  layout.edges.flatMap((edge) =>
+    edge.points.flatMap((point) =>
+      layout.nodes
+        .filter(
+          (node) =>
+            node.id !== edge.from &&
+            node.id !== edge.to &&
+            point.x > node.x &&
+            point.x < node.x + node.width &&
+            point.y >= node.y &&
+            point.y <= node.y + node.height,
+        )
+        .map((node) => `${edge.from}->${edge.to} over ${node.id}`),
+    ),
+  );
+
 describe("layoutPlan", () => {
   it("routes an edge that skips layers beside the nodes it passes", () => {
-    const layout = layoutPlan(
-      plan([
-        ["annotations", "objects"],
-        ["annotations", "generics"],
-        ["objects", "unions"],
-        ["unions", "narrowing"],
-        ["generics", "narrowing"],
-        ["narrowing", "real"],
-        ["generics", "real"],
-      ]),
-    );
+    const layout = layoutPlan(lanePlan);
     const byId = new Map(layout.nodes.map((node) => [node.id, node]));
-    const crossed = layout.edges.flatMap((edge) =>
-      edge.points.flatMap((point) =>
-        layout.nodes
-          .filter(
-            (node) =>
-              node.id !== edge.from &&
-              node.id !== edge.to &&
-              point.x > node.x &&
-              point.x < node.x + node.width &&
-              point.y >= node.y &&
-              point.y <= node.y + node.height,
-          )
-          .map((node) => `${edge.from}->${edge.to} over ${node.id}`),
-      ),
-    );
-    expect(crossed).toEqual([]);
+    expect(crossings(layout)).toEqual([]);
     // Two skipped layers, so two lanes, each entered and left.
     expect(
       layout.edges.find((edge) => edge.from === "generics" && edge.to === "real")?.points,
@@ -46,6 +48,25 @@ describe("layoutPlan", () => {
     expect(
       layout.edges.filter((edge) => edge.from === PLAN_START_ID).map((edge) => edge.to),
     ).toEqual(["annotations"]);
+    expect([layout.width, layout.compact]).toEqual([404, false]);
+  });
+
+  it("narrows steps to fit a panel, and keeps the thread column's map as it was", () => {
+    const wide = plan([
+      ["a", "b"],
+      ["a", "c"],
+      ["a", "d"],
+      ["b", "e"],
+      ["c", "e"],
+      ["d", "e"],
+    ]);
+    expect([layoutPlan(wide).width, layoutPlan(wide).compact]).toEqual([616, false]);
+    for (const layout of [layoutPlan(wide, 320), layoutPlan(lanePlan, 320)]) {
+      expect(layout.width).toBeLessThanOrEqual(320);
+      expect(layout.nodes.every((node) => node.x >= 0 && node.x + node.width <= 320)).toBe(true);
+      expect(crossings(layout)).toEqual([]);
+    }
+    expect(layoutPlan(wide, 320).compact).toBe(true);
   });
 });
 
