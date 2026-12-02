@@ -58,6 +58,12 @@ describe("closedViewStore", () => {
       threadRef: refA,
       surface: { kind: "practice-canvas", id: "practice-canvas:p", threadId: "t", problemId: "q" },
     },
+    {
+      id: "bad",
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: { kind: "practice-canvas", id: "practice-canvas:q", threadId: "t", questionId: "q" },
+    },
   ])("discards incomplete saved views %j while retaining valid history", async (entry) => {
     const id = useClosedViewStore.getState().remember(files(refA));
     const { storage, name } = useClosedViewStore.persist.getOptions();
@@ -89,6 +95,7 @@ describe("closedViewStore", () => {
         folder: "practice/two-sum-prob-1",
       },
     });
+    // Saved before canvas tabs were titled: no folder.
     const canvasId = store.remember({
       kind: "panel-tab",
       threadRef: refA,
@@ -97,6 +104,17 @@ describe("closedViewStore", () => {
         kind: "practice-canvas",
         threadId: ThreadId.make("a"),
         problemId: "prob-2",
+      },
+    });
+    const sketchId = store.remember({
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: {
+        id: "practice-canvas:q-2",
+        kind: "practice-canvas",
+        threadId: ThreadId.make("a"),
+        questionId: "q-2",
+        label: "Where does the cache go?",
       },
     });
     const publicId = store.remember(files(refA));
@@ -123,6 +141,7 @@ describe("closedViewStore", () => {
     expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual([
       lessonId,
       publicId,
+      sketchId,
       canvasId,
       terminalId,
       sideChatId,

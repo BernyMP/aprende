@@ -15,17 +15,18 @@ const h = vi.hoisted(() => ({
   sketch: null as null | { contents: string },
   saves: [] as Array<string>,
   problem: null as unknown,
+  question: null as unknown,
   saveListener: null as null | ((path: string, pending: boolean, failed?: true) => void),
 }));
 vi.mock(import("./useLearningThread"), () => ({
-  useLearningThread: (() => ({ problems: [h.problem] })) as never,
+  useLearningThread: (() => ({ problems: [h.problem], questions: [h.question] })) as never,
 }));
 vi.mock(import("../files/fileSaveSessions"), () => ({
   useFileSaveSession: ((_target: unknown, listener: typeof h.saveListener) => {
     h.saveListener = listener;
   }) as never,
   changeFileSaveSession: (_target: unknown, contents: string) => void h.saves.push(contents),
-  flushFileSaveFolder: (async () => true) as never,
+  flushFileSave: (async () => true) as never,
 }));
 vi.mock(import("../files/projectFilesQueryState"), () => ({
   setProjectFileQueryData: () => {},
@@ -40,6 +41,7 @@ import {
   flushSketch,
   loadPracticeCanvasPanel,
   setSketchSubmitting,
+  sketchDrawn,
   writeSketch,
 } from "./practiceCanvasSketch";
 
@@ -753,7 +755,13 @@ it("keeps Excalidraw's chrome and an oversize save away from the drawing", async
   textarea.value = "x".repeat(1024 * 1024);
   textarea.dispatchEvent(new Event("input", { bubbles: true }));
   await userEvent.keyboard("{Escape}");
-  await expect.element(page.getByText(/too large to save/)).toBeVisible();
+  await expect
+    .element(
+      page.getByText(
+        "This drawing is too large to save. Undo or erase some of it; the last saved drawing is kept.",
+      ),
+    )
+    .toBeVisible();
   expect(h.saves).toHaveLength(opened);
   // The canvas tells a hand-in it holds work it could not save; giving up sends the file, and
   // says what was left out.
@@ -1349,4 +1357,119 @@ it("says when a save failed until a later one lands", async () => {
   await expect.element(page.getByText(/could not be saved/)).toBeVisible();
   h.saveListener!(canvas.sketch, false);
   await expect.element(page.getByText(/could not be saved/)).not.toBeInTheDocument();
+});
+
+it("opens a question's sketch blank and gridless, and keeps it as it was once the question is done", async () => {
+  const sketchFile = {
+    environmentId,
+    cwd: "/notebook",
+    relativePath: "practice/sketches/q1.excalidraw",
+  };
+  const container = document.createElement("div");
+  container.style.cssText = "width:800px;height:600px;position:fixed;top:0;left:0";
+  const panel = (questionId = "q1") => (
+    <PracticeCanvasPanel
+      environmentId={environmentId}
+      canvas={{
+        id: `practice-canvas:${questionId}`,
+        kind: "practice-canvas",
+        threadId: ThreadId.make("t"),
+        questionId,
+        label: "Where does the cache go?",
+      }}
+      cwd="/notebook"
+    />
+  );
+  const open = async (question: object, sketch: string | null) => {
+    h.sketch = sketch === null ? null : { contents: sketch };
+    h.saves.length = 0;
+    h.question = { id: "q1", ...question };
+    await using stack = new AsyncDisposableStack();
+    stack.use(await render(panel(), { container }));
+    await vi.waitFor(() => expect(container.querySelector("canvas.interactive")).not.toBeNull());
+    const app = appOf(container.querySelector("canvas.interactive")!);
+    const environment = stack.move();
+    return { app, [Symbol.asyncDispose]: () => environment.disposeAsync() };
+  };
+
+  let drawn: string;
+  {
+    await using opened = await open({ status: "open", answer: null }, null);
+    // A blank file goes in, and holds no drawing.
+    expect(JSON.parse(h.saves[0]!).elements).toEqual([]);
+    expect(sketchDrawn(sketchFile)).toBe(false);
+    expect((opened.app as unknown as { props: { gridModeEnabled: boolean } }).props).toMatchObject({
+      gridModeEnabled: false,
+    });
+    // A box too small to see is no drawing: its picture would show nothing.
+    const { convertToExcalidrawElements } = await import("@excalidraw/excalidraw");
+    const [made] = convertToExcalidrawElements([{ type: "rectangle", x: 50, y: 50 }]);
+    opened.app.updateScene({ elements: [{ ...made!, width: 0, height: 0 }] });
+    await vi.waitFor(() => expect(JSON.parse(h.saves.at(-1)!).elements).toHaveLength(1));
+    expect(sketchDrawn(sketchFile)).toBe(false);
+    opened.app.updateScene({ elements: [] });
+    await vi.waitFor(() => expect(JSON.parse(h.saves.at(-1)!).elements).toEqual([]));
+    container.querySelector<HTMLElement>(".excalidraw")!.focus();
+    await userEvent.keyboard("r");
+    const interactive = container.querySelector<HTMLCanvasElement>("canvas.interactive")!;
+    // Synthetic pointers have no capture to take.
+    interactive.setPointerCapture = () => {};
+    interactive.releasePointerCapture = () => {};
+    const point = (type: "pointerdown" | "pointermove" | "pointerup", x: number, y: number) =>
+      interactive.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          pointerId: 1,
+          pointerType: "mouse",
+          isPrimary: true,
+          button: type === "pointermove" ? -1 : 0,
+          buttons: type === "pointerup" ? 0 : 1,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+    point("pointerdown", 200, 200);
+    await vi.waitFor(() => expect(opened.app.state.cursorButton).toBe("down"));
+    {
+      // Excalidraw takes the pointer's moves once a frame.
+      using _timers = fakeTimers();
+      for (const [x, y] of [
+        [300, 260],
+        [400, 320],
+      ] as const) {
+        point("pointermove", x, y);
+        vi.advanceTimersToNextFrame();
+      }
+    }
+    point("pointerup", 400, 320);
+    await vi.waitFor(() => expect(sketchDrawn(sketchFile)).toBe(true));
+    drawn = h.saves.at(-1)!;
+    const [box] = JSON.parse(drawn).elements as Array<SceneElement>;
+    expect(box).toMatchObject({ type: "rectangle" });
+    expect(box!.width).toBeGreaterThan(50);
+    expect(box!.height).toBeGreaterThan(50);
+    setSketchSubmitting(sketchFile, true);
+    using _sent = { [Symbol.dispose]: () => setSketchSubmitting(sketchFile, false) };
+    await expect.element(page.getByText("Sending your sketch…")).toBeVisible();
+  }
+  for (const [question, notice] of [
+    [
+      { status: "answered", answer: { sketch: { id: "thread-1-sketch" } } },
+      "View only: this sketch was handed in with your answer.",
+    ],
+    [
+      { status: "answered", answer: { text: "Mine." } },
+      "View only: you answered without this sketch.",
+    ],
+    [{ status: "skipped", answer: null }, "View only: this question was replaced."],
+  ] as const) {
+    await using opened = await open(question, drawn);
+    await expect.element(page.getByText(notice)).toBeVisible();
+    expect(opened.app.state.viewModeEnabled, notice).toBe(true);
+    expect(h.saves, notice).toEqual([]);
+  }
+  h.question = { id: "q-other", status: "open", answer: null };
+  await using _gone = await render(panel(), { container });
+  await expect.element(page.getByText("This question is no longer in the lesson.")).toBeVisible();
 });

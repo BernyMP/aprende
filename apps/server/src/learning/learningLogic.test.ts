@@ -192,15 +192,49 @@ describe("grading", () => {
   });
 
   it("refuses answers that pick nothing or too much", () => {
-    const single = { format: "choice" as const, options: ["A", "B"], allowMultiple: false };
+    const single = {
+      purpose: "check" as const,
+      format: "choice" as const,
+      options: ["A", "B"],
+      allowMultiple: false,
+    };
     expect(answerProblem(single, { selectedOptions: [], dontKnow: false })).toBeDefined();
     expect(answerProblem(single, { selectedOptions: [0, 1], dontKnow: false })).toBeDefined();
     expect(answerProblem(single, { selectedOptions: [5], dontKnow: false })).toBeDefined();
     expect(answerProblem(single, { selectedOptions: [], dontKnow: true })).toBeUndefined();
-    const recall = { format: "recall" as const, options: [], allowMultiple: false };
+    const recall = {
+      purpose: "check" as const,
+      format: "recall" as const,
+      options: [],
+      allowMultiple: false,
+    };
     expect(
       answerProblem(recall, { selectedOptions: [], text: "  ", dontKnow: false }),
     ).toBeDefined();
+  });
+
+  it("takes a sketch, alone or with words, only on a recall question the tutor grades", () => {
+    const sketch = { type: "image", id: "pending-1", name: "drawing.png" } as const;
+    const recall = {
+      purpose: "check" as const,
+      format: "recall" as const,
+      options: [],
+      allowMultiple: false,
+    };
+    expect(answerProblem(recall, { selectedOptions: [], sketch, dontKnow: false })).toBeUndefined();
+    expect(
+      answerProblem(recall, { selectedOptions: [], text: "A cache.", sketch, dontKnow: false }),
+    ).toBeUndefined();
+    expect(answerProblem(recall, { selectedOptions: [], sketch, dontKnow: true })).toBe(
+      "An answer of I don't know takes no sketch.",
+    );
+    for (const question of [
+      { ...recall, purpose: "goal" as const },
+      { ...recall, format: "choice" as const, options: ["A"] },
+    ])
+      expect(
+        answerProblem(question, { selectedOptions: [0], text: "Mine.", sketch, dontKnow: false }),
+      ).toBe("This question takes no sketch.");
   });
 });
 
@@ -321,6 +355,46 @@ describe("formatAnswerMessage", () => {
     expect(text).toContain("Their answer: A) One");
     expect(text).toContain("Result: incorrect. Correct: B) Two");
     expect(learningAnswerMessageQuestionId("Hello [Answer to question q-1]")).toBeNull();
+  });
+
+  it("tells the tutor a sketch is attached, and what to grade", () => {
+    const recall: StoredQuestion = {
+      ...question,
+      format: "recall",
+      options: [],
+      correctOptions: [],
+      modelAnswer: "The cache sits before the database.",
+    };
+    const sketch = {
+      type: "image",
+      id: "thread-1-sketch" as never,
+      name: "drawing.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+    } as const;
+    const answer = (fields: { readonly text?: string; readonly sketch?: typeof sketch }) =>
+      formatAnswerMessage(recall, {
+        selectedOptions: [],
+        dontKnow: false,
+        correct: null,
+        answeredAt: "2026-11-04T00:00:00.000Z",
+        ...fields,
+      })
+        .split("\n")
+        .slice(2);
+    expect(answer({ text: "Before the database." })).toEqual([
+      "Their answer: Before the database.",
+      "Result: not graded by the app. Grade it against your model answer.",
+    ]);
+    expect(answer({ text: "Before the database.", sketch })).toEqual([
+      "Their answer: Before the database.",
+      "Their sketch is attached as an image.",
+      "Result: not graded by the app. Grade their words and their sketch against your model answer.",
+    ]);
+    expect(answer({ sketch })).toEqual([
+      "They answered with a sketch alone, attached as an image.",
+      "Result: not graded by the app. Grade their sketch against your model answer.",
+    ]);
   });
 });
 

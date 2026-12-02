@@ -149,15 +149,26 @@ describe("rightPanelStore", () => {
       false,
       ["file:notes.md"],
     ]);
-    // A canvas the learner opened keeps the panel in front; opening it again reuses its tab.
-    const canvas = { threadId: refD.threadId, problemId: "prob-1" };
+    // A canvas the learner opened keeps the panel in front; opening it again reuses its tab, and
+    // a question's sketch gets a tab of its own.
+    const sketch = {
+      threadId: refD.threadId,
+      questionId: "q-1",
+      label: "Where does the cache go?",
+    };
+    store.openPracticeCanvas(refD, sketch);
+    const canvas = { threadId: refD.threadId, problemId: "prob-1", folder: "practice/cache-1" };
     store.openPracticeCanvas(refD, canvas);
     store.openPracticeCanvas(refD, canvas);
     store.autoOpenLesson(refD);
     const drawing = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refD);
-    expect([drawing.activeSurfaceId, drawing.surfaces.map((surface) => surface.id)]).toEqual([
+    expect([drawing.activeSurfaceId, drawing.surfaces]).toEqual([
       "practice-canvas:prob-1",
-      ["practice-canvas:prob-1", "lesson"],
+      [
+        { id: "practice-canvas:q-1", kind: "practice-canvas", ...sketch },
+        { id: "practice-canvas:prob-1", kind: "practice-canvas", ...canvas },
+        { id: "lesson", kind: "lesson" },
+      ],
     ]);
   });
 

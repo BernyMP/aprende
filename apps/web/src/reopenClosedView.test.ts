@@ -42,12 +42,16 @@ describe("reopenClosedView", () => {
     expect(state.surfaces).toMatchObject([{ id: "file:src/app.ts", revealLine: 18 }]);
   });
 
-  it("restores a practice canvas tab for its problem", () => {
+  it.each([
+    { problemId: "prob-1" },
+    { problemId: "prob-1", folder: "practice/cache-1" },
+    { questionId: "q-1", label: "Where does the cache go?" },
+  ])("restores a practice canvas tab for %j", (target) => {
     const surface = {
       kind: "practice-canvas",
-      id: "practice-canvas:prob-1",
+      id: `practice-canvas:${"questionId" in target ? target.questionId : target.problemId}`,
       threadId: threadRef.threadId,
-      problemId: "prob-1",
+      ...target,
     } as const;
     expect(
       reopenClosedView({ kind: "panel-tab", threadRef, surface }, { workspaceAvailable: true }),
@@ -72,6 +76,13 @@ describe("reopenClosedView", () => {
         id: "practice-canvas:prob-1",
         threadId: threadRef.threadId,
         problemId: "prob-1",
+      },
+      {
+        kind: "practice-canvas",
+        id: "practice-canvas:q-1",
+        threadId: threadRef.threadId,
+        questionId: "q-1",
+        label: "Where does the cache go?",
       },
     ] as const) {
       expect(reopenClosedView({ kind: "panel-tab", threadRef, surface }, options)).toBe(false);

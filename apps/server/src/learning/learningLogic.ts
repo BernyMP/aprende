@@ -255,13 +255,20 @@ export function gradeAnswer(
 
 /** The reason an answer cannot be accepted, or undefined. */
 export function answerProblem(
-  question: Pick<StoredQuestion, "format" | "options" | "allowMultiple">,
+  question: Pick<StoredQuestion, "purpose" | "format" | "options" | "allowMultiple">,
   input: {
     readonly selectedOptions: ReadonlyArray<number>;
     readonly text?: string | undefined;
+    readonly sketch?: object | undefined;
     readonly dontKnow: boolean;
   },
 ): string | undefined {
+  if (input.sketch !== undefined) {
+    if (question.format !== "recall" || question.purpose === "goal")
+      return "This question takes no sketch.";
+    if (input.dontKnow) return "An answer of I don't know takes no sketch.";
+    return undefined;
+  }
   if (input.dontKnow) return undefined;
   if (question.format === "choice") {
     if (input.selectedOptions.length === 0) return "Pick an option, or answer that you don't know.";
@@ -328,15 +335,25 @@ export function formatAnswerMessage(question: StoredQuestion, answer: LearningAn
     lines.push("Their answer: I don't know.");
   } else if (question.format === "choice") {
     lines.push(`Their answer: ${describeOptions(question, answer.selectedOptions)}`);
-  } else {
+  } else if (answer.sketch === undefined) {
     lines.push(`Their answer: ${answer.text ?? ""}`);
+  } else if (answer.text === undefined) {
+    lines.push("They answered with a sketch alone, attached as an image.");
+  } else {
+    lines.push(`Their answer: ${answer.text}`, "Their sketch is attached as an image.");
   }
   if (answer.correct === true) {
     lines.push("Result: correct.");
   } else if (answer.correct === false) {
     lines.push(`Result: incorrect. Correct: ${describeOptions(question, question.correctOptions)}`);
   } else if (question.format === "recall" && question.purpose !== "goal") {
-    lines.push("Result: not graded by the app. Grade it against your model answer.");
+    const graded =
+      answer.sketch === undefined
+        ? "it"
+        : answer.text === undefined
+          ? "their sketch"
+          : "their words and their sketch";
+    lines.push(`Result: not graded by the app. Grade ${graded} against your model answer.`);
   }
   return lines.join("\n");
 }

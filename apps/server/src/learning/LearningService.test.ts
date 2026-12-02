@@ -2037,43 +2037,190 @@ it.effect("hands the tutor the learner's drawing and a summary of it, once there
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+const recallQuestion = {
+  purpose: "measure" as const,
+  format: "recall" as const,
+  question: "Where does the cache go?",
+  modelAnswer: "Between the server and the database.",
+  explanation: "Reads stop there before the database.",
+};
+
+it.effect("hands the tutor the learner's sketch with their answer, or as their answer", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    const sentAttachments = yield* Ref.make<ReadonlyArray<ReadonlyArray<ChatImageAttachment>>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const sketch = yield* stageDrawing();
+      const ask = (question: Parameters<typeof learning.askQuestion>[1] = recallQuestion) =>
+        learning.askQuestion(threadId, question).pipe(Effect.map((asked) => asked.questionId));
+      const answer = (
+        questionId: string,
+        fields: { readonly text?: string; readonly sketch?: ChatImageAttachment } = {},
+      ) =>
+        learning.answer({ threadId, questionId, selectedOptions: [], dontKnow: false, ...fields });
+      const refusal = (questionId: string, fields: Parameters<typeof answer>[1]) =>
+        Effect.flip(answer(questionId, fields)).pipe(Effect.map((error) => error.message));
+      const untouched = Effect.gen(function* () {
+        const question = (yield* learning.getThreadState(threadId)).questions.at(-1)!;
+        assert.equal(question.status, "open");
+        assert.isNull(question.answer);
+        assert.deepEqual(yield* attachmentFiles, [`${sketch.id}.png`]);
+        assert.deepEqual(yield* Ref.get(sent), []);
+      });
+
+      const choice = yield* ask(measureQuestion);
+      assert.equal(
+        yield* Effect.flip(
+          learning.answer({
+            threadId,
+            questionId: choice,
+            selectedOptions: [0],
+            sketch,
+            dontKnow: false,
+          }),
+        ).pipe(Effect.map((error) => error.message)),
+        "This question takes no sketch.",
+      );
+      const questionId = yield* ask();
+      yield* untouched;
+      assert.include(
+        yield* refusal(questionId, { sketch: { ...sketch, mimeType: "image/jpeg" } }),
+        "PNG",
+      );
+      const elsewhere = yield* stageDrawing({ id: createAttachmentId(otherThreadId)! });
+      assert.include(yield* refusal(questionId, { sketch: elsewhere }), "PNG");
+      yield* (yield* FileSystem.FileSystem).remove(
+        (yield* Path.Path).join((yield* ServerConfig).attachmentsDir, `${elsewhere.id}.png`),
+      );
+      const expired = { ...sketch, id: ChatAttachmentId.make(createPendingAttachmentId()) };
+      assert.equal(
+        yield* refusal(questionId, { sketch: expired, text: "Before the database." }),
+        "The picture of your sketch did not arrive. Answer again.",
+      );
+      yield* untouched;
+
+      const withWords = yield* answer(questionId, { sketch, text: "Before the database." });
+      const [[claimed]] = (yield* Ref.get(sentAttachments)) as [[ChatImageAttachment]];
+      assert.equal(claimed.mimeType, "image/png");
+      assert.isTrue(claimed.id.startsWith(`${threadId}-`));
+      assert.deepEqual(withWords.question.answer?.sketch, claimed);
+      assert.equal(withWords.question.answer?.text, "Before the database.");
+      assert.deepEqual(
+        (yield* learning.getThreadState(threadId)).questions.at(-1)!.answer?.sketch,
+        claimed,
+      );
+      const [message] = yield* Ref.get(sent);
+      assert.equal(learningAnswerMessageQuestionId(message!), questionId);
+      assert.include(
+        message!,
+        "Their answer: Before the database.\nTheir sketch is attached as an image.",
+      );
+
+      const alone = yield* ask();
+      const second = yield* stageDrawing();
+      const { question } = yield* answer(alone, { sketch: second });
+      assert.notProperty(question.answer!, "text");
+      assert.isDefined(question.answer?.sketch);
+      assert.include((yield* Ref.get(sent))[1]!, "They answered with a sketch alone");
+    }).pipe(Effect.provide(makeLayer(sent, { sentAttachments })));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 const rejectedSend = new Orchestrator.OrchestratorCommandRejectedError({
   commandId: "learning-solution-1" as never,
   commandType: "message.dispatch",
 });
 
-it.effect.each([
-  ["releases it when the tutor provably never got it", { sendError: rejectedSend }, null, false],
-  ["keeps it when the tutor may have got it", { sendFails: true }, null, true],
-  ["releases it when another submit moved the problem first", {}, "IGNORE", false],
-  ["releases it when the problem cannot be saved", {}, "ABORT, 'refused'", false],
-  ["releases it when the session is gone at send", { sessionGoneAfterClaim: true }, null, false],
-] as const)(
-  "a canvas submit that fails leaves the problem open and %s",
-  ([, options, refuseUpdate, kept]) =>
+/**
+ * Hands in a picture of the learner's work, a canvas problem's drawing or a recall question's
+ * sketch, and reads back what is left open.
+ */
+const handInPicture = Effect.fn("test.handInPicture")(function* (
+  kind: "problem" | "question",
+  root: string,
+) {
+  const learning = yield* LearningService.LearningService;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if (kind === "problem") {
+    const { problemId } = yield* learning.poseProblem(threadId, canvasProblem);
+    const canvas = (yield* learning.getThreadState(threadId)).problems[0]!.canvas!;
+    yield* fileSystem.writeFileString(path.join(root, canvas.sketch), drawnScene);
+    const picture = yield* stageDrawing();
+    return {
+      picture,
+      table: "learning_problems",
+      handIn: learning
+        .submitSolution({ threadId, problemId, gaveUp: false, canvasImage: picture })
+        .pipe(Effect.asVoid),
+      left: learning.getThreadState(threadId).pipe(
+        Effect.map(({ problems: [problem] }) => ({
+          status: problem!.status,
+          work: problem!.attempt,
+        })),
+      ),
+    };
+  }
+  const { questionId } = yield* learning.askQuestion(threadId, recallQuestion);
+  const picture = yield* stageDrawing();
+  return {
+    picture,
+    table: "learning_questions",
+    handIn: learning
+      .answer({ threadId, questionId, selectedOptions: [], sketch: picture, dontKnow: false })
+      .pipe(Effect.asVoid),
+    left: learning.getThreadState(threadId).pipe(
+      Effect.map(({ questions: [question] }) => ({
+        status: question!.status,
+        work: question!.answer,
+      })),
+    ),
+  };
+});
+
+const handInKinds = ["problem", "question"] as const;
+
+it.effect.each(
+  handInKinds.flatMap((kind) =>
+    (
+      [
+        [
+          "releases it when the tutor provably never got it",
+          { sendError: rejectedSend },
+          null,
+          false,
+        ],
+        ["keeps it when the tutor may have got it", { sendFails: true }, null, true],
+        ["releases it when another hand-in moved it first", {}, "IGNORE", false],
+        ["releases it when it cannot be saved", {}, "ABORT, 'refused'", false],
+        [
+          "releases it when the session is gone at send",
+          { sessionGoneAfterClaim: true },
+          null,
+          false,
+        ],
+      ] as const
+    ).map((row) => [kind, ...row] as const),
+  ),
+)(
+  "a %s handed in with a picture that fails stays open and %s",
+  ([kind, , options, refuseUpdate, kept]) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "aprende-canvas-" });
       const sent = yield* Ref.make<ReadonlyArray<string>>([]);
       yield* Effect.gen(function* () {
-        const learning = yield* LearningService.LearningService;
-        const { problemId } = yield* learning.poseProblem(threadId, canvasProblem);
-        const canvas = (yield* learning.getThreadState(threadId)).problems[0]!.canvas!;
-        yield* fileSystem.writeFileString(path.join(root, canvas.sketch), drawnScene);
-        const drawing = yield* stageDrawing();
+        const work = yield* handInPicture(kind, root);
         if (refuseUpdate !== null)
           yield* (yield* SqlClient.SqlClient).unsafe(
-            `CREATE TRIGGER refuse_submit BEFORE UPDATE ON learning_problems BEGIN SELECT RAISE(${refuseUpdate}); END`,
+            `CREATE TRIGGER refuse_hand_in BEFORE UPDATE ON ${work.table} BEGIN SELECT RAISE(${refuseUpdate}); END`,
           );
-        const failed = yield* learning
-          .submitSolution({ threadId, problemId, gaveUp: false, canvasImage: drawing })
-          .pipe(Effect.exit);
-        assert.isTrue(Exit.isFailure(failed));
-        const problem = (yield* learning.getThreadState(threadId)).problems[0]!;
-        assert.equal(problem.status, "open");
-        // A reopened problem keeps no reference to a picture that may be gone.
-        assert.isNull(problem.attempt);
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(work.handIn)));
+        const left = yield* work.left;
+        assert.equal(left.status, "open");
+        // Reopened, it keeps no reference to a picture that may be gone.
+        assert.isNull(left.work);
         assert.equal((yield* attachmentFiles).length, kept ? 2 : 1);
       }).pipe(Effect.provide(makeLayer(sent, { root, ...options })));
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -2138,37 +2285,36 @@ it.effect.each([
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect.each([
-  ["claims the drawing", "claiming", 0],
-  ["sends it, when the tutor may already hold the copy,", "sending", 1],
-] as const)("an interrupt while a canvas submit %s leaves the problem open", ([, at, copiesKept]) =>
+it.effect.each(
+  handInKinds.flatMap((kind) =>
+    (
+      [
+        ["claims the picture", "claiming", 0],
+        ["sends it, when the tutor may already hold the copy,", "sending", 1],
+      ] as const
+    ).map((row) => [kind, ...row] as const),
+  ),
+)("an interrupt while a %s's hand-in %s leaves it open", ([kind, , at, copiesKept]) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
     const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "aprende-canvas-" });
     const sent = yield* Ref.make<ReadonlyArray<string>>([]);
     const reached = yield* Deferred.make<void>();
     const resume = yield* Deferred.make<void>();
     const pause = Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(resume)));
     yield* Effect.gen(function* () {
-      const learning = yield* LearningService.LearningService;
-      const { problemId } = yield* learning.poseProblem(threadId, canvasProblem);
-      const canvas = (yield* learning.getThreadState(threadId)).problems[0]!.canvas!;
-      yield* fileSystem.writeFileString(path.join(root, canvas.sketch), drawnScene);
-      const drawing = yield* stageDrawing();
-      const submitting = yield* learning
-        .submitSolution({ threadId, problemId, gaveUp: false, canvasImage: drawing })
-        .pipe(Effect.forkChild);
+      const work = yield* handInPicture(kind, root);
+      const handingIn = yield* work.handIn.pipe(Effect.forkChild);
       yield* Deferred.await(reached);
       // Sent without waiting, so the claim, which cannot be interrupted, can then finish.
-      submitting.interruptUnsafe();
+      handingIn.interruptUnsafe();
       yield* Deferred.succeed(resume, undefined);
-      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(submitting)));
-      const problem = (yield* learning.getThreadState(threadId)).problems[0]!;
-      assert.equal(problem.status, "open");
-      assert.isNull(problem.attempt);
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(handingIn)));
+      const left = yield* work.left;
+      assert.equal(left.status, "open");
+      assert.isNull(left.work);
       const files = yield* attachmentFiles;
-      assert.include(files, `${drawing.id}.png`);
+      assert.include(files, `${work.picture.id}.png`);
       assert.lengthOf(files, 1 + copiesKept);
       assert.deepEqual(yield* Ref.get(sent), []);
     }).pipe(Effect.provide(makeLayer(sent, { root, [at]: pause })));
