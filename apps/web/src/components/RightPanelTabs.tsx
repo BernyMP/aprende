@@ -375,10 +375,10 @@ function surfaceTitle(surface: RightPanelSurface): string {
       return `Terminal · ${surface.folder.slice(surface.folder.lastIndexOf("/") + 1)}`;
     case "practice-canvas":
       return "questionId" in surface
-        ? `Sketch · ${surface.label}`
+        ? surface.label
         : surface.folder === undefined
           ? "Canvas"
-          : `Canvas · ${surface.folder.slice(surface.folder.lastIndexOf("/") + 1)}`;
+          : surface.folder.slice(surface.folder.lastIndexOf("/") + 1);
   }
 }
 

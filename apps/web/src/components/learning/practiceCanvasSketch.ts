@@ -20,29 +20,21 @@ import { getOptimisticProjectFileQueryData } from "../files/projectFilesQuerySta
 export const questionSketchPath = (questionId: string) =>
   `practice/sketches/${questionId}.excalidraw`;
 
-const TAB_LABEL_CHARS = 24;
-
 /** What a canvas tab draws in: a canvas problem's sketch, or a recall question's. */
 export const practiceCanvasTarget = {
   problem: (problemId: string, sketch: string) => ({
     problemId,
     folder: sketch.slice(0, sketch.lastIndexOf("/")),
   }),
-  /** Labelled by the start of the question, in plain words, past a leading "Sketch" the tab already says. */
-  question: (questionId: string, prompt: string) => {
-    const words = prompt
+  /** Labelled by the question in plain words, past a leading "Sketch" the tab's pencil already says. */
+  question: (questionId: string, prompt: string) => ({
+    questionId,
+    label: prompt
       .replace(/[`*_#>$[\]()]/g, "")
       .replace(/\s+/g, " ")
       .trim()
-      .replace(/^sketch\s+(\S)/i, (_, first: string) => first.toUpperCase());
-    return {
-      questionId,
-      label:
-        words.length <= TAB_LABEL_CHARS
-          ? words
-          : `${words.slice(0, TAB_LABEL_CHARS).replace(/\s+\S*$/, "")}…`,
-    };
-  },
+      .replace(/^sketch\s+(\S)/i, (_, first: string) => first.toUpperCase()),
+  }),
 };
 
 /** A canvas problem's sketch file: `relativePath` under the session folder `cwd`. */
