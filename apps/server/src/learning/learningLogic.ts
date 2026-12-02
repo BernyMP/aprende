@@ -1,3 +1,4 @@
+import { CANVAS_CELL_PX, starterElementBox } from "@aprende/shared/canvasScene";
 import {
   isBlankStrandPhrase,
   LEARNING_ASSESSMENT_SUMMARY_MAX_CHARS,
@@ -494,7 +495,8 @@ const isGridCell = (value: number | undefined, from: number) =>
 
 /** The reason a canvas's starter drawing cannot be shown, or undefined when it is valid. */
 function canvasDraftProblem(canvas: LearningProblemCanvas): string | undefined {
-  const { axes, elements } = canvas;
+  const { axes } = canvas;
+  const elements = canvas.elements ?? [];
   if (axes !== undefined) {
     if (canvas.background !== "axes") return 'axes only applies to background "axes".';
     if (
@@ -509,7 +511,7 @@ function canvasDraftProblem(canvas: LearningProblemCanvas): string | undefined {
     ] as const)
       if (
         (min !== undefined || max !== undefined) &&
-        !(min !== undefined && max !== undefined && min < max)
+        !(min !== undefined && max !== undefined && Number.isFinite(min + max) && min < max)
       )
         return `Give both ${axis}Min and ${axis}Max, with ${axis}Min below ${axis}Max, or neither.`;
   }
@@ -535,8 +537,8 @@ function canvasDraftProblem(canvas: LearningProblemCanvas): string | undefined {
         element.h !== undefined
       )
         return `Arrow "${id}" is placed by from and to, so it takes no x, y, w or h.`;
-      if (element.from === undefined || element.to === undefined || element.from === element.to)
-        return `Arrow "${id}" must join two elements: give from and to as their ids.`;
+      if (element.from === undefined || element.to === undefined)
+        return `Arrow "${id}" needs from and to: the ids of the elements it joins, the same id for a loop.`;
       for (const end of [element.from, element.to]) {
         const target = elements.find((other) => other.id === end);
         if (target === undefined || target.kind === "arrow")
@@ -558,6 +560,13 @@ function canvasDraftProblem(canvas: LearningProblemCanvas): string | undefined {
       (element.h !== undefined && !isGridCell(element.h, 1))
     )
       return `Element "${id}" w and h must be whole grid cells from 1 to ${LEARNING_CANVAS_GRID_CELLS}.`;
+    const box = starterElementBox(element);
+    if (
+      kind !== "text" &&
+      box !== null &&
+      Math.max(box.x + box.width, box.y + box.height) > LEARNING_CANVAS_GRID_CELLS * CANVAS_CELL_PX
+    )
+      return `Element "${id}" runs off the grid: x + w and y + h must be at most ${LEARNING_CANVAS_GRID_CELLS}. Without w and h a box is 4 by 2 cells, an ellipse 3 by 2 and a diamond 3 by 3.`;
   }
   return undefined;
 }
@@ -838,16 +847,25 @@ export function formatSolutionMessage(
   let hasAttempt = !attempt.gaveUp;
   if (problem.canvas !== null) {
     hasAttempt ||= drawing !== undefined || Boolean(work);
+    const soFar = attempt.gaveUp ? " so far" : "";
     if (drawing === undefined)
       lines.push(
-        work ? `They gave up. What they wrote so far: ${work}` : "They gave up without an attempt.",
+        !attempt.gaveUp
+          ? "They sent no drawing."
+          : work
+            ? "They gave up."
+            : "They gave up without an attempt.",
       );
     else
       lines.push(
-        `${attempt.gaveUp ? "They gave up. Their drawing so far" : "Their drawing"} is attached as an image. Take layout from the picture and exact text from this summary of it:`,
+        `${attempt.gaveUp ? "They gave up. " : ""}${
+          attempt.drawing === undefined
+            ? `No picture of their drawing${soFar} was sent; this summary of it gives its text and connections:`
+            : `Their drawing${soFar} is attached as an image. Take layout from the picture and exact text from this summary of it:`
+        }`,
         drawing,
-        ...(work ? [`What they wrote: ${work}`] : []),
       );
+    if (work) lines.push(`What they wrote${soFar}: ${work}`);
   } else if (problem.parts.length > 0) {
     const answers = problem.parts.map((_, index) => attempt.answers?.[index]?.trim() ?? "");
     const answered = answers.some((answer) => answer.length > 0);

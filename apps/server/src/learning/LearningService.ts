@@ -14,6 +14,7 @@ import {
   LearningPlan,
   LearningProblemAttempt,
   LearningProblemCanvasView,
+  ChatImageAttachment,
   LearningProblemConclusion,
   LearningProblemTarget,
   LearningProblemWorkspace,
@@ -83,7 +84,6 @@ import type { SqlError } from "effect/sql/SqlError";
 
 import { ServerConfig } from "../config.ts";
 import * as AttachmentClaims from "../orchestration-v2/AttachmentClaims.ts";
-import { dispatchWasNotAccepted } from "../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -518,6 +518,7 @@ const encodeWorkspace = Schema.encodeSync(Schema.fromJsonString(LearningProblemW
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const decodeCanvas = Schema.decodeUnknownSync(Schema.fromJsonString(LearningProblemCanvasView));
 const encodeCanvas = Schema.encodeSync(Schema.fromJsonString(LearningProblemCanvasView));
+const isImageAttachment = Schema.is(ChatImageAttachment);
 /** A match in the order the learner sees, shuffled once when it is posed. */
 const MatchJson = Schema.fromJsonString(
   Schema.Struct({
@@ -1199,7 +1200,7 @@ export const layer = Layer.effect(
         })
         .pipe(
           Effect.tapError((error) =>
-            dispatchWasNotAccepted(error) ? releaseClaims(claimed) : Effect.void,
+            AttachmentClaims.dispatchWasNotAccepted(error) ? releaseClaims(claimed) : Effect.void,
           ),
           Effect.mapError(dbError("Could not send it to the tutor.")),
         );
@@ -1832,6 +1833,7 @@ export const layer = Layer.effect(
                     ? null
                     : encodeCanvas({
                         ...draft.canvas,
+                        elements: draft.canvas.elements ?? [],
                         sketch: `${canvasFolder.folder}/sketch.excalidraw`,
                       }),
                 created_at: createdAt,
@@ -1979,9 +1981,19 @@ export const layer = Layer.effect(
       const nothing = {
         problem: "There is nothing to grade yet: draw your answer on the canvas first.",
       } as const;
-      const file = path.join(yield* sessionRoot(threadId), ...canvas.sketch.split("/"));
+      const root = yield* sessionRoot(threadId);
+      const file = path.join(root, ...canvas.sketch.split("/"));
+      // Only the sketch file itself counts: a link could lead anywhere outside the session folder.
+      const real = yield* Effect.all([fileSystem.realPath(root), fileSystem.realPath(file)]).pipe(
+        Effect.option,
+      );
+      if (
+        Option.isNone(real) ||
+        real.value[1] !== path.join(real.value[0], ...canvas.sketch.split("/"))
+      )
+        return nothing;
       const info = yield* fileSystem.stat(file).pipe(Effect.option);
-      if (Option.isNone(info)) return nothing;
+      if (Option.isNone(info) || info.value.type !== "File") return nothing;
       if (Number(info.value.size) > LEARNING_MAX_CANVAS_SCENE_BYTES)
         return {
           problem: "Your drawing is over 1 MB, too large to send. Remove an image and try again.",
@@ -1995,31 +2007,36 @@ export const layer = Layer.effect(
     });
 
     /**
-     * Claims a canvas problem's drawing for the message to the tutor. On a give-up it is optional,
-     * and a drawing with nothing to grade is left out instead of refused.
+     * The summary of a canvas problem's drawing and its claimed picture, for the message to the
+     * tutor. A give-up is never refused: it sends what it can, the summary alone when the picture
+     * cannot be used.
      */
     const claimDrawing = Effect.fn("LearningService.claimDrawing")(function* (
       input: LearningSubmitSolutionInput,
       canvas: LearningProblemCanvasView,
     ) {
       const image = input.canvasImage;
-      if (image === undefined) return undefined;
       // Only a fresh upload is claimed; any other id could be another session's attachment.
-      if (
-        !AttachmentClaims.attachmentIsPendingUpload(image) ||
-        image.mimeType.toLowerCase() !== "image/png"
-      )
-        return yield* fail("Send the drawing as a new PNG upload.");
+      const usable =
+        image !== undefined &&
+        AttachmentClaims.attachmentIsPendingUpload(image) &&
+        image.mimeType.toLowerCase() === "image/png";
+      if (!input.gaveUp && !usable) return yield* fail("Send the drawing as a new PNG upload.");
       const drawing = yield* readDrawing(input.threadId, canvas);
-      if ("problem" in drawing) return input.gaveUp ? undefined : yield* fail(drawing.problem);
-      const claimed = yield* AttachmentClaims.claimPendingAttachments({
+      if ("problem" in drawing)
+        return input.gaveUp ? { summary: undefined } : yield* fail(drawing.problem);
+      if (!usable) return { summary: drawing.summary };
+      const claim = AttachmentClaims.claimPendingAttachments({
         threadId: input.threadId,
         attachments: [image],
-      }).pipe(
-        Effect.provide(claimContext),
-        Effect.mapError((error) => fail(error.message, error)),
-      );
-      return { summary: drawing.summary, claimed };
+      }).pipe(Effect.provide(claimContext));
+      const claimed = input.gaveUp
+        ? Option.getOrUndefined(yield* Effect.option(claim))
+        : yield* claim.pipe(Effect.mapError((error) => fail(error.message, error)));
+      const picture = claimed?.attachments[0];
+      return claimed === undefined || !isImageAttachment(picture)
+        ? { summary: drawing.summary }
+        : { summary: drawing.summary, claimed, picture };
     });
 
     const submitSolution: LearningService["Service"]["submitSolution"] = Effect.fn(
@@ -2094,10 +2111,6 @@ export const layer = Layer.effect(
         );
         return { problem: problemView(row) };
       }
-      // Claimed before the row moves, so a failed claim leaves the problem as it was.
-      const drawing =
-        stored.canvas === null ? undefined : yield* claimDrawing(input, stored.canvas);
-      const releaseDrawing = drawing === undefined ? Effect.void : releaseClaims(drawing.claimed);
       const checkCommand = workspace?.checkCommand ?? null;
       const check =
         workspace === null || checkCommand === null || input.gaveUp
@@ -2106,32 +2119,45 @@ export const layer = Layer.effect(
               ...workspace,
               checkCommand,
             });
-      const attempt: LearningProblemAttempt = {
-        ...(parts.length > 0
-          ? { answers: parts.map((_, index) => input.answers?.[index]?.trim() ?? "") }
-          : input.text?.trim()
-            ? { text: input.text.trim() }
-            : {}),
-        ...(check === undefined
-          ? {}
-          : { check: { exitCode: check.exitCode, timedOut: check.timedOut } }),
-        gaveUp: input.gaveUp,
-        submittedAt: yield* nowIso,
-      };
-      const claimed = yield* sql<ProblemRow>`
-        UPDATE learning_problems SET status = 'submitted', attempt_json = ${encodeAttempt(attempt)}
-        WHERE problem_id = ${input.problemId} AND thread_id = ${input.threadId} AND status = 'open'
-        RETURNING *
-      `.pipe(
-        Effect.mapError(dbError("Could not save your work.")),
-        Effect.onError(() => releaseDrawing),
+      // From claim to save: an interrupt between them would leave a claimed copy nobody releases.
+      const { drawing, attempt, row } = yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          // Claimed before the row moves, so a failed claim leaves the problem as it was.
+          const drawing =
+            stored.canvas === null ? undefined : yield* claimDrawing(input, stored.canvas);
+          const release =
+            drawing?.claimed === undefined ? Effect.void : releaseClaims(drawing.claimed);
+          const attempt: LearningProblemAttempt = {
+            ...(parts.length > 0
+              ? { answers: parts.map((_, index) => input.answers?.[index]?.trim() ?? "") }
+              : input.text?.trim()
+                ? { text: input.text.trim() }
+                : {}),
+            ...(check === undefined
+              ? {}
+              : { check: { exitCode: check.exitCode, timedOut: check.timedOut } }),
+            ...(drawing?.picture === undefined ? {} : { drawing: drawing.picture }),
+            gaveUp: input.gaveUp,
+            submittedAt: yield* nowIso,
+          };
+          const flipped = yield* sql<ProblemRow>`
+            UPDATE learning_problems SET status = 'submitted', attempt_json = ${encodeAttempt(attempt)}
+            WHERE problem_id = ${input.problemId} AND thread_id = ${input.threadId} AND status = 'open'
+            RETURNING *
+          `.pipe(
+            Effect.mapError(dbError("Could not save your work.")),
+            Effect.onError(() => release),
+          );
+          // Two submits can race; only the one that flipped the row sends the message.
+          if (flipped[0] === undefined) {
+            yield* release;
+            return yield* fail("That problem was already submitted or replaced.");
+          }
+          return { drawing, attempt, row: flipped[0] };
+        }),
       );
-      const row = claimed[0];
-      // Two submits can race; only the one that flipped the row sends the message.
-      if (row === undefined) {
-        yield* releaseDrawing;
-        return yield* fail("That problem was already submitted or replaced.");
-      }
+      const releaseDrawing =
+        drawing?.claimed === undefined ? Effect.void : releaseClaims(drawing.claimed);
       const reopen = sql`
         UPDATE learning_problems SET status = 'open', attempt_json = NULL
         WHERE problem_id = ${row.problem_id} AND status = 'submitted'

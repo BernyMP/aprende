@@ -249,18 +249,18 @@ export type LearningCanvasElement = typeof LearningCanvasElement.Type;
 export const LearningCanvasAxes = Schema.Struct({
   xLabel: Schema.optional(Schema.String),
   yLabel: Schema.optional(Schema.String),
-  xMin: Schema.optional(Schema.Number),
-  xMax: Schema.optional(Schema.Number),
-  yMin: Schema.optional(Schema.Number),
-  yMax: Schema.optional(Schema.Number),
+  xMin: Schema.optional(Schema.Finite),
+  xMax: Schema.optional(Schema.Finite),
+  yMin: Schema.optional(Schema.Finite),
+  yMax: Schema.optional(Schema.Finite),
 });
 export type LearningCanvasAxes = typeof LearningCanvasAxes.Type;
 
-/** What a canvas problem starts the learner's drawing with. */
+/** What a canvas problem starts the learner's drawing with; no elements is an empty canvas. */
 export const LearningProblemCanvas = Schema.Struct({
   background: Schema.Literals(["blank", "grid", "axes"]),
   axes: Schema.optional(LearningCanvasAxes),
-  elements: Schema.Array(LearningCanvasElement),
+  elements: Schema.optional(Schema.Array(LearningCanvasElement)),
 });
 export type LearningProblemCanvas = typeof LearningProblemCanvas.Type;
 
@@ -270,6 +270,7 @@ export type LearningProblemCanvas = typeof LearningProblemCanvas.Type;
  */
 export const LearningProblemCanvasView = Schema.Struct({
   ...LearningProblemCanvas.fields,
+  elements: Schema.Array(LearningCanvasElement),
   sketch: Schema.String,
 });
 export type LearningProblemCanvasView = typeof LearningProblemCanvasView.Type;
@@ -307,6 +308,8 @@ export const LearningProblemAttempt = Schema.Struct({
   picks: Schema.optional(Schema.Array(Schema.NullOr(Schema.Int))),
   /** How the check ran on submit. */
   check: Schema.optional(LearningCheckOutcome),
+  /** For a canvas problem: the picture of the drawing the tutor was sent, the learner's own. */
+  drawing: Schema.optional(ChatImageAttachment),
   gaveUp: Schema.Boolean,
   submittedAt: IsoDateTime,
 });
@@ -738,7 +741,10 @@ export const LearningSubmitSolutionInput = Schema.Struct({
   picks: Schema.optional(
     Schema.Array(Schema.NullOr(Schema.Int)).check(Schema.isMaxLength(LEARNING_MAX_MATCH_ITEMS)),
   ),
-  /** For a canvas problem: the learner's drawing as a pending PNG upload. */
+  /**
+   * For a canvas problem: the learner's drawing as a pending PNG upload. Optional on a give-up,
+   * which also drops one that cannot be used instead of refusing.
+   */
   canvasImage: Schema.optional(ChatImageAttachment),
   gaveUp: Schema.Boolean,
 });

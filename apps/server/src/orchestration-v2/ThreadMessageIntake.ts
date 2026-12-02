@@ -11,26 +11,6 @@ import * as AttachmentClaims from "./AttachmentClaims.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
-// These failures precede commitCommand; generic dispatch errors can follow commits and remain ambiguous.
-export function dispatchWasNotAccepted(
-  error: Orchestrator.OrchestratorV2Error | ThreadManagement.ThreadManagementError,
-) {
-  switch (error._tag) {
-    case "OrchestratorCommandRejectedError":
-    case "OrchestratorThreadAlreadyExistsError":
-    case "OrchestratorProjectionError":
-    case "OrchestratorProviderAdapterError":
-    case "OrchestratorCommandPreviouslyRejectedError":
-    case "OrchestratorCommandIdConflictError":
-    case "OrchestratorSubagentThreadReadOnlyError":
-    case "OrchestratorThreadAboveModeLimitError":
-    case "OrchestratorRuntimeModeAboveCeilingError":
-    case "ThreadManagementProviderInstanceDisabledError":
-      return true;
-    default:
-      return false;
-  }
-}
 const isOrchestratorError = Schema.is(Orchestrator.OrchestratorV2Error);
 const isThreadManagementError = Schema.is(ThreadManagement.ThreadManagementError);
 
@@ -116,7 +96,7 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
             : Effect.void;
         }),
         Effect.tapError((error) =>
-          dispatchWasNotAccepted(error)
+          AttachmentClaims.dispatchWasNotAccepted(error)
             ? AttachmentClaims.releaseClaimedAttachments(claimedPaths)
             : Effect.void,
         ),
@@ -155,7 +135,7 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
         ),
       ),
       Effect.tapError((error) =>
-        dispatchWasNotAccepted(error)
+        AttachmentClaims.dispatchWasNotAccepted(error)
           ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
           : Effect.void,
       ),
@@ -170,7 +150,7 @@ export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(functi
   return yield* threads.sendToThread({ ...input, attachments: claimed.attachments }).pipe(
     Effect.tap((result) => releaseUnusedClaims(claimed.claimedPaths, result.message.attachments)),
     Effect.tapError((error) =>
-      dispatchWasNotAccepted(error)
+      AttachmentClaims.dispatchWasNotAccepted(error)
         ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
         : Effect.void,
     ),
@@ -231,7 +211,7 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
             // Projection errors under create-thread can occur after the message commit.
             (error.operation !== "create-thread" ||
               error.cause._tag !== "OrchestratorProjectionError") &&
-            dispatchWasNotAccepted(error.cause));
+            AttachmentClaims.dispatchWasNotAccepted(error.cause));
         return notAccepted
           ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
           : Effect.void;

@@ -506,6 +506,44 @@ describe("problemDraftProblem", () => {
       undefined,
     ],
     [
+      "accepts a canvas that gives no elements",
+      { ...base, canvas: { background: "grid" } },
+      undefined,
+    ],
+    [
+      "accepts a self-loop and a box that reaches the grid's edge",
+      {
+        ...base,
+        canvas: canvas([
+          { ...box("idle", 20, 22), w: 4, h: 2 },
+          { id: "tick", kind: "arrow", from: "idle", to: "idle" },
+        ]),
+      },
+      undefined,
+    ],
+    [
+      "refuses a box that runs off the grid",
+      { ...base, canvas: canvas([box("a", 21)]) },
+      "runs off",
+    ],
+    [
+      "refuses a size that runs off the grid",
+      { ...base, canvas: canvas([{ ...box("a", 0, 20), h: 5 }]) },
+      "runs off",
+    ],
+    [
+      "refuses an axis bound that is not a number",
+      {
+        ...base,
+        canvas: {
+          background: "axes",
+          axes: { xMin: -Infinity, xMax: Infinity },
+          elements: [],
+        },
+      },
+      "xMin below xMax",
+    ],
+    [
       "accepts axes on an axes background",
       {
         ...base,
@@ -737,7 +775,7 @@ describe("formatSolutionMessage", () => {
       formatSolutionMessage(parts, { answers: ["", ""], gaveUp: true, submittedAt }, 0),
     ).toContain("They gave up without an attempt.");
   });
-  it("says the drawing is attached and gives its summary with what they wrote", () => {
+  it("says whether a picture of the drawing came with its summary, and what they wrote", () => {
     const drawn = {
       ...problem,
       canvas: {
@@ -748,9 +786,16 @@ describe("formatSolutionMessage", () => {
     };
     const drawing = '2 boxes\nAdded by the learner:\n- box "Cache"';
     const submittedAt = "2026-11-04T00:00:00.000Z";
+    const picture = {
+      type: "image" as const,
+      id: "thread-1-a" as never,
+      name: "drawing.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+    };
     const text = formatSolutionMessage(
       drawn,
-      { text: "Reads go through it.", gaveUp: false, submittedAt },
+      { text: "Reads go through it.", drawing: picture, gaveUp: false, submittedAt },
       1,
       { drawing },
     );
@@ -758,12 +803,34 @@ describe("formatSolutionMessage", () => {
       `Retest of: prob-0\nTheir drawing is attached as an image. Take layout from the picture and exact text from this summary of it:\n${drawing}\nWhat they wrote: Reads go through it.\nHints used: 1 of 3`,
     );
     expect(text).toContain("pass failedTargets");
-    const gaveUp = formatSolutionMessage(drawn, { gaveUp: true, submittedAt }, 0, { drawing });
-    expect(gaveUp).toContain("They gave up. Their drawing so far is attached as an image.");
-    expect(gaveUp).toContain("pass failedTargets");
-    const blank = formatSolutionMessage(drawn, { gaveUp: true, submittedAt }, 0);
-    expect(blank).toContain("They gave up without an attempt.");
-    expect(blank).not.toContain("attached");
+    const cases = [
+      [
+        { drawing: picture, gaveUp: true },
+        drawing,
+        "They gave up. Their drawing so far is attached as an image.",
+      ],
+      [
+        { gaveUp: true },
+        drawing,
+        `They gave up. No picture of their drawing so far was sent; this summary of it gives its text and connections:\n${drawing}`,
+      ],
+      [{ gaveUp: true }, undefined, "They gave up without an attempt."],
+      [{ text: "Cache", gaveUp: true }, undefined, "They gave up.\nWhat they wrote so far: Cache"],
+      [
+        { text: "Cache", gaveUp: false },
+        undefined,
+        "They sent no drawing.\nWhat they wrote: Cache",
+      ],
+    ] as const;
+    for (const [attempt, summary, expected] of cases) {
+      const message = formatSolutionMessage(drawn, { ...attempt, submittedAt }, 0, {
+        drawing: summary,
+      });
+      expect(message).toContain(expected);
+      expect(message.includes("pass failedTargets")).toBe(
+        summary !== undefined || "text" in attempt,
+      );
+    }
   });
 });
 

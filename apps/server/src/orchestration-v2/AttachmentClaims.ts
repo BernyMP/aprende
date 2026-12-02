@@ -16,6 +16,8 @@ import {
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
+import type * as Orchestrator from "./Orchestrator.ts";
+import type * as ThreadManagement from "./ThreadManagementService.ts";
 
 export class AttachmentClaimError extends Schema.TaggedError<AttachmentClaimError>()(
   "AttachmentClaimError",
@@ -39,6 +41,27 @@ export interface ClaimedAttachments {
 
 export function attachmentIsPendingUpload(attachment: ChatAttachment): boolean {
   return parseThreadSegmentFromAttachmentId(attachment.id) === PENDING_ATTACHMENT_THREAD_SEGMENT;
+}
+
+// These failures precede commitCommand; generic dispatch errors can follow commits and remain ambiguous.
+export function dispatchWasNotAccepted(
+  error: Orchestrator.OrchestratorV2Error | ThreadManagement.ThreadManagementError,
+) {
+  switch (error._tag) {
+    case "OrchestratorCommandRejectedError":
+    case "OrchestratorThreadAlreadyExistsError":
+    case "OrchestratorProjectionError":
+    case "OrchestratorProviderAdapterError":
+    case "OrchestratorCommandPreviouslyRejectedError":
+    case "OrchestratorCommandIdConflictError":
+    case "OrchestratorSubagentThreadReadOnlyError":
+    case "OrchestratorThreadAboveModeLimitError":
+    case "OrchestratorRuntimeModeAboveCeilingError":
+    case "ThreadManagementProviderInstanceDisabledError":
+      return true;
+    default:
+      return false;
+  }
 }
 
 /** Remove partial claims only before dispatch, or after proving they were not accepted. */
