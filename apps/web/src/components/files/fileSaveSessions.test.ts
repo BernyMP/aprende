@@ -78,6 +78,8 @@ describe("file save sessions", () => {
     h.persist.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("disk full")));
     h.sessions.change(inFolder, "print(2)");
     expect(await h.sessions.flushFolder(folder)).toBe(false);
+    // And tells the editor, which can say so.
+    expect(h.onPendingChange).toHaveBeenLastCalledWith("practice/main.py", true, true);
   });
 
   it("saves the draft of a closed editor whose last write failed before reporting the folder", async () => {

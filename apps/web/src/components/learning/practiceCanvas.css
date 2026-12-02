@@ -1,0 +1,59 @@
+/* Excalidraw renders its own DOM; these rules strip it to a drawing surface in the app's palette.
+   Loaded only with the lazy canvas panel. */
+
+[data-practice-canvas] .excalidraw,
+[data-practice-canvas] .excalidraw.theme--dark {
+  --color-primary: var(--primary);
+  --color-primary-darker: color-mix(in oklab, var(--primary) 85%, black);
+  --color-primary-darkest: color-mix(in oklab, var(--primary) 70%, black);
+  --color-primary-light: color-mix(in oklab, var(--primary) 16%, var(--card));
+  --color-surface-primary-container: color-mix(in oklab, var(--primary) 16%, var(--card));
+  --color-on-primary-container: var(--primary);
+  --color-brand-hover: var(--color-primary-darker);
+  --color-brand-active: var(--color-primary-darkest);
+  --focus-highlight-color: color-mix(in oklab, var(--primary) 30%, transparent);
+  --island-bg-color: var(--popover);
+  --popup-bg-color: var(--popover);
+  --input-bg-color: var(--card);
+  --text-primary-color: var(--foreground);
+  --color-on-surface: var(--foreground);
+  font-family: inherit;
+}
+
+/* What drawing an answer does not need: the file menu, library, help, the tool lock, the hints
+   (one points at the hidden hand tool), the tools past the shapes the starter uses, the pen and
+   the eraser, and the link action, since no element keeps a link. Below 730 px Excalidraw
+   switches to its phone layout, whose spare tools sit in the misc container. */
+[data-practice-canvas] .main-menu-trigger,
+[data-practice-canvas] .sidebar-trigger,
+[data-practice-canvas] .help-icon,
+[data-practice-canvas] .App-toolbar__extra-tools-trigger,
+[data-practice-canvas] .mobile-misc-tools-container,
+[data-practice-canvas] .excalidraw--view-mode .App-bottom-bar,
+[data-practice-canvas] .App-toolbar__divider,
+[data-practice-canvas] .HintViewer,
+[data-practice-canvas] label:has(> [data-testid="toolbar-lock"]),
+[data-practice-canvas] label:has(> [data-testid="toolbar-hand"]),
+[data-practice-canvas] label:has(> [data-testid="toolbar-line"]),
+[data-practice-canvas] button[aria-label="Add link"] {
+  display: none !important;
+}
+
+/* What the canvas shuts on the change that opens it (offTaskClosed), hidden as well so it never
+   shows for a frame: the context menu, the library and search, the link editor, the stats, and the
+   dialogs, which Excalidraw mounts on the page's body. Error and confirm dialogs stay. */
+[data-practice-canvas] .context-menu,
+[data-practice-canvas] .sidebar,
+[data-practice-canvas] .excalidraw-hyperlinkContainer,
+[data-practice-canvas] .exc-stats,
+.excalidraw-modal-container:has(
+  .HelpDialog,
+  .command-palette-dialog,
+  .ImageExportModal,
+  .ExportDialog,
+  .ttd-dialog,
+  .PasteChartDialog,
+  .ElementLinkDialog
+) {
+  display: none !important;
+}

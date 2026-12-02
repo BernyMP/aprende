@@ -16,6 +16,8 @@ const SceneElement = Schema.Struct({ id: Schema.String, type: Schema.String });
 const decodeScene = Schema.decodeUnknownOption(SceneFile);
 const decodeElement = Schema.decodeUnknownOption(SceneElement);
 
+type Point = readonly [number, number];
+
 interface Element {
   readonly id: string;
   readonly type: string;
@@ -26,6 +28,11 @@ interface Element {
   readonly to: string | null;
   readonly x: number | null;
   readonly y: number | null;
+  readonly width: number | null;
+  readonly height: number | null;
+  readonly angle: number;
+  /** In scene pixels. */
+  readonly points: ReadonlyArray<Point>;
 }
 
 const field = (value: unknown, key: string): unknown =>
@@ -55,10 +62,45 @@ const oneLine = (text: string) => {
   return characters.length > LEARNING_MAX_CANVAS_LABEL_CHARS ? `${kept}…` : kept;
 };
 
+const finite = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+/**
+ * A line's points where Excalidraw draws them, turned by its angle about their middle.
+ * Exact unless curved through three or more points: those turn about the curve, tens of px apart.
+ */
+function readPoints(
+  raw: unknown,
+  x: number | null,
+  y: number | null,
+  angle: number,
+): ReadonlyArray<Point> {
+  const listed = field(raw, "points");
+  if (x === null || y === null || !Array.isArray(listed)) return [];
+  const points = listed.flatMap((point) =>
+    Array.isArray(point) && finite(point[0]) && finite(point[1])
+      ? [[x + point[0], y + point[1]] as const]
+      : [],
+  );
+  const xs = points.map(([px]) => px);
+  const ys = points.map(([, py]) => py);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return points.map(([px, py]) => [
+    (px - cx) * cos - (py - cy) * sin + cx,
+    (px - cx) * sin + (py - cy) * cos + cy,
+  ]);
+}
+
 function readElement(raw: unknown): Element | null {
   const core = decodeElement(raw);
   if (Option.isNone(core) || field(raw, "isDeleted") === true) return null;
   const bound = field(raw, "boundElements");
+  const x = numberField(raw, "x");
+  const y = numberField(raw, "y");
+  const angle = numberField(raw, "angle") ?? 0;
   return {
     ...core.value,
     // `text` is wrapped to the shape's width; `originalText` is what was typed.
@@ -74,13 +116,22 @@ function readElement(raw: unknown): Element | null {
       : [],
     from: stringField(field(raw, "startBinding"), "elementId"),
     to: stringField(field(raw, "endBinding"), "elementId"),
-    x: numberField(raw, "x"),
-    y: numberField(raw, "y"),
+    x,
+    y,
+    width: numberField(raw, "width"),
+    height: numberField(raw, "height"),
+    angle,
+    points: readPoints(raw, x, y, angle),
   };
 }
 
 /** Pixels per starter grid cell. */
 export const CANVAS_CELL_PX = 40;
+/**
+ * Ids of the elements an axes background draws. Starter ids cannot hold a colon, so none can
+ * collide; the summary leaves these out, as they are neither the starter's nor the learner's.
+ */
+export const CANVAS_AXES_ID_PREFIX = "axes:";
 const DEFAULT_CELLS: Readonly<
   Record<Exclude<LearningCanvasElement["kind"], "arrow">, { w: number; h: number }>
 > = {
@@ -136,6 +187,28 @@ const KIND_ORDER = [...new Set(Object.values(KINDS)), OTHER_KIND];
 const plural = (count: number, kind: string) =>
   `${count} ${kind}${count === 1 ? "" : kind.endsWith("x") ? "es" : "s"}`;
 const MOVE_TOLERANCE_PX = CANVAS_CELL_PX / 4;
+
+// What an arrow can join, and how far off a shape's outline an end still counts as on it. A
+// text has none: learners write labels beside arrows.
+const JOINABLE_TYPES = new Set(["rectangle", "ellipse", "diamond", "text"]);
+const JOIN_MARGIN_PX = MOVE_TOLERANCE_PX;
+
+/** Whether a point lies on an element as it is drawn, turned and all, within the margin. */
+function covers(element: Element, [px, py]: Point): boolean {
+  const { x, y, width, height } = element;
+  if (x === null || y === null || width === null || height === null) return false;
+  const margin = element.type === "text" ? 0 : JOIN_MARGIN_PX;
+  const cx = x + width / 2;
+  const cy = y + height / 2;
+  const cos = Math.cos(element.angle);
+  const sin = Math.sin(element.angle);
+  const dx = Math.abs((px - cx) * cos + (py - cy) * sin) / (Math.abs(width) / 2 + margin);
+  const dy = Math.abs((py - cy) * cos - (px - cx) * sin) / (Math.abs(height) / 2 + margin);
+  if (element.type === "ellipse") return dx * dx + dy * dy <= 1;
+  if (element.type === "diamond") return dx + dy <= 1;
+  return dx <= 1 && dy <= 1;
+}
+const area = (element: Element) => Math.abs((element.width ?? 0) * (element.height ?? 0));
 
 // Labels are already one line; quoting them again would cut a long one a second time.
 const quoted = (label: string) => `"${label}"`;
@@ -209,7 +282,36 @@ export function summarizeCanvasScene(
     }
   const labelOf = (element: Element) =>
     element.type === "text" ? element.text : (labels.get(element.id) ?? "");
-  const shown = [...live.values()].filter((element) => !boundTexts.has(element.id));
+  const shown = [...live.values()].filter(
+    (element) => !boundTexts.has(element.id) && !element.id.startsWith(CANVAS_AXES_ID_PREFIX),
+  );
+
+  const joinable = shown.filter((element) => JOINABLE_TYPES.has(element.type));
+  const under = (point: Point | undefined) => {
+    let smallest: Element | null = null;
+    if (point !== undefined)
+      for (const element of joinable)
+        if (covers(element, point) && (smallest === null || area(element) < area(smallest)))
+          smallest = element;
+    return smallest?.id ?? null;
+  };
+  const bindingOf = (id: string | null) =>
+    id !== null && live.has(id) && !boundTexts.has(id) ? id : null;
+  /**
+   * What an arrow joins: its binding, or else the smallest shape or text its end lies on, since
+   * Excalidraw binds only an end near an outline. One drawn wholly on a shape is no loop.
+   */
+  const endsOf = (element: Element) => {
+    if (element.type !== "arrow") return { from: element.from, to: element.to };
+    const boundFrom = bindingOf(element.from);
+    const boundTo = bindingOf(element.to);
+    const from = boundFrom ?? under(element.points[0]);
+    const to = boundTo ?? under(element.points.at(-1));
+    if (from === null || from !== to) return { from, to };
+    const on = live.get(from)!;
+    if (!element.points.every((point) => covers(on, point))) return { from, to };
+    return { from: boundFrom, to: boundTo };
+  };
 
   const refer = (id: string | null) => {
     const target = id === null ? undefined : live.get(id);
@@ -224,8 +326,9 @@ export function summarizeCanvasScene(
       element.type === "arrow" ||
       (element.type === "line" && (element.from !== null || element.to !== null));
     if (!joins) return named(kind, label);
-    const loop = element.from !== null && element.from === element.to && live.has(element.from);
-    return joined(kind, refer(element.from), loop ? "itself" : refer(element.to), label);
+    const { from, to } = endsOf(element);
+    const loop = from !== null && from === to && live.has(from);
+    return joined(kind, refer(from), loop ? "itself" : refer(to), label);
   };
 
   const starterElements = starter.elements ?? [];
@@ -270,7 +373,8 @@ export function summarizeCanvasScene(
       labelOf(element) !== oneLine(original.label ?? "") ||
       element.type !== STARTER_TYPES[original.kind] ||
       (original.kind === "arrow" &&
-        (element.from !== (original.from ?? null) || element.to !== (original.to ?? null)));
+        (endsOf(element).from !== (original.from ?? null) ||
+          endsOf(element).to !== (original.to ?? null)));
     altered ||= changedHere;
     fromStarter.push(
       changedHere ? `${describe(element)} (was ${describeStarter(original)})` : describe(element),

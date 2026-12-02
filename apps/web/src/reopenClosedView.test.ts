@@ -42,6 +42,20 @@ describe("reopenClosedView", () => {
     expect(state.surfaces).toMatchObject([{ id: "file:src/app.ts", revealLine: 18 }]);
   });
 
+  it("restores a practice canvas tab for its problem", () => {
+    const surface = {
+      kind: "practice-canvas",
+      id: "practice-canvas:prob-1",
+      threadId: threadRef.threadId,
+      problemId: "prob-1",
+    } as const;
+    expect(
+      reopenClosedView({ kind: "panel-tab", threadRef, surface }, { workspaceAvailable: true }),
+    ).toBe(true);
+    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
+    expect([state.activeSurfaceId, state.surfaces]).toEqual([surface.id, [surface]]);
+  });
+
   it("does not reopen workspace tabs without an available project", () => {
     const options = { workspaceAvailable: false };
     for (const surface of [
@@ -52,6 +66,12 @@ describe("reopenClosedView", () => {
         relativePath: "src/app.ts",
         revealLine: null,
         revealRequestId: 0,
+      },
+      {
+        kind: "practice-canvas",
+        id: "practice-canvas:prob-1",
+        threadId: threadRef.threadId,
+        problemId: "prob-1",
       },
     ] as const) {
       expect(reopenClosedView({ kind: "panel-tab", threadRef, surface }, options)).toBe(false);

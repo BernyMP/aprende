@@ -9,16 +9,45 @@ import { shouldTypeToFocusComposer } from "../chat/composerFocusRedirect";
 
 const state = vi.hoisted(() => ({
   command: undefined as undefined | ((call: { readonly input: unknown }) => Promise<unknown>),
+  /** Every permission the card reads is refused. */
+  denied: false,
+  readSketch: undefined as undefined | ((file: unknown, unsaved: boolean) => Promise<unknown>),
 }));
+vi.mock(import("@effect/atom-react"), async (original) => {
+  const real = await original();
+  return {
+    ...real,
+    useAtomValue: ((atom: never) => (state.denied ? false : real.useAtomValue(atom))) as never,
+  };
+});
 vi.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: (() => (call: { readonly input: unknown }) => state.command!(call)) as never,
 }));
 
+vi.mock(import("~/assets/assetUrls"), async (original) => ({
+  ...(await original()),
+  useAssetUrls: ((_environmentId: unknown, resources: ReadonlyArray<unknown>) =>
+    resources.map(() => "data:image/png;base64,iVBORw0KGgo=")) as never,
+}));
+// The card loads the drawing's code only to picture it on submit. Whether a sketch is being
+// handed in stays real: the canvas reads it.
+vi.mock(import("./practiceCanvasSketch"), async (original) => ({
+  ...(await original()),
+  flushSketch: async () => true,
+  readSketch: ((file: unknown, unsaved: boolean) => state.readSketch!(file, unsaved)) as never,
+  uploadDrawing: async () => ({ error: "not in this test" }),
+  loadPracticeCanvasScene: async () => ({}) as never,
+}));
+
+import { holdSketchWriter, setSketchSubmitting, sketchSubmitting } from "./practiceCanvasSketch";
 import { ProblemCard } from "./ProblemCard";
+import { offerFirstFocus, withdrawFirstFocus } from "./waitingCardFocus";
 
 function setup() {
   const command = vi.fn(async (_call: { readonly input: unknown }) => ({ _tag: "Success" }));
   state.command = command;
+  state.denied = false;
+  state.readSketch = async () => null;
   return { command };
 }
 
@@ -264,4 +293,147 @@ it.each([
     await expect
       .element(screen.getByRole("group", { name: "Partly there 1 of 2 right." }))
       .toHaveFocus();
+});
+
+const canvasProblem: LearningProblemView = {
+  ...problem,
+  statement: "Draw the request's path from the browser to the database.",
+  match: null,
+  canvas: {
+    background: "grid",
+    elements: [{ id: "browser", kind: "box", label: "Browser", x: 2, y: 2, fixed: true }],
+    sketch: ".aprende/canvas/prob-draw.excalidraw",
+  },
+};
+
+const canvasCard = (view: LearningProblemView) => (
+  <ProblemCard
+    problem={view}
+    threadRef={{ environmentId: EnvironmentId.make("environment"), threadId: problem.threadId }}
+    markdownCwd="/notebook"
+    onNextProblem={undefined}
+  />
+);
+
+it("answers a canvas problem from the canvas, with first focus on Open canvas", async () => {
+  setup();
+  offerFirstFocus(problem.threadId);
+  using _offer = { [Symbol.dispose]: withdrawFirstFocus };
+  await using screen = await render(canvasCard({ ...canvasProblem, id: "draw-open" }));
+
+  await expect.element(screen.getByRole("button", { name: "Open canvas" })).toHaveFocus();
+  await expect.element(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
+  await expect.element(screen.getByRole("button", { name: "Give up" })).toBeVisible();
+  expect(screen.container.querySelector("textarea")).toBeNull();
+
+  // Submit reads the sketch as saved, not edits still waiting to be written, with the canvas
+  // view only until the result is known.
+  let answer = (_sketch: null) => {};
+  const read = new Promise<null>((resolve) => (answer = resolve));
+  const readSketch = vi.fn((_file: unknown, _unsaved: boolean) => read);
+  state.readSketch = readSketch;
+  const sketch = {
+    environmentId: EnvironmentId.make("environment"),
+    cwd: "/notebook",
+    relativePath: canvasProblem.canvas!.sketch,
+  };
+  await userEvent.click(screen.getByRole("button", { name: "Submit" }));
+  await vi.waitFor(() => expect(readSketch).toHaveBeenCalledWith(sketch, false));
+  expect(sketchSubmitting(sketch)).toBe(true);
+  // With nothing drawn yet, Submit says so in the card, hands nothing in and lets the canvas edit.
+  answer(null);
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Open the canvas and draw your answer first.");
+  expect(sketchSubmitting(sketch)).toBe(false);
+  expect(state.command).not.toHaveBeenCalled();
+});
+
+it("refuses to hand in a drawing too large to save, and gives up with the one last saved", async () => {
+  const { command } = setup();
+  await using screen = await render(canvasCard({ ...canvasProblem, id: "draw-large" }));
+  const sketch = {
+    environmentId: EnvironmentId.make("environment"),
+    cwd: "/notebook",
+    relativePath: canvasProblem.canvas!.sketch,
+  };
+  // The open canvas shows a drawing over the size it can save.
+  const marked: Array<boolean> = [];
+  using _canvas = {
+    [Symbol.dispose]: holdSketchWriter(sketch, () => {
+      marked.push(sketchSubmitting(sketch));
+      return false;
+    }),
+  };
+
+  await userEvent.click(screen.getByRole("button", { name: "Submit" }));
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent(
+      "Your drawing is too large to hand in. Undo or erase some of it, then submit again.",
+    );
+  // Never view only, and nothing handed in.
+  expect(marked).toEqual([false]);
+  expect(sketchSubmitting(sketch)).toBe(false);
+  expect(command).not.toHaveBeenCalled();
+
+  // Giving up hands in what the file holds. Once it is in, the canvas stays view only: the
+  // problem's new state can arrive after the reply.
+  await userEvent.click(screen.getByRole("button", { name: "Give up" }));
+  await vi.waitFor(() =>
+    expect(command).toHaveBeenCalledWith({
+      environmentId: "environment",
+      input: { threadId: problem.threadId, problemId: "draw-large", gaveUp: true },
+    }),
+  );
+  using _settled = { [Symbol.dispose]: () => setSketchSubmitting(sketch, false) };
+  await expect.element(screen.getByRole("button", { name: "Give up" })).toBeEnabled();
+  expect(sketchSubmitting(sketch)).toBe(true);
+});
+
+it("keeps the canvas closed without write access, and gives up without a folder", async () => {
+  setup();
+  state.denied = true;
+  await using screen = await render(
+    <ProblemCard
+      problem={{ ...canvasProblem, id: "draw-denied" }}
+      threadRef={{ environmentId: EnvironmentId.make("environment"), threadId: problem.threadId }}
+      markdownCwd={undefined}
+      onNextProblem={undefined}
+    />,
+  );
+  await expect.element(screen.getByRole("button", { name: "Open canvas" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Give up" }));
+  await vi.waitFor(() =>
+    expect(state.command).toHaveBeenCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ gaveUp: true }) }),
+    ),
+  );
+});
+
+it("shows a handed-in drawing as a picture, not a canvas", async () => {
+  setup();
+  await using screen = await render(
+    canvasCard({
+      ...canvasProblem,
+      id: "draw-done",
+      status: "concluded",
+      attempt: {
+        gaveUp: false,
+        submittedAt: "2026-12-01T00:01:00.000Z",
+        drawing: {
+          type: "image",
+          id: "drawing-1",
+          name: "drawing.png",
+          mimeType: "image/png",
+          sizeBytes: 8,
+        },
+      },
+      conclusion: { outcome: "solved", verdict: "The path is right.", retest: false } as never,
+    }),
+  );
+
+  await expect.element(screen.getByRole("img", { name: "Your drawing" })).toBeVisible();
+  expect(screen.container.querySelector("canvas")).toBeNull();
+  await expect.element(screen.getByRole("button", { name: "Open canvas" })).not.toBeInTheDocument();
 });

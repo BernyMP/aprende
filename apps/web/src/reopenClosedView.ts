@@ -48,7 +48,9 @@ export function reopenClosedView(
   const surface = view.surface;
   if (
     !options.workspaceAvailable &&
-    (surface.kind === "files" || (surface.kind === "file" && !surface.attachment))
+    (surface.kind === "files" ||
+      surface.kind === "practice-canvas" ||
+      (surface.kind === "file" && !surface.attachment))
   )
     return false;
   switch (surface.kind) {
@@ -61,6 +63,9 @@ export function reopenClosedView(
       break;
     case "practice-terminal":
       panels.openPracticeTerminal(ref, surface);
+      break;
+    case "practice-canvas":
+      panels.openPracticeCanvas(ref, surface);
       break;
     default:
       panels.open(ref, surface.kind);

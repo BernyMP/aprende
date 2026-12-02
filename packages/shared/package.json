@@ -267,6 +267,10 @@
       "types": "./src/canvasScene.ts",
       "import": "./src/canvasScene.ts"
     },
+    "./canvasStarter": {
+      "types": "./src/canvasStarter.ts",
+      "import": "./src/canvasStarter.ts"
+    },
     "./chatList": {
       "types": "./src/chatList.ts",
       "import": "./src/chatList.ts"

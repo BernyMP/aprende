@@ -52,6 +52,12 @@ describe("closedViewStore", () => {
       threadRef: refA,
       surface: { kind: "practice-terminal", id: "practice-terminal:p", threadId: "t", folder: "f" },
     },
+    {
+      id: "bad",
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: { kind: "practice-canvas", id: "practice-canvas:p", threadId: "t", problemId: "q" },
+    },
   ])("discards incomplete saved views %j while retaining valid history", async (entry) => {
     const id = useClosedViewStore.getState().remember(files(refA));
     const { storage, name } = useClosedViewStore.persist.getOptions();
@@ -83,6 +89,16 @@ describe("closedViewStore", () => {
         folder: "practice/two-sum-prob-1",
       },
     });
+    const canvasId = store.remember({
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: {
+        id: "practice-canvas:prob-2",
+        kind: "practice-canvas",
+        threadId: ThreadId.make("a"),
+        problemId: "prob-2",
+      },
+    });
     const publicId = store.remember(files(refA));
     const lessonId = store.remember({
       kind: "panel-tab",
@@ -107,6 +123,7 @@ describe("closedViewStore", () => {
     expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual([
       lessonId,
       publicId,
+      canvasId,
       terminalId,
       sideChatId,
     ]);
