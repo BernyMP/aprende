@@ -1,9 +1,11 @@
 import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/models";
 import {
   isListedThreadLineage,
+  type LearnerGoalKind,
   type LearningLessonTopic,
   type LearningOutlineOp,
   type LearningOutlineTopic,
+  type LearningTopicReview,
   type LearningTopicStatus,
 } from "@aprende/contracts";
 
@@ -200,4 +202,65 @@ export function notebookLessons(
     }),
   );
   return { lessons, topicOfLesson, startedTopicIds };
+}
+
+export const GOAL_KIND_LABEL: Record<LearnerGoalKind, string> = {
+  understanding: "Deep understanding",
+  exam: "Preparing for an exam",
+  skill: "A skill to use",
+  gist: "The gist",
+};
+
+/** How a topic's recorded ideas stand for review; null when no lesson recorded any. */
+export type TopicFreshness = "fresh" | "fading" | "due" | "untested";
+
+export const TOPIC_FRESHNESS_LABEL: Record<TopicFreshness, string> = {
+  due: "Review due",
+  fading: "Fading",
+  untested: "Not reviewed yet",
+  fresh: "Fresh",
+};
+
+export function topicFreshness(review: LearningTopicReview | undefined): TopicFreshness | null {
+  if (review === undefined || review.propositions === 0) return null;
+  if (review.due > 0) return "due";
+  if (review.fading > 0) return "fading";
+  return review.untested === review.propositions ? "untested" : "fresh";
+}
+
+/** The header's review count, in topics; null when nothing needs one. */
+export function reviewSummary(reviews: ReadonlyArray<LearningTopicReview>): string | null {
+  const states = reviews.map(topicFreshness);
+  const due = states.filter((state) => state === "due").length;
+  const fading = states.filter((state) => state === "fading").length;
+  const parts = [
+    ...(due > 0 ? [`${due} ${due === 1 ? "topic" : "topics"} due`] : []),
+    ...(fading > 0 ? [`${fading} fading`] : []),
+  ];
+  return parts.length === 0 ? null : parts.join(" · ");
+}
+
+const dayNumber = (date: string) => {
+  const [year, month, day] = date.split("-").map(Number);
+  return Date.UTC(year!, month! - 1, day!) / 86_400_000;
+};
+
+/** The learner's calendar day, YYYY-MM-DD. */
+export const localDay = (date: Date) =>
+  [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map((part) => String(part).padStart(2, "0"))
+    .join("-");
+
+export type ExamState =
+  | { readonly kind: "upcoming"; readonly daysLeft: number }
+  | { readonly kind: "today" }
+  | { readonly kind: "passed" };
+
+export function examState(examDate: string, today: string): ExamState {
+  const daysLeft = dayNumber(examDate) - dayNumber(today);
+  return daysLeft > 0
+    ? { kind: "upcoming", daysLeft }
+    : daysLeft === 0
+      ? { kind: "today" }
+      : { kind: "passed" };
 }

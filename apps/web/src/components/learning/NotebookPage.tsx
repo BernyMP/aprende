@@ -9,6 +9,7 @@ import {
   NEW_NOTEBOOK_TITLE,
   type ProjectId,
 } from "@aprende/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import {
   ChevronRightIcon,
@@ -55,13 +56,20 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import {
+  TOPIC_FRESHNESS_LABEL,
   TOPIC_PROGRESS_LABEL,
+  localDay,
   neighborPlacement,
   notebookLessons,
   notebookNextStep,
+  reviewSummary,
+  topicFreshness,
   topicProgress,
+  type TopicFreshness,
   type TopicProgress,
 } from "./notebook.logic";
+import { NotebookGoalStrip } from "./NotebookGoal";
+import { useNowMinute } from "~/hooks/useNowMinute";
 import { OutlineProposalCard } from "./OutlineProposalCard";
 import { reportNotebookResult, useNotebook } from "./useNotebook";
 import { useStartLesson } from "./useStartLesson";
@@ -79,6 +87,14 @@ const PROGRESS_ICON_CLASS: Record<TopicProgress, string> = {
   inProgress: "text-primary [&>circle:last-child]:fill-primary [&>circle:last-child]:[r:3.5]",
   learned: "fill-primary text-primary [&>path]:fill-none [&>path]:stroke-primary-foreground",
   known: "text-muted-foreground",
+};
+
+// Due draws the eye; fading reads as plain ink; the rest stay quiet.
+const FRESHNESS_CLASS: Record<TopicFreshness, string> = {
+  due: "text-primary",
+  fading: "text-foreground",
+  untested: "text-muted-foreground",
+  fresh: "text-muted-foreground",
 };
 
 const NO_TOPIC = "none";
@@ -152,6 +168,11 @@ function NotebookBody(props: {
     label: "file the lesson under a topic",
     reportFailure: false,
   });
+  const setNotebookGoal = useAtomCommand(serverEnvironment.setNotebookGoal, {
+    label: "save the notebook's goal",
+    reportFailure: false,
+  });
+  const canSetGoal = useAtomValue(serverEnvironment.setNotebookGoal.permissionAtom(environmentId));
   const [starting, setStarting] = useState(false);
 
   const { lessons, topicOfLesson, startedTopicIds } = notebookLessons(useThreadShells(), {
@@ -208,6 +229,8 @@ function NotebookBody(props: {
     known: topics.filter((topic) => topic.status === "known").length,
   };
   const remaining = topics.length - counts.learned - counts.known;
+  const reviewOf = new Map(notebook.topicReviews.map((review) => [review.topicId, review]));
+  const reviews = reviewSummary(notebook.topicReviews);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -219,6 +242,7 @@ function NotebookBody(props: {
                 `${counts.learned} learned`,
                 ...(counts.known > 0 ? [`${counts.known} known`] : []),
                 `${remaining} to go`,
+                ...(reviews === null ? [] : [reviews]),
               ].join(" · ")}
         </span>
         {step.kind === "resume" ? (
@@ -251,6 +275,16 @@ function NotebookBody(props: {
           </Button>
         )}
       </div>
+      <LiveNotebookGoal
+        goal={notebook.goal}
+        canEdit={canSetGoal}
+        onSave={async (patch) =>
+          reportNotebookResult(
+            await setNotebookGoal({ environmentId, input: { projectId: project.id, ...patch } }),
+            "Could not save the goal",
+          )
+        }
+      />
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-4 sm:px-6">
           {notebook.proposal !== null ? (
@@ -275,6 +309,7 @@ function NotebookBody(props: {
                   environmentId={environmentId}
                   topic={topic}
                   progress={topicProgress(topic, startedTopicIds)}
+                  freshness={topicFreshness(reviewOf.get(topic.id))}
                   latestLesson={latestLessonOf(topic.id)}
                   canMoveUp={neighborPlacement(topics, topic.id, "up") !== undefined}
                   canMoveDown={neighborPlacement(topics, topic.id, "down") !== undefined}
@@ -299,6 +334,12 @@ function NotebookBody(props: {
   );
 }
 
+/** The goal strip on the learner's current day, so days left stay true past midnight. */
+function LiveNotebookGoal(props: Omit<Parameters<typeof NotebookGoalStrip>[0], "today">) {
+  const nowMinute = useNowMinute();
+  return <NotebookGoalStrip {...props} today={localDay(new Date(`${nowMinute}Z`))} />;
+}
+
 const TOPIC_ROW_CLASS =
   "-mx-2 flex min-w-0 flex-1 gap-3 rounded-md px-2 py-3 text-start outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64";
 
@@ -307,6 +348,7 @@ export function TopicRow(props: {
   readonly environmentId: EnvironmentId;
   readonly topic: LearningOutlineTopic;
   readonly progress: TopicProgress;
+  readonly freshness: TopicFreshness | null;
   /** The lesson the row returns to; without one, the row starts a lesson. */
   readonly latestLesson: EnvironmentThreadShell | undefined;
   readonly canMoveUp: boolean;
@@ -356,6 +398,11 @@ export function TopicRow(props: {
         {topic.summary ? <span className="text-muted-foreground">{topic.summary}</span> : null}
         {topic.status === "known" ? (
           <span className="text-muted-foreground text-xs">Known, not checked by a lesson yet</span>
+        ) : null}
+        {props.freshness !== null ? (
+          <span className={`text-xs ${FRESHNESS_CLASS[props.freshness]}`}>
+            {TOPIC_FRESHNESS_LABEL[props.freshness]}
+          </span>
         ) : null}
       </span>
     </>

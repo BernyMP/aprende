@@ -5,6 +5,7 @@ import { ThreadId } from "@aprende/contracts";
 
 import {
   describeOutlineOp,
+  examState,
   listedQuickQuestions,
   NEW_NOTEBOOK_MESSAGE,
   neighborPlacement,
@@ -13,6 +14,8 @@ import {
   notebookLessons,
   notebookNextStep,
   notebookToResume,
+  reviewSummary,
+  topicFreshness,
 } from "./notebook.logic";
 
 const topic = (id: string, status: "todo" | "learned" | "known" = "todo") => ({
@@ -191,5 +194,57 @@ describe("newNotebookOpening", () => {
     for (const blank of [undefined, "", "  \n "]) {
       expect(newNotebookOpening(blank)).toBe(NEW_NOTEBOOK_MESSAGE);
     }
+  });
+});
+
+describe("topicFreshness", () => {
+  const review = (counts: { due?: number; fading?: number; untested?: number }) => ({
+    topicId: "a",
+    propositions: 4,
+    due: 0,
+    fading: 0,
+    untested: 0,
+    ...counts,
+  });
+  it.each([
+    ["due", review({ due: 1, fading: 2, untested: 1 })],
+    ["fading", review({ fading: 1, untested: 3 })],
+    ["untested", review({ untested: 4 })],
+    // One idea held well is enough to call the topic fresh until the rest fall due.
+    ["fresh", review({ untested: 3 })],
+    ["fresh", review({})],
+  ] as const)("is %s", (freshness, topicReview) => {
+    expect(topicFreshness(topicReview)).toBe(freshness);
+  });
+
+  it("says nothing for a topic with no recorded ideas", () => {
+    expect(topicFreshness(undefined)).toBeNull();
+    expect(topicFreshness({ ...review({}), propositions: 0 })).toBeNull();
+  });
+
+  it("counts topics, not ideas, for the header", () => {
+    expect(
+      reviewSummary([
+        review({ due: 3 }),
+        { ...review({ due: 1 }), topicId: "b" },
+        { ...review({ fading: 2 }), topicId: "c" },
+        { ...review({}), topicId: "d" },
+      ]),
+    ).toBe("2 topics due · 1 fading");
+    expect(reviewSummary([review({ due: 1 })])).toBe("1 topic due");
+    expect(reviewSummary([review({})])).toBeNull();
+  });
+});
+
+describe("examState", () => {
+  it.each([
+    ["2026-12-18", { kind: "upcoming", daysLeft: 17 }],
+    ["2026-12-02", { kind: "upcoming", daysLeft: 1 }],
+    ["2026-12-01", { kind: "today" }],
+    ["2026-11-30", { kind: "passed" }],
+    // Across a daylight-saving change the count is still whole days.
+    ["2027-04-01", { kind: "upcoming", daysLeft: 121 }],
+  ] as const)("for an exam on %s", (examDate, state) => {
+    expect(examState(examDate, "2026-12-01")).toEqual(state);
   });
 });

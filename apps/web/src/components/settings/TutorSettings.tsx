@@ -28,6 +28,7 @@ import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { getProviderStatusMessage } from "../chat/ProviderStatusBanner";
+import { GOAL_KIND_LABEL } from "../learning/notebook.logic";
 import { ManagedControl } from "../ManagedPolicy";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
@@ -54,12 +55,7 @@ const CHOICES: {
   goalKind: {
     title: "What you're after",
     description: "Shapes the path. The tutor still checks your understanding either way.",
-    labels: {
-      understanding: "Deep understanding",
-      exam: "Preparing for an exam",
-      skill: "A skill to use",
-      gist: "The gist",
-    },
+    labels: GOAL_KIND_LABEL,
   },
   returnCadence: {
     title: "How often you study",
