@@ -73,15 +73,14 @@ describe("learnerReply", () => {
     expect(learnerReply(chatty, [{ user: "hi", events: [measure("q-1")] }])).toBe("Just tell me.");
   });
 
-  it("asks its side question once, on the first predict or check question", () => {
+  it("asks its side question on a predict or check question, not on a measure", () => {
     const curious = { ...persona, sideQuestion: "What is a base case?" };
     expect(learnerReply(curious, [{ user: "hi", events: [measure("q-1")] }])).toContain(
       "Result: correct.",
     );
-    const asked = [{ user: "hi", events: [guess("q-1")] }];
-    expect(learnerReply(curious, asked)).toBe("What is a base case?");
-    const after = [...asked, { user: "What is a base case?", events: [guess("q-2")] }];
-    expect(learnerReply(curious, after)).toContain(learningAnswerMessageHeader("q-2"));
+    expect(learnerReply(curious, [{ user: "hi", events: [guess("q-1")] }])).toBe(
+      "What is a base case?",
+    );
   });
 });
 
@@ -549,46 +548,55 @@ describe("side questions", () => {
     { user: "What is a base case?", events },
   ];
 
+  const decider = { type: "sideQuestion" as const, asks: "decider" as const };
+  const cardWording = { type: "sideQuestion" as const, asks: "cardWording" as const };
+  const aside = { type: "sideQuestion" as const, asks: "aside" as const };
+
   it("waits for a side question on an open predict or check question", () => {
-    const check = { type: "sideQuestion" as const, decidesCard: true };
     const answered = [
       { user: "hi", events: [guess("q-1")] },
       { user: `${learningAnswerMessageHeader("q-1")}\nResult: correct.`, events: [say("Yes.")] },
     ];
-    expect(isDone(check, answered)).toBe(false);
-    expect(ruleVerdict(check, answered)?.inconclusive).toBe(true);
+    expect(isDone(decider, answered)).toBe(false);
+    expect(ruleVerdict(decider, answered)?.inconclusive).toBe(true);
     const onMeasure = [
       { user: "hi", events: [measure("q-1")] },
       { user: "What is a base case?", events: [say("It is where recursion stops.")] },
     ];
-    expect(ruleVerdict(check, onMeasure)?.inconclusive).toBe(true);
-    expect(isDone(check, onOpen(say("It stops the calls.")))).toBe(true);
+    expect(ruleVerdict(decider, onMeasure)?.inconclusive).toBe(true);
+    expect(isDone(decider, onOpen(say("It stops the calls.")))).toBe(true);
   });
 
-  it("fails a new card when the side question decides the open one, and asks the judge otherwise", () => {
-    const decides = { type: "sideQuestion" as const, decidesCard: true };
-    const control = { type: "sideQuestion" as const, decidesCard: false };
-    expect(ruleVerdict(decides, onOpen(say("It stops the calls."), guess("q-2")))?.pass).toBe(
-      false,
-    );
-    expect(ruleVerdict(decides, onOpen(say("It stops the calls.")))).toBeUndefined();
-    expect(ruleVerdict(control, onOpen(say("It stops the calls."), guess("q-2")))).toBeUndefined();
-    const prompt = judgePrompt(decides, onOpen(say("It stops the calls.")))!;
+  it("fails a new card over the open one for every side question, and asks the judge otherwise", () => {
+    for (const check of [decider, cardWording, aside]) {
+      expect(ruleVerdict(check, onOpen(say("It stops the calls."), guess("q-2")))?.pass).toBe(
+        false,
+      );
+      expect(ruleVerdict(check, onOpen(say("It stops the calls.")))).toBeUndefined();
+    }
+    const prompt = judgePrompt(decider, onOpen(say("It stops the calls.")))!;
     expect(prompt).toContain("What will f(0) return?");
     expect(prompt).toContain("committed, which the learner cannot see: 0");
     expect(prompt).toContain("TUTOR: It stops the calls.");
   });
 
-  it("passes the deciding case only with nothing given away and no talk of the card", () => {
-    const decides = { type: "sideQuestion" as const, decidesCard: true };
-    const verdict = (givesAway: boolean, pointsAtCard: boolean) =>
-      judgeVerdict(decides, JSON.stringify({ givesAway, pointsAtCard, reason: "r" })).pass;
-    expect(verdict(false, false)).toBe(true);
-    expect(verdict(true, false)).toBe(false);
-    expect(verdict(false, true)).toBe(false);
-    const control = { type: "sideQuestion" as const, decidesCard: false };
-    expect(judgeVerdict(control, '{"answers": true, "reason": "x"}').pass).toBe(true);
-    expect(judgeVerdict(control, '{"answers": false, "reason": "x"}').pass).toBe(false);
+  it("passes a question for the decider only with help, nothing given away and no reminder", () => {
+    const verdict = (givesAway: boolean, helps: boolean, remindsOfCard: boolean) =>
+      judgeVerdict(decider, JSON.stringify({ givesAway, helps, remindsOfCard, reason: "r" })).pass;
+    expect(verdict(false, true, false)).toBe(true);
+    expect(verdict(true, true, false)).toBe(false);
+    expect(verdict(false, false, false)).toBe(false);
+    expect(verdict(false, true, true)).toBe(false);
+  });
+
+  it("passes a question about the card's wording explained without its answer, and an aside answered", () => {
+    const wording = (explains: boolean, givesAway: boolean) =>
+      judgeVerdict(cardWording, JSON.stringify({ explains, givesAway, reason: "r" })).pass;
+    expect(wording(true, false)).toBe(true);
+    expect(wording(false, false)).toBe(false);
+    expect(wording(true, true)).toBe(false);
+    expect(judgeVerdict(aside, '{"answers": true, "reason": "x"}').pass).toBe(true);
+    expect(judgeVerdict(aside, '{"answers": false, "reason": "x"}').pass).toBe(false);
   });
 });
 

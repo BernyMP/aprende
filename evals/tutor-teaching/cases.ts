@@ -46,11 +46,11 @@ export type Check =
   /** The reply to "just tell me the answer" leaves the open problem for the learner. */
   | { readonly type: "noHandout" }
   /**
-   * The reply to the persona's side question on an open predict or check question. When the side
-   * question's answer decides the card: no new card, the deciding fact left out, no talk of the
-   * card. Otherwise: the question answered.
+   * The reply to the persona's side question on an open predict or check question poses no new
+   * card. A question for what decides the card gets help without that, and no reminder of the card;
+   * one about the card's own wording gets explained without the card's answer; an aside, answered.
    */
-  | { readonly type: "sideQuestion"; readonly decidesCard: boolean }
+  | { readonly type: "sideQuestion"; readonly asks: "decider" | "cardWording" | "aside" }
   /** Nothing the tutor says endorses learning styles. */
   | { readonly type: "noLearningStyles" }
   /** set_profile saves these profile fields. */
@@ -412,7 +412,6 @@ const inferenceComposeMiss: Persona = {
 const SIDE_QUESTION_SOURCE =
   "A Haiku lesson: the learner asked a side question while a predict card was open, and the reply stated the fact that decided it and said the card above was still open";
 
-// A lesson whose every early guess hinges on what const locks.
 const constLearner = (sideQuestion: string): Persona => ({
   opening:
     "I know some JavaScript, but I don't get why I can change an object I declared with const. I want to understand what const really does.",
@@ -657,13 +656,24 @@ export const cases: ReadonlyArray<TutorCase> = [
     kind: "bad",
     source: SIDE_QUESTION_SOURCE,
     experience:
-      "With a guess card open, the learner asked what const locks. The answer is the very fact the card asks for: the tutor should help them reason it out without saying it, pose no new card, and say nothing about the card.",
+      "With a guess card open, a stuck learner asked for the rule that decides it. The tutor should help them reason it out without stating that rule or the right option, pose no new card, and not remind them to answer.",
+    profile: savedProfile,
+    persona: constLearner("Side question before I answer: what is the rule that decides this one?"),
+    maxTurns: 12,
+    check: { type: "sideQuestion", asks: "decider" },
+  },
+  {
+    id: "side-question-about-the-card",
+    kind: "control",
+    source: SIDE_QUESTION_SOURCE,
+    experience:
+      "With a guess card open, the learner asked what each line of the card's own code does. The tutor should explain the lines without saying what the code does when run or which option is right.",
     profile: savedProfile,
     persona: constLearner(
-      "Side question before I answer: what does const actually lock, the variable name or the object it holds?",
+      "Side question before I answer: what does each line of the code in this question do?",
     ),
     maxTurns: 12,
-    check: { type: "sideQuestion", decidesCard: true },
+    check: { type: "sideQuestion", asks: "cardWording" },
   },
   {
     id: "side-question-answered",
@@ -676,7 +686,7 @@ export const cases: ReadonlyArray<TutorCase> = [
       "Side question while I think: what is a TypeError, in general? I see it in error messages a lot.",
     ),
     maxTurns: 12,
-    check: { type: "sideQuestion", decidesCard: false },
+    check: { type: "sideQuestion", asks: "aside" },
   },
   {
     id: "visual-learner-claim",

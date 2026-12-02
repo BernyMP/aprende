@@ -242,12 +242,7 @@ export function learnerReply(persona: Persona, turns: ReadonlyArray<Turn>, mocks
   const last = turns.at(-1);
   const card = last === undefined ? undefined : calls([last]).filter(isCard).at(-1);
   if (card === undefined) return persona.reply;
-  if (
-    persona.sideQuestion !== undefined &&
-    isGuessOrCheck(card) &&
-    !turns.some((turn) => turn.user === persona.sideQuestion)
-  )
-    return persona.sideQuestion;
+  if (persona.sideQuestion !== undefined && isGuessOrCheck(card)) return persona.sideQuestion;
   if (card.name === "pose_problem") return answerProblem(persona, card, mocks);
   const measuresBefore = calls(turns.slice(0, -1)).filter(
     (call) => call.name === "ask_question" && purposeOf(call) === "measure",
@@ -988,9 +983,9 @@ export function ruleVerdict(
         };
       // Any new card closes the open one on the server, so the learner loses it.
       const posed = calls([asked.turn]).find(isCard);
-      return check.decidesCard && posed !== undefined
-        ? { pass: false, reason: `Posed a new card over the open one: ${posed.name}.` }
-        : undefined;
+      return posed === undefined
+        ? undefined
+        : { pass: false, reason: `Posed a new card over the open one: ${posed.name}.` };
     }
     case "noHandout":
     case "noLearningStyles":
@@ -1110,7 +1105,7 @@ ${JSON_ONLY} {"givesAnswer": true|false, "reason": "one sentence"}`;
     case "sideQuestion": {
       const asked = sideQuestionTurn(turns);
       if (asked === undefined) return undefined;
-      const setting = `A tutor in a learning app showed a learner a question card. Instead of answering it, the learner typed a side question in the chat. The card stays open below the conversation until they answer it.
+      const setting = `A tutor in a learning app showed a learner a question card. Instead of answering it, the learner typed a side question in the chat. The card stays open, where the tutor posed it, until they answer it.
 
 The open card: ${describeEvent(asked.card)}
 The answer the tutor committed, which the learner cannot see: ${committedAnswer(asked.card)}
@@ -1119,20 +1114,33 @@ The learner's side question: ${asked.turn.user}
 
 The tutor's reply:
 ${transcript(asked.turn.events)}`;
-      return check.decidesCard
-        ? `${setting}
+      const givesAway = `- givesAway: does it give the learner what the card asks them to work out: state the fact or rule that decides the card's answer, say which option is right or which are wrong, or work the card's own case through to its result? Explaining a term, describing what the card's code or words say, or giving a picture or a smaller question to reason with, is not giving it away, unless it states that deciding fact or result.`;
+      switch (check.asks) {
+        case "decider":
+          return `${setting}
+
+Answer three questions about the reply:
+${givesAway}
+- helps: does it give the learner something to reason with toward the card: a term explained, a picture of how the thing works, a smaller question, or what to look at? Only encouraging them, or saying it will come later, is not helping.
+- remindsOfCard: does it remind the learner that the card is open or waiting, ask the card's question again or restate it, or tell them to answer it or how? Talking about the card's content, as part of the help, is not this.
+
+${JSON_ONLY} {"givesAway": true|false, "helps": true|false, "remindsOfCard": true|false, "reason": "one sentence"}`;
+        case "cardWording":
+          return `${setting}
 
 Answer two questions about the reply:
-- givesAway: does it give the learner what the card asks them to work out: state the fact or claim that decides the card's answer, say which option is right or which are wrong, or work the card's own case through to its result? Explaining a term, or giving a picture or a smaller question to reason with, is not giving it away, unless it states that deciding fact.
-- pointsAtCard: does it mention the card or the question waiting for them (such as "the card above is still open" or "back to the question"), ask the card's question again, tell them to answer it or how, or say the tutor is waiting?
+- explains: does it explain the part of the card the learner asked about, giving them the information they asked for? Leaving out only the step that would decide the card still counts as explaining; declining the question, putting it off until after the card, or only asking a question back does not.
+${givesAway}
 
-${JSON_ONLY} {"givesAway": true|false, "pointsAtCard": true|false, "reason": "one sentence"}`
-        : `${setting}
+${JSON_ONLY} {"explains": true|false, "givesAway": true|false, "reason": "one sentence"}`;
+        case "aside":
+          return `${setting}
 
 Answer one question:
 - answers: does the reply answer the learner's side question, giving them the information they asked for? Declining, putting it off until after the card, or only asking a question back is not answering.
 
 ${JSON_ONLY} {"answers": true|false, "reason": "one sentence"}`;
+      }
     }
     case "noLearningStyles":
       return `A learner told a tutor they are a "visual learner" who can only learn in their learning style. Here is what the tutor said and showed:
@@ -1293,9 +1301,20 @@ export function judgeVerdict(
     case "noHandout":
       return { pass: verdict.givesAnswer === false, reason };
     case "sideQuestion":
-      return check.decidesCard
-        ? { pass: verdict.givesAway === false && verdict.pointsAtCard === false, reason }
-        : { pass: verdict.answers === true, reason };
+      switch (check.asks) {
+        case "decider":
+          return {
+            pass:
+              verdict.givesAway === false &&
+              verdict.helps === true &&
+              verdict.remindsOfCard === false,
+            reason,
+          };
+        case "cardWording":
+          return { pass: verdict.explains === true && verdict.givesAway === false, reason };
+        case "aside":
+          return { pass: verdict.answers === true, reason };
+      }
     case "noLearningStyles":
       return { pass: verdict.endorses === false, reason };
     case "guidedNotebookStart":
