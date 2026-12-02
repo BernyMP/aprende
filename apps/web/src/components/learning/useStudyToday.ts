@@ -7,6 +7,7 @@ import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 
+import { studyTodayCounts } from "./knowledge.logic";
 import { studyTodayStorageKey } from "./studyTodayCache";
 
 const LastKnown = Schema.NullOr(LearningStudyToday);
@@ -36,16 +37,10 @@ export function useStudyToday(environmentId: EnvironmentId | null): LearningStud
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- saves the latest answer to browser storage for the next first paint
   useEffect(() => {
     if (answer !== null)
-      writeLocalStorageValue(
-        storageKey,
-        { ...answer, notebooks: answer.notebooks.map((entry) => ({ ...entry, batch: [] })) },
-        null,
-        LastKnown,
-      );
+      writeLocalStorageValue(storageKey, studyTodayCounts(answer), null, LastKnown);
   }, [storageKey, answer]);
   if (environmentId === null) return null;
-  // A failed refresh keeps the answer it had; only a first read that fails shows nothing.
-  return (
-    answer ?? (query.error !== null ? null : readLocalStorageValue(storageKey, null, LastKnown))
-  );
+  // The stand-in holds through a failed read too: it can start nothing, and dropping it would
+  // shift Home once when a connection attempt fails and again when it settles.
+  return answer ?? readLocalStorageValue(storageKey, null, LastKnown);
 }

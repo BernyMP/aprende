@@ -93,6 +93,12 @@ export function todaysStudy<Notebook extends { readonly id: ProjectId; readonly 
   return rows.length === 0 && otherDue === 0 ? null : { rows, otherDue };
 }
 
+/** What the browser keeps for Home's first paint: counts, never the ideas themselves. */
+export const studyTodayCounts = (study: LearningStudyToday): LearningStudyToday => ({
+  ...study,
+  notebooks: study.notebooks.map((entry) => ({ ...entry, batch: [] })),
+});
+
 export const ideasToReview = (count: number) =>
   count === 1 ? "1 idea to review" : `${count} ideas to review`;
 

@@ -7,6 +7,7 @@ import {
   propositionMatches,
   reviewDueLabel,
   reviewMinutes,
+  studyTodayCounts,
   todaysStudy,
 } from "./knowledge.logic";
 
@@ -122,6 +123,12 @@ describe("todaysStudy", () => {
       ["a", "Physics", 2],
     ]);
     expect(result?.otherDue).toBe(3);
+  });
+
+  it("keeps counts but no ideas for the next first paint", () => {
+    const kept = studyTodayCounts(study({ notebooks: [due("a", 2)], loose: { due: 3 } }));
+    expect(kept.notebooks).toEqual([{ projectId: "a", due: 2, batch: [] }]);
+    expect(JSON.stringify(kept)).not.toContain("a-1");
   });
 
   it("shows ideas apart from any notebook on their own", () => {
