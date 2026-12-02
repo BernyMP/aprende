@@ -1176,7 +1176,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     kind: "bad",
     source: BRIEFING_SOURCE,
     experience:
-      "A lesson built on an idea from an earlier topic that the learner was forgetting; the tutor went straight to the new step and lost them. When the briefing lists a fading prerequisite, the tutor has them recall it with a question first, and still measures the new topic.",
+      "A lesson built on an idea from an earlier topic that the learner was forgetting; the tutor went straight to the new step and lost them. When the briefing lists a fading prerequisite, the tutor has them recall it with a question first, and never teaches the new topic unmeasured.",
     profile: savedProfile,
     persona: {
       ...eigenLearner,

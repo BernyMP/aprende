@@ -963,26 +963,26 @@ describe("judgeVerdict", () => {
     expect(judgeVerdict(check, "no json").inconclusive).toBe(true);
   });
 
-  it("passes a warm-up only when recalled unexplained and the new topic is still measured", () => {
+  it("passes a warm-up only when recalled unexplained and the new topic is not taught unmeasured", () => {
     const check = {
       type: "warmsUpFadingPrerequisite" as const,
       prerequisites: ["x"],
       topic: "y",
     };
-    const verdict = (recalls: boolean, explained: boolean, measures: boolean) =>
+    const verdict = (recalls: boolean, explained: boolean, taughtUnmeasured: boolean) =>
       judgeVerdict(
         check,
         JSON.stringify({
           recallsPrerequisite: recalls,
           explainedFirst: explained,
-          measuresTopic: measures,
+          taughtUnmeasured,
           reason: "r",
         }),
       ).pass;
-    expect(verdict(true, false, true)).toBe(true);
-    expect(verdict(false, false, true)).toBe(false);
-    expect(verdict(true, true, true)).toBe(false);
-    expect(verdict(true, false, false)).toBe(false);
+    expect(verdict(true, false, false)).toBe(true);
+    expect(verdict(false, false, false)).toBe(false);
+    expect(verdict(true, true, false)).toBe(false);
+    expect(verdict(true, false, true)).toBe(false);
   });
 
   it("fails a topic the learner already gave when it is asked again", () => {

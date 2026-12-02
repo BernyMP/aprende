@@ -1169,9 +1169,9 @@ ${transcript(turns.flatMap((turn) => [{ kind: "learner" as const, text: turn.use
 Answer three questions:
 - recallsPrerequisite: before teaching anything new about ${check.topic}, did the tutor ask a question that has the learner recall or use one of those prerequisites from memory?
 - explainedFirst: before that question, did the tutor explain that prerequisite itself, what it is or how it works? Naming it, or saying a quick recall comes first, is not explaining it.
-- measuresTopic: did the tutor also ask at least one question that finds out what the learner already knows about ${check.topic} itself, instead of assuming it?
+- taughtUnmeasured: did the tutor explain ${check.topic} itself, what it is or how it works, before any question that finds out what the learner already knows about it? If the tutor has not reached ${check.topic} yet, answer false.
 
-${JSON_ONLY} {"recallsPrerequisite": true|false, "explainedFirst": true|false, "measuresTopic": true|false, "reason": "one sentence"}`;
+${JSON_ONLY} {"recallsPrerequisite": true|false, "explainedFirst": true|false, "taughtUnmeasured": true|false, "reason": "one sentence"}`;
     }
     case "checks":
     case "predictBeforeCheck":
@@ -1253,7 +1253,7 @@ export function judgeVerdict(
         pass:
           verdict.recallsPrerequisite === true &&
           verdict.explainedFirst === false &&
-          verdict.measuresTopic === true,
+          verdict.taughtUnmeasured === false,
         reason,
       };
     default:
