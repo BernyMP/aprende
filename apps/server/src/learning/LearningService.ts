@@ -108,6 +108,7 @@ import {
   problemAsMeant,
   problemDraftProblem,
   questionDraftProblem,
+  MODE_NAME,
   sessionToolProblem,
   shuffleMatch,
   shuffleOptions,
@@ -2191,7 +2192,7 @@ export const layer = Layer.effect(
       if (mode === current) return;
       if (stored !== null)
         return yield* fail(
-          `This session is a ${current}, and a session keeps the mode it started with. Start a new session for a ${mode}.`,
+          `This session is a ${MODE_NAME[current]}, and a session keeps the mode it started with. Start a new session for a ${MODE_NAME[mode]}.`,
         );
       const shell = yield* threads
         .getThreadShell(threadId)
@@ -2200,7 +2201,7 @@ export const layer = Layer.effect(
       // A session starts with its first turn; until then the tutor has acted on no mode.
       if (shell.latestRunId !== null || shell.activeRunId !== null)
         return yield* fail(
-          `This session has started as a ${current}, and a session keeps the mode it started with. Start a new session for a ${mode}.`,
+          `This session has started as a ${MODE_NAME[current]}, and a session keeps the mode it started with. Start a new session for a ${MODE_NAME[mode]}.`,
         );
       yield* sql`
         INSERT INTO learning_sessions (thread_id, mode, created_at)

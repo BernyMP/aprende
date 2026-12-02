@@ -133,7 +133,9 @@ function planNodeIdProblem(
     : `planNodeId "${planNodeId}" is not a node of the current plan.`;
 }
 
-const MODE_NAME: Record<Exclude<LearningSessionMode, "lesson">, string> = {
+/** A session mode as a sentence names it. */
+export const MODE_NAME: Record<LearningSessionMode, string> = {
+  lesson: "lesson",
   drill: "drill",
   teachback: "teach-back",
 };

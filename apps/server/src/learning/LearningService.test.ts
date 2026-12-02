@@ -3166,7 +3166,10 @@ it.effect("chooses a session's mode once, before its first turn, and never chang
       const changed = yield* learning
         .setSessionMode({ threadId, mode: "teachback" })
         .pipe(Effect.flip);
-      assert.include(changed.message, "This session is a drill");
+      assert.equal(
+        changed.message,
+        "This session is a drill, and a session keeps the mode it started with. Start a new session for a teach-back.",
+      );
       // A drill never measures, so it is not left in the measuring phase.
       assert.equal((yield* learning.getThreadState(threadId)).phase, "teach");
 
