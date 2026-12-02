@@ -143,7 +143,7 @@ interface Section {
 /** The lines in order, cut where the next would pass the cap, counting the entries left out. */
 function render(first: string, sections: ReadonlyArray<Section>): string {
   const total = sections.reduce((sum, section) => sum + section.entries.length, 0);
-  let text = first.slice(0, MAX_SUMMARY_CHARS);
+  let text = first;
   let used = 0;
   for (const { heading, entries, inline } of sections)
     for (const [index, entry] of entries.entries()) {

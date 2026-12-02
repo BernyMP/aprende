@@ -209,7 +209,8 @@ describe("summarizeCanvasScene", () => {
       y: Number(entry.y) - CANVAS_CELL_PX / 4 + 1,
     }));
     expect(summarize(nudged).changed).toBe(false);
-    for (const x of [null, "40", Number.NaN])
+    // A scene file can hold `1e999`, which parses to Infinity.
+    for (const x of [null, "40", Number.NaN, Number.POSITIVE_INFINITY])
       expect(summarize(edit("client", (entry) => ({ ...entry, x }))).changed).toBe(false);
     expect(summarizeCanvasScene(scene([]), { elements: [] })).toEqual({
       text: "The drawing is empty.",

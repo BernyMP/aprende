@@ -515,7 +515,8 @@ describe("problemDraftProblem", () => {
       {
         ...base,
         canvas: canvas([
-          { ...box("idle", 20, 22), w: 4, h: 2 },
+          // A box is 4 by 2 cells unless it says otherwise.
+          box("idle", 20, 22),
           { id: "tick", kind: "arrow", from: "idle", to: "idle" },
         ]),
       },
