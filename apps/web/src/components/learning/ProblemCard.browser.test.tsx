@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   command: undefined as undefined | ((call: { readonly input: unknown }) => Promise<unknown>),
   /** Every permission the card reads is refused. */
   denied: false,
+  readSketch: undefined as undefined | ((file: unknown, unsaved: boolean) => Promise<unknown>),
 }));
 vi.mock(import("@effect/atom-react"), async (original) => {
   const real = await original();
@@ -28,15 +29,17 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
   useAssetUrls: ((_environmentId: unknown, resources: ReadonlyArray<unknown>) =>
     resources.map(() => "data:image/png;base64,iVBORw0KGgo=")) as never,
 }));
-// The card loads the drawing's code only to picture it on submit.
-vi.mock(import("./practiceCanvasSketch"), () => ({
+// The card loads the drawing's code only to picture it on submit. Whether a sketch is being
+// handed in stays real: the canvas reads it.
+vi.mock(import("./practiceCanvasSketch"), async (original) => ({
+  ...(await original()),
   flushSketch: async () => true,
-  readSketch: async () => null,
+  readSketch: ((file: unknown, unsaved: boolean) => state.readSketch!(file, unsaved)) as never,
   uploadDrawing: async () => ({ error: "not in this test" }),
   loadPracticeCanvasScene: async () => ({}) as never,
-  setSketchSubmitting: () => {},
 }));
 
+import { sketchSubmitting } from "./practiceCanvasSketch";
 import { ProblemCard } from "./ProblemCard";
 import { offerFirstFocus, withdrawFirstFocus } from "./waitingCardFocus";
 
@@ -44,6 +47,7 @@ function setup() {
   const command = vi.fn(async (_call: { readonly input: unknown }) => ({ _tag: "Success" }));
   state.command = command;
   state.denied = false;
+  state.readSketch = async () => null;
   return { command };
 }
 
@@ -322,11 +326,26 @@ it("answers a canvas problem from the canvas, with first focus on Open canvas", 
   await expect.element(screen.getByRole("button", { name: "Give up" })).toBeVisible();
   expect(screen.container.querySelector("textarea")).toBeNull();
 
-  // With nothing drawn yet, Submit says so in the card and hands nothing in.
+  // Submit reads the sketch as saved, not edits still waiting to be written, with the canvas
+  // view only until the result is known.
+  let answer = (_sketch: null) => {};
+  const read = new Promise<null>((resolve) => (answer = resolve));
+  const readSketch = vi.fn((_file: unknown, _unsaved: boolean) => read);
+  state.readSketch = readSketch;
+  const sketch = {
+    environmentId: EnvironmentId.make("environment"),
+    cwd: "/notebook",
+    relativePath: canvasProblem.canvas!.sketch,
+  };
   await userEvent.click(screen.getByRole("button", { name: "Submit" }));
+  await vi.waitFor(() => expect(readSketch).toHaveBeenCalledWith(sketch, false));
+  expect(sketchSubmitting(sketch)).toBe(true);
+  // With nothing drawn yet, Submit says so in the card, hands nothing in and lets the canvas edit.
+  answer(null);
   await expect
     .element(screen.getByRole("alert"))
     .toHaveTextContent("Open the canvas and draw your answer first.");
+  expect(sketchSubmitting(sketch)).toBe(false);
   expect(state.command).not.toHaveBeenCalled();
 });
 

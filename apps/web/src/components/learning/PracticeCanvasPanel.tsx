@@ -412,7 +412,6 @@ function Drawing(props: {
         aria-roledescription="canvas"
         data-practice-canvas
         className="relative min-h-0 flex-1"
-        onDragOverCapture={blockFileDrop}
         onDropCapture={blockFileDrop}
         onKeyDownCapture={blockHiddenShortcut}
         onContextMenuCapture={blockContextMenu}

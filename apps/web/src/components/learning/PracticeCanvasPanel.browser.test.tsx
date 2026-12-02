@@ -5,7 +5,7 @@ import { summarizeCanvasScene } from "@aprende/shared/canvasScene";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { fakeTimers, render } from "../../../test/render";
+import { fakeTimers, render, stubGlobal } from "../../../test/render";
 
 const h = vi.hoisted(() => ({
   sketch: null as null | { contents: string },
@@ -83,6 +83,7 @@ interface App {
     readonly showHyperlinkPopup: unknown;
     readonly errorMessage: unknown;
     readonly cursorButton: string;
+    readonly viewModeEnabled: boolean;
     readonly selectedElementsAreBeingDragged: boolean;
   };
   readonly scene: { readonly getNonDeletedElements: () => ReadonlyArray<SceneElement> };
@@ -171,6 +172,8 @@ async function mount(status = "open", sketch: string | null = null) {
   };
 }
 
+const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+
 const arrowEnds = (arrow: SceneElement | undefined) =>
   arrow?.points?.map(([x, y]) => [Math.round(arrow.x + x), Math.round(arrow.y + y)]);
 
@@ -195,10 +198,20 @@ it("saves text still being typed when the page hides and when the canvas closes"
   });
   document.activeElement!.dispatchEvent(save);
   expect(save.defaultPrevented).toBe(true);
-  window.dispatchEvent(new Event("pagehide"));
+  {
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    using _shown = {
+      [Symbol.dispose]: () => void Reflect.deleteProperty(document, "visibilityState"),
+    };
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
   expect(h.saves.at(-1)).toContain("my answer?");
 
-  await userEvent.keyboard(" in words");
+  await userEvent.keyboard(" in");
+  window.dispatchEvent(new Event("pagehide"));
+  expect(h.saves.at(-1)).toContain("my answer? in");
+
+  await userEvent.keyboard(" words");
   await canvasPanel.screen.unmount();
   expect(h.saves.at(-1)).toContain("my answer? in words");
 });
@@ -241,6 +254,13 @@ it("puts back a dragged fixed box and the starter arrow it dragged along", async
   expect(arrowEnds(canvasPanel.find("ab"))).toEqual(starterArrow);
   const saved = canvasPanel.lastSaved().elements.find((entry) => entry.id === "ab");
   expect(arrowEnds(saved)).toEqual(starterArrow);
+
+  // Putting it back is no step to undo: undoing the drag, then the delete, brings the box back.
+  canvasPanel.focus();
+  await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+  await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+  await vi.waitFor(() => expect(canvasPanel.app.scene.getNonDeletedElements()).toHaveLength(7));
+  expect(canvasPanel.find("a")).toMatchObject({ x: 40, y: 40 });
 });
 
 it("saves a long drag of a fixed box with the box put back, and puts it back when it ends", async () => {
@@ -313,6 +333,7 @@ it("saves nothing while the drawing is handed in or being handed in", async () =
   setSketchSubmitting(sketch, true);
   using _done = { [Symbol.dispose]: () => setSketchSubmitting(sketch, false) };
   await expect.element(page.getByText("Sending your drawing…")).toBeVisible();
+  expect(canvasPanel.app.state.viewModeEnabled).toBe(true);
   expect(h.saves).toHaveLength(opened + 1);
   await canvasPanel.hover(300, 560);
   await canvasPanel.drag([480, 80], [480, 380]);
@@ -328,7 +349,21 @@ it("saves nothing while the drawing is handed in or being handed in", async () =
 it("keeps Excalidraw's chrome, a dropped file and an oversize save away from the drawing", async () => {
   await using canvasPanel = await mount();
   const opened = h.saves.length;
+  const { container } = canvasPanel.screen;
+  // The file menu, the library and help are drawn, then hidden by the canvas's stylesheet.
+  for (const chrome of [".main-menu-trigger", ".sidebar-trigger", ".help-icon"]) {
+    const node = container.querySelector(chrome);
+    expect(node, chrome).not.toBeNull();
+    expect(getComputedStyle(node!).display, chrome).toBe("none");
+  }
+  expect(container.querySelector('[data-testid="toolbar-image"]')).toBeNull();
+  const openFile = vi.fn(async () => []);
+  using _picker = stubGlobal("showOpenFilePicker", openFile);
+  using pick = vi.spyOn(HTMLInputElement.prototype, "click");
   canvasPanel.focus();
+  await userEvent.keyboard(`{${mod}>}o{/${mod}}`);
+  expect(openFile).not.toHaveBeenCalled();
+  expect(pick).not.toHaveBeenCalled();
   await userEvent.keyboard("?k");
   expect(canvasPanel.app.state.openDialog).toBeNull();
   expect(canvasPanel.app.state.activeTool.type).toBe("selection");
@@ -339,14 +374,14 @@ it("keeps Excalidraw's chrome, a dropped file and an oversize save away from the
     clientX: 500,
     clientY: 400,
   });
-  canvasPanel.screen.container.querySelector("canvas.interactive")!.dispatchEvent(menu);
+  container.querySelector("canvas.interactive")!.dispatchEvent(menu);
   expect(menu.defaultPrevented).toBe(true);
   expect(canvasPanel.app.state.contextMenu).toBeNull();
 
   const transfer = new DataTransfer();
   transfer.items.add(new File(["{}"], "other.excalidraw", { type: "application/json" }));
   const drop = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer });
-  canvasPanel.screen.container.querySelector("canvas.interactive")!.dispatchEvent(drop);
+  container.querySelector("canvas.interactive")!.dispatchEvent(drop);
   expect(drop.defaultPrevented).toBe(true);
 
   // Over 1 MiB of text: refused, with the file as last saved kept.
