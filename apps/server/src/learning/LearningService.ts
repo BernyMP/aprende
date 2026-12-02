@@ -1928,6 +1928,11 @@ export const layer = Layer.effect(
               ),
               Stream.mapEffect(() => getNotebook(projectId)),
             ),
+          ).pipe(
+            // A change that reaches every notebook leaves most of them as they were.
+            Stream.map((view) => ({ view, encoded: JSON.stringify(view) })),
+            Stream.changesWith((previous, next) => previous.encoded === next.encoded),
+            Stream.map(({ view }) => view),
           );
         }),
       );

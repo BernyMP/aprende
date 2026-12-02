@@ -2007,7 +2007,8 @@ it.effect("keeps a goal per notebook, changes only what a patch names, and clear
         { projectId: ProjectId.make("chemistry") },
         { goalText: "Read papers" },
       );
-      // An exam date moves the review of ideas other notebooks share, so they hear of it too.
+      // An exam date moves the review of ideas other notebooks share, so they hear of it; one whose
+      // view stays the same sends nothing.
       const chemistryShown = yield* Deferred.make<void>();
       const chemistry = yield* learning.subscribeNotebook(ProjectId.make("chemistry")).pipe(
         Stream.tap(() => Deferred.succeed(chemistryShown, undefined)),
@@ -2017,9 +2018,16 @@ it.effect("keeps a goal per notebook, changes only what a patch names, and clear
       );
       yield* Deferred.await(chemistryShown);
       yield* learning.setNotebookGoal({ projectId: algebra }, { examDate: "2027-01-08" });
-      assert.lengthOf(yield* Fiber.join(chemistry), 2);
+      yield* learning.setNotebookGoal(
+        { projectId: ProjectId.make("chemistry") },
+        { goalText: "Read chemistry papers" },
+      );
+      assert.deepEqual(
+        (yield* Fiber.join(chemistry)).map((view) => view.goal),
+        [{ goalText: "Read papers" }, { goalText: "Read chemistry papers" }],
+      );
       assert.deepEqual(yield* goalOf("algebra"), { ...saved, examDate: "2027-01-08" });
-      assert.deepEqual(yield* goalOf("chemistry"), { goalText: "Read papers" });
+      assert.deepEqual(yield* goalOf("chemistry"), { goalText: "Read chemistry papers" });
 
       // The notebook's goal kind replaces the profile's in its sessions only.
       const profile = yield* learning.updateProfile({ goalKind: "understanding" });
