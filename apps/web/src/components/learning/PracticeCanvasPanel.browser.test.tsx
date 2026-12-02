@@ -758,6 +758,14 @@ it("keeps Excalidraw's chrome and an oversize save away from the drawing", async
   // The canvas tells a hand-in it holds work it could not save; giving up sends the file, and
   // says what was left out.
   expect(writeSketch(sketch)).toBe(false);
+  // Undone, the drawing fits again and can be handed in; redone, it does not.
+  canvasPanel.focus();
+  await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+  await expect.element(page.getByText(/too large to save/)).not.toBeInTheDocument();
+  expect(writeSketch(sketch)).toBe(true);
+  await userEvent.keyboard(`{${mod}>}{Shift>}z{/Shift}{/${mod}}`);
+  await expect.element(page.getByText(/too large to save/)).toBeVisible();
+  expect(writeSketch(sketch)).toBe(false);
   setSketchSubmitting(sketch, true);
   using _sent = { [Symbol.dispose]: () => setSketchSubmitting(sketch, false) };
   await expect
@@ -773,6 +781,12 @@ it("keeps Excalidraw's chrome and an oversize save away from the drawing", async
         "View only: you gave up on this problem. What was too large to save was not handed in.",
       ),
     )
+    .toBeVisible();
+  // A skip hands nothing in.
+  h.problem = { ...(h.problem as object), status: "skipped", attempt: null };
+  await canvasPanel.rerender();
+  await expect
+    .element(page.getByText("View only: this problem was skipped.", { exact: true }))
     .toBeVisible();
 });
 
@@ -1165,8 +1179,18 @@ it("lets nothing dropped onto the canvas land", async () => {
     interactive.dispatchEvent(drop);
     expect(drop.defaultPrevented, name).toBe(true);
   }
+  // Nor onto the text editor: the drawing would be replaced by the file.
+  canvasPanel.focus();
+  await userEvent.keyboard("t");
+  await canvasPanel.click(600, 500);
+  await vi.waitFor(() => expect(canvasPanel.app.state.editingTextElement).not.toBeNull());
+  document
+    .querySelector("textarea.excalidraw-wysiwyg")!
+    .dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: scene }));
+  await userEvent.keyboard("{Escape}");
   // Something drawn after, so a drop still being read has had its time to land.
   const starter = canvasPanel.lastSaved().elements.map((element) => element.id);
+  expect(starter).toEqual(expect.arrayContaining(["a", "b", "ab"]));
   canvasPanel.focus();
   await userEvent.keyboard("r");
   await userEvent.dragAndDrop(interactive, interactive, {

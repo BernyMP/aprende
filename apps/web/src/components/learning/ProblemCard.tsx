@@ -450,7 +450,8 @@ function OpenProblem(props: {
     }
     setCanvasError(null);
     setPending(true);
-    // The canvas stays view only until the result is known; after that, as the problem stands.
+    // The canvas stays view only from here until the result is known, and after a success: the
+    // reply can arrive before the problem's new state does.
     if (sketch !== null) setSketchSubmitting(sketch, true);
     const problemText = await (
       sketch === null
@@ -464,7 +465,7 @@ function OpenProblem(props: {
           })
     ).catch(() => "Your drawing was not sent. Submit it again.");
     setPending(false);
-    if (sketch !== null) setSketchSubmitting(sketch, false);
+    if (problemText !== null && sketch !== null) setSketchSubmitting(sketch, false);
     setCanvasError(problemText);
   };
 

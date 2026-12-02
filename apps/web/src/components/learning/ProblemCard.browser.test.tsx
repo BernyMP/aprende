@@ -39,7 +39,7 @@ vi.mock(import("./practiceCanvasSketch"), async (original) => ({
   loadPracticeCanvasScene: async () => ({}) as never,
 }));
 
-import { holdSketchWriter, sketchSubmitting } from "./practiceCanvasSketch";
+import { holdSketchWriter, setSketchSubmitting, sketchSubmitting } from "./practiceCanvasSketch";
 import { ProblemCard } from "./ProblemCard";
 import { offerFirstFocus, withdrawFirstFocus } from "./waitingCardFocus";
 
@@ -377,7 +377,8 @@ it("refuses to hand in a drawing too large to save, and gives up with the one la
   expect(sketchSubmitting(sketch)).toBe(false);
   expect(command).not.toHaveBeenCalled();
 
-  // Giving up hands in what the file holds; once that settles the canvas follows the problem.
+  // Giving up hands in what the file holds. Once it is in, the canvas stays view only: the
+  // problem's new state can arrive after the reply.
   await userEvent.click(screen.getByRole("button", { name: "Give up" }));
   await vi.waitFor(() =>
     expect(command).toHaveBeenCalledWith({
@@ -385,7 +386,9 @@ it("refuses to hand in a drawing too large to save, and gives up with the one la
       input: { threadId: problem.threadId, problemId: "draw-large", gaveUp: true },
     }),
   );
-  await vi.waitFor(() => expect(sketchSubmitting(sketch)).toBe(false));
+  using _settled = { [Symbol.dispose]: () => setSketchSubmitting(sketch, false) };
+  await expect.element(screen.getByRole("button", { name: "Give up" })).toBeEnabled();
+  expect(sketchSubmitting(sketch)).toBe(true);
 });
 
 it("keeps the canvas closed without write access, and gives up without a folder", async () => {

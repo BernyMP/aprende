@@ -65,7 +65,10 @@ const oneLine = (text: string) => {
 const finite = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
-/** A line's points where Excalidraw draws them: turned by its angle about their middle. */
+/**
+ * A line's points where Excalidraw draws them, turned by its angle about their middle.
+ * Exact unless curved through three or more points: those turn about the curve, tens of px apart.
+ */
 function readPoints(
   raw: unknown,
   x: number | null,

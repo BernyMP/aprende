@@ -82,12 +82,20 @@ export default function PracticeCanvasPanel(props: {
   );
 }
 
+interface ViewOnly {
+  readonly text: string;
+  /** Whether a drawing went in with it; a skip hands nothing in. */
+  readonly handedIn: boolean;
+}
+
 /** Why the drawing can no longer change, or null while the problem is open. */
-function viewOnlyNotice(problem: LearningProblemView): string | null {
+function viewOnlyNotice(problem: LearningProblemView): ViewOnly | null {
   if (problem.status === "open") return null;
-  if (problem.status === "skipped") return "View only: this problem was skipped.";
-  if (problem.attempt?.gaveUp === true) return "View only: you gave up on this problem.";
-  return "View only: this drawing was handed in.";
+  if (problem.status === "skipped")
+    return { text: "View only: this problem was skipped.", handedIn: false };
+  if (problem.attempt?.gaveUp === true)
+    return { text: "View only: you gave up on this problem.", handedIn: true };
+  return { text: "View only: this drawing was handed in.", handedIn: true };
 }
 
 function Notice(props: { readonly children: string }) {
@@ -132,7 +140,7 @@ function saveSketch(file: SketchFile, contents: string) {
 function CanvasEditor(props: {
   readonly file: SketchFile;
   readonly canvas: LearningProblemCanvasView;
-  readonly viewOnly: string | null;
+  readonly viewOnly: ViewOnly | null;
 }) {
   const { file } = props;
   const [opened, setOpened] = useState<OpenedSketch | { readonly error: string } | null>(null);
@@ -284,7 +292,7 @@ interface KeptScene {
 function Drawing(props: {
   readonly file: SketchFile;
   readonly opened: OpenedSketch;
-  readonly viewOnly: string | null;
+  readonly viewOnly: ViewOnly | null;
   readonly submitting: boolean;
   readonly saveFailed: boolean;
   readonly grid: boolean;
@@ -465,9 +473,10 @@ function Drawing(props: {
   const notice =
     props.viewOnly !== null
       ? {
-          text: tooLarge
-            ? `${props.viewOnly} What was too large to save was not handed in.`
-            : props.viewOnly,
+          text:
+            tooLarge && props.viewOnly.handedIn
+              ? `${props.viewOnly.text} What was too large to save was not handed in.`
+              : props.viewOnly.text,
           alert: false,
         }
       : props.submitting
