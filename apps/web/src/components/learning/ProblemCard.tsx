@@ -23,6 +23,7 @@ import { Textarea } from "../ui/textarea";
 import { MatchGraded, MatchOpen } from "./MatchProblem";
 import type { MatchPick } from "./ProblemCard.logic";
 import { LabelMarkdown } from "./QuestionCard";
+import { waitingCardProps } from "./waitingCardFocus";
 
 const MODE_LABEL: Record<LearningProblemView["mode"], string> = {
   recall: "Recall",
@@ -431,6 +432,8 @@ function OpenProblem(props: {
   return (
     <form
       className="mt-3 flex flex-col gap-3"
+      // A code workspace has no answer field here, so first focus stays where it was.
+      {...(coding ? {} : waitingCardProps(props.threadRef.threadId))}
       onSubmit={(event) => {
         event.preventDefault();
         void submit(false);

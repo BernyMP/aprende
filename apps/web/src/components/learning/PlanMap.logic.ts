@@ -3,9 +3,11 @@ import type { LearningPlan, LearningPlanNodeMastery } from "@aprende/contracts";
 export const PLAN_START_ID = "plan-map:start";
 
 /** The thread column's width. A wider map scrolls, so a wide plan gets narrower steps first. */
-const FIT_WIDTH = 720;
+const PLAN_COLUMN_WIDTH = 720;
 const ROOMY = { width: 192, height: 52, gap: 20 };
 const COMPACT = { minWidth: 124, height: 68, gap: 12 };
+/** In a narrow budget a step may shrink to this share of it before the map scrolls. */
+const NARROWEST_SHARE = 1 / 4;
 const START_WIDTH = 176;
 const START_HEIGHT = 32;
 /** The room an edge gets beside the nodes of a layer it skips. */
@@ -44,7 +46,10 @@ const slotKey = (slot: Slot) =>
  * Layers by longest path from the starting point, so every edge points down the map. An edge
  * that skips a layer gets a lane in it, which keeps the line off the nodes it passes.
  */
-export function layoutPlan(plan: Pick<LearningPlan, "nodes" | "edges">): {
+export function layoutPlan(
+  plan: Pick<LearningPlan, "nodes" | "edges">,
+  fitWidth = PLAN_COLUMN_WIDTH,
+): {
   readonly nodes: ReadonlyArray<PlacedNode>;
   readonly edges: ReadonlyArray<PlacedEdge>;
   readonly width: number;
@@ -104,7 +109,7 @@ export function layoutPlan(plan: Pick<LearningPlan, "nodes" | "edges">): {
         (row.length - lanesIn(row)) * stepWidth +
           lanesIn(row) * LANE_WIDTH +
           (row.length - 1) * gap <=
-        FIT_WIDTH,
+        fitWidth,
     );
   const compact = !fits(ROOMY.width, ROOMY.gap);
   const gap = compact ? COMPACT.gap : ROOMY.gap;
@@ -112,13 +117,14 @@ export function layoutPlan(plan: Pick<LearningPlan, "nodes" | "edges">): {
   const widestThatFits = Math.min(
     ...steps.map((row) =>
       Math.floor(
-        (FIT_WIDTH - lanesIn(row) * LANE_WIDTH - (row.length - 1) * gap) /
+        (fitWidth - lanesIn(row) * LANE_WIDTH - (row.length - 1) * gap) /
           Math.max(1, row.length - lanesIn(row)),
       ),
     ),
   );
+  const narrowest = Math.min(COMPACT.minWidth, Math.floor(fitWidth * NARROWEST_SHARE));
   const stepWidth = compact
-    ? Math.min(ROOMY.width, Math.max(COMPACT.minWidth, widestThatFits))
+    ? Math.min(ROOMY.width, Math.max(narrowest, widestThatFits))
     : ROOMY.width;
   const widthOf = (slot: Slot) =>
     slot.kind === "lane" ? LANE_WIDTH : slot.id === PLAN_START_ID ? START_WIDTH : stepWidth;

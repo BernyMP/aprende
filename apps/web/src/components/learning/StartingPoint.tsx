@@ -4,11 +4,12 @@ import {
   type LearningStrand,
   type LearningStrandLevel,
 } from "@aprende/contracts";
-import { CircleCheckIcon, CircleDashedIcon, CircleDotIcon } from "lucide-react";
+import { ChevronRightIcon, CircleCheckIcon, CircleDashedIcon, CircleDotIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { OPTION_MARKDOWN_PLUGINS } from "./QuestionCard.logic";
 
 const LEVELS: ReadonlyArray<LearningStrandLevel> = ["solid", "partial", "new"];
@@ -151,5 +152,25 @@ export function StartingPoint(props: { readonly assessment: LearningAssessment }
         </ul>
       </div>
     </section>
+  );
+}
+
+/** The starting point folded away behind one line, for a place where the path comes first. */
+export function StartingPointDisclosure(props: { readonly assessment: LearningAssessment }) {
+  return (
+    <Collapsible>
+      <CollapsibleTrigger className="group flex items-center gap-1.5 rounded-md font-medium text-muted-foreground text-xs uppercase tracking-wide outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+        <ChevronRightIcon
+          aria-hidden
+          className="size-3.5 transition-transform group-data-panel-open:rotate-90"
+        />
+        Where you started
+      </CollapsibleTrigger>
+      <CollapsiblePanel animate={false}>
+        <div className="pt-3">
+          <StartingPoint assessment={props.assessment} />
+        </div>
+      </CollapsiblePanel>
+    </Collapsible>
   );
 }

@@ -9,6 +9,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { OPTION_MARKDOWN_PLUGINS } from "./QuestionCard.logic";
+import { waitingCardProps } from "./waitingCardFocus";
 
 const PURPOSE_LABEL: Record<LearningQuestionView["purpose"], string> = {
   goal: "About your goal",
@@ -104,6 +105,7 @@ function OpenQuestion(props: {
   return (
     <form
       className="mt-3 flex flex-col gap-3"
+      {...waitingCardProps(props.threadRef.threadId)}
       onSubmit={(event) => {
         event.preventDefault();
         void submit(false);

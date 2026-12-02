@@ -17,6 +17,7 @@ import {
   TurnItemId,
   WS_METHODS,
   WsRpcGroup,
+  type LearningThreadState,
   type OrchestrationProjectShell,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2Run,
@@ -187,6 +188,8 @@ export interface FakeThread {
   readonly title: string;
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+  /** Its learning record; without one, the learning subscription stays pending. */
+  readonly learning?: LearningThreadState;
 }
 
 /** A thread of `turns` user prompts, each answered in markdown with a list and inline code. */
@@ -314,6 +317,7 @@ const json = (body: unknown, status = 200) =>
 
 // Keyed by thread id: a live thread subscription's queue, for pushing events to it.
 const threadSubscribers = new Map<string, Queue.Queue<OrchestrationV2ThreadStreamItem>>();
+const learningSubscribers = new Map<string, Queue.Queue<LearningThreadState>>();
 let threads: ReadonlyArray<FakeThread> = [];
 let sequence = 1;
 
@@ -362,6 +366,17 @@ const handlers: Record<string, (input: never) => unknown> = {
         };
       },
     );
+  },
+  [WS_METHODS.learningSubscribeThread]: (input: { readonly threadId: ThreadId }) => {
+    const learning = threads.find((candidate) => candidate.id === input.threadId)?.learning;
+    if (learning === undefined) return Stream.never;
+    return subscribe([learning], (queue) => {
+      learningSubscribers.set(input.threadId, queue);
+      return () => {
+        if (learningSubscribers.get(input.threadId) === queue)
+          learningSubscribers.delete(input.threadId);
+      };
+    });
   },
   [WS_METHODS.subscribeServerConfig]: () =>
     subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig }]),
@@ -442,6 +457,13 @@ export function installFakeEnvironment(fixtures: ReadonlyArray<FakeThread>): Dis
   };
 }
 
+/** Delivers the thread's next learning record, as the server does when the tutor changes it. */
+export async function pushLearning(state: LearningThreadState): Promise<void> {
+  const queue = learningSubscribers.get(state.threadId);
+  if (!queue) throw new Error(`No live learning subscription for ${state.threadId}`);
+  await Effect.runPromise(Queue.offer(queue, state));
+}
+
 type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
 
 /** Whether the app holds a live subscription to the thread, so events reach it. */
@@ -474,4 +496,21 @@ export function runningRun(threadId: ThreadId, id: string, ordinal: number, user
   };
 }
 
-export { userItem };
+/** A completed `learn` tool call that stored a card, as the timeline shows it. */
+export function learningCardItem(
+  threadId: ThreadId,
+  runId: RunId,
+  id: string,
+  ordinal: number,
+  card: { readonly tool: "ask_question"; readonly questionId: string },
+) {
+  return {
+    ...base(threadId, runId, id, ordinal),
+    type: "dynamic_tool",
+    toolName: `mcp__aprende__${card.tool}`,
+    input: {},
+    output: { structuredContent: { questionId: card.questionId }, content: [] },
+  } satisfies OrchestrationV2TurnItem;
+}
+
+export { run, userItem };

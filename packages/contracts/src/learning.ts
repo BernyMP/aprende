@@ -587,6 +587,15 @@ export type LearningSetLessonTopicInput = typeof LearningSetLessonTopicInput.Typ
 export const LearningPhase = Schema.Literals(["measure", "plan", "teach"]);
 export type LearningPhase = typeof LearningPhase.Type;
 
+/** An idea this thread recorded, as it reads now: a merged one as its keeper, a deleted one absent. */
+export const LearningThreadIdea = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: Schema.String,
+  dueAt: IsoDateTime,
+  due: Schema.Boolean,
+});
+export type LearningThreadIdea = typeof LearningThreadIdea.Type;
+
 export const LearningThreadState = Schema.Struct({
   threadId: ThreadId,
   phase: LearningPhase,
@@ -600,6 +609,8 @@ export const LearningThreadState = Schema.Struct({
   topic: Schema.NullOr(LearningOutlineTopic),
   /** Outline changes the tutor proposed in this lesson. */
   proposals: Schema.Array(LearningOutlineProposal),
+  /** Ideas this lesson recorded, in the order it first recorded them. */
+  ideas: Schema.Array(LearningThreadIdea),
 });
 export type LearningThreadState = typeof LearningThreadState.Type;
 
