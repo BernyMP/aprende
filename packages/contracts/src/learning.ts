@@ -791,10 +791,9 @@ const LearningStudyIdea = Schema.Struct({
 });
 
 /**
- * What Home offers today. Each due idea counts once: in the live notebook whose lesson recorded
- * it last, or in `loose` when none did. A notebook's `batch` is the first review session's ideas,
- * the least retained first. `secondsPerIdea` is the learner's median time on a problem.
- * `studiedDays` counts the last 7 days, today included, with an answer or a submitted problem.
+ * What Home offers today. A due idea is in every notebook Home lists (not archived, deleted or for
+ * quick questions) that taught it, else in `loose`; `batch` is least retained first. The pace is
+ * a median per idea, each problem's time split among its targets.
  */
 export const LearningStudyToday = Schema.Struct({
   notebooks: Schema.Array(

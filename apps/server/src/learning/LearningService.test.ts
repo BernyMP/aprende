@@ -82,6 +82,7 @@ const makeLayer = (
     readonly threadProjects?: Readonly<Record<string, string>>;
     readonly scratchProjects?: ReadonlyArray<string>;
     readonly deletedProjects?: ReadonlyArray<string>;
+    readonly archivedProjects?: ReadonlyArray<string>;
     readonly notebook?: { readonly title: string; readonly projectIcon?: unknown };
     readonly projectUpdates?: Ref.Ref<ReadonlyArray<ProjectService.ProjectUpdateInput>>;
     /** Waiting for aprende's Python; succeeds unless given. */
@@ -131,6 +132,10 @@ const makeLayer = (
                 title: options?.notebook?.title ?? "Linear algebra",
                 projectIcon: options?.notebook?.projectIcon ?? null,
                 workspaceRoot: options?.root ?? process.cwd(),
+                archivedAt:
+                  options?.archivedProjects?.includes(id) === true
+                    ? "2026-01-01T00:00:00.000Z"
+                    : null,
               } as never),
         update: (input) =>
           options?.projectUpdates === undefined
@@ -960,6 +965,7 @@ it.effect("keeps search and review to the lesson's notebook, and loses nothing o
       // Deleted outright, so only the recorded notebook is left.
       [thread("gone")]: "algebra",
       [thread("closed")]: "closed",
+      [thread("shelved")]: "shelved",
     };
     yield* Effect.gen(function* () {
       const learning = yield* LearningService.LearningService;
@@ -1003,6 +1009,9 @@ it.effect("keeps search and review to the lesson's notebook, and loses nothing o
       ]);
       const [exponential] = yield* record("closed", [
         { name: "Ecuación exponencial", statement: "La incógnita en el exponente." },
+      ]);
+      const [shelved] = yield* record("shelved", [
+        { name: "Logaritmo", statement: "El exponente que da un número." },
       ]);
       yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
         thread_id: thread("moved"),
@@ -1059,30 +1068,29 @@ it.effect("keeps search and review to the lesson's notebook, and loses nothing o
         ...everyEquation,
         degree,
         discriminant,
+        shelved,
       ]);
 
-      // Home counts each due idea once: a shared one where it was taught last, and ideas from
-      // quick questions or deleted notebooks apart.
+      // Home lists neither quick questions nor archived or deleted notebooks, so their ideas are
+      // apart; a snoozed idea is in none.
       yield* learning.snoozeReview({ propositionIds: [degree!], days: 7 });
       const today = yield* learning.studyToday();
-      const ideasOf = (projectId: string) =>
-        today.notebooks
-          .find((notebook) => notebook.projectId === projectId)
-          ?.batch.map((entry) => entry.id);
-      assert.equal(today.notebooks.length, 2);
-      assert.sameMembers(ideasOf("algebra")!, [discriminant, linear, cubic]);
-      assert.sameMembers(ideasOf("chemistry")!, [chemical, quadratic]);
-      assert.deepEqual(
-        today.notebooks.map((notebook) => notebook.due),
-        today.notebooks.map((notebook) => notebook.batch.length),
+      assert.sameMembers(
+        today.notebooks.map((notebook) => notebook.projectId),
+        ["algebra", "chemistry"],
       );
-      assert.deepEqual(today.loose, { due: 2 });
+      assert.notInclude(
+        today.notebooks.flatMap((notebook) => notebook.batch.map((entry) => entry.id)),
+        degree,
+      );
+      assert.deepEqual(today.loose, { due: 3 });
     }).pipe(
       Effect.provide(
         makeLayer(sent, {
           threadProjects,
           scratchProjects: ["scratch"],
           deletedProjects: ["closed"],
+          archivedProjects: ["shelved"],
         }),
       ),
     );
@@ -1165,6 +1173,30 @@ it.effect("schedules practiced propositions for spaced review from practice outc
       assert.deepEqual(yield* dueIds, []);
       yield* TestClock.adjust("4 days");
       assert.sameMembers(yield* dueIds, [edgeId, orderId]);
+
+      // Home's pace is per idea: each problem's time split among its targets, the two quick
+      // problems above taking none, one left open over 15 minutes ignored.
+      const { questionId } = yield* learning.askQuestion(threadId, measureQuestion);
+      yield* learning.answer({ threadId, questionId, selectedOptions: [0], dontKnow: false });
+      yield* TestClock.adjust("1 day");
+      for (const [minutes, targets] of [
+        [4, [edgeId, orderId]],
+        [6, [edgeId, orderId]],
+        [2, [edgeId]],
+        [20, [edgeId]],
+      ] as const) {
+        const { problemId } = yield* learning.poseProblem(threadId, { ...problemDraft, targets });
+        yield* TestClock.adjust(`${minutes} minutes`);
+        yield* learning.submitSolution({ threadId, problemId, text: "Work.", gaveUp: false });
+        yield* learning.concludeProblem(threadId, {
+          problemId,
+          outcome: "solved",
+          verdict: "Judged.",
+          retest: false,
+        });
+      }
+      // Problems on the first and last days, the answer between them.
+      assert.deepInclude(yield* learning.studyToday(), { secondsPerIdea: 120, studiedDays: 3 });
     }).pipe(Effect.provide(makeLayer(sent)));
   }),
 );

@@ -4,16 +4,23 @@ import type * as DateTime from "effect/DateTime";
 import { calendarDay } from "./notebookGoals.ts";
 
 const FALLBACK_SECONDS = 90;
-const MIN_SECONDS = 30;
+// Recalling one idea and reading the feedback takes longer than this.
+const MIN_SECONDS = 15;
 const MAX_SECONDS = 600;
 const MIN_SAMPLES = 5;
 // A problem open longer than this was left open, not worked on.
 const MAX_WORKING_MS = 15 * 60_000;
 
-/** The learner's median time on a problem, from recent problem durations, in whole seconds. */
-export function secondsPerIdea(durationsMs: ReadonlyArray<number>): number {
-  const working = durationsMs
-    .filter((ms) => ms >= 0 && ms <= MAX_WORKING_MS)
+/**
+ * The learner's median time per idea, in whole seconds, from recent problems: each problem's
+ * time split among the ideas it practices.
+ */
+export function secondsPerIdea(
+  problems: ReadonlyArray<{ readonly durationMs: number; readonly ideas: number }>,
+): number {
+  const working = problems
+    .filter(({ durationMs }) => durationMs >= 0 && durationMs <= MAX_WORKING_MS)
+    .map(({ durationMs, ideas }) => durationMs / Math.max(1, ideas))
     .toSorted((left, right) => left - right);
   if (working.length < MIN_SAMPLES) return FALLBACK_SECONDS;
   const middle = working.length / 2;
@@ -26,14 +33,16 @@ export function secondsPerIdea(durationsMs: ReadonlyArray<number>): number {
 
 /** How many of the last 7 calendar days in `zone`, today included, hold any of `times`. */
 export function studiedDays(
-  times: ReadonlyArray<string>,
+  times: ReadonlyArray<string | null>,
   nowMs: number,
   zone: DateTime.TimeZone,
 ): number {
   const today = calendarDay(nowMs, zone);
   const days = new Set(
     times
-      .map((time) => calendarDay(Date.parse(time), zone))
+      .map((time) => (time === null ? Number.NaN : Date.parse(time)))
+      .filter((ms) => Number.isFinite(ms))
+      .map((ms) => calendarDay(ms, zone))
       .filter((day) => {
         const ago = calendarDaysBetween(day, today);
         return ago >= 0 && ago < 7;
@@ -43,25 +52,26 @@ export function studiedDays(
 }
 
 /**
- * Due ideas grouped by notebook, each counted once: in the live notebook whose lesson recorded it
- * last, or as loose when no live notebook did (quick questions, deleted notebooks). `due` comes in
- * review order, and each batch keeps it.
+ * Due ideas grouped by notebook: an idea is in every listed notebook whose lessons taught it, and
+ * loose when none did (quick questions, archived or deleted notebooks). `due` comes in review
+ * order, and each batch keeps it.
  */
 export function assignDueToNotebooks<
   Idea extends { readonly notebookIds: ReadonlyArray<string | null> },
->(due: ReadonlyArray<Idea>, liveNotebookIds: ReadonlySet<string>, batchSize: number) {
+>(due: ReadonlyArray<Idea>, listedNotebookIds: ReadonlySet<string>, batchSize: number) {
   const byNotebook = new Map<string, { projectId: string; due: number; batch: Array<Idea> }>();
   let loose = 0;
   for (const idea of due) {
-    const notebookId = idea.notebookIds.findLast((id) => id !== null && liveNotebookIds.has(id));
-    if (notebookId == null) {
-      loose += 1;
-      continue;
+    const notebookIds = new Set(
+      idea.notebookIds.filter((id): id is string => id !== null && listedNotebookIds.has(id)),
+    );
+    if (notebookIds.size === 0) loose += 1;
+    for (const notebookId of notebookIds) {
+      const entry = byNotebook.get(notebookId) ?? { projectId: notebookId, due: 0, batch: [] };
+      entry.due += 1;
+      if (entry.batch.length < batchSize) entry.batch.push(idea);
+      byNotebook.set(notebookId, entry);
     }
-    const entry = byNotebook.get(notebookId) ?? { projectId: notebookId, due: 0, batch: [] };
-    entry.due += 1;
-    if (entry.batch.length < batchSize) entry.batch.push(idea);
-    byNotebook.set(notebookId, entry);
   }
   return { notebooks: [...byNotebook.values()], loose };
 }

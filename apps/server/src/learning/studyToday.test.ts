@@ -6,6 +6,9 @@ import { assignDueToNotebooks, secondsPerIdea, studiedDays } from "./studyToday.
 const MINUTE = 60_000;
 
 describe("seconds per idea", () => {
+  const problems = (minutes: ReadonlyArray<number>, ideas = 1) =>
+    minutes.map((value) => ({ durationMs: value * MINUTE, ideas }));
+
   it.each([
     { name: "falls back to 90 s with fewer than 5 problems", minutes: [1, 2, 3, 4], seconds: 90 },
     { name: "takes the median", minutes: [1, 2, 3, 4, 10], seconds: 180 },
@@ -20,10 +23,18 @@ describe("seconds per idea", () => {
       minutes: [2, 2, 2, 2, 20],
       seconds: 90,
     },
-    { name: "is at least 30 s", minutes: [0.1, 0.1, 0.2, 0.2, 0.3], seconds: 30 },
+    { name: "is at least 15 s", minutes: [0.1, 0.1, 0.2, 0.2, 0.2], seconds: 15 },
     { name: "is at most 10 minutes", minutes: [11, 12, 12, 13, 14], seconds: 600 },
   ])("$name", ({ minutes, seconds }) => {
-    expect(secondsPerIdea(minutes.map((value) => value * MINUTE))).toBe(seconds);
+    expect(secondsPerIdea(problems(minutes))).toBe(seconds);
+  });
+
+  it("splits a problem's time among the ideas it practices", () => {
+    expect(secondsPerIdea(problems([8, 8, 8, 10, 12], 4))).toBe(120);
+    // The 15-minute cut applies to the problem, not to each idea's share.
+    expect(secondsPerIdea(problems([16, 16, 16, 16, 16], 4))).toBe(90);
+    // A problem recorded with no targets counts as one idea.
+    expect(secondsPerIdea(problems([1, 1, 1, 1, 1], 0))).toBe(60);
   });
 });
 
@@ -40,6 +51,9 @@ describe("studied days", () => {
       "2026-11-25T10:00:00Z",
       // Eight days back is outside the week.
       "2026-11-24T10:00:00Z",
+      // A value that is not a time is left out, not a failed read.
+      "not a time",
+      null,
     ];
     expect(studiedDays(times, now, DateTime.zoneMakeOffset(0))).toBe(3);
   });
@@ -58,33 +72,30 @@ describe("studied days", () => {
 
 describe("due ideas by notebook", () => {
   const idea = (id: string, notebookIds: ReadonlyArray<string | null>) => ({ id, notebookIds });
-  const live = new Set(["math", "physics"]);
+  const listed = new Set(["math", "physics"]);
 
-  it("counts each due idea once, in the notebook that taught it last", () => {
+  it("puts a due idea in every listed notebook that taught it, and apart when none did", () => {
+    const vectors = idea("vectors", ["math", "physics", "math"]);
     const result = assignDueToNotebooks(
       [
         idea("limits", ["math"]),
-        idea("vectors", ["math", "physics"]),
+        vectors,
         idea("forces", ["physics"]),
         idea("quick", [null]),
-        idea("deleted", ["gone"]),
-        idea("moved", ["gone", "math"]),
+        idea("hidden", ["archived"]),
+        idea("moved", ["archived", "math"]),
       ],
-      live,
+      listed,
       10,
     );
     expect(result).toEqual({
       notebooks: [
         {
           projectId: "math",
-          due: 2,
-          batch: [idea("limits", ["math"]), idea("moved", ["gone", "math"])],
+          due: 3,
+          batch: [idea("limits", ["math"]), vectors, idea("moved", ["archived", "math"])],
         },
-        {
-          projectId: "physics",
-          due: 2,
-          batch: [idea("vectors", ["math", "physics"]), idea("forces", ["physics"])],
-        },
+        { projectId: "physics", due: 2, batch: [vectors, idea("forces", ["physics"])] },
       ],
       loose: 2,
     });
@@ -92,7 +103,7 @@ describe("due ideas by notebook", () => {
 
   it("keeps the order given in a batch of at most the batch size", () => {
     const due = ["a", "b", "c"].map((id) => idea(id, ["math"]));
-    expect(assignDueToNotebooks(due, live, 2).notebooks).toEqual([
+    expect(assignDueToNotebooks(due, listed, 2).notebooks).toEqual([
       { projectId: "math", due: 3, batch: due.slice(0, 2) },
     ]);
   });

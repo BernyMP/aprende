@@ -1136,7 +1136,7 @@ export const layer = Layer.effect(
         SELECT s.proposition_id, s.thread_id, COALESCE(t.project_id, s.project_id) AS project_id
         FROM learning_proposition_sources s
         LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id
-        ORDER BY s.created_at, s.rowid
+        ORDER BY s.created_at
       `;
       const byProposition = Map.groupBy(sources, (source) => source.proposition_id);
       return rows.map((row) => {
@@ -1148,16 +1148,22 @@ export const layer = Layer.effect(
       });
     });
 
-    /** Of these notebook ids, the ones that exist: not deleted and not the quick-question project. */
+    /**
+     * Of these notebook ids, the ones that exist: not deleted and not the quick-question project.
+     * With `listedOnHome`, not archived either, as Home lists notebooks.
+     */
     const liveNotebooks = Effect.fn("LearningService.liveNotebooks")(function* (
       notebookIds: ReadonlyArray<string | null>,
+      options?: { readonly listedOnHome?: boolean },
     ) {
       const live = new Set<string>();
       for (const id of new Set(notebookIds)) {
         if (id === null) continue;
         const project = ProjectId.make(id);
+        const found = yield* projects.getById(project);
         if (
-          Option.isSome(yield* projects.getById(project)) &&
+          Option.isSome(found) &&
+          !(options?.listedOnHome === true && found.value.archivedAt != null) &&
           !(yield* managedFolders.isScratchProject(project))
         )
           live.add(id);
@@ -2357,17 +2363,25 @@ export const layer = Layer.effect(
           });
         const assigned = assignDueToNotebooks(
           due,
-          yield* liveNotebooks(due.flatMap((entry) => entry.notebookIds)),
+          yield* liveNotebooks(
+            due.flatMap((entry) => entry.notebookIds),
+            { listedOnHome: true },
+          ),
           LEARNING_REVIEW_BATCH_SIZE,
         );
-        const recentProblems = yield* sql<{ created_at: string; submitted_at: string }>`
-          SELECT created_at, json_extract(attempt_json, '$.submittedAt') AS submitted_at
+        const recentProblems = yield* sql<{
+          created_at: string;
+          submitted_at: string | null;
+          targets: number | null;
+        }>`
+          SELECT created_at, json_extract(attempt_json, '$.submittedAt') AS submitted_at,
+            json_array_length(targets_json) AS targets
           FROM learning_problems WHERE attempt_json IS NOT NULL
           ORDER BY submitted_at DESC LIMIT 50
         `;
         // A day's margin past the week, so every zone's seventh day is read whole.
         const since = DateTime.formatIso(DateTime.makeUnsafe(nowMs - 8 * 24 * 60 * 60 * 1000));
-        const studied = yield* sql<{ at: string }>`
+        const studied = yield* sql<{ at: string | null }>`
           SELECT json_extract(answer_json, '$.answeredAt') AS at FROM learning_questions
           WHERE answer_json IS NOT NULL AND json_extract(answer_json, '$.answeredAt') >= ${since}
           UNION ALL
@@ -2386,7 +2400,13 @@ export const layer = Layer.effect(
           })),
           loose: { due: assigned.loose },
           secondsPerIdea: secondsPerIdea(
-            recentProblems.map((row) => Date.parse(row.submitted_at) - Date.parse(row.created_at)),
+            recentProblems.map((row) => ({
+              durationMs:
+                row.submitted_at === null
+                  ? Number.NaN
+                  : Date.parse(row.submitted_at) - Date.parse(row.created_at),
+              ideas: row.targets ?? 0,
+            })),
           ),
           studiedDays: studiedDays(
             studied.map((row) => row.at),
