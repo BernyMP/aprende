@@ -50,21 +50,27 @@ const isEmptyComposerFocused = (element: Element | null) => {
 };
 
 // The thread just opened whose waiting card may still take first focus. The timeline renders
-// after the thread opens, so the card claims it when it mounts; the learner's first key or
-// click withdraws it, so a card never takes focus from someone already typing.
+// after the thread opens and scrolls to its end after measuring the card, so the card claims it
+// when it resizes or scrolls into view; the learner's first key, click or wheel withdraws it.
 let offeredThreadId: string | null = null;
+
+const LEARNER_ACTIONS = ["keydown", "pointerdown", "wheel"] as const;
+
+const retake = () => {
+  if (offeredThreadId !== null) takeOfferedFocus(offeredThreadId);
+};
 
 const withdraw = () => {
   offeredThreadId = null;
-  window.removeEventListener("keydown", withdraw, true);
-  window.removeEventListener("pointerdown", withdraw, true);
+  for (const type of LEARNER_ACTIONS) window.removeEventListener(type, withdraw, true);
+  window.removeEventListener("scroll", retake, true);
 };
 
 export function offerFirstFocus(threadId: string) {
   withdraw();
   offeredThreadId = threadId;
-  window.addEventListener("keydown", withdraw, true);
-  window.addEventListener("pointerdown", withdraw, true);
+  for (const type of LEARNER_ACTIONS) window.addEventListener(type, withdraw, true);
+  window.addEventListener("scroll", retake, true);
 }
 
 /** Moves first focus from the untouched composer to the thread's waiting card, once. */

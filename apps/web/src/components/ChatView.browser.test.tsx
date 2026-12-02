@@ -10,6 +10,7 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
+import "~/index.css";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
@@ -21,6 +22,7 @@ import {
   learningCardItem,
   pushLearning,
   run,
+  threadWithHistory,
   userItem,
   type FakeDriver,
   type FakeThread,
@@ -72,9 +74,10 @@ it("a new draft does not load its reserved thread before the server lists it", a
   expect(threadRequests).toEqual([]);
 });
 
-/** A lesson whose tutor asked a question, open or already answered. */
-function lessonThread(status: "open" | "answered", name: string = status): FakeThread {
-  const id = ThreadId.make(`lesson-${name}`);
+/** A lesson whose tutor asked a question, open or already answered, after `history` turns. */
+function lessonThread(status: "open" | "answered", name: string = status, history = 0): FakeThread {
+  const before = threadWithHistory(`lesson-${name}`, history);
+  const id = before.id;
   const runId = RunId.make(`lesson-${name}-run`);
   const question: LearningQuestionView = {
     id: "q-1",
@@ -101,10 +104,14 @@ function lessonThread(status: "open" | "answered", name: string = status): FakeT
   return {
     id,
     title: "Graphs",
-    runs: [run(id, runId, 1, `${id}-user`)],
+    runs: [...before.runs, run(id, runId, history + 1, `${id}-user`)],
     items: [
-      userItem(id, runId, `${id}-user`, 0, "Teach me graphs."),
-      learningCardItem(id, runId, `${id}-card`, 1, { tool: "ask_question", questionId: "q-1" }),
+      ...before.items,
+      userItem(id, runId, `${id}-user`, history * 2, "Teach me graphs."),
+      learningCardItem(id, runId, `${id}-card`, history * 2 + 1, {
+        tool: "ask_question",
+        questionId: "q-1",
+      }),
     ],
     learning: {
       threadId: id,
@@ -124,6 +131,7 @@ function lessonThread(status: "open" | "answered", name: string = status): FakeT
 it.each(["open", "answered"] as const)(
   "opening a lesson with an %s question focuses where the learner answers",
   async (status) => {
+    await using _viewport = await desktopViewport();
     const thread = lessonThread(status);
     using _environment = installFakeEnvironment([thread]);
     __setClientSettingsForTests({
@@ -195,6 +203,35 @@ it("returning to the window focuses the waiting card, or the composer when it ho
   await userEvent.keyboard("Why?");
   leaveAndReturn();
   await expect.element(composer).toHaveFocus();
+});
+
+it("a waiting card the timeline scrolls into view after opening takes first focus", async () => {
+  await using _viewport = await desktopViewport();
+  const fixture = lessonThread("open", "late-card", 12);
+  const learning = fixture.learning!;
+  // The record arrives after the timeline has opened at its end, as it does over a real socket.
+  const thread = { ...fixture, learning: { ...learning, questions: [] } };
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  // The app's root and styles, so the timeline scrolls inside the viewport as it does there.
+  const container = Object.assign(document.createElement("div"), { id: "root" });
+  await using _app = await render(<AppRoot router={router} />, {
+    container,
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText("Teach me graphs.")).toBeVisible();
+  await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
+
+  await pushLearning(learning);
+  await expect.element(page.getByRole("radio", { name: /A must come before B/ })).toHaveFocus();
 });
 
 const PLAN = {
