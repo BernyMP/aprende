@@ -17,7 +17,6 @@ import {
   learnerReply,
   poseRefusals,
   typedWordsPrompt,
-  typedWordsPromptFor,
   typedWordsVerdict,
   withTypedWords,
   partAnswers,
@@ -28,7 +27,6 @@ import {
 } from "./grade.ts";
 import { type Scene, starterScene, wrongDrawing } from "./drawing.ts";
 import { decodeToolInput, refusalFor, type StubLogEntry } from "./stub-refusals.ts";
-import { TYPED_WORDS_FIXTURES } from "./typed-words-fixtures.ts";
 
 const persona: Persona = {
   opening: "Teach me recursion.",
@@ -1235,8 +1233,6 @@ describe("canvas problems", () => {
     expect(typedWordsPrompt({ type: "noParts" }, posedAs("x", "Insert 45."))).toBeUndefined();
     for (const type of ["starterHidesAnswer", "noPreciseCurve", "namesDrawingMistake"] as const)
       expect(typedWordsPrompt({ type }, posedAs("x", "Insert 45."))).toBeDefined();
-    for (const fixture of TYPED_WORDS_FIXTURES)
-      expect(typedWordsPromptFor([fixture.statement])).toContain(fixture.statement);
     const passed = { pass: true, reason: "drawn" };
     const failed = { pass: false, reason: "typed" };
     const read = (reply: string) => typedWordsVerdict(reply);

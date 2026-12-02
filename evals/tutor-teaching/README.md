@@ -52,8 +52,10 @@ hand-in without its picture, so outside a give-up the tutor here reads "No pictu
 was sent", a message the app never sends. The card hands in only the drawing, so every canvas check
 also asks the judge whether any canvas problem's statement asks for words or values outside the
 drawing, such as an explanation in the chat; labels and notes on the canvas are fine. A yes fails the
-sample and no verdict makes it inconclusive. `typed-words-fixtures.ts` holds statements from real
-runs and review with the answer that judge must give.
+sample and no verdict makes it inconclusive. When you change that question, run
+`pnpm tutor-teaching:typed-words-judge` (add `--rounds 3` to repeat each): it sends the statements in
+`typed-words-judge.ts`, from real runs and review, to the real judge, prints each one it reads wrong,
+and exits non-zero if any. It costs a few cents and is not part of CI.
 
 Built-in tools are off, as are your settings and CLAUDE.md. Codex runs read-only, never asks for
 approval and has its plan tool off, as the app runs it; unlike the app, web search is off too. Your

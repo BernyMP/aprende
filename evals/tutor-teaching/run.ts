@@ -41,6 +41,7 @@ import {
   type Turn,
   type TurnEvent,
 } from "./grade.ts";
+import { judge } from "./judge.ts";
 import { decodeToolInput, type StubAnswer } from "./stub-refusals.ts";
 import type { StubConfig } from "./stub-mcp.ts";
 
@@ -279,43 +280,6 @@ const deleteCodexThread = (threadId: string) =>
     child.on("close", () => resolve());
   });
 
-const judge = async (cwd: string, prompt: string) => {
-  const result = await new Promise<{ text: string; costUsd: number }>((resolve, reject) => {
-    const child = NodeChildProcess.spawn(
-      "claude",
-      [
-        "-p",
-        prompt,
-        "--model",
-        judgeModel,
-        "--system-prompt",
-        "You grade transcripts of a tutor for an evaluation. Be strict and literal.",
-        "--setting-sources",
-        "",
-        "--tools",
-        "",
-        "--strict-mcp-config",
-        "--no-session-persistence",
-        "--output-format",
-        "json",
-      ],
-      { cwd, stdio: ["ignore", "pipe", "pipe"] },
-    );
-    let stdout = "";
-    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
-    child.on("error", reject);
-    child.on("close", () => {
-      try {
-        const parsed = JSON.parse(stdout) as { result?: string; total_cost_usd?: number };
-        resolve({ text: parsed.result ?? "", costUsd: parsed.total_cost_usd ?? 0 });
-      } catch {
-        reject(new Error(`judge output: ${stdout.slice(0, 300)}`));
-      }
-    });
-  });
-  return result;
-};
-
 interface SampleResult {
   readonly case: string;
   readonly kind: TutorCase["kind"];
@@ -424,7 +388,7 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
     let verdict = rule;
     if (verdict === undefined) {
       const prompt = judgePrompt(entry.check, turns)!;
-      const judged = await judge(directory, prompt);
+      const judged = await judge(directory, judgeModel, prompt);
       costUsd += judged.costUsd;
       verdict = judgeVerdict(entry.check, judged.text, turns);
     }
@@ -432,7 +396,7 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
     const typedPrompt = typedWordsPrompt(entry.check, turns);
     let typedWords: ReturnType<typeof typedWordsVerdict> | undefined;
     if (typedPrompt !== undefined) {
-      const judged = await judge(directory, typedPrompt);
+      const judged = await judge(directory, judgeModel, typedPrompt);
       costUsd += judged.costUsd;
       typedWords = typedWordsVerdict(judged.text);
       verdict = withTypedWords(verdict, typedWords);
@@ -550,7 +514,7 @@ const typedRows = selected.flatMap((entry) => {
 if (typedRows.length > 0)
   lines.push(
     "",
-    "| Case | Canvas problems asking for words outside the drawing | Judge gave no verdict |",
+    "| Case | Samples with a canvas problem asking for words outside the drawing | Samples the typed-words judge gave no verdict |",
     "| --- | --- | --- |",
     ...typedRows,
   );
