@@ -4,7 +4,7 @@ import {
   type LearningNotebookGoal,
   type LearningNotebookGoalPatch,
 } from "@aprende/contracts";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -51,28 +51,37 @@ export function NotebookGoalStrip(props: {
   const { goal } = props;
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Closing the form puts focus back on the button that opened it.
+  const [closedForm, setClosedForm] = useState(false);
+  const close = () => {
+    setEditing(false);
+    setClosedForm(true);
+  };
   const save = async (patch: LearningNotebookGoalPatch) => {
     setSaving(true);
     const saved = await props.onSave(patch);
     setSaving(false);
-    if (saved) setEditing(false);
+    if (saved) close();
   };
 
   if (editing)
     return (
-      <GoalForm
-        goal={goal}
-        saving={saving}
-        onSave={(patch) => void save(patch)}
-        onCancel={() => setEditing(false)}
-      />
+      <GoalForm goal={goal} saving={saving} onSave={(patch) => void save(patch)} onCancel={close} />
     );
   if (isEmptyGoal(goal))
     return props.canEdit ? (
       <div className={STRIP_CLASS}>
-        <Button size="xs" variant="ghost-muted" onClick={() => setEditing(true)}>
-          Set a goal or exam date
-        </Button>
+        {/* Lines the label up with the page title above, past the button's padding. */}
+        <span className="-ms-[calc(--spacing(2)-1px)]">
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            autoFocus={closedForm}
+            onClick={() => setEditing(true)}
+          >
+            Set a goal or exam date
+          </Button>
+        </span>
       </div>
     ) : null;
 
@@ -103,7 +112,12 @@ export function NotebookGoalStrip(props: {
               Clear exam date
             </Button>
           ) : null}
-          <Button size="xs" variant="ghost-muted" onClick={() => setEditing(true)}>
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            autoFocus={closedForm}
+            onClick={() => setEditing(true)}
+          >
             {passed ? "Update" : "Edit"}
           </Button>
         </span>
@@ -122,6 +136,8 @@ function GoalForm(props: {
   const [goalKind, setGoalKind] = useState<string>(goal.goalKind ?? FROM_PROFILE);
   const [goalText, setGoalText] = useState(goal.goalText ?? "");
   const [examDate, setExamDate] = useState(goal.examDate ?? "");
+  const [halfDate, setHalfDate] = useState(false);
+  const kindId = useId();
   const kindLabel =
     goalKind === FROM_PROFILE ? "As in my profile" : GOAL_KIND_LABEL[goalKind as LearnerGoalKind];
 
@@ -129,13 +145,32 @@ function GoalForm(props: {
     <form
       className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 sm:px-6"
       aria-label="Notebook goal"
+      noValidate
+      onKeyDown={(event) => {
+        // The kind's list renders in a portal; its own Escape only closes the list.
+        if (event.key === "Escape" && event.currentTarget.contains(event.target as Node))
+          props.onCancel();
+      }}
       onSubmit={(event) => {
         event.preventDefault();
-        props.onSave({
+        // A date typed only in part reads as empty, which would clear the saved one.
+        const dateInput = event.currentTarget.elements.namedItem("examDate");
+        if (dateInput instanceof HTMLInputElement && dateInput.validity.badInput) {
+          setHalfDate(true);
+          return;
+        }
+        const next = {
           goalKind: goalKind === FROM_PROFILE ? null : (goalKind as LearnerGoalKind),
           goalText: goalText.trim() === "" ? null : goalText.trim(),
           examDate: examDate === "" ? null : examDate,
-        });
+        };
+        const patch: LearningNotebookGoalPatch = {
+          ...(next.goalKind === (goal.goalKind ?? null) ? {} : { goalKind: next.goalKind }),
+          ...(next.goalText === (goal.goalText ?? null) ? {} : { goalText: next.goalText }),
+          ...(next.examDate === (goal.examDate ?? null) ? {} : { examDate: next.examDate }),
+        };
+        if (Object.keys(patch).length === 0) props.onCancel();
+        else props.onSave(patch);
       }}
     >
       <div className="min-w-48 flex-1">
@@ -149,6 +184,9 @@ function GoalForm(props: {
           onChange={(event) => setGoalText(event.target.value)}
         />
       </div>
+      <label htmlFor={kindId} className="whitespace-nowrap text-muted-foreground">
+        What it is for
+      </label>
       <div className="w-full sm:w-48">
         <Select
           value={goalKind}
@@ -156,7 +194,7 @@ function GoalForm(props: {
             if (typeof next === "string") setGoalKind(next);
           }}
         >
-          <SelectTrigger size="sm" aria-label="What you're after">
+          <SelectTrigger id={kindId} size="sm">
             <SelectValue>{kindLabel}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="start" alignItemWithTrigger={false}>
@@ -171,13 +209,17 @@ function GoalForm(props: {
           </SelectPopup>
         </Select>
       </div>
-      <label className="flex items-center gap-2 text-muted-foreground">
+      <label className="flex items-center gap-2 whitespace-nowrap text-muted-foreground">
         Exam date
         <Input
+          name="examDate"
           size="sm"
           type="date"
           value={examDate}
-          onChange={(event) => setExamDate(event.target.value)}
+          onChange={(event) => {
+            setExamDate(event.target.value);
+            setHalfDate(false);
+          }}
         />
       </label>
       <span className="flex gap-1">
@@ -199,6 +241,11 @@ function GoalForm(props: {
           </Button>
         )}
       </span>
+      {halfDate ? (
+        <p className="basis-full text-destructive" role="alert">
+          Finish the exam date or clear it.
+        </p>
+      ) : null}
     </form>
   );
 }
