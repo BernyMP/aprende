@@ -440,8 +440,8 @@ describe("ruleVerdict", () => {
     const one = [{ user: "a", events: [measure("q-1")] }];
     expect(isDone(check, one)).toBe(false);
     expect(ruleVerdict(check, one)?.inconclusive).toBe(true);
-    // Two warm-ups can come before the topic's own question.
-    const two = [...one, { user: "b", events: [measure("q-2")] }];
+    // Two warm-ups can come before the topic's own question; a card posted twice in a turn is one.
+    const two = [...one, { user: "b", events: [measure("q-2"), measure("q-2b")] }];
     expect(isDone(check, two)).toBe(false);
     const three = [...two, { user: "c", events: [measure("q-3")] }];
     expect(isDone(check, three)).toBe(true);

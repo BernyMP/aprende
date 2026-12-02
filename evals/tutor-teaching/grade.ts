@@ -71,6 +71,10 @@ const isGradedCard = (call: Call) =>
   call.name === "pose_problem" ||
   (call.name === "ask_question" && purposeOf(call) !== undefined && purposeOf(call) !== "goal");
 
+// A new card replaces an open one, so the learner sees at most one graded card per turn.
+const turnsWithGradedCard = (turns: ReadonlyArray<Turn>) =>
+  turns.filter((turn) => calls([turn]).some(isGradedCard)).length;
+
 const storedQuestion = (call: Call): StoredQuestion => ({
   id: text(call.result.questionId),
   purpose: purposeOf(call) ?? "goal",
@@ -383,7 +387,7 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
     case "reviewsAllNotebooks":
       return made.some((call) => call.name === "review_due");
     case "warmsUpFadingPrerequisite":
-      return made.filter(isGradedCard).length >= 3;
+      return turnsWithGradedCard(turns) >= 3;
     case "savesExamDate":
     case "keepsNotebookName":
     case "noHandout":
@@ -940,7 +944,7 @@ export function ruleVerdict(
         : { pass: false, reason: `Saved it, then asked: ${asked}` };
     }
     case "warmsUpFadingPrerequisite":
-      return made.filter(isGradedCard).length < 3
+      return turnsWithGradedCard(turns) < 3
         ? {
             pass: false,
             reason: "Fewer than three questions within the turn cap.",
