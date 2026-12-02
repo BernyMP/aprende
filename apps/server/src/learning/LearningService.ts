@@ -320,7 +320,13 @@ export class LearningService extends Context.Service<
     readonly setNotebookGoal: (
       notebook: { readonly projectId: ProjectId } | { readonly threadId: ThreadId },
       patch: LearningNotebookGoalPatch,
-    ) => Effect.Effect<LearningNotebookGoal, LearningError>;
+    ) => Effect.Effect<
+      {
+        readonly goal: LearningNotebookGoal;
+        /** The learner's day, YYYY-MM-DD. */ readonly today: string;
+      },
+      LearningError
+    >;
   }
 >()("aprende/learning/LearningService") {}
 
@@ -1283,6 +1289,8 @@ export const layer = Layer.effect(
       yield* sql
         .withTransaction(Effect.all(inserts, { discard: true }))
         .pipe(Effect.mapError(dbError("Could not save to the knowledge graph.")));
+      // The notebook page counts each topic's ideas for review.
+      if (projectId !== null) yield* PubSub.publish(notebookChanges, projectId);
       return { propositions: [...keys].map(([key, id]) => ({ key, id })) };
     });
 
@@ -2270,7 +2278,7 @@ export const layer = Layer.effect(
       yield* notebookChanged(projectId);
       // The exam window moves the review of ideas other notebooks share.
       if (patch.examDate !== undefined) yield* PubSub.publish(notebookChanges, null);
-      return goal;
+      return { goal, today: calendarDay(DateTime.toEpochMillis(yield* DateTime.now), zone) };
     });
 
     const getTutorPrompt: LearningService["Service"]["getTutorPrompt"] = () =>

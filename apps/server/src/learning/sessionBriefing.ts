@@ -9,7 +9,7 @@ import {
 } from "@aprende/contracts";
 import { foldSearchQuery } from "@aprende/shared/paletteSearch";
 
-import { daysUntil } from "./notebookGoals.ts";
+import { examLine } from "./notebookGoals.ts";
 import type { ReviewFreshness } from "./reviewSchedule.ts";
 
 /** The most a briefing may take in the tutor's context, in UTF-8 bytes. */
@@ -181,16 +181,7 @@ function goalLines(input: BriefingInput): Array<string> {
       `${kind === undefined ? "Goal" : `Goal (${kind})`}: ${quote(goal.goalText, CLIP.goal)}`,
     );
   else if (kind !== undefined) lines.push(`Goal: ${kind}`);
-  if (goal.examDate !== undefined) {
-    const left = daysUntil(goal.examDate, input.today);
-    lines.push(
-      left < 0
-        ? `Exam passed (${goal.examDate}).`
-        : left === 0
-          ? `Exam today (${goal.examDate}).`
-          : `Exam on ${goal.examDate}, in ${plural(left, "day")}.`,
-    );
-  }
+  if (goal.examDate !== undefined) lines.push(examLine(goal.examDate, input.today));
   return lines;
 }
 

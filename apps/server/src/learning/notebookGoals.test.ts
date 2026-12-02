@@ -1,7 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { applyGoalPatch, calendarDay, examWindowOpen, goalOfRow } from "./notebookGoals.ts";
+import {
+  applyGoalPatch,
+  calendarDay,
+  examWindowOpen,
+  goalOfRow,
+  savedExamNote,
+} from "./notebookGoals.ts";
 
 describe("exam window", () => {
   it.each([
@@ -12,6 +18,19 @@ describe("exam window", () => {
     { today: "2026-12-19", open: false },
   ])("for an exam on 2026-12-18 is open on $today: $open", ({ today, open }) => {
     expect(examWindowOpen("2026-12-18", today)).toBe(open);
+  });
+
+  // A learner who says "December 18" leaves the year to the tutor, which can pick a past one.
+  it.each([
+    ["2026-12-18", "Exam on 2026-12-18, in 17 days. Today is 2026-12-01."],
+    ["2026-12-02", "Exam on 2026-12-02, in 1 day. Today is 2026-12-01."],
+    ["2026-12-01", "Exam today (2026-12-01)."],
+    [
+      "2025-12-18",
+      "2025-12-18 has passed; today is 2026-12-01. If they meant a coming date, save that.",
+    ],
+  ])("tells the tutor where a saved exam on %s stands", (examDate, note) => {
+    expect(savedExamNote(examDate, "2026-12-01")).toBe(note);
   });
 
   it("is closed without an exam date", () => {

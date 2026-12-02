@@ -1825,6 +1825,25 @@ it.effect("applies the tutor's outline changes only once the learner accepts the
       assert.equal(yield* lessonsOnEigen, 0);
       yield* moveTo(projectId);
 
+      // Ideas a lesson records show on its topic at once.
+      const shown = yield* Deferred.make<void>();
+      const untestedOnEigen = yield* learning.subscribeNotebook(projectId).pipe(
+        Stream.tap(() => Deferred.succeed(shown, undefined)),
+        Stream.map(
+          (view) => view.topicReviews.find((review) => review.topicId === eigen!.id)?.untested ?? 0,
+        ),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.await(shown);
+      yield* learning.recordGraph(threadId, {
+        propositions: [{ key: "eigen", name: "Eigenvector", statement: "Av is a multiple of v." }],
+        chains: [],
+      });
+      const [before, after] = yield* Fiber.join(untestedOnEigen);
+      assert.equal(after, before! + 1);
+
       // Without a plan, a lesson is learned once the learner solved a practice problem.
       const uncheckedError = yield* learning.markTopicLearned(threadId).pipe(Effect.flip);
       assert.include(uncheckedError.message, "solved practice problem");
@@ -1970,9 +1989,14 @@ it.effect("keeps a goal per notebook, changes only what a patch names, and clear
           Effect.map((notebook) => Option.getOrThrow(notebook).goal),
         );
 
-      const saved = yield* learning.setNotebookGoal(
+      const { goal: saved, today } = yield* learning.setNotebookGoal(
         { threadId },
         { goalKind: "exam", goalText: "Pass the final", examDate: "2026-12-18" },
+      );
+      // The learner's day, so the tutor can tell a past exam date from a coming one.
+      assert.equal(
+        today,
+        calendarDay(DateTime.toEpochMillis(yield* DateTime.now), DateTime.zoneMakeLocal()),
       );
       assert.deepEqual(saved, {
         goalKind: "exam",
@@ -2011,7 +2035,7 @@ it.effect("keeps a goal per notebook, changes only what a patch names, and clear
         assert.notInclude(text, examLine);
       }
 
-      const cleared = yield* learning.setNotebookGoal(
+      const { goal: cleared } = yield* learning.setNotebookGoal(
         { projectId: algebra },
         { goalKind: null, goalText: null, examDate: null },
       );

@@ -1672,7 +1672,7 @@ export const layerWsRpc = (currentSession: EnvironmentAuth.AuthenticatedSession)
         [WS_METHODS.learningResolveProposal]: (input) => learning.resolveProposal(input),
         [WS_METHODS.learningSetLessonTopic]: (input) => learning.setLessonTopic(input),
         [WS_METHODS.learningSetNotebookGoal]: ({ projectId, ...patch }) =>
-          learning.setNotebookGoal({ projectId }, patch),
+          learning.setNotebookGoal({ projectId }, patch).pipe(Effect.map(({ goal }) => goal)),
         [WS_METHODS.serverProbe]: (_input) => Effect.succeed({}),
         [WS_METHODS.serverGetConfig]: (_input) =>
           loadServerConfig({

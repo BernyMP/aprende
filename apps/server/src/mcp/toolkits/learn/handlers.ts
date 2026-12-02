@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import * as LearningService from "../../../learning/LearningService.ts";
+import { savedExamNote } from "../../../learning/notebookGoals.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { LearnToolkit } from "./tools.ts";
@@ -202,10 +203,17 @@ const handlers = {
     Effect.gen(function* () {
       const threadId = yield* callerThread("set_notebook_goal");
       const learning = yield* LearningService.LearningService;
-      const goal = yield* learning
+      const { goal, today } = yield* learning
         .setNotebookGoal({ threadId }, input)
         .pipe(Effect.mapError(toFailure));
-      return { goal, message: LEARN_TOOL_MESSAGES.set_notebook_goal };
+      const message = LEARN_TOOL_MESSAGES.set_notebook_goal;
+      return {
+        goal,
+        message:
+          typeof input.examDate === "string"
+            ? `${savedExamNote(input.examDate, today)} ${message}`
+            : message,
+      };
     }),
   ),
 } satisfies McpToolAccess.Handlers<typeof LearnToolkit.tools>;

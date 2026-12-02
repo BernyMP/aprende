@@ -16,8 +16,23 @@ const dayNumber = (date: string) => {
 };
 
 /** Whole days from `today` to `date`: 0 on the day itself, negative once it has passed. */
-export const daysUntil = (date: string, today: string) =>
-  Math.round(dayNumber(date) - dayNumber(today));
+const daysUntil = (date: string, today: string) => Math.round(dayNumber(date) - dayNumber(today));
+
+/** Where an exam date stands on `today`, in the words the tutor reads. */
+export const examLine = (examDate: string, today: string) => {
+  const left = daysUntil(examDate, today);
+  if (left < 0) return `Exam passed (${examDate}).`;
+  if (left === 0) return `Exam today (${examDate}).`;
+  return `Exam on ${examDate}, in ${left} ${left === 1 ? "day" : "days"}.`;
+};
+
+/** What the tutor reads after saving an exam date, so a wrongly guessed year shows at once. */
+export const savedExamNote = (examDate: string, today: string) => {
+  const left = daysUntil(examDate, today);
+  if (left < 0)
+    return `${examDate} has passed; today is ${today}. If they meant a coming date, save that.`;
+  return left === 0 ? examLine(examDate, today) : `${examLine(examDate, today)} Today is ${today}.`;
+};
 
 /** From `EXAM_WINDOW_DAYS` before the exam through the exam day itself. */
 export const examWindowOpen = (examDate: string | undefined, today: string) => {
