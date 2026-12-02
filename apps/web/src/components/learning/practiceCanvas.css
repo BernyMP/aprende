@@ -35,7 +35,6 @@
 [data-practice-canvas] label:has(> [data-testid="toolbar-lock"]),
 [data-practice-canvas] label:has(> [data-testid="toolbar-hand"]),
 [data-practice-canvas] label:has(> [data-testid="toolbar-line"]),
-[data-practice-canvas] label:has(> [data-testid="toolbar-image"]),
 [data-practice-canvas] button[aria-label="Add link"] {
   display: none !important;
 }

@@ -8,6 +8,7 @@ import {
   canvasExportSize,
   fixedReference,
   keepFixedElements,
+  offTaskClosed,
   snapshotScene,
   submitCanvas,
   withoutPreviewPoint,
@@ -410,6 +411,32 @@ describe("keepFixedElements", () => {
     dragged.points[1]![0] = -60;
     const kept = keepFixedElements(live, reference, previous, () => 7);
     expect(find(kept, "mine")).toMatchObject({ x: 300, points: mine.points });
+  });
+});
+
+describe("offTaskClosed", () => {
+  const quiet = {
+    openDialog: null,
+    openSidebar: null,
+    showHyperlinkPopup: false,
+    contextMenu: null,
+    openMenu: null,
+    stats: { open: false, panels: 3 },
+    pasteDialog: { shown: false },
+    activeTool: { type: "selection", locked: false },
+  } as const;
+
+  it("shuts the chart dialog and the file menu, and leaves the phone layout's style panel open", () => {
+    expect(offTaskClosed(quiet)).toBeNull();
+    expect(offTaskClosed({ ...quiet, openMenu: "shape" })).toBeNull();
+    expect(offTaskClosed({ ...quiet, pasteDialog: { shown: true } })).toMatchObject({
+      pasteDialog: { shown: false },
+      openMenu: null,
+    });
+    expect(offTaskClosed({ ...quiet, openMenu: "canvas" })).toMatchObject({ openMenu: null });
+    expect(
+      offTaskClosed({ ...quiet, openMenu: "shape", contextMenu: { items: [] } }),
+    ).toMatchObject({ openMenu: "shape", contextMenu: null });
   });
 });
 

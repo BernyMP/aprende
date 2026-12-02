@@ -229,10 +229,9 @@ const typingIn = (target: EventTarget | null) =>
 
 /**
  * A dropped scene file, library item or picture would replace the drawing or add what it has no
- * place for. Text dragged within the text editor stays its own.
+ * place for. Excalidraw refuses a drop on its text editor itself.
  */
 const blockDrop = (event: DragEvent) => {
-  if (typingIn(event.target)) return;
   event.preventDefault();
   event.stopPropagation();
 };

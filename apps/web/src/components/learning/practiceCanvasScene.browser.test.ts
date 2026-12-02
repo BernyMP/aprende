@@ -26,7 +26,7 @@ const canvas = {
 it("compiles a starter that the server reads as untouched, before and after it is saved", async () => {
   // Room to record every request; the test runner's modules fill the default 250.
   performance.setResourceTimingBufferSize(10_000);
-  const { compileStarter, parseScene, serializeScene } = await loadPracticeCanvasScene();
+  const { compileStarter, parseScene, serializeScene, sketchPng } = await loadPracticeCanvasScene();
   const { elements, fixedIds } = await compileStarter(canvas);
   // Text is measured in the canvas font, so none of it is cut short when drawn.
   const note = elements.find((element) => element.id === "note")!;
@@ -47,6 +47,19 @@ it("compiles a starter that the server reads as untouched, before and after it i
     created: 0,
   };
   expect(JSON.parse(serializeScene(elements, { f: picture } as never)).files).toEqual({});
+  // An arrow being drawn keeps no committed point in the file, as a finished one has none.
+  const drawing = elements.map((element) =>
+    element.type === "arrow" ? { ...element, lastCommittedPoint: [5, 5] } : element,
+  );
+  expect(JSON.parse(serializeScene(drawing as never, {})).elements).toEqual(
+    JSON.parse(saved).elements,
+  );
+  // The picture the tutor gets is on white, whatever the app's theme.
+  const png = await sketchPng(saved);
+  const bitmap = await createImageBitmap(png!);
+  const pixels = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+  pixels.drawImage(bitmap, 0, 0);
+  expect([...pixels.getImageData(0, 0, 1, 1).data]).toEqual([255, 255, 255, 255]);
   // One line: indenting a long freehand stroke doubles its size.
   expect(saved).not.toContain("\n");
   const reopened = parseScene(saved);
