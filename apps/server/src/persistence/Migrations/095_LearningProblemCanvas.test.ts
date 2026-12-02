@@ -30,14 +30,16 @@ layer("095_LearningProblemCanvas", (it) => {
       assert.deepStrictEqual(yield* sql`SELECT problem_id, canvas_json FROM learning_problems`, [
         { problem_id: "prob-1", canvas_json: null },
       ]);
+      // The query LearningService.threadIdeas runs on every thread-state push.
       const plan = yield* sql<{ readonly detail: string }>`
         EXPLAIN QUERY PLAN
         SELECT proposition_id FROM learning_proposition_sources WHERE thread_id = ${"t-1"}
+        ORDER BY created_at, rowid
       `;
       assert.deepStrictEqual(
         plan.map((row) => row.detail),
         [
-          "SEARCH learning_proposition_sources USING COVERING INDEX learning_proposition_sources_thread_idx (thread_id=?)",
+          "SEARCH learning_proposition_sources USING INDEX learning_proposition_sources_thread_idx (thread_id=?)",
         ],
       );
     }),
