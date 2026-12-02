@@ -3,11 +3,15 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildPracticeMessage,
+  defaultKeepId,
   defaultPracticeProjectId,
+  includedIdeas,
+  knowledgeSubject,
   propositionMatches,
   reviewDueLabel,
   reviewMinutes,
   studyTodayCounts,
+  taughtInSubject,
   todaysStudy,
 } from "./knowledge.logic";
 
@@ -151,5 +155,60 @@ describe("review estimate", () => {
   it("rounds up to a whole minute, and says at least one", () => {
     expect(reviewMinutes(1, 30)).toBe(1);
     expect(reviewMinutes(3, 30)).toBe(2);
+  });
+});
+
+describe("the knowledge page's subject", () => {
+  const subjects = [{ id: "algebra" }, { id: "chemistry" }];
+  const session = (threadId: string, projectId: string) => ({
+    threadId: ThreadId.make(threadId),
+    projectId: ProjectId.make(projectId),
+    title: "Lesson",
+    createdAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  it.each([
+    ["algebra", "algebra"],
+    // Archived, deleted or never taught here: every subject instead.
+    ["history", null],
+    [undefined, null],
+  ])("%s in the URL keeps to %s", (requested, expected) => {
+    expect(knowledgeSubject(requested, subjects)).toBe(expected);
+  });
+
+  it("keeps the ideas a session in the subject taught", () => {
+    const sessions = [session("t-algebra", "algebra"), session("t-chemistry", "chemistry")];
+    const idea = { sourceThreadIds: [ThreadId.make("t-algebra")] };
+    expect(
+      [null, "algebra", "chemistry"].map((subject) => taughtInSubject(idea, subject, sessions)),
+    ).toEqual([true, true, false]);
+  });
+});
+
+describe("includedIdeas", () => {
+  it("lists what each idea took in, oldest merge first", () => {
+    const included = includedIdeas([
+      { id: "a", name: "Span", into: "keep" },
+      { id: "b", name: "Spans", into: "other" },
+      { id: "c", name: "Linear span", into: "keep" },
+    ]);
+    expect(included.get("keep")).toEqual([
+      { id: "a", name: "Span" },
+      { id: "c", name: "Linear span" },
+    ]);
+    expect(included.get("b")).toBeUndefined();
+  });
+});
+
+describe("defaultKeepId", () => {
+  it("keeps the idea recorded first", () => {
+    expect(
+      defaultKeepId([
+        { id: "late", createdAt: "2026-02-01T00:00:00.000Z" },
+        { id: "b", createdAt: "2026-01-01T00:00:00.000Z" },
+        { id: "a", createdAt: "2026-01-01T00:00:00.000Z" },
+      ]),
+    ).toBe("a");
+    expect(defaultKeepId([])).toBeNull();
   });
 });

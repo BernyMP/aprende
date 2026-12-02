@@ -25,7 +25,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import {
   createAtomCommandScheduler,
@@ -1181,6 +1181,25 @@ export function createServerEnvironmentAtoms<R, E>(
     readonly environmentId: EnvironmentId;
     readonly input: EnvironmentRpcInput<typeof WS_METHODS.subscribeServerLifecycle>;
   }) => welcomeFamily(target.environmentId);
+  const learningKnowledge = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:learning:knowledge",
+    tag: WS_METHODS.learningGetKnowledge,
+  });
+  const learningStudyToday = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:learning:study-today",
+    tag: WS_METHODS.learningStudyToday,
+  });
+  // A change to an idea or its review reaches the knowledge list and Home's Today at once, even
+  // when Today read within its stale time.
+  const rereadKnowledge = (
+    { environmentId }: { readonly environmentId: EnvironmentId },
+    registry: AtomRegistry.AtomRegistry,
+  ) =>
+    Effect.sync(() => {
+      registry.refresh(learningKnowledge({ environmentId, input: {} }));
+      registry.refresh(learningStudyToday({ environmentId, input: {} }));
+    });
+
   const updateSettings = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:server:update-settings",
     tag: WS_METHODS.serverUpdateSettings,
@@ -1244,14 +1263,8 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:learning:notebook:live",
       tag: WS_METHODS.learningSubscribeNotebook,
     }),
-    learningKnowledge: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:learning:knowledge",
-      tag: WS_METHODS.learningGetKnowledge,
-    }),
-    learningStudyToday: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:learning:study-today",
-      tag: WS_METHODS.learningStudyToday,
-    }),
+    learningKnowledge,
+    learningStudyToday,
     learnerProfile: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:learning:profile",
       tag: WS_METHODS.learningGetProfile,
@@ -1440,6 +1453,32 @@ export function createServerEnvironmentAtoms<R, E>(
     snoozeReview: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:learning:snooze-review",
       tag: WS_METHODS.learningSnoozeReview,
+      onSuccess: rereadKnowledge,
+    }),
+    editProposition: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:learning:edit-proposition",
+      tag: WS_METHODS.learningEditProposition,
+      onSuccess: rereadKnowledge,
+    }),
+    deletePropositions: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:learning:delete-propositions",
+      tag: WS_METHODS.learningDeletePropositions,
+      onSuccess: rereadKnowledge,
+    }),
+    restorePropositions: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:learning:restore-propositions",
+      tag: WS_METHODS.learningRestorePropositions,
+      onSuccess: rereadKnowledge,
+    }),
+    mergePropositions: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:learning:merge-propositions",
+      tag: WS_METHODS.learningMergePropositions,
+      onSuccess: rereadKnowledge,
+    }),
+    unmergeProposition: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:learning:unmerge-proposition",
+      tag: WS_METHODS.learningUnmergeProposition,
+      onSuccess: rereadKnowledge,
     }),
     editOutline: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:learning:edit-outline",

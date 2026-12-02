@@ -6,10 +6,12 @@ import {
   type LearningReview,
   type ProjectId,
 } from "@aprende/contracts";
+import type { AtomCommandResult } from "@aprende/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { EllipsisIcon } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import { isElectron } from "~/env";
@@ -22,26 +24,53 @@ import { useProjects } from "~/state/entities";
 
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { Input } from "../ui/input";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { Radio, RadioGroup } from "../ui/radio-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
+import { Textarea } from "../ui/textarea";
+import { toastManager } from "../ui/toast";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import {
+  defaultKeepId,
   defaultPracticeProjectId,
   dueForReview,
+  includedIdeas,
+  knowledgeSubject,
   propositionMatches,
+  taughtInSubject,
   type PracticeKind,
 } from "./knowledge.logic";
+import { reportNotebookResult } from "./useNotebook";
 import { usePracticeSession } from "./usePracticeSession";
+
+export type KnowledgeSearch = {
+  readonly view?: "due" | "deleted";
+  readonly subject?: string;
+};
 
 const ALL_SUBJECTS = "all";
 const propositionElementId = (id: string) => `knowledge-${id}`;
 const SNOOZE_DAYS = 7;
 const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+const quoted = (names: ReadonlyArray<string>) => {
+  const each = names.map((name) => `“${name}”`);
+  return each.length <= 1 ? each.join("") : `${each.slice(0, -1).join(", ")} and ${each.at(-1)}`;
+};
 
-export function KnowledgePage(props: { readonly dueOnly: boolean }) {
+export function KnowledgePage(props: KnowledgeSearch) {
   const environmentId = useAtomValue(primaryEnvironmentIdAtom);
   const query = useEnvironmentQuery(
     environmentId === null
@@ -57,12 +86,7 @@ export function KnowledgePage(props: { readonly dueOnly: boolean }) {
           <span className="text-sm font-medium text-foreground">Knowledge</span>
         </WorkspacePageHeader>
         {environmentId !== null && query.data !== null ? (
-          <KnowledgeList
-            environmentId={environmentId}
-            knowledge={query.data}
-            dueOnly={props.dueOnly}
-            onChanged={query.refresh}
-          />
+          <KnowledgeList environmentId={environmentId} knowledge={query.data} search={props} />
         ) : (
           <p className="px-6 py-4 text-muted-foreground text-sm">{query.error ?? "Loading…"}</p>
         )}
@@ -71,23 +95,99 @@ export function KnowledgePage(props: { readonly dueOnly: boolean }) {
   );
 }
 
+/** The learner's writes to ideas: each reports its failure, and one runs at a time. */
+function useIdeaCommands(environmentId: EnvironmentId) {
+  const [busy, setBusy] = useState(false);
+  const options = { reportFailure: false };
+  const commands = {
+    edit: useAtomCommand(serverEnvironment.editProposition, options),
+    delete: useAtomCommand(serverEnvironment.deletePropositions, options),
+    restore: useAtomCommand(serverEnvironment.restorePropositions, options),
+    merge: useAtomCommand(serverEnvironment.mergePropositions, options),
+    unmerge: useAtomCommand(serverEnvironment.unmergeProposition, options),
+  };
+  const can = {
+    edit: useAtomValue(serverEnvironment.editProposition.permissionAtom(environmentId)),
+    delete: useAtomValue(serverEnvironment.deletePropositions.permissionAtom(environmentId)),
+    restore: useAtomValue(serverEnvironment.restorePropositions.permissionAtom(environmentId)),
+    merge: useAtomValue(serverEnvironment.mergePropositions.permissionAtom(environmentId)),
+    unmerge: useAtomValue(serverEnvironment.unmergeProposition.permissionAtom(environmentId)),
+  };
+  const run = async <A, E>(failure: string, write: () => Promise<AtomCommandResult<A, E>>) => {
+    setBusy(true);
+    const ok = reportNotebookResult(await write(), failure);
+    setBusy(false);
+    return ok;
+  };
+
+  const restore = (ids: ReadonlyArray<string>) =>
+    run("Could not restore the idea", () => commands.restore({ environmentId, input: { ids } }));
+  const unmerge = (id: string) =>
+    run("Could not unmerge the idea", () => commands.unmerge({ environmentId, input: { id } }));
+  return {
+    busy,
+    can,
+    edit: (id: string, name: string, statement: string) =>
+      run("Could not save the idea", () =>
+        commands.edit({ environmentId, input: { id, name, statement } }),
+      ),
+    delete: async (idea: Pick<LearningProposition, "id" | "name">) => {
+      const deleted = await run("Could not delete the idea", () =>
+        commands.delete({ environmentId, input: { ids: [idea.id] } }),
+      );
+      if (deleted) offerUndo(`Deleted “${idea.name}”`, () => void restore([idea.id]));
+      return deleted;
+    },
+    restore,
+    merge: async (
+      keep: Pick<LearningProposition, "id" | "name">,
+      mergeIds: ReadonlyArray<string>,
+    ) => {
+      const merged = await run("Could not merge the ideas", () =>
+        commands.merge({ environmentId, input: { keepId: keep.id, mergeIds: [...mergeIds] } }),
+      );
+      if (merged)
+        offerUndo(`Merged into “${keep.name}”`, async () => {
+          for (const id of mergeIds) if (!(await unmerge(id))) return;
+        });
+      return merged;
+    },
+    unmerge,
+  };
+}
+
+function offerUndo(title: string, undo: () => void) {
+  const toastId = toastManager.add({
+    type: "success",
+    title,
+    actionProps: {
+      children: "Undo",
+      onClick: () => {
+        toastManager.close(toastId);
+        undo();
+      },
+    },
+  });
+}
+
 function KnowledgeList(props: {
   readonly environmentId: EnvironmentId;
   readonly knowledge: LearningKnowledgeView;
-  readonly dueOnly: boolean;
-  readonly onChanged: () => void;
+  readonly search: KnowledgeSearch;
 }) {
-  const { propositions, chains, sessions, reviews } = props.knowledge;
+  const { propositions, chains, sessions, reviews, merged, deleted } = props.knowledge;
   const navigate = useNavigate();
   const snooze = useAtomCommand(serverEnvironment.snoozeReview, { label: "change review" });
+  const ideas = useIdeaCommands(props.environmentId);
   const projects = useProjects().filter(
     (project) => project.environmentId === props.environmentId && !project.archivedAt,
   );
   const [search, setSearch] = useState("");
-  const [subject, setSubject] = useState<string>(ALL_SUBJECTS);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [revealed, setRevealed] = useState<string | null>(null);
+  const [merging, setMerging] = useState<ReadonlyArray<LearningProposition> | null>(null);
 
-  if (propositions.length === 0) {
+  if (propositions.length === 0 && deleted.length === 0) {
     return (
       <Empty className="flex-1">
         <EmptyHeader>
@@ -101,21 +201,36 @@ function KnowledgeList(props: {
     );
   }
 
+  const view = props.search.view ?? "all";
   const sessionsById = new Map(sessions.map((session) => [session.threadId, session]));
   const reviewsById = new Map(reviews.map((review) => [review.propositionId, review]));
   const due = dueForReview(propositions, reviews);
   const propositionsById = new Map(propositions.map((entry) => [entry.id, entry]));
+  const included = includedIdeas(merged);
   const subjects = projects.filter((project) =>
     sessions.some((session) => session.projectId === project.id),
   );
-  const visible = (props.dueOnly ? due : propositions).filter(
+  const subject = subjects.length > 1 ? knowledgeSubject(props.search.subject, subjects) : null;
+  const visible = (view === "due" ? due : propositions).filter(
     (proposition) =>
-      propositionMatches(proposition, search) &&
-      (subject === ALL_SUBJECTS ||
-        proposition.sourceThreadIds.some(
-          (threadId) => sessionsById.get(threadId)?.projectId === subject,
-        )),
+      proposition.id === revealed ||
+      (propositionMatches(proposition, search) && taughtInSubject(proposition, subject, sessions)),
   );
+
+  const go = (next: KnowledgeSearch) => {
+    setRevealed(null);
+    void navigate({ to: "/knowledge", search: next, replace: true });
+  };
+  const setView = (next: KnowledgeSearch["view"]) =>
+    go({
+      ...(next === undefined ? {} : { view: next }),
+      ...(props.search.subject === undefined ? {} : { subject: props.search.subject }),
+    });
+  const setSubject = (next: string) =>
+    go({
+      ...(props.search.view === undefined ? {} : { view: props.search.view }),
+      ...(next === ALL_SUBJECTS ? {} : { subject: next }),
+    });
 
   const toggle = (id: string, checked: boolean) =>
     setSelected((current) => {
@@ -128,7 +243,7 @@ function KnowledgeList(props: {
   const reveal = (id: string) => {
     flushSync(() => {
       setSearch("");
-      setSubject(ALL_SUBJECTS);
+      setRevealed(id);
     });
     const element = document.getElementById(propositionElementId(id));
     element?.scrollIntoView({ block: "center" });
@@ -138,39 +253,53 @@ function KnowledgeList(props: {
   const selection = propositions.filter((proposition) => selected.has(proposition.id));
   const reviewBatch = due.slice(0, LEARNING_REVIEW_BATCH_SIZE);
 
-  const setDueOnly = (dueOnly: boolean) =>
-    void navigate({ to: "/knowledge", search: dueOnly ? { view: "due" } : {}, replace: true });
-
-  const changeSnooze = async (propositionId: string, days: number | null) => {
-    const result = await snooze({
+  const changeSnooze = (propositionId: string, days: number | null) =>
+    void snooze({
       environmentId: props.environmentId,
       input: { propositionIds: [propositionId], days },
     });
-    if (result._tag === "Success") props.onChanged();
+
+  const deleteIdea = async (proposition: LearningProposition) => {
+    if (await ideas.delete(proposition)) toggle(proposition.id, false);
   };
+
+  const mergeSelection = async (keepId: string) => {
+    const keep = propositionsById.get(keepId);
+    if (merging === null || keep === undefined) return;
+    const mergeIds = merging.flatMap((idea) => (idea.id === keepId ? [] : [idea.id]));
+    if (await ideas.merge(keep, mergeIds)) {
+      setMerging(null);
+      setSelected(new Set());
+    }
+  };
+
+  const deletedMatching = deleted.filter((idea) => propositionMatches(idea, search));
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 sm:px-6">
         <Input
           aria-label="Search knowledge"
-          className="max-w-sm flex-1"
+          className="max-w-sm flex-1 basis-48"
           placeholder="Search what you've learned"
           size="sm"
           type="search"
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={(event) => {
+            setSearch(event.target.value);
+            setRevealed(null);
+          }}
         />
-        {subjects.length > 1 ? (
+        {subjects.length > 1 && view !== "deleted" ? (
           <Select
-            value={subject}
+            value={subject ?? ALL_SUBJECTS}
             onValueChange={(value) => {
               if (value !== null) setSubject(value);
             }}
           >
             <SelectTrigger aria-label="Subject" className="w-44" size="sm">
               <SelectValue>
-                {subject === ALL_SUBJECTS
+                {subject === null
                   ? "All subjects"
                   : subjects.find((project) => project.id === subject)?.title}
               </SelectValue>
@@ -187,14 +316,24 @@ function KnowledgeList(props: {
         ) : null}
         <Button
           size="sm"
-          variant={props.dueOnly ? "secondary" : "outline"}
-          aria-pressed={props.dueOnly}
-          onClick={() => setDueOnly(!props.dueOnly)}
+          variant={view === "due" ? "secondary" : "outline"}
+          aria-pressed={view === "due"}
+          onClick={() => setView(view === "due" ? undefined : "due")}
         >
           Due for review ({due.length})
         </Button>
+        {deleted.length > 0 || view === "deleted" ? (
+          <Button
+            size="sm"
+            variant={view === "deleted" ? "secondary" : "outline"}
+            aria-pressed={view === "deleted"}
+            onClick={() => setView(view === "deleted" ? undefined : "deleted")}
+          >
+            Deleted ({deleted.length})
+          </Button>
+        ) : null}
       </div>
-      {selection.length > 0 ? (
+      {view === "deleted" ? null : selection.length > 0 ? (
         <PracticeBar
           kind="practice"
           label={`${selection.length} selected`}
@@ -202,7 +341,18 @@ function KnowledgeList(props: {
           projects={projects}
           defaultProjectId={defaultPracticeProjectId(selection, sessions)}
           onDone={() => setSelected(new Set())}
-        />
+        >
+          {selection.length > 1 && ideas.can.merge ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={ideas.busy}
+              onClick={() => setMerging(selection)}
+            >
+              Merge
+            </Button>
+          ) : null}
+        </PracticeBar>
       ) : reviewBatch.length > 0 ? (
         <PracticeBar
           kind="review"
@@ -216,15 +366,46 @@ function KnowledgeList(props: {
           selection={reviewBatch}
           projects={projects}
           defaultProjectId={defaultPracticeProjectId(reviewBatch, sessions)}
-          onDone={() => setDueOnly(false)}
+          onDone={() => setView(undefined)}
         />
       ) : null}
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-        {visible.length === 0 ? (
+        {view === "deleted" ? (
+          deletedMatching.length === 0 ? (
+            <p className="px-6 py-4 text-muted-foreground text-sm">
+              {deleted.length === 0 ? "No deleted ideas." : "No deleted ideas match."}
+            </p>
+          ) : (
+            <ul className="mx-auto flex max-w-3xl flex-col divide-y divide-border px-4 sm:px-6">
+              {deletedMatching.map((idea) => (
+                <li key={idea.id} className="flex flex-col gap-1 py-4 text-sm">
+                  <span className="font-medium text-foreground">{idea.name}</span>
+                  <p className="text-foreground/90">{idea.statement}</p>
+                  <p className="flex flex-wrap items-center gap-x-2 text-muted-foreground text-xs">
+                    <span>Deleted {shortDate(idea.deletedAt)}</span>
+                    {ideas.can.restore ? (
+                      <Button
+                        size="xs"
+                        variant="ghost-muted"
+                        aria-label={`Restore ${idea.name}`}
+                        disabled={ideas.busy}
+                        onClick={() => void ideas.restore([idea.id])}
+                      >
+                        Restore
+                      </Button>
+                    ) : null}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : visible.length === 0 ? (
           <p className="px-6 py-4 text-muted-foreground text-sm">
-            {props.dueOnly && due.length === 0
+            {view === "due" && due.length === 0
               ? "Nothing is due for review. Ideas come back here as their review date arrives."
-              : "No propositions match."}
+              : propositions.length === 0
+                ? "No ideas left. Deleted ones can be restored."
+                : "No ideas match."}
           </p>
         ) : (
           <ul className="mx-auto flex max-w-3xl flex-col divide-y divide-border px-4 sm:px-6">
@@ -237,36 +418,66 @@ function KnowledgeList(props: {
                 propositionsById={propositionsById}
                 sessionsById={sessionsById}
                 review={reviewsById.get(proposition.id)}
-                onSnooze={(days) => void changeSnooze(proposition.id, days)}
+                included={included.get(proposition.id) ?? []}
+                onSnooze={(days) => changeSnooze(proposition.id, days)}
                 checked={selected.has(proposition.id)}
                 onCheckedChange={(checked) => toggle(proposition.id, checked)}
                 onReveal={reveal}
+                busy={ideas.busy}
+                onEdit={
+                  ideas.can.edit
+                    ? (name, statement) => ideas.edit(proposition.id, name, statement)
+                    : null
+                }
+                onDelete={ideas.can.delete ? () => void deleteIdea(proposition) : null}
+                onUnmerge={ideas.can.unmerge ? (id) => void ideas.unmerge(id) : null}
               />
             ))}
           </ul>
         )}
       </div>
+      {merging === null ? null : (
+        <MergeDialog
+          ideas={merging}
+          busy={ideas.busy}
+          onCancel={() => setMerging(null)}
+          onMerge={(keepId) => void mergeSelection(keepId)}
+        />
+      )}
     </div>
   );
 }
 
-function PropositionRow(props: {
+export function PropositionRow(props: {
   readonly environmentId: EnvironmentId;
   readonly proposition: LearningProposition;
   readonly chains: LearningKnowledgeView["chains"];
   readonly propositionsById: ReadonlyMap<string, LearningProposition>;
   readonly sessionsById: ReadonlyMap<string, LearningKnowledgeView["sessions"][number]>;
   readonly review: LearningReview | undefined;
+  readonly included: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   readonly onSnooze: (days: number | null) => void;
   readonly checked: boolean;
   readonly onCheckedChange: (checked: boolean) => void;
   readonly onReveal: (id: string) => void;
+  readonly busy: boolean;
+  /** Null when the learner may not make the change. */
+  readonly onEdit: ((name: string, statement: string) => Promise<boolean>) | null;
+  readonly onDelete: (() => void) | null;
+  readonly onUnmerge: ((id: string) => void) | null;
 }) {
-  const { proposition } = props;
+  const { proposition, onEdit, onDelete, onUnmerge } = props;
+  const [editing, setEditing] = useState(false);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
   const taughtIn = proposition.sourceThreadIds.flatMap((threadId) => {
     const session = props.sessionsById.get(threadId);
     return session === undefined ? [] : [session];
   });
+  const closeEditor = () => {
+    flushSync(() => setEditing(false));
+    menuTrigger.current?.focus();
+  };
+
   return (
     <li
       id={propositionElementId(proposition.id)}
@@ -280,8 +491,22 @@ function PropositionRow(props: {
         onCheckedChange={(checked) => props.onCheckedChange(checked)}
       />
       <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
-        <span className="font-medium text-foreground">{proposition.name}</span>
-        <p className="text-foreground/90">{proposition.statement}</p>
+        {editing && onEdit !== null ? (
+          <IdeaForm
+            name={proposition.name}
+            statement={proposition.statement}
+            busy={props.busy}
+            onCancel={closeEditor}
+            onSave={async (name, statement) => {
+              if (await onEdit(name, statement)) closeEditor();
+            }}
+          />
+        ) : (
+          <>
+            <span className="font-medium break-words text-foreground">{proposition.name}</span>
+            <p className="break-words text-foreground/90">{proposition.statement}</p>
+          </>
+        )}
         {props.chains.map((chain) => (
           <p key={chain.id} className="text-muted-foreground">
             Follows from{" "}
@@ -299,6 +524,28 @@ function PropositionRow(props: {
             ))}
           </p>
         ))}
+        {props.included.length > 0 ? (
+          <p className="flex flex-wrap items-center gap-x-1 text-muted-foreground text-xs">
+            <span>Includes:</span>
+            {props.included.map((idea, index) => (
+              <span key={idea.id} className="inline-flex items-center gap-1">
+                {idea.name}
+                {onUnmerge === null ? null : (
+                  <Button
+                    size="xs"
+                    variant="ghost-muted"
+                    aria-label={`Unmerge ${idea.name}`}
+                    disabled={props.busy}
+                    onClick={() => onUnmerge(idea.id)}
+                  >
+                    Unmerge
+                  </Button>
+                )}
+                {index < props.included.length - 1 ? "," : null}
+              </span>
+            ))}
+          </p>
+        ) : null}
         {props.review === undefined ? null : (
           <ReviewStatus review={props.review} onSnooze={props.onSnooze} />
         )}
@@ -320,7 +567,158 @@ function PropositionRow(props: {
           </p>
         ) : null}
       </div>
+      {onEdit === null && onDelete === null ? null : (
+        <Menu>
+          <MenuTrigger
+            ref={menuTrigger}
+            render={
+              <Button
+                aria-label={`More for ${proposition.name}`}
+                className="shrink-0"
+                size="icon-xs"
+                variant="ghost-muted"
+              />
+            }
+          >
+            <EllipsisIcon />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            {onEdit === null ? null : (
+              <MenuItem disabled={props.busy} onClick={() => setEditing(true)}>
+                Edit
+              </MenuItem>
+            )}
+            {onEdit !== null && onDelete !== null ? <MenuSeparator /> : null}
+            {onDelete === null ? null : (
+              <MenuItem variant="destructive" disabled={props.busy} onClick={onDelete}>
+                Delete
+              </MenuItem>
+            )}
+          </MenuPopup>
+        </Menu>
+      )}
     </li>
+  );
+}
+
+function IdeaForm(props: {
+  readonly name: string;
+  readonly statement: string;
+  readonly busy: boolean;
+  readonly onCancel: () => void;
+  readonly onSave: (name: string, statement: string) => void;
+}) {
+  const [name, setName] = useState(props.name);
+  const [statement, setStatement] = useState(props.statement);
+  const trimmedName = name.trim();
+  const trimmedStatement = statement.trim();
+  const complete = trimmedName !== "" && trimmedStatement !== "";
+  return (
+    <form
+      className="flex flex-col gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!complete || props.busy) return;
+        if (trimmedName === props.name && trimmedStatement === props.statement) props.onCancel();
+        else props.onSave(trimmedName, trimmedStatement);
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        props.onCancel();
+      }}
+    >
+      <Input
+        autoFocus
+        aria-label="Idea name"
+        size="sm"
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+      />
+      <Textarea
+        aria-label="What the idea says"
+        size="sm"
+        value={statement}
+        onChange={(event) => setStatement(event.target.value)}
+      />
+      <div className="flex gap-2">
+        <Button size="sm" type="submit" disabled={!complete || props.busy}>
+          {props.busy ? "Saving…" : "Save"}
+        </Button>
+        <Button size="sm" type="button" variant="ghost" onClick={props.onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function MergeDialog(props: {
+  readonly ideas: ReadonlyArray<LearningProposition>;
+  readonly busy: boolean;
+  readonly onCancel: () => void;
+  readonly onMerge: (keepId: string) => void;
+}) {
+  const [keepId, setKeepId] = useState(() => defaultKeepId(props.ideas));
+  const keep = props.ideas.find((idea) => idea.id === keepId);
+  const others = props.ideas.filter((idea) => idea.id !== keepId).map((idea) => idea.name);
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) props.onCancel();
+      }}
+    >
+      <DialogPopup className="sm:max-w-md">
+        <form
+          className="flex min-h-0 flex-col"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (keepId !== null && !props.busy) props.onMerge(keepId);
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>Merge {props.ideas.length} ideas</DialogTitle>
+            <DialogDescription>
+              Choose the idea to keep. The others become part of it.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogPanel>
+            <RadioGroup
+              aria-label="Idea to keep"
+              value={keepId}
+              onValueChange={(value) => setKeepId(String(value))}
+            >
+              {props.ideas.map((idea) => (
+                <label key={idea.id} className="flex items-start gap-2 text-sm">
+                  <Radio value={idea.id} className="mt-0.5" />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="font-medium break-words">{idea.name}</span>
+                    <span className="line-clamp-2 break-words text-muted-foreground">
+                      {idea.statement}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </RadioGroup>
+            {keep === undefined ? null : (
+              <p className="mt-4 text-muted-foreground text-sm">
+                {quoted(others)} will become part of “{keep.name}”. Their reviews and the sessions
+                that taught them join it, and you can unmerge them later.
+              </p>
+            )}
+          </DialogPanel>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={props.onCancel}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={keepId === null || props.busy}>
+              {props.busy ? "Merging…" : "Merge"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogPopup>
+    </Dialog>
   );
 }
 
@@ -359,6 +757,7 @@ function PracticeBar(props: {
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly defaultProjectId: ProjectId | null;
   readonly onDone: () => void;
+  readonly children?: ReactNode;
 }) {
   const [chosenProjectId, setProjectId] = useState<ProjectId | null>(null);
   const [starting, setStarting] = useState(false);
@@ -406,6 +805,7 @@ function PracticeBar(props: {
       >
         {starting ? "Starting…" : props.kind === "review" ? "Review" : "Practice"}
       </Button>
+      {props.children}
       {props.kind === "practice" ? (
         <Button size="sm" variant="ghost" disabled={starting} onClick={props.onDone}>
           Clear
