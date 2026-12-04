@@ -141,14 +141,19 @@ const concretePrefix = (path: string): string => {
 const RULE_LINE = /^(\d{4}-\d{2}-\d{2}): .+\. Receipt: https:\/\/\S+$/;
 
 // Tracked and untracked files git does not ignore, as owns.txt globs see them.
-const repoFiles = (root: string): Array<string> =>
-  NodeChildProcess.spawnSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], {
-    cwd: root,
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
-  })
-    .stdout.split("\n")
-    .filter(Boolean);
+const repoFiles = (root: string): Array<string> => {
+  const result = NodeChildProcess.spawnSync(
+    "git",
+    ["ls-files", "--cached", "--others", "--exclude-standard"],
+    { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
+  );
+  if (result.status !== 0) {
+    throw new Error(
+      `check-agent-docs: ${root} is not a git checkout (git ls-files failed), so owns.txt globs cannot be checked.`,
+    );
+  }
+  return result.stdout.split("\n").filter(Boolean);
+};
 
 const checkDomainAgents = (root: string, exists: (path: string) => boolean): Array<Problem> => {
   const problems: Array<Problem> = [];

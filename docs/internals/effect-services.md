@@ -107,7 +107,7 @@ return type, and preserve generic parameters, laziness, scope, and interruption 
 ## Runtime boundaries
 
 `ManagedRuntime.make`, `runPromise`, and `runPromiseExit` belong at application boundaries: React,
-native callbacks, the CLI, HTTP adapters (lint enforces this in the server and packages). A named
+native callbacks, the CLI, HTTP adapters (lint catches the direct calls in the server and packages). A named
 adapter may bridge a service into a Promise API, but no Effect service depends on it.
 
 Compose a shared resource once in an application-owned layer and provide its context to integration

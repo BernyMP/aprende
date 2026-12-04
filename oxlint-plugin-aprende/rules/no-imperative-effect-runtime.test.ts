@@ -50,6 +50,31 @@ describe("aprende/no-imperative-effect-runtime", () => {
   );
 
   rule.invalid(
+    "reports runners through a renamed Effect namespace",
+    `
+      import * as E from "effect/Effect";
+
+      export const load = () => E.runPromise(E.void);
+    `,
+    (output) => {
+      assert.match(output, /Effect\.runPromise belongs at an application boundary/);
+    },
+  );
+
+  rule.invalid(
+    "reports a named ManagedRuntime make import when called",
+    `
+      import * as Layer from "effect/Layer";
+      import { make as makeRuntime } from "effect/ManagedRuntime";
+
+      export const runtime = makeRuntime(Layer.empty);
+    `,
+    (output) => {
+      assert.match(output, /ManagedRuntime\.make belongs at an application boundary/);
+    },
+  );
+
+  rule.invalid(
     "reports ManagedRuntime.make",
     `
       import * as Layer from "effect/Layer";
