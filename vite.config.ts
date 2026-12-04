@@ -34,6 +34,14 @@ const RESTRICTED_IMPORT_PATHS = [
   },
 ];
 
+const RESTRICTED_VENDORED_PATTERNS = [
+  {
+    group: ["**/.repos/**", ".repos/**"],
+    message:
+      ".repos/ is vendored reference code to read, not to run. Import the published package it mirrors instead.",
+  },
+];
+
 const RESTRICTED_UI_VARIANT_PATTERNS = [
   {
     group: ["**/components/ui/*", "**/ui/*", "./ui/*"],
@@ -241,7 +249,10 @@ export default defineConfig({
       "typescript/unbound-method": "off",
       "eslint/no-restricted-imports": [
         "error",
-        { paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS] },
+        {
+          paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+          patterns: RESTRICTED_VENDORED_PATTERNS,
+        },
       ],
       "aprende/no-global-process-runtime": "error",
       "aprende/no-inline-schema-compile": "error",
@@ -343,14 +354,19 @@ export default defineConfig({
             "error",
             {
               paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
-              patterns: RESTRICTED_UI_VARIANT_PATTERNS,
+              patterns: [...RESTRICTED_VENDORED_PATTERNS, ...RESTRICTED_UI_VARIANT_PATTERNS],
             },
           ],
         },
       },
       {
         files: ["apps/web/src/components/pullRequest/pullRequestIcons.tsx"],
-        rules: { "eslint/no-restricted-imports": ["error", { paths: RESTRICTED_IMPORT_PATHS }] },
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            { paths: RESTRICTED_IMPORT_PATHS, patterns: RESTRICTED_VENDORED_PATTERNS },
+          ],
+        },
       },
       {
         // Raw ResizeObserver state commits miss the paint; observeResize flushes derived layout together.

@@ -27,6 +27,7 @@ describe("useResizableWidth", () => {
     localStorage.removeItem(STORAGE_KEY);
     try {
       // This hook only needs browser storage and React; no navigation is involved.
+      // A bare hook host; nothing here links or navigates.
       await using screen = await render(<Panel defaultWidth={320} />, { router: false });
       expect(screen.container.textContent).toBe("320");
       await screen.rerender(<Panel defaultWidth={200} />);
@@ -37,7 +38,7 @@ describe("useResizableWidth", () => {
       expect(screen.container.textContent).toBe("350");
 
       await screen.unmount();
-      await using restored = await render(<Panel defaultWidth={200} />, { router: false });
+      await using restored = await render(<Panel defaultWidth={200} />, { router: false }); // same host
       expect(restored.container.textContent).toBe("350");
     } finally {
       if (previous === null) localStorage.removeItem(STORAGE_KEY);

@@ -32,11 +32,20 @@ jobs:
       - name: Install dependencies
         run: vp install --frozen-lockfile
 
+      - name: Pull request title
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node scripts/check-commit-title.ts --title "$PR_TITLE"
+
       - name: Format
         run: vp fmt --check
 
       - name: Lint
         run: vp lint
+
+      - name: Agent docs
+        run: node scripts/check-agent-docs.ts
 
       - name: Knip
         run: vp run knip:check
@@ -73,7 +82,7 @@ jobs:
       - name: Test
         run: >-
           vp test run --shard ${{ matrix.shard }}/3
-          apps/server apps/desktop packages scripts oxlint-plugin-aprende
+          apps/server apps/desktop packages scripts oxlint-plugin-aprende .claude/hooks
 
   web:
     name: Web unit tests

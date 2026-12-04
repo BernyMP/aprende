@@ -35,6 +35,8 @@ const MESSAGES = {
     "Do not wrap real input (userEvent or a locator's click/fill) in act; the browser runner flushes React updates after real input. Await the input directly.",
   lifecycleHook:
     "Browser tests acquire what they need with `using`/`await using` instead of lifecycle hooks, so nothing outlives the test that created it.",
+  unreasonedRouterOff:
+    "`router: false` needs a one-line comment saying why this render needs no router (on its line, or above it or the render call); links and navigation hooks fail without one.",
 };
 
 const stringValue = (node: ESTree.Node | null | undefined) =>
@@ -92,6 +94,16 @@ export default defineRule({
     const reactNamespaces = new Set<string>();
     const runnerNamespaces = new Set<string>();
     const userEventNames = new Set<string>();
+    const renderNames = new Set<string>();
+    let commentLines: Set<number> | undefined;
+    const hasCommentOn = (line: number) => {
+      commentLines ??= new Set(
+        context.sourceCode
+          .getAllComments()
+          .flatMap((comment) => [comment.loc.start.line, comment.loc.end.line]),
+      );
+      return commentLines.has(line);
+    };
 
     const namespaceMember = (node: ESTree.Node, namespaces: ReadonlySet<string>) =>
       node.type === "MemberExpression" &&
@@ -157,9 +169,9 @@ export default defineRule({
         }
         if (RENDER_HELPER.test(node.source.value)) {
           for (const specifier of node.specifiers) {
-            if (specifier.type === "ImportSpecifier" && importedName(specifier) === "act") {
-              actNames.add(specifier.local.name);
-            }
+            if (specifier.type !== "ImportSpecifier") continue;
+            if (importedName(specifier) === "act") actNames.add(specifier.local.name);
+            if (importedName(specifier) === "render") renderNames.add(specifier.local.name);
           }
           return;
         }
@@ -219,6 +231,28 @@ export default defineRule({
           LIFECYCLE_HOOKS.has(callee.value.name)
         ) {
           context.report({ node: node.callee, message: MESSAGES.lifecycleHook });
+          return;
+        }
+        const options = node.arguments[1] as ESTree.Node | undefined;
+        if (
+          callee.value.type !== "Identifier" ||
+          !renderNames.has(callee.value.name) ||
+          options?.type !== "ObjectExpression"
+        ) {
+          return;
+        }
+        for (const property of options.properties) {
+          if (
+            property.type === "Property" &&
+            Option.getOrUndefined(getPropertyName(property.key)) === "router" &&
+            property.value.type === "Literal" &&
+            property.value.value === false &&
+            !hasCommentOn(property.loc.start.line) &&
+            !hasCommentOn(property.loc.start.line - 1) &&
+            !hasCommentOn(node.loc.start.line - 1)
+          ) {
+            context.report({ node: property, message: MESSAGES.unreasonedRouterOff });
+          }
         }
       },
     };
