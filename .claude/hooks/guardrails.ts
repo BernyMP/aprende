@@ -18,7 +18,7 @@ const pkillByParentOnly = (args: ReadonlyArray<string>): boolean => {
   let parent = false;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
-    if (arg === "-P" && /^\d+(,\d+)*$/.test(args[index + 1] ?? "")) {
+    if (arg === "-P" && /^(?:\d+(?:,\d+)*|"?\$\{?\w+\}?"?)$/.test(args[index + 1] ?? "")) {
       parent = true;
       index++;
     } else if (arg === "--signal") index++;

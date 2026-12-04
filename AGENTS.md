@@ -21,7 +21,7 @@ Think of these instructions as good defaults. The developer's preferences overri
 
 Each new agent session does its work on a new branch in its own worktree, started from `origin/main`. The main checkout is shared: the maintainer runs their dev app from it, and other sessions leave uncommitted work there. Do not edit, stash, commit or switch branches in it.
 
-If your session opened in the main checkout, make the worktree before your first edit, next to the main checkout and not in `/tmp`: `git worktree add -b <branch> ../aprende-<topic> origin/main`. Then run its setup, which installs and links `.env`: `APRENDE_PROJECT_ROOT=<main checkout> node scripts/setup-worktree.ts`. While `.aprende/setup-running` names a live PID, setup is still installing: wait for it instead of running `vp i`. Remove the worktree when the work is merged or dropped.
+If your session opened in the main checkout, make the worktree before your first edit, next to the main checkout and not in `/tmp`: `git worktree add -b <branch> ../aprende-<topic> origin/main`. Then run its setup, which installs and links `.env`: `APRENDE_PROJECT_ROOT=<main checkout> node scripts/setup-worktree.ts`. While `.aprende/setup-running` names a live PID, setup is still installing: wait for it instead of running `vp i`. It ends with `.aprende/setup-done` or `.aprende/setup-failed` (with the error tail); with no marker at all, setup never ran, so run `vp i` yourself. Remove the worktree when the work is merged or dropped.
 
 ## A small glossary
 
@@ -54,7 +54,7 @@ The most common defect in this repo is a change that works on the path you teste
 
 ## Running and verifying
 
-- `vp run dev` starts server and web on this worktree's own state; read the real ports and the pairing URL from its `[dev-runner]` lines. To share over the tailnet, run `vp run dev --share` in the background and give the user the full `pairingUrl:` it prints; do not wire up `tailscale serve` by hand or open that URL yourself. `node apps/server/src/bin.ts pair` mints a fresh one-time link. Never commit or publish a dev auth token or a startup URL ([Development](docs/operations/development.md) covers reusable dev auth).
+- `vp run dev` starts server and web on this worktree's own state; read the real ports and the pairing URL from its `[dev-runner]` lines. To share over the tailnet, run `vp run dev --share` in the background and give the user the full `pairingUrl:` it prints; do not wire up `tailscale serve` by hand or open that URL yourself. `node apps/server/src/bin.ts pair` mints a fresh one-time link with standard scopes; the startup URL carries admin scopes. Never commit or publish a dev auth token or a startup URL ([Development](docs/operations/development.md) covers reusable dev auth).
 - Before you push, run `vp run check:changed`: CI's fast checks for the changed files. While you iterate, run `vp test run <files>` (add `-t "<name>"` for big files). Do not run repo-wide checks (`vp check`, `vp run -r test`, `vp run -r typecheck`) unless asked; CI owns the full suite.
 - Run `node -e` snippets from `apps/server` or the owning package. `effect` does not resolve from the repo root.
 - Before you write or review a test, read [Testing](docs/internals/testing.md): what to test, how a bug fix proves itself, and how tests wait. Lint enforces the mechanical parts. Backend behavior changes ship with focused tests for that behavior.
@@ -111,11 +111,11 @@ Architecture and its constraints: [overview](docs/internals/overview.md).
 ## Taste
 
 - Complexity belongs at the adapter boundary. Orchestration stays pure, UI stays dumb.
-- Client mutations use `createEnvironmentRpcCommand`. Add protected methods to `CLIENT_GUARDED_RPC_SCOPES` in contracts and use the command's `permissionAtom` for UI availability. The server remains authoritative. Extend the permission behavior tests when adding a protected method.
+- Client mutations use `createEnvironmentRpcCommand`. Add protected methods to `CLIENT_GUARDED_RPC_SCOPES` in contracts and use the command's `permissionAtom` for UI availability. Grants are checked at execution against the destination environment; the server remains authoritative. Extend the permission behavior tests when adding a protected method.
 - Server features are services; transports stay thin. A `ws.ts` RPC handler, HTTP route, or MCP tool decodes input, calls one service method, and maps errors.
-- `apps/web/src/components/ui` exports own their look: pick a `variant` or `size`. If none fits and the look is a generic concept, add a variant to the component; a look that belongs to one feature stays in that feature's own component. See [Web UI](docs/internals/web-ui.md).
+- `apps/web/src/components/ui` exports own their look: pick a `variant` or `size`. Layout classes (width, flex, margin, position) belong on the parent. If none fits and the look is a generic concept, add a variant to the component; a look that belongs to one feature stays in that feature's own component. See [Web UI](docs/internals/web-ui.md).
 - Inferred types over annotations. `any` is the enemy.
 - Default to no comment. Write one only for a constraint, an external quirk, or an invariant the code can't show. Don't restate names, narrate steps, record history, or explain the fix you just made; the PR carries that.
-- React effects are for synchronizing with something outside React. Derive in render and act in handlers instead of syncing state.
-- Learners notice a dropped frame, a lying spinner, and a stale label.
+- React effects are for synchronizing with something outside React. Derive in render and act in handlers instead of syncing state, but don't hide real lifecycle work in refs or stores to dodge one.
+- Learners notice a dropped frame, a lying spinner, and a stale label. Continuously repainting animations peg the GPU on high-refresh displays.
 - Security is important, but should not be over-indexed on, especially for dev mode/maintainer-only features.

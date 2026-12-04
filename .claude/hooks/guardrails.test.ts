@@ -18,6 +18,8 @@ it("denies killing by name or pattern and allows killing a PID you hold", () => 
     "kill 12345",
     "kill -TERM $DEV_PID",
     "pkill -TERM -P 12345",
+    'pkill -TERM -P "$DEV_PID"',
+    "pkill -P ${DEV_PID}",
     "pgrep -f vite",
     "ss -H -ltnp",
     "vp run dev",
