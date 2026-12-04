@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - a Claude Code hook; runs with Node built-ins only.
-// PreToolUse hook: denies the tool calls AGENTS.md forbids outright, with the reason and the fix.
+// PreToolUse hook: denies the common forms of what AGENTS.md forbids outright (pkill/killall by
+// name, pgrep fed to kill, edits under .repos), with the reason and the fix. The prose rule stays.
 // Anything it cannot parse is allowed, so a broken hook never blocks work.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

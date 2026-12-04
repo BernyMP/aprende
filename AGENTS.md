@@ -54,7 +54,7 @@ The most common defect in this repo is a change that works on the path you teste
 
 ## Running and verifying
 
-- `vp run dev` starts server and web on this worktree's own state; read the real ports and the pairing URL from its `[dev-runner]` lines. To share over the tailnet, run `vp run dev --share` in the background and give the user the full `pairingUrl:` it prints; do not wire up `tailscale serve` by hand or open that URL yourself. `node apps/server/src/bin.ts pair` mints a fresh one-time link with standard scopes; the startup URL carries admin scopes. Never commit or publish a dev auth token or a startup URL ([Development](docs/operations/development.md) covers reusable dev auth).
+- `vp run dev` starts server and web on this worktree's own state; read the real ports from its `[dev-runner]` lines and the pairing URL from its `pairingUrl:` line. To share over the tailnet, run `vp run dev --share` in the background and give the user the full `pairingUrl:` it prints; do not wire up `tailscale serve` by hand or open that URL yourself. `node apps/server/src/bin.ts pair` mints a fresh one-time link with standard scopes; the startup URL carries admin scopes. Never commit or publish a dev auth token or a startup URL ([Development](docs/operations/development.md) covers reusable dev auth).
 - Before you push, run `vp run check:changed`: CI's fast checks for the changed files. While you iterate, run `vp test run <files>` (add `-t "<name>"` for big files). Do not run repo-wide checks (`vp check`, `vp run -r test`, `vp run -r typecheck`) unless asked; CI owns the full suite.
 - Run `node -e` snippets from `apps/server` or the owning package. `effect` does not resolve from the repo root.
 - Before you write or review a test, read [Testing](docs/internals/testing.md): what to test, how a bug fix proves itself, and how tests wait. Lint enforces the mechanical parts. Backend behavior changes ship with focused tests for that behavior.
@@ -117,5 +117,5 @@ Architecture and its constraints: [overview](docs/internals/overview.md).
 - Inferred types over annotations. `any` is the enemy.
 - Default to no comment. Write one only for a constraint, an external quirk, or an invariant the code can't show. Don't restate names, narrate steps, record history, or explain the fix you just made; the PR carries that.
 - React effects are for synchronizing with something outside React. Derive in render and act in handlers instead of syncing state, but don't hide real lifecycle work in refs or stores to dodge one.
-- Learners notice a dropped frame, a lying spinner, and a stale label. Continuously repainting animations peg the GPU on high-refresh displays.
+- Learners notice a dropped frame, a lying spinner, and a stale label. No continuously repainting animations; they peg the GPU on high-refresh displays.
 - Security is important, but should not be over-indexed on, especially for dev mode/maintainer-only features.
