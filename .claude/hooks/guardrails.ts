@@ -27,7 +27,18 @@ const pkillByParentOnly = (args: ReadonlyArray<string>): boolean => {
   return parent;
 };
 
-export const bashProblem = (command: string): string | undefined => {
+// Text the shell never runs as a command: heredoc bodies and quoted strings. A double-quoted
+// string keeps only its command substitutions, which do run, or stays when it is one variable.
+const runnable = (command: string): string =>
+  command
+    .replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\n|$)/g, "")
+    .replace(/'[^']*'/g, "''")
+    .replace(/"(?:[^"\\]|\\.)*"/g, (text) =>
+      /^"\$\{?\w+\}?"$/.test(text) ? text : (text.match(/\$\([^)]*\)|`[^`]*`/g) ?? []).join(" "),
+    );
+
+export const bashProblem = (fullCommand: string): string | undefined => {
+  const command = runnable(fullCommand);
   for (const segment of command.split(/&&|\|\||[;|\n]/)) {
     const words = segment.trim().split(/\s+/);
     while (/^(?:sudo|env|nohup|\w+=.*)$/.test(words[0] ?? "")) words.shift();
@@ -44,8 +55,9 @@ export const bashProblem = (command: string): string | undefined => {
 };
 
 export const editProblem = (filePath: string, projectDir: string): string | undefined => {
-  const relative = NodePath.relative(projectDir, NodePath.resolve(projectDir, filePath));
-  return relative.split(NodePath.sep)[0] === ".repos" ? VENDORED : undefined;
+  // Any .repos segment, so a sibling worktree's copy is covered too.
+  const absolute = NodePath.resolve(projectDir, filePath);
+  return absolute.split(NodePath.sep).includes(".repos") ? VENDORED : undefined;
 };
 
 const problemFor = (input: unknown): string | undefined => {
