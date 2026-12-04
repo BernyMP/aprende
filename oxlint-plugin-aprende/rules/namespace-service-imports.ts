@@ -50,6 +50,8 @@ export default defineRule({
           const exported = nameOf(specifier.exported);
           // `export { layer }` from the module that defines it is the module's own export.
           if (node.source === null && local === exported) continue;
+          // Packages choose their own export shape; the rule is about this repo's service modules.
+          if (node.source !== null && !/^\.\.?\//.test(String(node.source.value))) continue;
           if (local === "layer" || local === "make") {
             context.report({ node: specifier, message: EXPORT_MESSAGE });
           }

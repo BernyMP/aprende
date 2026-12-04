@@ -12,8 +12,11 @@ describe("aprende/no-imperative-effect-runtime", () => {
     `
       import * as Effect from "effect/Effect";
 
+      import type { runPromise } from "effect/Effect";
+
       export const load = () => Effect.succeed("ok");
       export const fork = Effect.runFork;
+      export type Run = typeof runPromise;
     `,
   );
 
@@ -62,12 +65,37 @@ describe("aprende/no-imperative-effect-runtime", () => {
   );
 
   rule.invalid(
-    "reports a named ManagedRuntime make import when called",
+    "reports a named ManagedRuntime make import",
     `
       import * as Layer from "effect/Layer";
       import { make as makeRuntime } from "effect/ManagedRuntime";
 
       export const runtime = makeRuntime(Layer.empty);
+    `,
+    (output) => {
+      assert.match(output, /ManagedRuntime\.make belongs at an application boundary/);
+    },
+  );
+
+  rule.invalid(
+    "reports a runner passed as a value",
+    `
+      import * as Effect from "effect/Effect";
+
+      export const load = () => Effect.void.pipe(Effect.runPromise);
+    `,
+    (output) => {
+      assert.match(output, /Effect\.runPromise belongs at an application boundary/);
+    },
+  );
+
+  rule.invalid(
+    "reports make through a renamed ManagedRuntime namespace",
+    `
+      import * as Layer from "effect/Layer";
+      import * as MR from "effect/ManagedRuntime";
+
+      export const runtime = MR.make(Layer.empty);
     `,
     (output) => {
       assert.match(output, /ManagedRuntime\.make belongs at an application boundary/);

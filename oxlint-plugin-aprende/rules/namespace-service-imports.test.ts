@@ -13,6 +13,7 @@ describe("aprende/namespace-service-imports", () => {
       import type { layer as FooLayer } from "./Foo.ts";
       import { type layer as BarLayer } from "./Bar.ts";
       export * as Bar from "./Bar.ts";
+      export { make as makeRuntime } from "effect/ManagedRuntime";
       const make = () => 1;
       const layer = make();
       export { layer, make };

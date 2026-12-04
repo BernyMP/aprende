@@ -13,10 +13,10 @@ const IMPERATIVE_EFFECT_METHODS = new Set([
 const message = (runner: string) =>
   `${runner} belongs at an application boundary (React, a native callback, the CLI, an HTTP adapter), not in a service, repository or service constructor. Return the Effect and let the caller run it. A module that is a boundary adapter goes in this rule's excludeFiles in vite.config.ts; one bridge call inside a service module (an SDK callback) gets \`// oxlint-disable-next-line aprende/no-imperative-effect-runtime -- <why>\`.`;
 
-const memberCall = (
-  callee: unknown,
+const memberOf = (
+  node: unknown,
 ): Option.Option<{ readonly object: string; readonly property: string }> => {
-  const expression = unwrapExpression(callee);
+  const expression = unwrapExpression(node);
   if (Option.isNone(expression) || expression.value.type !== "MemberExpression") {
     return Option.none();
   }
@@ -45,7 +45,6 @@ export default defineRule({
     // Local names for the Effect and ManagedRuntime modules, whatever the file calls them.
     const effectNamespaces = new Set(["Effect"]);
     const runtimeNamespaces = new Set(["ManagedRuntime"]);
-    const runtimeMakers = new Set<string>();
     return {
       ImportDeclaration(node) {
         const source = node.source.value;
@@ -67,27 +66,19 @@ export default defineRule({
           if (source === "effect/Effect" && IMPERATIVE_EFFECT_METHODS.has(imported as string)) {
             context.report({ node: specifier, message: message(`Effect.${imported as string}`) });
           } else if (source === "effect/ManagedRuntime" && imported === "make") {
-            runtimeMakers.add(specifier.local.name);
+            context.report({ node: specifier, message: message("ManagedRuntime.make") });
           }
         }
       },
-      CallExpression(node) {
-        const callee = unwrapExpression(node.callee);
-        if (
-          Option.isSome(callee) &&
-          isIdentifier(callee) &&
-          runtimeMakers.has((callee.value as { name: string }).name)
-        ) {
-          context.report({ node: node.callee, message: message("ManagedRuntime.make") });
-          return;
-        }
-        const call = memberCall(node.callee);
-        if (Option.isNone(call)) return;
-        const { object, property } = call.value;
+      // Any reference, called or passed as a value: `.pipe(Effect.runPromise)` runs it too.
+      MemberExpression(node) {
+        const member = memberOf(node);
+        if (Option.isNone(member)) return;
+        const { object, property } = member.value;
         if (effectNamespaces.has(object) && IMPERATIVE_EFFECT_METHODS.has(property)) {
-          context.report({ node: node.callee, message: message(`Effect.${property}`) });
+          context.report({ node, message: message(`Effect.${property}`) });
         } else if (runtimeNamespaces.has(object) && property === "make") {
-          context.report({ node: node.callee, message: message("ManagedRuntime.make") });
+          context.report({ node, message: message("ManagedRuntime.make") });
         }
       },
     };
