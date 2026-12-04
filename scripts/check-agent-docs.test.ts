@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";
 
-import { checkAgentDocs } from "./check-agent-docs.ts";
+import { checkAgentDocs, MAX_BRIEF_LINES } from "./check-agent-docs.ts";
 
 it("reports each kind of stale reference and passes the ones that resolve", () => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "check-agent-docs-"));
@@ -44,6 +44,66 @@ it("reports each kind of stale reference and passes the ones that resolve", () =
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
   }
+});
+
+it("checks each domain agent's owned paths, brief length and rule lines", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "check-agent-docs-"));
+  const write = (file: string, content: string) => {
+    NodeFS.mkdirSync(NodePath.dirname(NodePath.join(root, file)), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(root, file), content);
+  };
+  try {
+    NodeChildProcess.spawnSync("git", ["init", "-q"], { cwd: root });
+    write("package.json", "{}");
+    write("oxlint-plugin-aprende/rules/real-rule.ts", "");
+    write("apps/server/src/learning/a.ts", "");
+    write(".agents/domains/good/owns.txt", "# comment\napps/server/src/learning/**\n");
+    write(".agents/domains/good/brief.md", "one\ntwo\nthree\n");
+    write(
+      ".agents/domains/good/rules.md",
+      "# Rules\n\nIntro.\n\n2026-01-01: A. Receipt: https://x/1\n2026-01-01: B. Receipt: https://x/2\n",
+    );
+    write(".agents/domains/bad/owns.txt", "apps/server/src/learning/**\napps/gone/**\n");
+    write(".agents/domains/bad/brief.md", "one\ntwo\nthree\nfour\n");
+    write(
+      ".agents/domains/bad/rules.md",
+      [
+        "# Rules",
+        "",
+        "Intro.",
+        "",
+        "2026-02-01: A. Receipt: https://x/1",
+        "2026-01-01: B. Receipt: https://x/2",
+        "- 2026-03-01: C, no receipt.",
+      ].join("\n"),
+    );
+    write(".agents/domains/empty/owns.txt", "# nothing\n");
+    write(".agents/domains/empty/brief.md", "");
+    write(".agents/domains/empty/rules.md", "# Rules\n");
+    write(".agents/domains/partial/owns.txt", "apps/server/src/learning/**\n");
+
+    expect(
+      checkAgentDocs(root).map(({ file, line, message }) => `${file}:${line}: ${message}`),
+    ).toEqual([
+      ".agents/domains/bad/brief.md:4: brief.md has 4 lines; the domain-brief hook injects only the first 3. Merge or cut lines.",
+      ".agents/domains/bad/owns.txt:2: glob apps/gone/** names apps/gone, which does not exist. Fix the glob or drop it.",
+      ".agents/domains/bad/rules.md:6: 2026-01-01 comes after 2026-02-01; rules are oldest first. Move the line.",
+      ".agents/domains/bad/rules.md:7: a rule is one line: `YYYY-MM-DD: <rule>. Receipt: <https PR or issue URL>`.",
+      ".agents/domains/empty/owns.txt:1: owns.txt lists no paths, so the domain-brief hook never fires. Add a glob.",
+      '.agents/domains/partial/brief.md:1: domain agent "partial" has no brief.md. Add it or remove the domain folder.',
+      '.agents/domains/partial/rules.md:1: domain agent "partial" has no rules.md. Add it or remove the domain folder.',
+    ]);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("limits brief.md to the lines the domain-brief hook injects", () => {
+  const hook = NodeFS.readFileSync(
+    NodePath.join(import.meta.dirname, "..", ".claude", "hooks", "domain-brief.ts"),
+    "utf8",
+  );
+  expect(/const MAX_BRIEF_LINES = (\d+);/.exec(hook)?.[1]).toBe(String(MAX_BRIEF_LINES));
 });
 
 it("finds no stale reference in this repository's agent docs", () => {

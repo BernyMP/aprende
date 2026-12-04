@@ -6,6 +6,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+// scripts/check-agent-docs.ts fails a brief.md longer than this; its test keeps the two equal.
 const MAX_BRIEF_LINES = 3;
 
 const globToRegExp = (glob: string): RegExp => {

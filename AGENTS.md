@@ -67,7 +67,7 @@ The most common defect in this repo is a change that works on the path you teste
 
 ## Domain agents
 
-A domain agent lives in `.agents/domains/<name>/`: the paths it owns, a short brief that a hook adds to your context when you edit one of them, and its settled rules. Ask its read-only subagent before you change behavior there. When the developer settles a product decision in that area, add it to the agent's `rules.md` as one line: `YYYY-MM-DD: <rule>. Receipt: <PR or issue URL>`.
+A domain agent lives in `.agents/domains/<name>/`: the paths it owns, a short brief that a hook adds to your context when you edit one of them, and its settled rules. Ask its read-only subagent before you change behavior there. When the developer settles a product decision in that area, add it as one line to the agent's `rules.md`, in the form its header gives.
 
 ## Pull requests
 

@@ -1,0 +1,46 @@
+import { assert, describe } from "@effect/vitest";
+
+import { createOxlintRuleHarness } from "../test/utils.ts";
+
+const rule = createOxlintRuleHarness("aprende/no-imperative-effect-runtime", {
+  filename: "service.ts",
+});
+
+describe("aprende/no-imperative-effect-runtime", () => {
+  rule.valid(
+    "allows returning an Effect and other runners",
+    `
+      import * as Effect from "effect/Effect";
+
+      export const load = () => Effect.succeed("ok");
+      export const fork = Effect.runFork;
+    `,
+  );
+
+  for (const method of ["runPromise", "runPromiseExit"] as const) {
+    rule.invalid(
+      `reports Effect.${method}`,
+      `
+        import * as Effect from "effect/Effect";
+
+        export const load = () => Effect.${method}(Effect.succeed("ok"));
+      `,
+      (output) => {
+        assert.match(output, new RegExp(`Effect\\.${method} belongs at an application boundary`));
+      },
+    );
+  }
+
+  rule.invalid(
+    "reports ManagedRuntime.make",
+    `
+      import * as Layer from "effect/Layer";
+      import * as ManagedRuntime from "effect/ManagedRuntime";
+
+      export const runtime = ManagedRuntime.make(Layer.empty);
+    `,
+    (output) => {
+      assert.match(output, /ManagedRuntime\.make belongs at an application boundary/);
+    },
+  );
+});
