@@ -29,6 +29,21 @@ export default defineRule({
       },
       ExportNamedDeclaration(node) {
         if (node.exportKind === "type") return;
+        // `export const tokenStoreLayer = TokenStore.layer` renames another module's layer.
+        if (node.declaration?.type === "VariableDeclaration") {
+          for (const declarator of node.declaration.declarations) {
+            const init = declarator.init;
+            if (
+              init?.type === "MemberExpression" &&
+              !init.computed &&
+              init.object.type === "Identifier" &&
+              init.property.type === "Identifier" &&
+              (init.property.name === "layer" || init.property.name === "make")
+            ) {
+              context.report({ node: declarator, message: EXPORT_MESSAGE });
+            }
+          }
+        }
         for (const specifier of node.specifiers) {
           if (specifier.exportKind === "type") continue;
           const local = nameOf(specifier.local);

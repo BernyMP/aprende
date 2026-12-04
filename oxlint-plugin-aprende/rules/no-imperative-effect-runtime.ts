@@ -3,7 +3,15 @@ import * as Option from "effect/Option";
 
 import { getPropertyName, isIdentifier, unwrapExpression } from "../utils.ts";
 
-const IMPERATIVE_EFFECT_METHODS = new Set(["runPromise", "runPromiseExit"]);
+const IMPERATIVE_EFFECT_METHODS = new Set([
+  "runPromise",
+  "runPromiseExit",
+  "runPromiseWith",
+  "runPromiseExitWith",
+]);
+
+const message = (runner: string) =>
+  `${runner} belongs at an application boundary (React, a native callback, the CLI, an HTTP adapter), not in a service, repository or service constructor. Return the Effect and let the caller run it. A module that is a boundary adapter goes in this rule's excludeFiles in vite.config.ts; one bridge call inside a service module (an SDK callback) gets \`// oxlint-disable-next-line aprende/no-imperative-effect-runtime -- <why>\`.`;
 
 const imperativeRunnerName = (callee: unknown): Option.Option<string> => {
   const expression = unwrapExpression(callee);
@@ -29,18 +37,28 @@ export default defineRule({
     type: "problem",
     docs: {
       description:
-        "Keep ManagedRuntime.make, Effect.runPromise and Effect.runPromiseExit at application boundaries, out of services and shared modules.",
+        "Keep ManagedRuntime.make and Effect.runPromise* at application boundaries, out of services and shared modules.",
     },
   },
   create(context) {
     return {
+      ImportDeclaration(node) {
+        if (node.source.value !== "effect/Effect" || node.importKind === "type") return;
+        for (const specifier of node.specifiers) {
+          if (specifier.type !== "ImportSpecifier" || specifier.importKind === "type") continue;
+          const imported =
+            specifier.imported.type === "Identifier"
+              ? specifier.imported.name
+              : specifier.imported.value;
+          if (IMPERATIVE_EFFECT_METHODS.has(imported)) {
+            context.report({ node: specifier, message: message(`Effect.${imported}`) });
+          }
+        }
+      },
       CallExpression(node) {
         const runner = imperativeRunnerName(node.callee);
         if (Option.isNone(runner)) return;
-        context.report({
-          node: node.callee,
-          message: `${runner.value} belongs at an application boundary (React, a native callback, the CLI, an HTTP adapter), not in a service, repository or service constructor. Return the Effect and let the caller run it. A named adapter that bridges a service into a Promise API goes in this rule's excludeFiles in vite.config.ts.`,
-        });
+        context.report({ node: node.callee, message: message(runner.value) });
       },
     };
   },

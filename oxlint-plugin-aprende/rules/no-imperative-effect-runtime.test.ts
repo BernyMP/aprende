@@ -17,7 +17,12 @@ describe("aprende/no-imperative-effect-runtime", () => {
     `,
   );
 
-  for (const method of ["runPromise", "runPromiseExit"] as const) {
+  for (const method of [
+    "runPromise",
+    "runPromiseExit",
+    "runPromiseWith",
+    "runPromiseExitWith",
+  ] as const) {
     rule.invalid(
       `reports Effect.${method}`,
       `
@@ -30,6 +35,19 @@ describe("aprende/no-imperative-effect-runtime", () => {
       },
     );
   }
+
+  rule.invalid(
+    "reports a named runner import from effect/Effect",
+    `
+      import { runPromise } from "effect/Effect";
+      import * as Effect from "effect/Effect";
+
+      export const load = () => runPromise(Effect.void);
+    `,
+    (output) => {
+      assert.match(output, /Effect\.runPromise belongs at an application boundary/);
+    },
+  );
 
   rule.invalid(
     "reports ManagedRuntime.make",

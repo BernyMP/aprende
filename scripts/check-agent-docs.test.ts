@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";
 
-import { checkAgentDocs, MAX_BRIEF_LINES } from "./check-agent-docs.ts";
+import { checkAgentDocs } from "./check-agent-docs.ts";
 
 it("reports each kind of stale reference and passes the ones that resolve", () => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "check-agent-docs-"));
@@ -63,8 +63,11 @@ it("checks each domain agent's owned paths, brief length and rule lines", () => 
       ".agents/domains/good/rules.md",
       "# Rules\n\nIntro.\n\n2026-01-01: A. Receipt: https://x/1\n2026-01-01: B. Receipt: https://x/2\n",
     );
-    write(".agents/domains/bad/owns.txt", "apps/server/src/learning/**\napps/gone/**\n");
-    write(".agents/domains/bad/brief.md", "one\ntwo\nthree\nfour\n");
+    write(
+      ".agents/domains/bad/owns.txt",
+      "apps/server/src/learning/**\napps/gone/**\napps/server/src/{learning,x}/**\napps/server/src/l*.ts\n",
+    );
+    write(".agents/domains/bad/brief.md", "# Brief\n\none\ntwo\nthree\nfour\n");
     write(
       ".agents/domains/bad/rules.md",
       [
@@ -85,10 +88,13 @@ it("checks each domain agent's owned paths, brief length and rule lines", () => 
     expect(
       checkAgentDocs(root).map(({ file, line, message }) => `${file}:${line}: ${message}`),
     ).toEqual([
-      ".agents/domains/bad/brief.md:4: brief.md has 4 lines; the domain-brief hook injects only the first 3. Merge or cut lines.",
-      ".agents/domains/bad/owns.txt:2: glob apps/gone/** names apps/gone, which does not exist. Fix the glob or drop it.",
+      ".agents/domains/bad/brief.md:6: brief.md has 4 lines; the domain-brief hook injects only the first 3. Merge or cut lines.",
+      ".agents/domains/bad/owns.txt:2: glob apps/gone/** matches no file, so the domain-brief hook never fires for it. Fix the glob (only *, ** and ? are wildcards) or drop it.",
+      ".agents/domains/bad/owns.txt:3: glob apps/server/src/{learning,x}/** matches no file, so the domain-brief hook never fires for it. Fix the glob (only *, ** and ? are wildcards) or drop it.",
+      ".agents/domains/bad/owns.txt:4: glob apps/server/src/l*.ts matches no file, so the domain-brief hook never fires for it. Fix the glob (only *, ** and ? are wildcards) or drop it.",
       ".agents/domains/bad/rules.md:6: 2026-01-01 comes after 2026-02-01; rules are oldest first. Move the line.",
-      ".agents/domains/bad/rules.md:7: a rule is one line: `YYYY-MM-DD: <rule>. Receipt: <https PR or issue URL>`.",
+      ".agents/domains/bad/rules.md:7: a rule is one line: `YYYY-MM-DD: <rule>. Receipt: <https PR or issue URL>`. The header is the heading and one paragraph.",
+      ".agents/domains/empty/brief.md:1: brief.md is empty, so the domain-brief hook adds nothing. Write the brief.",
       ".agents/domains/empty/owns.txt:1: owns.txt lists no paths, so the domain-brief hook never fires. Add a glob.",
       '.agents/domains/partial/brief.md:1: domain agent "partial" has no brief.md. Add it or remove the domain folder.',
       '.agents/domains/partial/rules.md:1: domain agent "partial" has no rules.md. Add it or remove the domain folder.',
@@ -96,14 +102,6 @@ it("checks each domain agent's owned paths, brief length and rule lines", () => 
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
   }
-});
-
-it("limits brief.md to the lines the domain-brief hook injects", () => {
-  const hook = NodeFS.readFileSync(
-    NodePath.join(import.meta.dirname, "..", ".claude", "hooks", "domain-brief.ts"),
-    "utf8",
-  );
-  expect(/const MAX_BRIEF_LINES = (\d+);/.exec(hook)?.[1]).toBe(String(MAX_BRIEF_LINES));
 });
 
 it("finds no stale reference in this repository's agent docs", () => {

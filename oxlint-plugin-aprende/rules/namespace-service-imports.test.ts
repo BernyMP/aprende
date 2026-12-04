@@ -11,12 +11,14 @@ describe("aprende/namespace-service-imports", () => {
       import * as Foo from "./Foo.ts";
       import { FooWriteError } from "./Foo.ts";
       import type { layer as FooLayer } from "./Foo.ts";
+      import { type layer as BarLayer } from "./Bar.ts";
       export * as Bar from "./Bar.ts";
       const make = () => 1;
       const layer = make();
       export { layer, make };
       export const value = [Foo.layer, FooWriteError];
-      export type Layer = typeof FooLayer;
+      export type Layer = typeof FooLayer | typeof BarLayer;
+      export const fooLayer = Foo.layer.pipe((self) => self);
     `,
   );
 
@@ -43,6 +45,17 @@ describe("aprende/namespace-service-imports", () => {
     "reports a renamed layer re-export",
     `
       export { layer as tokenStoreLayer } from "./tokenStore.ts";
+    `,
+    (output) => {
+      assert.match(output, /export \* as Foo from "\.\/Foo\.ts"/);
+    },
+  );
+
+  rule.invalid(
+    "reports a layer renamed through a const export",
+    `
+      import * as TokenStore from "./tokenStore.ts";
+      export const tokenStoreLayer = TokenStore.layer;
     `,
     (output) => {
       assert.match(output, /export \* as Foo from "\.\/Foo\.ts"/);

@@ -1,14 +1,16 @@
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off - a dependency-free CI check; runs with Node built-ins only.
 // Fails when agent-facing docs point at things that no longer exist: a relative link or
 // anchor, a backticked repo path, an `aprende/<rule>` lint rule, or a `vp run <script>`.
-// Also checks each domain agent in .agents/domains/: its owns.txt globs match a path, its
-// brief.md fits what the domain-brief hook injects, and its rules.md lines keep their form.
+// Also checks each domain agent in .agents/domains/: each owns.txt glob matches a file the way the
+// domain-brief hook matches it, brief.md fits what the hook injects, and rules.md lines keep their form.
 //
 //   node scripts/check-agent-docs.ts          check the repo this script lives in
 //   node scripts/check-agent-docs.ts <root>   check another checkout
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+
+import { contentLines, globToRegExp, MAX_BRIEF_LINES } from "./lib/domain-agents.ts";
 
 // Agent instructions and the internal docs they send agents to. docs/user is product copy.
 const DOC_ROOTS = [
@@ -136,87 +138,106 @@ const concretePrefix = (path: string): string => {
   return cut === -1 ? prefix : prefix.slice(0, prefix.lastIndexOf("/") + 1);
 };
 
-// .claude/hooks/domain-brief.ts injects this many lines of a domain's brief.md and drops the rest.
-export const MAX_BRIEF_LINES = 3;
-
 const RULE_LINE = /^(\d{4}-\d{2}-\d{2}): .+\. Receipt: https:\/\/\S+$/;
+
+// Tracked and untracked files git does not ignore, as owns.txt globs see them.
+const repoFiles = (root: string): Array<string> =>
+  NodeChildProcess.spawnSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+  })
+    .stdout.split("\n")
+    .filter(Boolean);
 
 const checkDomainAgents = (root: string, exists: (path: string) => boolean): Array<Problem> => {
   const problems: Array<Problem> = [];
   const domainsDir = NodePath.join(root, ".agents", "domains");
   if (!NodeFS.existsSync(domainsDir)) return problems;
+  let files: Array<string> | undefined;
   for (const domain of NodeFS.readdirSync(domainsDir).sort()) {
     const dir = NodePath.posix.join(".agents/domains", domain);
     if (!NodeFS.statSync(NodePath.join(root, dir)).isDirectory()) continue;
+    const report = (name: string, line: number, message: string) =>
+      problems.push({ file: `${dir}/${name}`, line, message });
+    const read = (name: string) => NodeFS.readFileSync(NodePath.join(root, dir, name), "utf8");
     const missing = ["owns.txt", "brief.md", "rules.md"].filter(
       (name) => !exists(`${dir}/${name}`),
     );
     for (const name of missing) {
-      problems.push({
-        file: `${dir}/${name}`,
-        line: 1,
-        message: `domain agent "${domain}" has no ${name}. Add it or remove the domain folder.`,
-      });
+      report(
+        name,
+        1,
+        `domain agent "${domain}" has no ${name}. Add it or remove the domain folder.`,
+      );
     }
     if (missing.length > 0) continue;
 
-    const ownsLines = NodeFS.readFileSync(NodePath.join(root, dir, "owns.txt"), "utf8").split("\n");
-    let globs = 0;
-    ownsLines.forEach((text, index) => {
-      const glob = text.trim();
-      if (glob === "" || glob.startsWith("#")) return;
-      globs++;
-      const path = concretePrefix(glob).replace(/\/$/, "");
-      if (path !== "" && !exists(path)) {
-        problems.push({
-          file: `${dir}/owns.txt`,
-          line: index + 1,
-          message: `glob ${glob} names ${path}, which does not exist. Fix the glob or drop it.`,
-        });
+    const globs = contentLines(read("owns.txt"));
+    if (globs.length === 0) {
+      report(
+        "owns.txt",
+        1,
+        "owns.txt lists no paths, so the domain-brief hook never fires. Add a glob.",
+      );
+    }
+    files ??= repoFiles(root);
+    for (const { line, text: glob } of globs) {
+      const pattern = globToRegExp(glob);
+      if (!files.some((file) => pattern.test(file))) {
+        report(
+          "owns.txt",
+          line,
+          `glob ${glob} matches no file, so the domain-brief hook never fires for it. Fix the glob (only *, ** and ? are wildcards) or drop it.`,
+        );
       }
-    });
-    if (globs === 0) {
-      problems.push({
-        file: `${dir}/owns.txt`,
-        line: 1,
-        message: "owns.txt lists no paths, so the domain-brief hook never fires. Add a glob.",
-      });
     }
 
-    const brief = NodeFS.readFileSync(NodePath.join(root, dir, "brief.md"), "utf8")
-      .split("\n")
-      .filter((text) => text.trim() !== "" && !text.trim().startsWith("#"));
-    if (brief.length > MAX_BRIEF_LINES) {
-      problems.push({
-        file: `${dir}/brief.md`,
-        line: MAX_BRIEF_LINES + 1,
-        message: `brief.md has ${brief.length} lines; the domain-brief hook injects only the first ${MAX_BRIEF_LINES}. Merge or cut lines.`,
-      });
+    const brief = contentLines(read("brief.md"));
+    if (brief.length === 0) {
+      report(
+        "brief.md",
+        1,
+        "brief.md is empty, so the domain-brief hook adds nothing. Write the brief.",
+      );
+    } else if (brief.length > MAX_BRIEF_LINES) {
+      report(
+        "brief.md",
+        brief[MAX_BRIEF_LINES]!.line,
+        `brief.md has ${brief.length} lines; the domain-brief hook injects only the first ${MAX_BRIEF_LINES}. Merge or cut lines.`,
+      );
     }
 
-    // The heading and the paragraph under it are the header; every later line is a rule.
-    const rules = NodeFS.readFileSync(NodePath.join(root, dir, "rules.md"), "utf8").split("\n");
+    // The heading and the one paragraph under it are the header; every later line is a rule.
     let phase: "heading" | "intro" | "rules" = "heading";
     let previous = "";
-    rules.forEach((text, index) => {
-      const blank = text.trim() === "";
-      if (phase === "heading" && !blank && !text.startsWith("#")) {
-        phase = /^\d{4}-/.test(text) ? "rules" : "intro";
-      } else if (phase === "intro" && blank) {
-        phase = "rules";
-      }
-      if (phase !== "rules" || blank) return;
-      const date = RULE_LINE.exec(text)?.[1];
-      const report = (message: string) =>
-        problems.push({ file: `${dir}/rules.md`, line: index + 1, message });
-      if (date === undefined) {
-        report("a rule is one line: `YYYY-MM-DD: <rule>. Receipt: <https PR or issue URL>`.");
-      } else if (date < previous) {
-        report(`${date} comes after ${previous}; rules are oldest first. Move the line.`);
-      } else {
-        previous = date;
-      }
-    });
+    read("rules.md")
+      .split("\n")
+      .forEach((text, index) => {
+        const blank = text.trim() === "";
+        if (phase === "heading" && !blank && !text.startsWith("#")) {
+          phase = /^\d{4}-/.test(text) ? "rules" : "intro";
+        } else if (phase === "intro" && blank) {
+          phase = "rules";
+        }
+        if (phase !== "rules" || blank) return;
+        const date = RULE_LINE.exec(text)?.[1];
+        if (date === undefined) {
+          report(
+            "rules.md",
+            index + 1,
+            "a rule is one line: `YYYY-MM-DD: <rule>. Receipt: <https PR or issue URL>`. The header is the heading and one paragraph.",
+          );
+        } else if (date < previous) {
+          report(
+            "rules.md",
+            index + 1,
+            `${date} comes after ${previous}; rules are oldest first. Move the line.`,
+          );
+        } else {
+          previous = date;
+        }
+      });
   }
   return problems;
 };
