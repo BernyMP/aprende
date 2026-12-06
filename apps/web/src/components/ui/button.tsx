@@ -22,6 +22,7 @@ const buttonVariants = cva(
         "icon-micro":
           "size-5 rounded-sm p-0 before:rounded-[calc(var(--radius-sm)-1px)] [&_svg:not([class*='size-'])]:size-3",
         "icon-tiny": "size-4 p-0 [&_svg:not([class*='size-'])]:size-3",
+        hero: "h-12 gap-2 rounded-2xl px-5 text-base before:rounded-[calc(var(--radius-2xl)-1px)] sm:h-11 sm:text-[0.9375rem] [&_svg:not([class*='size-'])]:size-4.5",
         "icon-sm": "size-8 sm:size-7",
         "icon-xl":
           "size-11 sm:size-10 [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-4.5",
@@ -61,6 +62,11 @@ const buttonVariants = cva(
         outline:
           "[--control-icon-color:var(--contrast-muted-foreground)] border-input bg-popover not-dark:bg-clip-padding text-foreground shadow-xs/5 not-disabled:not-active:not-data-pressed:before:shadow-[0_1px_--theme(--color-black/4%)] dark:bg-input/32 dark:not-disabled:before:shadow-[0_-1px_--theme(--color-white/2%)] dark:not-disabled:not-active:not-data-pressed:before:shadow-[0_-1px_--theme(--color-white/6%)] [:disabled,:active,[data-pressed]]:shadow-none [:hover,[data-pressed]]:bg-accent/50 dark:[:hover,[data-pressed]]:bg-input/64",
         overlay: "border-transparent bg-black/70 text-white/65 [:hover,[data-pressed]]:bg-black/90",
+        // Folio's tactile controls: a hard lip under the control that compresses on press.
+        press:
+          "[&:active:not([aria-haspopup])]:scale-100 border-primary bg-primary font-semibold font-ui text-primary-foreground shadow-lip-strong transition-[translate,box-shadow,background-color] duration-100 ease-folio [:hover,[data-pressed]]:bg-message-action-hover active:translate-y-0.5 active:shadow-lip-strong-pressed disabled:shadow-none motion-reduce:active:translate-y-0",
+        "press-outline":
+          "[&:active:not([aria-haspopup])]:scale-100 [--control-icon-color:currentColor] border-input bg-card font-semibold font-ui text-foreground shadow-lip transition-[translate,box-shadow,background-color] duration-100 ease-folio [:hover,[data-pressed]]:bg-accent active:translate-y-0.5 active:shadow-lip-pressed disabled:shadow-none motion-reduce:active:translate-y-0",
         secondary:
           "border-transparent bg-secondary text-secondary-foreground [:active,[data-pressed]]:bg-secondary/80 [:hover,[data-pressed]]:bg-secondary/90",
         "warning-outline":

@@ -421,3 +421,32 @@ it("shows an answered sketch as a picture, beside the words", async () => {
   await expect.element(screen.getByText("Before the database.")).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Sketch" })).not.toBeInTheDocument();
 });
+
+it("picks a choice with its letter or number and answers with Enter", async () => {
+  const { command } = setup();
+  const choice: LearningQuestionView = {
+    ...question,
+    id: "q-keys",
+    purpose: "predict",
+    format: "choice",
+    prompt: "Which line logs first?",
+    options: ["The first", "The second", "The third"],
+  };
+  await using screen = await render(card(choice));
+  const options = screen.getByRole("radio");
+  await userEvent.click(options.nth(0));
+  await userEvent.keyboard("c");
+  await expect.element(options.nth(2)).toHaveAttribute("aria-checked", "true");
+  await expect.element(options.nth(2)).toHaveFocus();
+  await userEvent.keyboard("2");
+  await expect.element(options.nth(1)).toHaveAttribute("aria-checked", "true");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(command).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ questionId: "q-keys", selectedOptions: [1] }),
+      }),
+    ),
+  );
+  await expect.element(screen.getByRole("region", { name: "Predict" })).toHaveFocus();
+});

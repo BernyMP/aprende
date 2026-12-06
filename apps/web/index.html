@@ -13,7 +13,7 @@
     <script>
       (() => {
         // The palette's chrome, from packages/shared/src/themePalettes.ts.
-        const CHROME = { light: "#eceef1", dark: "#121418" };
+        const CHROME = { light: "#eae4d8", dark: "#0f0e0c" };
         let mode = "system";
         try {
           const stored = window.localStorage.getItem("aprende:theme-appearance-mode");
@@ -42,15 +42,15 @@
       }
 
       body {
-        background: #eceef1;
-        color: #1a1d22;
+        background: #eae4d8;
+        color: #1b1815;
         font-family:
           -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
       }
 
       html.dark body {
-        background: #121418;
-        color: #e5e8ec;
+        background: #0f0e0c;
+        color: #f3efe7;
       }
 
       #boot-shell {
@@ -88,8 +88,8 @@
       }
 
       #boot-error {
-        --boot-error-fg: #1a1d22;
-        --boot-error-bg: #eceef1;
+        --boot-error-fg: #1b1815;
+        --boot-error-bg: #eae4d8;
         --boot-error-line: color-mix(in srgb, currentColor 12%, transparent);
         display: flex;
         flex-direction: column;
@@ -102,8 +102,8 @@
       }
 
       html.dark #boot-error {
-        --boot-error-fg: #e5e8ec;
-        --boot-error-bg: #121418;
+        --boot-error-fg: #f3efe7;
+        --boot-error-bg: #0f0e0c;
       }
 
       #boot-error h1 {

@@ -511,7 +511,7 @@ function Stage(props: {
       className="rounded-xl bg-muted/70 px-4 pt-4 pb-3 sm:px-5 sm:pt-5"
       onKeyDown={(event) => onChoiceKeys(event, options.length, props.onPick, true)}
     >
-      <p className="font-semibold text-muted-foreground text-xs uppercase tracking-wide">
+      <p className="font-semibold font-ui text-kicker text-muted-foreground uppercase">
         Item {props.index + 1}
       </p>
       {/* Every prompt shares one cell, so the stage keeps the tallest one's height. */}

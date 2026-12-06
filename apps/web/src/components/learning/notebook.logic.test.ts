@@ -6,6 +6,7 @@ import { ThreadId } from "@aprende/contracts";
 import {
   describeOutlineOp,
   examState,
+  homeTopicPath,
   listedQuickQuestions,
   NEW_NOTEBOOK_MESSAGE,
   neighborPlacement,
@@ -83,6 +84,20 @@ describe("notebookNextStep", () => {
     ["every topic done", { topics: [topic("a", "learned"), topic("b", "known")] }, "done"],
   ] as const)("offers one next step with %s", (_name, input, expected) => {
     expect(step(input)).toBe(expected);
+  });
+});
+
+describe("homeTopicPath", () => {
+  it("puts known and learned topics behind the learner and marks only the next one", () => {
+    const path = homeTopicPath(
+      [topic("a", "learned"), topic("b", "known"), topic("c"), topic("d")],
+      "c",
+    );
+    expect(path.map((entry) => entry.state)).toEqual(["done", "done", "now", "todo"]);
+    expect(homeTopicPath([topic("a"), topic("b")], null).map((entry) => entry.state)).toEqual([
+      "todo",
+      "todo",
+    ]);
   });
 });
 

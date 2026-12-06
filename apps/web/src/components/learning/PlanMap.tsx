@@ -19,9 +19,9 @@ import {
 } from "./PlanMap.logic";
 
 const STEP_CLASS: Record<LearningPlanNodeMastery, string> = {
-  verified: "border-primary/35 bg-primary/7 text-foreground",
+  verified: "border-correct/45 bg-correct-surface text-foreground",
   answered: "border-border bg-muted/50 text-foreground",
-  shaky: "border-wrong-pick/40 bg-wrong-pick/7 text-foreground",
+  shaky: "border-wrong-pick/45 bg-wrong-pick-surface text-foreground",
   started: "border-border bg-card text-card-foreground",
   ahead: "border-border bg-card text-card-foreground",
 };
@@ -35,7 +35,7 @@ const STEP_ICON: Record<LearningPlanNodeMastery, LucideIcon | null> = {
 };
 
 const ICON_CLASS: Record<LearningPlanNodeMastery, string> = {
-  verified: "text-primary",
+  verified: "text-correct",
   answered: "text-muted-foreground",
   shaky: "text-wrong-pick",
   started: "text-muted-foreground",
@@ -62,9 +62,9 @@ function Step(props: {
     return (
       <li
         style={box}
-        className="absolute flex items-center justify-center gap-1.5 rounded-full border border-primary/35 bg-primary/7 font-medium text-foreground text-xs"
+        className="absolute flex items-center justify-center gap-1.5 rounded-full border border-correct/45 bg-correct-surface font-medium text-foreground text-xs"
       >
-        <CircleCheckIcon aria-hidden className="size-3.5 text-primary" />
+        <CircleCheckIcon aria-hidden className="size-3.5 text-correct" />
         Your starting point
       </li>
     );
@@ -81,11 +81,11 @@ function Step(props: {
     <li
       style={box}
       className={cn(
-        "absolute flex items-center justify-center rounded-xl border leading-snug",
+        "absolute flex items-center justify-center rounded-2xl border leading-snug",
         compact ? "gap-1.5 px-2 text-xs" : "gap-2 px-3 text-sm",
         STEP_CLASS[mastery],
-        current && "font-medium ring-3 ring-primary/15",
-        current && untested && "border-primary bg-primary/7 text-foreground",
+        current && "font-medium shadow-lip",
+        current && untested && "border-info bg-card text-foreground",
         node.goal && mastery === "ahead" && !current && "border-dashed border-foreground/30",
       )}
     >
@@ -98,7 +98,7 @@ function Step(props: {
           aria-hidden
           className={cn(
             "size-3.5 shrink-0",
-            current && untested ? "text-primary" : ICON_CLASS[mastery],
+            current && untested ? "text-info" : ICON_CLASS[mastery],
           )}
         />
       )}
@@ -152,6 +152,41 @@ export function PlanStatus(props: {
   );
 }
 
+const STRIP_CLASS: Record<LearningPlanNodeMastery, string> = {
+  verified: "bg-correct",
+  answered: "bg-correct/60",
+  shaky: "bg-wrong-pick",
+  started: "bg-muted-foreground/40",
+  ahead: "bg-muted",
+};
+
+/** The path as one segmented bar, a segment per step. PlanStatus says the same in words. */
+export function PlanStrip(props: {
+  readonly plan: Pick<LearningPlan, "nodes">;
+  readonly currentNodeId: string | null;
+  readonly mastery: ReadonlyMap<string, LearningPlanNodeMastery>;
+}) {
+  return (
+    <div aria-hidden className="flex gap-1">
+      {props.plan.nodes.map((node) => {
+        const mastery = props.mastery.get(node.id) ?? "ahead";
+        const current = node.id === props.currentNodeId;
+        return (
+          <span
+            key={node.id}
+            className={cn(
+              "h-1.5 min-w-2 flex-1 rounded-full transition-colors duration-300",
+              current && (mastery === "ahead" || mastery === "started")
+                ? "bg-info"
+                : STRIP_CLASS[mastery],
+            )}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 export function PlanMap(props: {
   readonly plan: Pick<LearningPlan, "nodes" | "edges">;
   readonly currentNodeId: string | null;
@@ -181,7 +216,7 @@ export function PlanMap(props: {
               strokeLinecap="round"
               strokeWidth={1.5}
               className={
-                walked(byId.get(edge.from)) ? "stroke-primary/50" : "stroke-muted-foreground/35"
+                walked(byId.get(edge.from)) ? "stroke-correct/60" : "stroke-muted-foreground/35"
               }
             />
           ))}

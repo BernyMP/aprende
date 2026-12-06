@@ -172,6 +172,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
   --font-mono:
     ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  /* Folio's voices: Fraunces for display headings, Bricolage Grotesque for
+     pressable controls and numerals. Inter (font-sans) stays the reading face. */
+  --font-display: "Fraunces Variable", Georgia, serif;
+  --font-ui: "Bricolage Grotesque Variable", "Inter Variable", system-ui, sans-serif;
 }
 
 @theme inline {
@@ -242,6 +246,35 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-success-foreground: var(--success-foreground);
   --color-success: var(--success);
   --color-wrong-pick: var(--wrong-pick);
+  --color-wrong-pick-surface: var(--wrong-pick-surface);
+  --color-correct: var(--correct);
+  --color-correct-surface: var(--correct-surface);
+  --color-emphasis: var(--emphasis);
+  /* Folio type scale: a kicker over display steps for Fraunces headings. */
+  --text-kicker: 0.71875rem;
+  --text-kicker--line-height: 1.35;
+  --text-kicker--letter-spacing: 0.11em;
+  --text-display-sm: 1.375rem;
+  --text-display-sm--line-height: 1.2;
+  --text-display-md: 1.875rem;
+  --text-display-md--line-height: 1.12;
+  --text-display-lg: 2.625rem;
+  --text-display-lg--line-height: 1.06;
+  --text-display-xl: 3.25rem;
+  --text-display-xl--line-height: 1.02;
+  /* Folio elevation has two registers: reading sheets sit on a soft layered
+     shadow; pressable controls stand on a hard lip that compresses on press. */
+  --shadow-sheet: var(--sheet-shadow);
+  --shadow-lip: 0 3px 0 var(--press-lip);
+  --shadow-lip-pressed: 0 0.5px 0 var(--press-lip);
+  --shadow-lip-strong: 0 3px 0 var(--press-lip-strong);
+  --shadow-lip-strong-pressed: 0 0.5px 0 var(--press-lip-strong);
+  /* Folio motion: every animation runs once on entrance or a state change. */
+  --ease-folio: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+  --animate-enter: folio-enter 260ms var(--ease-folio) both;
+  --animate-settle: folio-settle 240ms var(--ease-spring) both;
+  --animate-draw: folio-draw 360ms var(--ease-folio) 80ms both;
   --color-diff-addition: var(--diff-addition);
   --color-diff-deletion: var(--diff-deletion);
   --color-diff-addition-foreground: var(--diff-addition-foreground);
@@ -314,6 +347,26 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       opacity: 1;
     }
   }
+  @keyframes folio-enter {
+    from {
+      opacity: 0;
+      translate: 0 10px;
+    }
+  }
+  @keyframes folio-settle {
+    from {
+      opacity: 0.6;
+      scale: 0.985;
+    }
+  }
+  @keyframes folio-draw {
+    from {
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
   @keyframes stash-pulse-row {
     from,
     85.7% {
@@ -361,6 +414,48 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       opacity: 0;
       scale: 2;
     }
+  }
+}
+
+/* Folio display headings: Fraunces, softened upright. An <em> inside one is the
+   single emotional word, set in the wonky italic and the emphasis colour.
+   Font-variation axes have no utility, so the role lives here. */
+@utility type-display {
+  font-family: var(--font-display);
+  font-weight: 440;
+  letter-spacing: -0.02em;
+  font-optical-sizing: auto;
+  font-variation-settings:
+    "SOFT" 35,
+    "WONK" 0;
+
+  & em {
+    font-style: italic;
+    font-weight: 430;
+    font-variation-settings:
+      "SOFT" 100,
+      "WONK" 1;
+    color: var(--color-emphasis);
+    padding-right: 0.05em;
+  }
+}
+
+/* Folio entrances and reveals fall back to a short fade; the tick no longer
+   draws and pressables stop moving. */
+@keyframes folio-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-enter,
+  .animate-settle {
+    animation: folio-fade 120ms ease-out both;
+  }
+
+  .animate-draw {
+    animation: none;
   }
 }
 
@@ -1168,7 +1263,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 /* Modified files get a muted blue so added and deleted files lead. Built from the info token,
-   which the palette sets to its ink-blue accent. */
+   which the palette sets to its cobalt accent. */
 :root {
   --diff-modified-icon: color-mix(in srgb, var(--info-foreground) 50%, var(--muted-foreground));
 
@@ -1194,73 +1289,83 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-/* Clear Ink (id "scholar"), aprende's only palette. Mirrors APP_THEME_COLORS in
-   packages/shared/src/themePalettes.ts; the context-chip inks are those
-   accents solved for at least 5:1 contrast on these surfaces. The wrong-pick
-   clay marks the learner's wrong answer without reading as an error. */
+/* Folio (id "scholar"), aprende's only palette. Mirrors APP_THEME_COLORS in
+   packages/shared/src/themePalettes.ts; the context-chip inks are accents
+   solved for at least 4.5:1 contrast on these surfaces. The wrong-pick ochre
+   marks the learner's wrong answer without reading as an error, and the
+   emphasis vermilion is only for a display heading's italic word. */
 html[data-theme-id="scholar"] {
-  --app-theme-canvas: #ffffff;
-  --app-theme-chrome: #eceef1;
-  --app-theme-toolbar: #ffffff;
-  --app-theme-toolbar-foreground: #1a1d22;
-  --app-theme-toolbar-border: #e2e5e9;
-  --app-theme-toolbar-control: #f4f5f7;
-  --app-theme-toolbar-control-foreground: #1a1d22;
-  --app-theme-toolbar-control-hover: #eceef1;
-  --app-theme-surface: #ffffff;
-  --app-theme-surface-raised: #ffffff;
-  --app-theme-surface-overlay: #ffffff;
-  --app-theme-text: #1a1d22;
-  --app-theme-text-muted: #5b636e;
-  --app-theme-border: #e2e5e9;
-  --app-theme-input: #d3d8de;
-  --app-theme-focus: #1d4a86;
-  --app-theme-accent: #1d4a86;
-  --app-theme-accent-foreground: #ffffff;
-  --app-theme-secondary: #eceef1;
-  --app-theme-secondary-foreground: #1a1d22;
-  --app-theme-muted: #f4f5f7;
-  --app-theme-muted-foreground: #5b636e;
-  --app-theme-placeholder: #6b737e;
-  --app-theme-secondary-label: #5b636e;
-  --app-theme-icon-muted: #5b636e;
-  --app-theme-error: #c4483e;
-  --app-theme-error-foreground: #9b2c24;
-  --app-theme-error-surface: #f9ecea;
+  --app-theme-canvas: #f3efe6;
+  --app-theme-chrome: #eae4d8;
+  --app-theme-toolbar: #f3efe6;
+  --app-theme-toolbar-foreground: #1b1815;
+  --app-theme-toolbar-border: #dcd4c5;
+  --app-theme-toolbar-control: #fdfbf7;
+  --app-theme-toolbar-control-foreground: #1b1815;
+  --app-theme-toolbar-control-hover: #eae4d8;
+  --app-theme-surface: #fdfbf7;
+  --app-theme-surface-raised: #fdfbf7;
+  --app-theme-surface-overlay: #fdfbf7;
+  --app-theme-text: #1b1815;
+  --app-theme-text-muted: #5f574d;
+  --app-theme-border: #dcd4c5;
+  --app-theme-input: #c4b9a6;
+  --app-theme-focus: #1e4eb8;
+  --app-theme-accent: #1e4eb8;
+  --app-theme-accent-foreground: #fdfbf7;
+  --app-theme-secondary: #eae4d8;
+  --app-theme-secondary-foreground: #1b1815;
+  --app-theme-muted: #ece6da;
+  --app-theme-muted-foreground: #5f574d;
+  --app-theme-placeholder: #71685c;
+  --app-theme-secondary-label: #5f574d;
+  --app-theme-icon-muted: #5f574d;
+  --app-theme-error: #b2322a;
+  --app-theme-error-foreground: #962a22;
+  --app-theme-error-surface: #fae9e7;
   --app-theme-warning: #c98a1c;
-  --app-theme-warning-foreground: #8a4d06;
-  --app-theme-warning-surface: #f9f1e2;
-  --app-theme-update: #1d4a86;
-  --app-theme-update-foreground: #1d4a86;
-  --app-theme-update-surface: #edf1f5;
-  --app-theme-accent-surface: #eceef1;
-  --app-theme-accent-surface-foreground: #1a1d22;
-  --app-theme-message-surface: #eceef1;
-  --app-theme-message-foreground: #1a1d22;
-  --app-theme-message-action: #1d4a86;
-  --app-theme-message-action-foreground: #ffffff;
-  --app-theme-message-action-hover: #193f72;
-  --app-theme-code-background: #f4f5f7;
-  --app-theme-code-foreground: #1a1d22;
+  --app-theme-warning-foreground: #824b0c;
+  --app-theme-warning-surface: #fcf2df;
+  --app-theme-update: #1e4eb8;
+  --app-theme-update-foreground: #1e4eb8;
+  --app-theme-update-surface: #e8ecf4;
+  --app-theme-accent-surface: #eae4d8;
+  --app-theme-accent-surface-foreground: #1b1815;
+  --app-theme-message-surface: #eae4d8;
+  --app-theme-message-foreground: #1b1815;
+  --app-theme-message-action: #1b1815;
+  --app-theme-message-action-foreground: #fdfbf7;
+  --app-theme-message-action-hover: #2c2621;
+  --app-theme-code-background: #f8f4ec;
+  --app-theme-code-foreground: #24201b;
   --app-theme-search-match-background: #ffde8b;
   --app-theme-search-match-foreground: #21180a;
   --app-theme-search-match-active-background: #eea52b;
   --app-theme-search-match-active-foreground: #21180a;
-  --app-theme-sidebar: #eceef1;
-  --app-theme-sidebar-foreground: #1a1d22;
-  --app-theme-sidebar-muted-foreground: #565e69;
-  --app-theme-sidebar-control-surface: #e2e4e7;
-  --app-theme-sidebar-row-hover: #e2e4e7;
-  --app-theme-sidebar-row-active: #dbdde0;
-  --app-theme-sidebar-row-selected: #d5d7da;
-  --app-theme-sidebar-border: #e2e5e9;
-  --app-theme-terminal-background: #ffffff;
-  --app-theme-terminal-foreground: #1a1d22;
-  --app-theme-terminal-cursor: #1d4a86;
-  --app-theme-terminal-selection-background: #d6dee9;
-  --app-theme-terminal-scrollbar: #d3d8de;
-  --app-theme-terminal-scrollbar-hover: #aab1bb;
-  --wrong-pick: #86533d;
+  --app-theme-sidebar: #eae4d8;
+  --app-theme-sidebar-foreground: #1b1815;
+  --app-theme-sidebar-muted-foreground: #574f45;
+  --app-theme-sidebar-control-surface: #e1dacc;
+  --app-theme-sidebar-row-hover: #e1dacc;
+  --app-theme-sidebar-row-active: #dbd3c4;
+  --app-theme-sidebar-row-selected: #d6cdbd;
+  --app-theme-sidebar-border: #dcd4c5;
+  --app-theme-terminal-background: #fdfbf7;
+  --app-theme-terminal-foreground: #1b1815;
+  --app-theme-terminal-cursor: #1e4eb8;
+  --app-theme-terminal-selection-background: #dbe2f0;
+  --app-theme-terminal-scrollbar: #c4b9a6;
+  --app-theme-terminal-scrollbar-hover: #a1957f;
+  --wrong-pick: #824b0c;
+  --wrong-pick-surface: #fcf2df;
+  --correct: #175a3a;
+  --correct-surface: #e5f4ec;
+  --emphasis: #ab3d20;
+  --press-lip: #cfc4b2;
+  --press-lip-strong: #080705;
+  --sheet-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.88), 0 1px 2px rgb(38 28 16 / 0.05),
+    0 14px 32px -18px rgb(38 28 16 / 0.18);
   --context-chip-image: #005d8a;
   --context-chip-video: #953c00;
   --context-chip-file: #005d8a;
@@ -1286,68 +1391,77 @@ html[data-theme-id="scholar"] {
   --context-chip-invalid: #a42923;
 
   @variant dark {
-    --app-theme-canvas: #1b1e23;
-    --app-theme-chrome: #121418;
-    --app-theme-toolbar: #1b1e23;
-    --app-theme-toolbar-foreground: #e5e8ec;
-    --app-theme-toolbar-border: #2d3239;
-    --app-theme-toolbar-control: #23272d;
-    --app-theme-toolbar-control-foreground: #e5e8ec;
-    --app-theme-toolbar-control-hover: #2d3239;
-    --app-theme-surface: #1b1e23;
-    --app-theme-surface-raised: #20242a;
-    --app-theme-surface-overlay: #23272d;
-    --app-theme-text: #e5e8ec;
-    --app-theme-text-muted: #9aa2ad;
-    --app-theme-border: #2d3239;
-    --app-theme-input: #3c424b;
-    --app-theme-focus: #8fb3e6;
-    --app-theme-accent: #8fb3e6;
-    --app-theme-accent-foreground: #0e1a2c;
-    --app-theme-secondary: #262a30;
-    --app-theme-secondary-foreground: #e5e8ec;
-    --app-theme-muted: #23272d;
-    --app-theme-muted-foreground: #9aa2ad;
-    --app-theme-placeholder: #8a929d;
-    --app-theme-secondary-label: #9aa2ad;
-    --app-theme-icon-muted: #9aa2ad;
-    --app-theme-error: #e06a5e;
-    --app-theme-error-foreground: #ef8f84;
-    --app-theme-error-surface: #3a2624;
+    --app-theme-canvas: #141311;
+    --app-theme-chrome: #0f0e0c;
+    --app-theme-toolbar: #141311;
+    --app-theme-toolbar-foreground: #f3efe7;
+    --app-theme-toolbar-border: #2a2723;
+    --app-theme-toolbar-control: #1f1d1a;
+    --app-theme-toolbar-control-foreground: #f3efe7;
+    --app-theme-toolbar-control-hover: #2a2723;
+    --app-theme-surface: #1f1d1a;
+    --app-theme-surface-raised: #24221e;
+    --app-theme-surface-overlay: #26231f;
+    --app-theme-text: #f3efe7;
+    --app-theme-text-muted: #a0988c;
+    --app-theme-border: #322e29;
+    --app-theme-input: #4a443c;
+    --app-theme-focus: #84aeff;
+    --app-theme-accent: #84aeff;
+    --app-theme-accent-foreground: #10192c;
+    --app-theme-secondary: #26231f;
+    --app-theme-secondary-foreground: #f3efe7;
+    --app-theme-muted: #22201c;
+    --app-theme-muted-foreground: #a0988c;
+    --app-theme-placeholder: #8f877b;
+    --app-theme-secondary-label: #a0988c;
+    --app-theme-icon-muted: #a0988c;
+    --app-theme-error: #e5675e;
+    --app-theme-error-foreground: #f28078;
+    --app-theme-error-surface: #3a2421;
     --app-theme-warning: #e0a346;
-    --app-theme-warning-foreground: #ebbd66;
-    --app-theme-warning-surface: #362d1e;
-    --app-theme-update: #8fb3e6;
-    --app-theme-update-foreground: #8fb3e6;
-    --app-theme-update-surface: #29303a;
-    --app-theme-accent-surface: #262a30;
-    --app-theme-accent-surface-foreground: #e5e8ec;
-    --app-theme-message-surface: #262a30;
-    --app-theme-message-foreground: #e5e8ec;
-    --app-theme-message-action: #8fb3e6;
-    --app-theme-message-action-foreground: #0e1a2c;
-    --app-theme-message-action-hover: #a0beea;
-    --app-theme-code-background: #23272d;
-    --app-theme-code-foreground: #e5e8ec;
+    --app-theme-warning-foreground: #f1bc5c;
+    --app-theme-warning-surface: #352b1b;
+    --app-theme-update: #84aeff;
+    --app-theme-update-foreground: #84aeff;
+    --app-theme-update-surface: #232a37;
+    --app-theme-accent-surface: #2a2723;
+    --app-theme-accent-surface-foreground: #f3efe7;
+    --app-theme-message-surface: #2a2723;
+    --app-theme-message-foreground: #f3efe7;
+    --app-theme-message-action: #f3efe7;
+    --app-theme-message-action-foreground: #141311;
+    --app-theme-message-action-hover: #ffffff;
+    --app-theme-code-background: #11100e;
+    --app-theme-code-foreground: #ede8df;
     --app-theme-search-match-background: #8c6c1f;
     --app-theme-search-match-foreground: #f5f5f5;
     --app-theme-search-match-active-background: #eea52b;
     --app-theme-search-match-active-foreground: #21180a;
-    --app-theme-sidebar: #121418;
-    --app-theme-sidebar-foreground: #e5e8ec;
-    --app-theme-sidebar-muted-foreground: #9aa2ad;
-    --app-theme-sidebar-control-surface: #212327;
-    --app-theme-sidebar-row-hover: #1a1c20;
-    --app-theme-sidebar-row-active: #212327;
-    --app-theme-sidebar-row-selected: #27292d;
-    --app-theme-sidebar-border: #23272d;
-    --app-theme-terminal-background: #1b1e23;
-    --app-theme-terminal-foreground: #e5e8ec;
-    --app-theme-terminal-cursor: #8fb3e6;
-    --app-theme-terminal-selection-background: #323c4a;
-    --app-theme-terminal-scrollbar: #3c424b;
-    --app-theme-terminal-scrollbar-hover: #535a64;
-    --wrong-pick: #cf9d85;
+    --app-theme-sidebar: #0f0e0c;
+    --app-theme-sidebar-foreground: #f3efe7;
+    --app-theme-sidebar-muted-foreground: #a0988c;
+    --app-theme-sidebar-control-surface: #1c1a17;
+    --app-theme-sidebar-row-hover: #181614;
+    --app-theme-sidebar-row-active: #1f1d1a;
+    --app-theme-sidebar-row-selected: #26231f;
+    --app-theme-sidebar-border: #1f1d1a;
+    --app-theme-terminal-background: #141311;
+    --app-theme-terminal-foreground: #f3efe7;
+    --app-theme-terminal-cursor: #84aeff;
+    --app-theme-terminal-selection-background: #2c3445;
+    --app-theme-terminal-scrollbar: #4a443c;
+    --app-theme-terminal-scrollbar-hover: #625a50;
+    --wrong-pick: #f1bc5c;
+    --wrong-pick-surface: #2e2618;
+    --correct: #80e2b0;
+    --correct-surface: #1f2e25;
+    --emphasis: #ef8b6b;
+    --press-lip: #090807;
+    --press-lip-strong: #aea698;
+    --sheet-shadow:
+      inset 0 1px 0 rgb(255 248 236 / 0.07), 0 1px 2px rgb(0 0 0 / 0.4),
+      0 18px 36px -18px rgb(0 0 0 / 0.72);
     --context-chip-image: #3fb3f1;
     --context-chip-video: #fd8a49;
     --context-chip-file: #3fb3f1;

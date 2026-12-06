@@ -11,11 +11,11 @@ import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { Button } from "../ui/button";
 import { ideaReviewText } from "./lesson.logic";
-import { PlanMap, PlanStatus } from "./PlanMap";
+import { PlanMap, PlanStatus, PlanStrip } from "./PlanMap";
 import { StartingPointDisclosure } from "./StartingPoint";
 import { useLearningThread, useLessonHasPlan } from "./useLearningThread";
 
-const EYEBROW = "font-medium text-muted-foreground text-xs uppercase tracking-wide";
+const EYEBROW = "font-semibold font-ui text-kicker text-muted-foreground uppercase";
 // Widths settle to this step, so dragging the panel's edge re-lays the map now and then, not per pixel.
 const WIDTH_STEP = 16;
 
@@ -55,7 +55,7 @@ export function LessonCompanion(props: {
             <div>
               <Button
                 size="sm"
-                variant="outline"
+                variant="press-outline"
                 onClick={() => useRightPanelStore.getState().open(props.threadRef, "files")}
               >
                 <FolderIcon aria-hidden />
@@ -83,6 +83,7 @@ function PlanSection(props: { readonly state: LearningThreadState }) {
   return (
     <section className="flex flex-col gap-2" aria-label="Your path">
       <p className={EYEBROW}>Your path</p>
+      <PlanStrip plan={plan} currentNodeId={currentNodeId} mastery={mastery} />
       <PlanStatus plan={plan} currentNodeId={currentNodeId} mastery={mastery} />
       <div ref={measure}>
         {width === null ? null : (

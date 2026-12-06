@@ -30,7 +30,7 @@ const LEVEL = {
   },
 } satisfies Record<LearningStrandLevel, unknown>;
 
-const EYEBROW = "font-medium text-muted-foreground text-xs uppercase tracking-wide";
+const EYEBROW = "font-semibold font-ui text-kicker text-muted-foreground uppercase";
 
 // The tutor writes code in backticks; phrases stay on one line, like answer choices.
 function Phrase(props: { readonly text: string }) {
