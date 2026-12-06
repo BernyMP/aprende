@@ -82,7 +82,7 @@ export function CountRing(props: {
       className="relative inline-flex size-12 shrink-0 items-center justify-center"
     >
       <svg aria-hidden viewBox="0 0 48 48" className="absolute inset-0 -rotate-90">
-        <circle cx="24" cy="24" r="20" fill="none" strokeWidth={4} className="stroke-muted" />
+        <circle cx="24" cy="24" r="20" fill="none" strokeWidth={4} className="stroke-border" />
         {share === 0 ? null : (
           <circle
             cx="24"

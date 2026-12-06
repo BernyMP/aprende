@@ -202,13 +202,15 @@ function OpenQuestion(props: {
       },
     });
     setSendingSketch(false);
-    if (problem === null) return;
+    if (problem === null) return true;
     setPending(false);
     setSketchError(problem);
+    return false;
   };
 
-  const submit = async (dontKnow: boolean) => {
-    if (pending) return;
+  // Resolves true once the answer is saved.
+  const submit = async (dontKnow: boolean): Promise<boolean> => {
+    if (pending) return false;
     setSketchError(null);
     setPending(true);
     revealPending.add(question.id);
@@ -231,6 +233,7 @@ function OpenQuestion(props: {
       },
     });
     if (result._tag === "Failure") setPending(false);
+    return result._tag !== "Failure";
   };
 
   const ready =
@@ -238,12 +241,18 @@ function OpenQuestion(props: {
 
   // A–D or 1–4 picks an option and Enter answers, while focus is on the options.
   const onOptionKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.metaKey || event.ctrlKey || event.altKey || pending) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || pending) return;
     if (event.key === "Enter") {
+      // Enter on an unpicked option picks it, as a click would.
+      const option = (event.target as HTMLElement).closest("[data-option]");
+      if (option !== null && option.getAttribute("aria-checked") !== "true") return;
       event.preventDefault();
       // The options unmount once answered; keep focus on this card so the reveal is read next.
       const card = event.currentTarget.closest("section");
-      if (ready) void submit(false).then(() => card?.focus({ preventScroll: true }));
+      if (ready)
+        void submit(false).then((saved) => {
+          if (saved) card?.focus({ preventScroll: true });
+        });
       return;
     }
     const index = answerKeyIndex(event.key, question.options.length);
@@ -374,12 +383,10 @@ function AnsweredQuestion(props: {
   const reveal = revealPending.has(question.id);
   const settled = () => revealPending.delete(question.id);
   return (
-    <div className="mt-4 flex flex-col gap-4 text-sm">
+    // Any reveal animation ending (verdict, option or tick) marks this answer as shown.
+    <div className="mt-4 flex flex-col gap-4 text-sm" onAnimationEnd={settled}>
       {answer.dontKnow || answer.correct !== null ? (
-        <div
-          className={cn("flex items-center gap-2.5", reveal && "animate-enter")}
-          onAnimationEnd={settled}
-        >
+        <div className={cn("flex items-center gap-2.5", reveal && "animate-enter")}>
           {answer.dontKnow ? null : answer.correct ? (
             <span className="flex size-7 items-center justify-center rounded-full bg-correct-surface text-correct">
               <Tick draw={reveal} />

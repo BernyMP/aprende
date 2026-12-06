@@ -8,4 +8,9 @@ describe("cn", () => {
       "dark:before:bg-transparent dark:before:bg-composer-seam-below",
     );
   });
+
+  it("keeps a text color next to a named font size", () => {
+    expect(cn("text-kicker text-muted-foreground")).toBe("text-kicker text-muted-foreground");
+    expect(cn("text-display-sm text-foreground")).toBe("text-display-sm text-foreground");
+  });
 });

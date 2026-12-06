@@ -440,6 +440,12 @@ it("picks a choice with its letter or number and answers with Enter", async () =
   await expect.element(options.nth(2)).toHaveFocus();
   await userEvent.keyboard("2");
   await expect.element(options.nth(1)).toHaveAttribute("aria-checked", "true");
+  // Enter on an unpicked option picks it rather than answering with the other pick.
+  options.nth(0).element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(options.nth(0)).toHaveAttribute("aria-checked", "true");
+  expect(command).not.toHaveBeenCalled();
+  await userEvent.keyboard("2");
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() =>
     expect(command).toHaveBeenCalledWith(

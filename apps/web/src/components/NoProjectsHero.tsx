@@ -32,10 +32,10 @@ export function NoProjectsHero(props: {
         {isElectron || props.chrome ? (
           <WorkspacePageHeader electron={isElectron}>{props.chrome?.actions}</WorkspacePageHeader>
         ) : null}
-        <div className="scrollbar-gutter-both flex min-h-0 flex-1 items-center overflow-y-auto">
+        <div className="scrollbar-gutter-both flex min-h-0 flex-1 overflow-y-auto">
           <section
             aria-labelledby="first-run-heading"
-            className="mx-auto flex w-full max-w-2xl flex-col items-start gap-5 px-6 py-12 sm:px-10"
+            className="mx-auto my-auto flex w-full max-w-2xl flex-col items-start gap-5 px-6 py-12 sm:px-10"
           >
             <Kicker className="animate-enter">Learn anything hard, one step at a time</Kicker>
             <h1

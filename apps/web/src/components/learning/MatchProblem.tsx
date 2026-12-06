@@ -629,7 +629,7 @@ function AnswerMark(props: { readonly size: "sm" | "lg" }) {
     <span
       aria-hidden
       className={cn(
-        "inline-flex shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground",
+        "inline-flex shrink-0 items-center justify-center rounded-full bg-correct-surface text-correct",
         props.size === "lg" ? "size-5.5" : "size-4.5",
       )}
     >
@@ -655,7 +655,7 @@ function WrongPickMark(props: { readonly size: "sm" | "lg" }) {
 }
 
 const STATUS = {
-  right: { label: "Right", className: "text-primary" },
+  right: { label: "Right", className: "text-correct" },
   wrong: { label: "Not quite", className: "text-wrong-pick" },
   dontKnow: { label: "Didn't know", className: "text-muted-foreground" },
 } as const;
@@ -704,7 +704,7 @@ function GradedGrid(props: {
                   <>
                     <AnswerMark size="lg" />
                     {grade.kind === "wrong" || grade.kind === "dontKnow" ? (
-                      <span className="font-semibold text-2xs text-primary leading-none">
+                      <span className="font-semibold text-2xs text-correct leading-none">
                         answer
                       </span>
                     ) : null}
@@ -802,7 +802,7 @@ function GradedList(props: {
                 <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                   {grade.kind === "right" ? (
                     <>
-                      <span className="font-semibold text-primary">Right</span>
+                      <span className="font-semibold text-correct">Right</span>
                       {separator}
                       <strong className="font-semibold">{option(grade.pick)}</strong>
                     </>

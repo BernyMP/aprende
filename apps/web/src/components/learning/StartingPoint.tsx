@@ -15,12 +15,12 @@ import { OPTION_MARKDOWN_PLUGINS } from "./QuestionCard.logic";
 const LEVELS: ReadonlyArray<LearningStrandLevel> = ["solid", "partial", "new"];
 
 const LEVEL = {
-  solid: { label: "solid", Icon: CircleCheckIcon, icon: "text-primary", bar: "bg-primary" },
+  solid: { label: "solid", Icon: CircleCheckIcon, icon: "text-correct", bar: "bg-correct" },
   partial: {
     label: "partly there",
     Icon: CircleDotIcon,
-    icon: "text-primary",
-    bar: "bg-primary/50",
+    icon: "text-correct",
+    bar: "bg-correct/50",
   },
   new: {
     label: "new",

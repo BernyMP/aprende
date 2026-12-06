@@ -315,7 +315,7 @@ function TodayCard(props: {
                       ? "bg-correct"
                       : entry.state === "now"
                         ? "bg-info"
-                        : "bg-muted",
+                        : "bg-border",
                   )}
                 />
                 <span

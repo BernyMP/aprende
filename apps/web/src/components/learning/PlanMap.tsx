@@ -157,7 +157,7 @@ const STRIP_CLASS: Record<LearningPlanNodeMastery, string> = {
   answered: "bg-correct/60",
   shaky: "bg-wrong-pick",
   started: "bg-muted-foreground/40",
-  ahead: "bg-muted",
+  ahead: "bg-border",
 };
 
 /** The path as one segmented bar, a segment per step. PlanStatus says the same in words. */
