@@ -4,7 +4,10 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { useThreadShells } from "~/state/entities";
+import { cn } from "~/lib/utils";
+
 import { Button } from "../ui/button";
+import { Kicker, SHEET_CLASS, Tick } from "./Folio";
 import { shortDate, wrapUpFacts, type WrapUpFacts } from "./lesson.logic";
 import { notebookLessons, notebookNextStep } from "./notebook.logic";
 import { useLearningThread } from "./useLearningThread";
@@ -52,21 +55,36 @@ export function SessionWrapUp(props: {
   if (facts === null) return null;
   return (
     <section
-      className="my-3 flex flex-col gap-3 rounded-xl border bg-card px-4 py-3.5 text-card-foreground text-sm"
+      className={cn(
+        SHEET_CLASS,
+        "my-4 flex animate-enter flex-col gap-4 px-5 py-5 text-sm sm:px-6",
+      )}
       aria-label="Topic learned"
     >
-      <p className="font-medium">Topic learned: {facts.topicTitle}</p>
+      <div className="flex items-center gap-3">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-full border-2 border-correct/45 bg-correct-surface text-correct">
+          <Tick className="size-5" draw />
+        </span>
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <Kicker>Topic learned</Kicker>
+          <p className="type-display text-balance text-display-sm text-foreground">
+            <em>{facts.topicTitle}</em>
+          </p>
+        </div>
+      </div>
       {facts.ideas.length === 0 ? null : (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1.5">
           <p className="text-muted-foreground text-xs">Ideas recorded</p>
-          <ul className="flex flex-wrap gap-x-3 gap-y-0.5">
+          <ul className="flex flex-wrap gap-1.5">
             {facts.ideas.map((idea) => (
-              <li key={idea.id}>{idea.name}</li>
+              <li key={idea.id} className="rounded-full border bg-background px-2.5 py-0.5 text-xs">
+                {idea.name}
+              </li>
             ))}
           </ul>
         </div>
       )}
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-0.5">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
         {factLines(facts).map(([label, value]) => (
           <div key={label} className="contents">
             <dt className="text-muted-foreground">{label}</dt>
@@ -104,6 +122,7 @@ function NextStep(props: { readonly project: EnvironmentProject }) {
       {step.kind === "start" ? (
         <Button
           size="sm-multiline"
+          variant="press"
           disabled={starting}
           onClick={async () => {
             setStarting(true);
@@ -116,6 +135,7 @@ function NextStep(props: { readonly project: EnvironmentProject }) {
       ) : step.kind === "resume" && step.topic !== null ? (
         <Button
           size="sm-multiline"
+          variant="press"
           render={
             <Link
               to="/$environmentId/$threadId"
@@ -128,7 +148,7 @@ function NextStep(props: { readonly project: EnvironmentProject }) {
       ) : (
         <Button
           size="sm-multiline"
-          variant="outline"
+          variant="press-outline"
           render={<Link to="/notebook/$environmentId/$projectId" params={notebookParams} />}
         >
           Back to {project.title}

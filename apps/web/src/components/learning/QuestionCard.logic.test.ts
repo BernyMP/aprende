@@ -1,7 +1,7 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { describe, expect, it } from "vite-plus/test";
 
-import { remarkPhrasingOnly } from "./QuestionCard.logic";
+import { answerKeyIndex, remarkPhrasingOnly } from "./QuestionCard.logic";
 
 const flatten = (markdown: string) => {
   const tree = fromMarkdown(markdown);
@@ -27,5 +27,20 @@ describe("remarkPhrasingOnly", () => {
     ["<div> is a block", ["text:<div> is a block"]],
   ])("flattens %j to phrasing", (markdown, expected) => {
     expect(flatten(markdown)).toEqual(expected);
+  });
+});
+
+describe("answerKeyIndex", () => {
+  it.each([
+    ["a", 4, 0],
+    ["D", 4, 3],
+    ["3", 4, 2],
+    ["e", 4, null],
+    ["5", 4, null],
+    ["0", 4, null],
+    ["Enter", 4, null],
+    [" ", 4, null],
+  ] as const)("maps %j with %i options to %j", (key, count, index) => {
+    expect(answerKeyIndex(key, count)).toBe(index);
   });
 });

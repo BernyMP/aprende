@@ -5,8 +5,8 @@ import type {
   ScopedThreadRef,
 } from "@aprende/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { CheckIcon, PencilLineIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { PencilLineIcon } from "lucide-react";
+import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -18,6 +18,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
+import { enterDelay, Kicker, MissMark, SHEET_CLASS, Tick } from "./Folio";
 import { HandedInPicture } from "./HandedInPicture";
 import { SKETCH_WORDING } from "./practiceCanvas.logic";
 import {
@@ -26,7 +27,7 @@ import {
   useSketchDrawn,
   writeSketch,
 } from "./practiceCanvasSketch";
-import { OPTION_MARKDOWN_PLUGINS } from "./QuestionCard.logic";
+import { answerKeyIndex, OPTION_MARKDOWN_PLUGINS } from "./QuestionCard.logic";
 import { checkSketchDrawn, handInSketch } from "./sketchHandIn";
 import { waitingCardProps } from "./waitingCardFocus";
 
@@ -38,6 +39,27 @@ const PURPOSE_LABEL: Record<LearningQuestionView["purpose"], string> = {
 };
 
 const optionLabel = (index: number) => String.fromCharCode(65 + index);
+
+// Questions answered here since the page loaded: their reveal plays once, as the answer lands,
+// and not again when the timeline remounts the card.
+const revealPending = new Set<string>();
+
+const OPTION_ROW = "flex w-full items-start gap-3 rounded-2xl border px-3.5 py-3 text-left text-sm";
+
+/** The letter on an option, as a keycap. */
+function Keycap(props: { readonly children: ReactNode; readonly className?: string }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "flex size-6 shrink-0 items-center justify-center rounded-lg border font-semibold font-ui text-xs tabular-nums",
+        props.className,
+      )}
+    >
+      {props.children}
+    </span>
+  );
+}
 
 // No cwd, so relative paths stay code rather than file-link chips nested in a button or label.
 export function LabelMarkdown(props: { readonly text: string }) {
@@ -62,14 +84,17 @@ export function QuestionCard(props: {
   return (
     <section
       className={cn(
-        "rounded-xl border bg-card px-4 py-3.5 text-card-foreground",
+        SHEET_CLASS,
+        "px-5 py-4 outline-none sm:px-6 sm:py-5",
         question.status === "skipped" && "opacity-60",
       )}
+      tabIndex={-1}
       aria-label={PURPOSE_LABEL[question.purpose]}
     >
-      <p className="mb-1.5 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+      <Kicker className="mb-2">
         {PURPOSE_LABEL[question.purpose]}
-      </p>
+        {question.status === "open" && question.purpose === "predict" ? " · guess first" : ""}
+      </Kicker>
       <ChatMarkdown text={question.prompt} cwd={props.markdownCwd} />
       {question.status === "open" ? (
         <OpenQuestion
@@ -177,15 +202,18 @@ function OpenQuestion(props: {
       },
     });
     setSendingSketch(false);
-    if (problem === null) return;
+    if (problem === null) return true;
     setPending(false);
     setSketchError(problem);
+    return false;
   };
 
-  const submit = async (dontKnow: boolean) => {
-    if (pending) return;
+  // Resolves true once the answer is saved.
+  const submit = async (dontKnow: boolean): Promise<boolean> => {
+    if (pending) return false;
     setSketchError(null);
     setPending(true);
+    revealPending.add(question.id);
     if (!dontKnow && sketch !== null) {
       // Saves what an open canvas shows, so whether anything is drawn is known as of now.
       writeSketch(sketch);
@@ -205,14 +233,38 @@ function OpenQuestion(props: {
       },
     });
     if (result._tag === "Failure") setPending(false);
+    return result._tag !== "Failure";
   };
 
   const ready =
     question.format === "choice" ? selected.length > 0 : text.trim().length > 0 || drawn === true;
 
+  // A–D or 1–4 picks an option and Enter answers, while focus is on the options.
+  const onOptionKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || pending) return;
+    if (event.key === "Enter") {
+      // Enter on an unpicked option picks it, as a click would.
+      const option = (event.target as HTMLElement).closest("[data-option]");
+      if (option !== null && option.getAttribute("aria-checked") !== "true") return;
+      event.preventDefault();
+      // The options unmount once answered; keep focus on this card so the reveal is read next.
+      const card = event.currentTarget.closest("section");
+      if (ready)
+        void submit(false).then((saved) => {
+          if (saved) card?.focus({ preventScroll: true });
+        });
+      return;
+    }
+    const index = answerKeyIndex(event.key, question.options.length);
+    if (index === null) return;
+    event.preventDefault();
+    toggle(index);
+    event.currentTarget.querySelectorAll<HTMLElement>("[data-option]")[index]?.focus();
+  };
+
   return (
     <form
-      className="mt-3 flex flex-col gap-3"
+      className="mt-4 flex flex-col gap-3"
       {...waitingCardProps(props.threadRef.threadId)}
       onSubmit={(event) => {
         event.preventDefault();
@@ -221,8 +273,10 @@ function OpenQuestion(props: {
     >
       {question.format === "choice" ? (
         <div
-          className="flex flex-col gap-1.5"
+          className="flex flex-col gap-2.5"
           role={question.allowMultiple ? "group" : "radiogroup"}
+          aria-label="Answer choices"
+          onKeyDown={onOptionKey}
         >
           {question.options.map((option, index) => {
             const checked = selected.includes(index);
@@ -230,31 +284,39 @@ function OpenQuestion(props: {
               <button
                 key={option}
                 type="button"
+                data-option
                 role={question.allowMultiple ? "checkbox" : "radio"}
                 aria-checked={checked}
+                aria-keyshortcuts={`${optionLabel(index)} ${index + 1}`}
                 onClick={() => toggle(index)}
                 className={cn(
-                  "flex items-start gap-2.5 rounded-lg border px-3 py-2 text-left text-sm transition-colors",
-                  checked ? "border-primary bg-primary/8" : "hover:bg-accent",
+                  OPTION_ROW,
+                  "shadow-lip outline-none transition-[translate,box-shadow,background-color,border-color] duration-100 ease-folio focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset active:translate-y-0.5 active:shadow-lip-pressed motion-reduce:active:translate-y-0",
+                  checked ? "border-foreground bg-accent" : "bg-card hover:bg-accent",
                 )}
               >
-                <span
-                  className={cn(
-                    "mt-px font-medium tabular-nums",
-                    checked ? "text-primary" : "text-muted-foreground",
-                  )}
+                <Keycap
+                  className={
+                    checked
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "bg-background text-muted-foreground"
+                  }
                 >
                   {optionLabel(index)}
-                </span>
-                <span className="min-w-0">
+                </Keycap>
+                <span className="min-w-0 pt-0.5">
                   <LabelMarkdown text={option} />
                 </span>
               </button>
             );
           })}
-          {question.allowMultiple ? (
-            <p className="text-muted-foreground text-xs">Pick every option that applies.</p>
-          ) : null}
+          <p className="text-muted-foreground text-xs">
+            {question.allowMultiple ? "Pick every option that applies. " : ""}
+            <span className="max-sm:hidden">
+              Press {optionLabel(0)}–{optionLabel(question.options.length - 1)} to choose, Enter to
+              answer.
+            </span>
+          </p>
         </div>
       ) : (
         <Textarea
@@ -264,15 +326,14 @@ function OpenQuestion(props: {
           onChange={(event) => setText(event.target.value)}
         />
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" type="submit" disabled={!ready || pending}>
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        <Button variant="press" type="submit" disabled={!ready || pending}>
           {sendingSketch ? "Sending your sketch…" : "Answer"}
         </Button>
         {sketches ? (
           <Button
-            size="sm"
             type="button"
-            variant="outline"
+            variant="press-outline"
             disabled={canDraw === false}
             onClick={() =>
               useRightPanelStore.getState().openPracticeCanvas(props.threadRef, {
@@ -287,7 +348,6 @@ function OpenQuestion(props: {
         ) : null}
         {graded ? (
           <Button
-            size="sm"
             type="button"
             variant="ghost"
             disabled={pending}
@@ -320,46 +380,89 @@ function AnsweredQuestion(props: {
   if (answer === null) return null;
   const correctOptions = question.reveal?.correctOptions ?? [];
   const graded = correctOptions.length > 0;
+  const reveal = revealPending.has(question.id);
+  const settled = () => revealPending.delete(question.id);
   return (
-    <div className="mt-3 flex flex-col gap-3 text-sm">
+    // Any reveal animation ending (verdict, option or tick) marks this answer as shown.
+    <div className="mt-4 flex flex-col gap-4 text-sm" onAnimationEnd={settled}>
+      {answer.dontKnow || answer.correct !== null ? (
+        <div className={cn("flex items-center gap-2.5", reveal && "animate-enter")}>
+          {answer.dontKnow ? null : answer.correct ? (
+            <span className="flex size-7 items-center justify-center rounded-full bg-correct-surface text-correct">
+              <Tick draw={reveal} />
+            </span>
+          ) : (
+            <span className="flex size-7 items-center justify-center rounded-full bg-wrong-pick-surface text-wrong-pick">
+              <MissMark />
+            </span>
+          )}
+          <p className="type-display text-display-sm text-foreground">
+            {answer.dontKnow ? (
+              "You said you don't know yet."
+            ) : answer.correct ? (
+              <span className="text-correct italic">Exactly right.</span>
+            ) : (
+              <>
+                <span className="text-wrong-pick italic">Not quite,</span> and that’s useful.
+              </>
+            )}
+          </p>
+        </div>
+      ) : null}
       {question.format === "choice" ? (
-        <ul className="flex flex-col gap-1.5">
+        <ul className="flex flex-col gap-2">
           {question.options.map((option, index) => {
             const chosen = answer.selectedOptions.includes(index);
             const correct = correctOptions.includes(index);
+            const missed = chosen && graded && !correct;
             return (
               <li
                 key={option}
                 className={cn(
-                  "flex items-start gap-2.5 rounded-lg border px-3 py-2",
-                  correct && "border-primary/35 bg-primary/7",
-                  !chosen && !correct && "text-muted-foreground",
+                  OPTION_ROW,
+                  correct
+                    ? "border-correct/45 bg-correct-surface"
+                    : missed
+                      ? "border-wrong-pick/45 bg-wrong-pick-surface"
+                      : chosen
+                        ? "bg-card"
+                        : "border-transparent text-muted-foreground",
+                  reveal && (correct || chosen) && "animate-settle",
                 )}
+                style={reveal ? enterDelay(index + 1) : undefined}
               >
-                <span
-                  className={cn(
-                    "mt-px font-medium tabular-nums",
-                    correct ? "text-primary" : "text-muted-foreground",
-                  )}
+                <Keycap
+                  className={
+                    correct
+                      ? "border-correct/45 bg-card text-correct"
+                      : missed
+                        ? "border-wrong-pick/45 bg-card text-wrong-pick"
+                        : "bg-background text-muted-foreground"
+                  }
                 >
-                  {optionLabel(index)}
-                </span>
-                <span className="min-w-0 flex-1">
+                  {correct ? (
+                    <Tick className="size-3.5" draw={reveal} />
+                  ) : missed ? (
+                    <MissMark className="size-3.5" />
+                  ) : (
+                    optionLabel(index)
+                  )}
+                </Keycap>
+                <span className="min-w-0 flex-1 pt-0.5">
                   <LabelMarkdown text={option} />
                 </span>
                 {chosen ? (
                   <span
                     className={cn(
-                      "mt-0.5 shrink-0 font-medium text-xs",
-                      graded && !correct ? "text-wrong-pick" : "text-muted-foreground",
+                      "mt-0.5 shrink-0 font-semibold font-ui text-xs",
+                      missed ? "text-wrong-pick" : "text-muted-foreground",
                     )}
                   >
                     Your answer
                   </span>
                 ) : null}
                 {correct ? (
-                  <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 font-medium text-primary text-xs">
-                    <CheckIcon aria-hidden className="size-3" />
+                  <span className="mt-0.5 shrink-0 font-semibold font-ui text-correct text-xs">
                     Correct
                   </span>
                 ) : null}
@@ -382,24 +485,21 @@ function AnsweredQuestion(props: {
           ) : null}
         </>
       )}
-      {answer.dontKnow || answer.correct !== null ? (
-        <p className="text-muted-foreground">
-          {answer.dontKnow
-            ? "You said you don't know yet."
-            : answer.correct
-              ? "Correct."
-              : "Not quite."}
-        </p>
-      ) : null}
       {question.reveal?.modelAnswer ? (
-        <div>
-          <p className="font-medium">A complete answer</p>
+        <div
+          className={cn("rounded-2xl bg-muted px-4 py-3", reveal && "animate-enter")}
+          style={reveal ? enterDelay(question.options.length + 1) : undefined}
+        >
+          <Kicker className="mb-1">A complete answer</Kicker>
           <ChatMarkdown text={question.reveal.modelAnswer} cwd={props.markdownCwd} />
         </div>
       ) : null}
       {question.reveal?.explanation ? (
-        <div>
-          <p className="font-medium">Why</p>
+        <div
+          className={cn("rounded-2xl bg-muted px-4 py-3", reveal && "animate-enter")}
+          style={reveal ? enterDelay(question.options.length + 2) : undefined}
+        >
+          <Kicker className="mb-1">Why</Kicker>
           <ChatMarkdown text={question.reveal.explanation} cwd={props.markdownCwd} />
         </div>
       ) : null}

@@ -23,3 +23,11 @@ export function remarkPhrasingOnly() {
 }
 
 export const OPTION_MARKDOWN_PLUGINS: PluggableList = [remarkPhrasingOnly];
+
+/** The option a key picks: A, B, C… or 1, 2, 3…, within the options there are. */
+export function answerKeyIndex(key: string, optionCount: number): number | null {
+  const letter = key.length === 1 ? key.toUpperCase().charCodeAt(0) - 65 : -1;
+  const digit = /^[1-9]$/.test(key) ? Number(key) - 1 : -1;
+  const index = letter >= 0 && letter < 26 ? letter : digit;
+  return index >= 0 && index < optionCount ? index : null;
+}

@@ -33,6 +33,7 @@ import { handInSketch } from "./sketchHandIn";
 import type { MatchPick } from "./ProblemCard.logic";
 import { LabelMarkdown } from "./QuestionCard";
 import { waitingCardProps } from "./waitingCardFocus";
+import { SHEET_CLASS } from "./Folio";
 
 const MODE_LABEL: Record<LearningProblemView["mode"], string> = {
   recall: "Recall",
@@ -82,14 +83,15 @@ export function ProblemCard(props: {
   return (
     <section
       className={cn(
-        "rounded-xl border bg-card px-4 py-3.5 text-card-foreground",
+        SHEET_CLASS,
+        "px-5 py-4 sm:px-6 sm:py-5",
         problem.status === "skipped" && "opacity-60",
       )}
       aria-label="Practice problem"
       data-problem={problem.id}
     >
       <div className="flex items-center gap-2">
-        <p className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
+        <p className="font-semibold font-ui text-kicker text-muted-foreground uppercase">
           Practice · {MODE_LABEL[problem.mode]}
         </p>
         {problem.retestOf !== null ? (

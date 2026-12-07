@@ -133,6 +133,10 @@ describe.each(["light", "dark"] as const)("the %s palette", (appearance) => {
       accentText: [colors.accent, colors.surface],
       textOnAccent: [colors.messageActionForeground, colors.messageAction],
       wrongPick: [stylesheet["wrong-pick"] ?? "", colors.surface],
+      wrongPickOnItsTint: [stylesheet["wrong-pick"] ?? "", stylesheet["wrong-pick-surface"] ?? ""],
+      correct: [stylesheet["correct"] ?? "", colors.surface],
+      correctOnItsTint: [stylesheet["correct"] ?? "", stylesheet["correct-surface"] ?? ""],
+      emphasisOnCanvas: [stylesheet["emphasis"] ?? "", colors.canvas],
       sidebarMutedInk: [colors.sidebarMutedForeground, colors.sidebar],
       sidebarMutedInkOnSelectedRow: [colors.sidebarMutedForeground, colors.sidebarRowSelected],
     } as const;

@@ -11,7 +11,8 @@ import { Button } from "../ui/button";
 import { TimelineRowCtx, type TimelineRow } from "../chat/timelineRowContext";
 import { showLessonMap } from "./LessonCompanion";
 import { OutlineProposalCard } from "./OutlineProposalCard";
-import { PlanMap, PlanStatus } from "./PlanMap";
+import { Kicker } from "./Folio";
+import { PlanMap, PlanStatus, PlanStrip } from "./PlanMap";
 import { ProblemCard } from "./ProblemCard";
 import { QuestionCard } from "./QuestionCard";
 import { StartingPoint } from "./StartingPoint";
@@ -99,10 +100,9 @@ function PlanRow(props: {
   const mastery = planNodeMastery(questions, problems);
   return (
     <section className="flex min-w-0 flex-col gap-3 px-1 py-2 text-sm" aria-label="Your path">
-      <div className="flex flex-col gap-1.5">
-        <p className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
-          Your path
-        </p>
+      <div className="flex flex-col gap-2">
+        <Kicker>Your path</Kicker>
+        <PlanStrip plan={plan} currentNodeId={currentNodeId} mastery={mastery} />
         <div className="flex flex-wrap items-baseline gap-x-2">
           <PlanStatus plan={plan} currentNodeId={currentNodeId} mastery={mastery} />
           {inPanel ? (
