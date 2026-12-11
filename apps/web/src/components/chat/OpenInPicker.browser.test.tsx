@@ -1,6 +1,6 @@
 import { AuthOrchestrationOperateScope, EnvironmentId, type EditorId } from "@aprende/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@aprende/shared/keybindings";
-import { Cause } from "effect";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 

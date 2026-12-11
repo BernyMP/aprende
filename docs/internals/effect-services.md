@@ -2,9 +2,8 @@
 
 Server features are Effect services. Transports call them: WebSocket RPC handlers in
 [`ws.ts`](../../apps/server/src/ws.ts), HTTP routes, MCP tools, and the CLI. This
-page holds the rules for writing them. The
-[Effect Service Conventions](../../.macroscope/check-run-agents/effect-service-conventions.md)
-review check enforces the same rules; keep the two in step.
+page holds the rules for writing them; lint (`aprende/prefer-effect-fn`, `aprende/prefer-catch-tags`,
+`aprende/namespace-service-imports`, `aprende/no-imperative-effect-runtime`) enforces the mechanical ones.
 
 ## Where a feature lives
 
@@ -66,13 +65,10 @@ const make = Effect.gen(function* () {
 export const layer = Layer.effect(Foo, make);
 ```
 
-- **Imports.** Import Effect modules as namespaces from their subpaths:
-  `import * as Effect from "effect/Effect"`, never `import { Effect } from "effect"`. Consumers use
-  a service module the same way: `import * as Foo from "./Foo.ts"`, then `yield* Foo.Foo` and
-  `Foo.layer`. Never `import { layer as fooLayer }`. Named imports are fine for packages like
-  `@aprende/contracts` and for modules used only for a pure helper, error, schema, config value, or
-  type. A barrel exposes a whole service module as `export * as TokenStore from "./tokenStore.ts"`,
-  not as renamed `make` and `layer` exports.
+- **Imports.** Import Effect modules and service modules as namespaces:
+  `import * as Effect from "effect/Effect"`, `import * as Foo from "./Foo.ts"`, then `yield* Foo.Foo`
+  and `Foo.layer`. Named imports are fine for packages like `@aprende/contracts` and for modules used
+  only for a pure helper, error, schema, config value, or type.
 - **Interface.** No standalone `FooShape`; name the type `Foo["Service"]`.
 - **Dependencies** come from the environment (`yield* FileSystem.FileSystem`), never as parameters
   to `make`, so the types of `make` and `layer` show what they need. Never hide one in a module
@@ -82,9 +78,8 @@ export const layer = Layer.effect(Foo, make);
 - **`make`** exists when the module owns construction and stays private unless another module
   imports it. Knip fails CI on an unused export. Don't write `make = Effect.succeed(...)` to force
   `Layer.effect`; use the constructor that fits, like `Layer.succeed` or `Layer.sync`.
-- **Names.** A module named for its implementation uses plain `make` and `layer`
-  ([`NodePtyAdapter.ts`](../../apps/server/src/terminal/NodePtyAdapter.ts)). A port module that also
-  holds implementations names them, like `makeCloudflaredRelayClient` and `layerCloudflared`.
+- **Names.** A module named for its implementation uses plain `make` and `layer`. A port module
+  that also holds implementations names them, like `makeCloudflaredRelayClient` and `layerCloudflared`.
 - **Moves.** Moving a service deletes the old files and updates every consumer, including
   orchestration, MCP, tests, and integration harnesses. No re-export shims.
 - **Tests** exercise behavior through the service, with test layers only for external dependencies.
@@ -111,10 +106,9 @@ return type, and preserve generic parameters, laziness, scope, and interruption 
 
 ## Runtime boundaries
 
-`ManagedRuntime.make`, `runPromise`, and `runPromiseExit` belong at application and framework
-boundaries: React, native callbacks, the CLI, HTTP adapters. Never in a domain service, repository,
-persistence code, or service constructor. A named adapter may bridge a service into a Promise API,
-but no Effect service depends on it.
+`ManagedRuntime.make`, `runPromise`, and `runPromiseExit` belong at application boundaries: React,
+native callbacks, the CLI, HTTP adapters (lint catches the direct calls in the server and packages). A named
+adapter may bridge a service into a Promise API, but no Effect service depends on it.
 
 Compose a shared resource once in an application-owned layer and provide its context to integration
 runtimes. Don't create a managed or Atom runtime per feature to hand it out. When acquisition can
@@ -158,6 +152,5 @@ optional-service layer. Don't route around the layer with an imperative runtime.
 - Does any handler you touched do more than decode, call, and map errors?
 - Could an agent (MCP) use this capability? If not, is that deliberate?
 - Did you extend the domain's existing service before adding a new one?
-- Did you run knip? A new export with no importer fails it.
 - Does every directive you added that disables a lint, type-checker, or LSP diagnostic say why, in
   a `-- reason` suffix or a comment above it?
