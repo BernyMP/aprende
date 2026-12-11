@@ -3459,3 +3459,190 @@ it.effect(
       }).pipe(Effect.provide(TutorInstructions.layer.pipe(Layer.provideMerge(makeLayer(sent)))));
     }),
 );
+
+it.effect(
+  "propagates FIRe implicit review credit down derivation chains and flags fragile premises",
+  () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+      yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        const recorded = yield* learning.recordGraph(threadId, {
+          propositions: [
+            { key: "deriv", name: "Derivative", statement: "Instantaneous rate of change." },
+            { key: "chain", name: "Chain rule", statement: "Derivative of a composition." },
+            { key: "backprop", name: "Backprop", statement: "Reverse-mode chain rule." },
+          ],
+          chains: [
+            { premises: ["deriv"], conclusion: "chain" },
+            { premises: ["chain"], conclusion: "backprop" },
+          ],
+        });
+        const idOf = (key: string) => recorded.propositions.find((p) => p.key === key)!.id;
+        const derivId = idOf("deriv");
+        const chainId = idOf("chain");
+        const backpropId = idOf("backprop");
+
+        // Advance past the 12-hour spacing floor and daily due threshold so ancestors are due.
+        yield* TestClock.adjust("2 days");
+        const before = yield* learning.getKnowledge();
+        const backpropBefore = before.reviews.find((r) => r.propositionId === backpropId)!;
+        assert.deepEqual(backpropBefore.fragilePremiseIds, [chainId, derivId].toSorted());
+
+        // Solve a produced problem targeting Backprop cleanly -> FIRe reinforces Chain rule and Derivative.
+        const { problemId } = yield* learning.poseProblem(threadId, {
+          ...problemDraft,
+          targets: [backpropId],
+        });
+        yield* learning.submitSolution({
+          threadId,
+          problemId,
+          text: "Apply chain rule backwards through each layer.",
+          gaveUp: false,
+        });
+        yield* learning.concludeProblem(threadId, {
+          problemId,
+          outcome: "solved",
+          verdict: "Clean derivation.",
+          retest: false,
+        });
+
+        const after = yield* learning.getKnowledge();
+        const chainAfter = after.reviews.find((r) => r.propositionId === chainId)!;
+        const derivAfter = after.reviews.find((r) => r.propositionId === derivId)!;
+        assert.equal(chainAfter.implicitBoosts, 1);
+        assert.equal(derivAfter.implicitBoosts, 1);
+        assert.isString(chainAfter.lastImplicitAt);
+        assert.isFalse(chainAfter.due);
+        assert.isFalse(derivAfter.due);
+      }).pipe(Effect.provide(makeLayer(sent)));
+    }),
+);
+
+it.effect("runs interactive lab, faded worked example, and spot-the-flaw critique problems", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig;
+
+      // 1. Interactive micro-lab problem
+      const { problemId: labId } = yield* learning.poseProblem(threadId, {
+        ...problemDraft,
+        statement: "Tune the damping ratio until the system is critically damped.",
+        lab: {
+          title: "Damped oscillator",
+          html: "<!doctype html><html><body><input type='range' id='z'></body></html>",
+          height: 360,
+          goal: "Reach zeta = 1.0 with zero overshoot.",
+        },
+      });
+      const openLab = (yield* learning.getThreadState(threadId)).problems.find(
+        (p) => p.id === labId,
+      )!;
+      assert.isNotNull(openLab.lab);
+      assert.equal(openLab.lab!.title, "Damped oscillator");
+      const storedHtml = yield* fileSystem.readFileString(
+        path.join(config.attachmentsDir, `${openLab.lab!.attachmentId}.html`),
+      );
+      assert.include(storedHtml, "window.aprendeLab=");
+
+      yield* learning.submitSolution({
+        threadId,
+        problemId: labId,
+        lab: {
+          summary: "zeta = 1.00 (critically damped)",
+          valuesJson: JSON.stringify({ zeta: 1 }),
+          checks: [{ label: "No overshoot", passed: true }],
+          autoSolved: true,
+        },
+        text: "Settled without oscillating.",
+        gaveUp: false,
+      });
+      assert.include((yield* Ref.get(sent)).at(-1)!, "Lab state: zeta = 1.00 (critically damped)");
+      yield* learning.concludeProblem(threadId, {
+        problemId: labId,
+        outcome: "solved",
+        verdict: "Exact critical damping.",
+        retest: false,
+      });
+
+      // 2. Faded worked example problem
+      const { problemId: fadedId } = yield* learning.poseProblem(threadId, {
+        ...problemDraft,
+        statement: "Complete the final derivative step.",
+        faded: [
+          {
+            kind: "given",
+            label: "Identify outer and inner",
+            content: "$f(u) = \\sin(u)$ and $u = x^2$",
+            reason: "Split the composition before differentiating.",
+          },
+          {
+            kind: "blank",
+            label: "Multiply derivatives",
+            prompt: "Write $f'(u) \\cdot u'(x)$ in terms of $x$.",
+            expected: "$2x \\cos(x^2)$",
+          },
+        ],
+      });
+      const openFaded = (yield* learning.getThreadState(threadId)).problems.find(
+        (p) => p.id === fadedId,
+      )!;
+      assert.isNotNull(openFaded.faded);
+      const blankBefore = openFaded.faded!.steps[1]!;
+      assert.equal(blankBefore.kind, "blank");
+      if (blankBefore.kind === "blank") assert.isNull(blankBefore.expected);
+
+      yield* learning.submitSolution({
+        threadId,
+        problemId: fadedId,
+        fadedAnswers: ["2x cos(x^2)"],
+        gaveUp: false,
+      });
+      assert.include((yield* Ref.get(sent)).at(-1)!, "Answer: 2x cos(x^2)");
+      yield* learning.concludeProblem(threadId, {
+        problemId: fadedId,
+        outcome: "solved",
+        verdict: "Spot on.",
+        retest: false,
+      });
+      const concludedFaded = (yield* learning.getThreadState(threadId)).problems.find(
+        (p) => p.id === fadedId,
+      )!;
+      const blankAfter = concludedFaded.faded!.steps[1]!;
+      if (blankAfter.kind === "blank") assert.equal(blankAfter.expected, "$2x \\cos(x^2)$");
+
+      // 3. Spot-the-flaw critique problem
+      const { problemId: critiqueId } = yield* learning.poseProblem(threadId, {
+        ...problemDraft,
+        statement: "Find the illegal algebraic move in this proof that 1 = 2.",
+        critique: {
+          steps: [
+            { label: "Start", content: "Let $a = b$ with $a \\neq 0$." },
+            { label: "Factor", content: "$(a + b)(a - b) = b(a - b)$" },
+            { label: "Cancel", content: "Divide both sides by $(a - b)$ to get $a + b = b$." },
+          ],
+          flawedSteps: [2],
+        },
+      });
+      const openCritique = (yield* learning.getThreadState(threadId)).problems.find(
+        (p) => p.id === critiqueId,
+      )!;
+      assert.isNull(openCritique.critique!.flawedSteps);
+
+      const { problem: submittedCritique } = yield* learning.submitSolution({
+        threadId,
+        problemId: critiqueId,
+        critiqueSteps: [2],
+        text: "Since a = b, a - b is zero so dividing by it is invalid.",
+        gaveUp: false,
+      });
+      assert.deepEqual(submittedCritique.critique!.flawedSteps, [2]);
+      assert.isTrue(submittedCritique.critique!.pickedCorrect);
+      assert.include((yield* Ref.get(sent)).at(-1)!, "matched the committed flaw");
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);

@@ -92,6 +92,18 @@ A question you answer in your own words has **Sketch** beside **Answer**: it ope
 saved in `practice/sketches/`, and a picture of it goes to the tutor with your answer, or as your
 whole answer. Erase everything on it to answer without it.
 
+Three other practice cards shape themselves to what you are practicing:
+
+- **Interactive labs** put a live simulation inside the card (such as sliders, draggable points or
+  steppable traces). As you manipulate it, the card shows your current state and any built-in checks;
+  **Submit** sends that configuration to the tutor, and **Reset** restores the starting state.
+- **Faded worked examples** show early reasoning steps with why each move works, then leave later
+  steps blank for you to complete. After the tutor concludes, the card reveals the expected step
+  alongside yours.
+- **Spot-the-flaw critiques** show a numbered argument, derivation or code snippet with a subtle
+  error. Click the flawed step (or steps) and explain why it fails; submitting checks whether you
+  pinpointed the flaw and sends your diagnosis to the tutor.
+
 ## Files
 
 Mention files with `@` or by path, such as a PDF of lecture notes or a photo of a worked problem.
@@ -176,11 +188,15 @@ Sessions started outside a notebook have no outline.
 
 ## Knowledge
 
-**Knowledge** lists everything your sessions have recorded, newest first. Open it from the
-Notebooks page or the command palette, or press `mod+alt+k` (customize `knowledge.open` in
-[**Settings → Keybindings**](#developer-options)). Each idea shows what it follows from and the
-sessions that taught it; open a session to reread how it was taught. Search, or pick a subject, to
-narrow the list.
+**Knowledge** shows everything your sessions have recorded, in either **List** or **Atlas** view.
+Open it from the Notebooks page or the command palette, or press `mod+alt+k` (customize
+`knowledge.open` in [**Settings → Keybindings**](#developer-options)). Each idea shows what it
+follows from and the sessions that taught it; open a session to reread how it was taught. Search, or
+pick a subject, to narrow the view.
+
+In **Atlas** view, your ideas appear as a pan-and-zoomable dependency map colored by memory health.
+Click any idea to illuminate the foundations it builds on and the ideas that depend on it, inspect
+its review state, or start practice on that idea alone or together with its foundations.
 
 To practice, select the ideas you want and choose **Practice**. aprende starts a session in the
 subject that taught them most recently, or another subject you pick, and the tutor starts posing
@@ -218,10 +234,12 @@ studied.
 
 How a problem goes sets the next review. Recalling an idea without hints, in your own words or
 work, spaces it further out, the more so the longer you held on to it; this counts even before it
-is due, once 12 hours have passed since you last practiced it. Needing hints, a partial answer, or
-picking the answers in a matching problem keeps the same gap when the idea is due. A miss brings it
-back sooner, once in any 12 hours. How often you study sets the first gap and how much of an idea
-you should still remember when it comes back (see [About you](#about-you)).
+is due, once 12 hours have passed since you last practiced it. Solving a higher-level idea cleanly
+also gives fractional implicit credit down its derivation chain, gently strengthening the
+foundations it builds on so you are not asked to re-drill basics you just used. Needing hints, a
+partial answer, or picking the answers in a matching problem keeps the same gap when the idea is
+due. A miss brings it back sooner, once in any 12 hours. How often you study sets the first gap and
+how much of an idea you should still remember when it comes back (see [About you](#about-you)).
 
 **Snooze a week** puts off a due idea; **Unsnooze** brings it back.
 

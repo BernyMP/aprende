@@ -1,4 +1,4 @@
-import type { LearningProblemMatch } from "@aprende/contracts";
+import type { LearningProblemFadedView, LearningProblemMatch } from "@aprende/contracts";
 
 /** A match item's pick while the problem is open: an option's index, or "I don't know". */
 export type MatchPick = number | "dontKnow";
@@ -42,4 +42,18 @@ export const matchStepAfterPick = (
   const later = picks.findIndex((pick, index) => index > at && pick === undefined);
   const open = later === -1 ? firstUnanswered(picks) : later;
   return open === -1 ? { at: "review", backToReview: false } : { at: open, backToReview };
+};
+
+export const fadedBlankCount = (faded: LearningProblemFadedView): number =>
+  faded.steps.filter((step) => step.kind === "blank").length;
+
+export const toggleCritiqueStep = (
+  current: ReadonlyArray<number>,
+  index: number,
+  allowMultiple: boolean,
+): ReadonlyArray<number> => {
+  if (!allowMultiple) return current.includes(index) ? [] : [index];
+  return current.includes(index)
+    ? current.filter((step) => step !== index)
+    : [...current, index].toSorted((left, right) => left - right);
 };

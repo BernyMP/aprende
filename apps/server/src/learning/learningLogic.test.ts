@@ -17,6 +17,7 @@ import {
   formatLessonState,
   formatSolutionMessage,
   gradeAnswer,
+  gradeCritique,
   gradeMatch,
   planApproachProblem,
   planProblem,
@@ -1570,5 +1571,102 @@ describe("formatLessonState", () => {
     expect(phaseOf([measured("m1", 1, "open")])).toBe(
       "Phase: measure. No measure question is answered yet, and finish_measuring has not been called.",
     );
+  });
+});
+
+describe("lab, faded, and critique problem validation", () => {
+  const base = {
+    mode: "compose" as const,
+    statement: "Solve it.",
+    targets: ["prop-1"],
+    modelSolution: "Full solution.",
+    hints: ["First nudge."],
+  };
+
+  it("validates lab, faded, and critique drafts and enforces single-format exclusivity", () => {
+    expect(
+      problemDraftProblem(
+        {
+          ...base,
+          lab: { title: "Wave", html: "<style>body{height:100vh}</style>", height: 320 },
+        },
+        null,
+        "lesson",
+      ),
+    ).toContain("viewport height");
+
+    expect(
+      problemDraftProblem(
+        {
+          ...base,
+          faded: [
+            { kind: "given", content: "Step 1" },
+            { kind: "given", content: "Step 2" },
+          ],
+        },
+        null,
+        "lesson",
+      ),
+    ).toContain("at least one blank");
+
+    expect(
+      problemDraftProblem(
+        {
+          ...base,
+          critique: {
+            steps: [{ content: "A" }, { content: "B" }, { content: "C" }],
+            flawedSteps: [0, 2],
+          },
+        },
+        null,
+        "lesson",
+      ),
+    ).toContain("allowMultiple");
+
+    expect(
+      problemDraftProblem(
+        {
+          ...base,
+          lab: { title: "Wave", html: "<p>ok</p>", height: 320 },
+          faded: [
+            { kind: "given", content: "Step 1" },
+            { kind: "blank", prompt: "Step 2" },
+          ],
+        },
+        null,
+        "lesson",
+      ),
+    ).toContain("one interaction format");
+
+    expect(gradeCritique({ flawedSteps: [1, 2] }, [2, 1], false)).toBe(true);
+    expect(gradeCritique({ flawedSteps: [1, 2] }, [1], false)).toBe(false);
+    expect(gradeCritique({ flawedSteps: [1] }, [1], true)).toBe(false);
+  });
+
+  it("validates submissions for lab, faded, and critique problems", () => {
+    expect(
+      solutionProblem(
+        { gaveUp: false },
+        { hasWorkspace: false, hasCanvas: false, hasLab: true, partCount: 0, match: null },
+      ),
+    ).toContain("Interact with the lab");
+    expect(
+      solutionProblem(
+        { gaveUp: false, fadedAnswers: ["  "] },
+        { hasWorkspace: false, hasCanvas: false, fadedBlankCount: 1, partCount: 0, match: null },
+      ),
+    ).toContain("at least one blank");
+    expect(
+      solutionProblem(
+        { gaveUp: false, critiqueSteps: [1], text: "" },
+        {
+          hasWorkspace: false,
+          hasCanvas: false,
+          critique: { stepCount: 3, allowMultiple: false },
+          partCount: 0,
+          match: null,
+        },
+      ),
+    ).toContain("Explain why");
   });
 });

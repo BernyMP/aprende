@@ -64,6 +64,11 @@ import {
 } from "@aprende/contracts";
 import { summarizeCanvasScene } from "@aprende/shared/canvasScene";
 import * as HostProcess from "@aprende/shared/HostProcess";
+import {
+  clampHtmlRenderHeight,
+  HTML_RENDER_MAX_TITLE_LENGTH,
+  injectHtmlRenderBootstrap,
+} from "@aprende/shared/htmlRender";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -80,6 +85,8 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 
+import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
+import { createAttachmentId } from "../attachmentStore.ts";
 import { ServerConfig } from "../config.ts";
 import * as AttachmentClaims from "../orchestration-v2/AttachmentClaims.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -88,6 +95,11 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { forgetRemovedThreadWorktree } from "../workspace/threadWorktree.ts";
+import {
+  applyImplicitReview,
+  fragilePremisesByProposition,
+  implicitCreditTargets,
+} from "./fire.ts";
 import { inNotebookScope, type NotebookScope, rankGraph } from "./graphSearch.ts";
 import {
   answerProblem,
@@ -99,6 +111,7 @@ import {
   formatAnswerMessage,
   formatSolutionMessage,
   gradeAnswer,
+  gradeCritique,
   gradeMatch,
   missingProgramMessage,
   planApproachProblem,
@@ -145,11 +158,14 @@ import {
 import { recordedMisconceptions, sessionBriefing } from "./sessionBriefing.ts";
 import { assignDueToNotebooks, secondsPerIdea, studiedDays } from "./studyToday.ts";
 import {
+  CritiqueJson,
   decodeAssessment,
   decodeConclusion,
   decodeStrings,
   decodeTargets,
+  FadedJson,
   IntsJson,
+  LabJson,
   makeThreadRecord,
   MatchJson,
   type ProblemRow,
@@ -432,6 +448,8 @@ interface ReviewJoinRow {
   readonly last_reviewed_at: string | null;
   readonly last_lapse_at: string | null;
   readonly snoozed_until: string | null;
+  readonly implicit_boosts: number | null;
+  readonly last_implicit_at: string | null;
 }
 
 const reviewRow = (row: ReviewJoinRow): ReviewRow => ({
@@ -443,6 +461,8 @@ const reviewRow = (row: ReviewJoinRow): ReviewRow => ({
   lastReviewedAt: row.last_reviewed_at,
   lastLapseAt: row.last_lapse_at,
   snoozedUntil: row.snoozed_until,
+  implicitBoosts: row.implicit_boosts ?? 0,
+  lastImplicitAt: row.last_implicit_at,
 });
 
 interface ChainRow {
@@ -503,6 +523,9 @@ const freshPng = (image: ChatImageAttachment | undefined) =>
     ? image
     : undefined;
 const encodeMatch = Schema.encodeSync(MatchJson);
+const encodeLab = Schema.encodeSync(LabJson);
+const encodeFaded = Schema.encodeSync(FadedJson);
+const encodeCritique = Schema.encodeSync(CritiqueJson);
 
 /** Why a plan step keeps its lesson's topic from being marked learned. */
 const MASTERY_REASON: Record<Exclude<LearningPlanNodeMastery, "verified" | "answered">, string> = {
@@ -603,16 +626,17 @@ export const layer = Layer.effect(
     const zone = DateTime.zoneMakeLocal();
 
     const reviewColumns = sql.literal(
-      "r.box, r.stability, r.difficulty, r.reps, r.lapses, r.last_reviewed_at, r.last_lapse_at, r.snoozed_until",
+      "r.box, r.stability, r.difficulty, r.reps, r.lapses, r.last_reviewed_at, r.last_lapse_at, r.snoozed_until, r.implicit_boosts, r.last_implicit_at",
     );
     const saveReview = (propositionId: string, row: ReviewRow) => sql`
       INSERT INTO learning_reviews (
         proposition_id, box, stability, difficulty, reps, lapses,
-        last_reviewed_at, last_lapse_at, snoozed_until
+        last_reviewed_at, last_lapse_at, snoozed_until, implicit_boosts, last_implicit_at
       )
       VALUES (
         ${propositionId}, ${row.box}, ${row.stability}, ${row.difficulty}, ${row.reps},
-        ${row.lapses}, ${row.lastReviewedAt}, ${row.lastLapseAt}, ${row.snoozedUntil}
+        ${row.lapses}, ${row.lastReviewedAt}, ${row.lastLapseAt}, ${row.snoozedUntil},
+        ${row.implicitBoosts ?? 0}, ${row.lastImplicitAt ?? null}
       )
       ON CONFLICT (proposition_id) DO UPDATE SET
         box = excluded.box,
@@ -622,7 +646,9 @@ export const layer = Layer.effect(
         lapses = excluded.lapses,
         last_reviewed_at = excluded.last_reviewed_at,
         last_lapse_at = excluded.last_lapse_at,
-        snoozed_until = excluded.snoozed_until
+        snoozed_until = excluded.snoozed_until,
+        implicit_boosts = excluded.implicit_boosts,
+        last_implicit_at = excluded.last_implicit_at
     `;
 
     const readGoal = Effect.fn("LearningService.readGoal")(function* (projectId: string) {
@@ -1584,6 +1610,36 @@ export const layer = Layer.effect(
         draft.canvas === undefined
           ? null
           : yield* createPracticeFolder(threadId, problemId, targets[0]!.name, []);
+      const createdLab =
+        draft.lab === undefined
+          ? null
+          : yield* Effect.gen(function* () {
+              const attachmentId = createAttachmentId(threadId, "html");
+              const filePath =
+                attachmentId === null
+                  ? null
+                  : resolveAttachmentRelativePath({
+                      attachmentsDir: serverConfig.attachmentsDir,
+                      relativePath: `${attachmentId}.html`,
+                    });
+              if (attachmentId === null || filePath === null)
+                return yield* fail("Could not allocate an attachment for the interactive lab.");
+              yield* fileSystem
+                .makeDirectory(serverConfig.attachmentsDir, { recursive: true })
+                .pipe(Effect.mapError(dbError("Could not store the interactive lab.")));
+              yield* fileSystem
+                .writeFileString(filePath, injectHtmlRenderBootstrap(draft.lab!.html))
+                .pipe(Effect.mapError(dbError("Could not store the interactive lab.")));
+              return {
+                filePath,
+                view: {
+                  title: draft.lab!.title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "Lab",
+                  attachmentId,
+                  height: clampHtmlRenderHeight(draft.lab!.height),
+                  ...(draft.lab!.goal?.trim() ? { goal: draft.lab!.goal.trim() } : {}),
+                },
+              };
+            });
       const createdFolder = created?.absolute ?? canvasFolder?.absolute ?? null;
       yield* sql
         .withTransaction(
@@ -1620,6 +1676,40 @@ export const layer = Layer.effect(
                         elements: draft.canvas.elements ?? [],
                         sketch: `${canvasFolder.folder}/sketch.excalidraw`,
                       }),
+                lab_json: createdLab === null ? null : encodeLab(createdLab.view),
+                faded_json:
+                  draft.faded === undefined
+                    ? null
+                    : encodeFaded(
+                        draft.faded.map((step) =>
+                          step.kind === "given"
+                            ? {
+                                kind: "given" as const,
+                                ...(step.label?.trim() ? { label: step.label.trim() } : {}),
+                                content: step.content.trim(),
+                                ...(step.reason?.trim() ? { reason: step.reason.trim() } : {}),
+                              }
+                            : {
+                                kind: "blank" as const,
+                                ...(step.label?.trim() ? { label: step.label.trim() } : {}),
+                                prompt: step.prompt.trim(),
+                                ...(step.expected?.trim()
+                                  ? { expected: step.expected.trim() }
+                                  : {}),
+                              },
+                        ),
+                      ),
+                critique_json:
+                  draft.critique === undefined
+                    ? null
+                    : encodeCritique({
+                        steps: draft.critique.steps.map((step) => ({
+                          ...(step.label?.trim() ? { label: step.label.trim() } : {}),
+                          content: step.content.trim(),
+                        })),
+                        flawedSteps: [...draft.critique.flawedSteps].toSorted((a, b) => a - b),
+                        ...(draft.critique.allowMultiple === true ? { allowMultiple: true } : {}),
+                      }),
                 created_at: createdAt,
               })}`,
             ),
@@ -1628,9 +1718,17 @@ export const layer = Layer.effect(
         .pipe(
           Effect.mapError(dbError("Could not save the problem.")),
           Effect.onError(() =>
-            createdFolder === null
-              ? Effect.void
-              : fileSystem.remove(createdFolder, { recursive: true }).pipe(Effect.ignore),
+            Effect.all(
+              [
+                createdFolder === null
+                  ? Effect.void
+                  : fileSystem.remove(createdFolder, { recursive: true }).pipe(Effect.ignore),
+                createdLab === null
+                  ? Effect.void
+                  : fileSystem.remove(createdLab.filePath, { force: true }).pipe(Effect.ignore),
+              ],
+              { discard: true },
+            ),
           ),
         );
       yield* changed(threadId);
@@ -1743,18 +1841,62 @@ export const layer = Layer.effect(
               });
               if (next !== null) yield* saveReview(view.propositionId, next);
             }
-            return row;
+            // FIRe: a clean produced solve fractionally reinforces ancestor premises along derivation chains.
+            const boostedIds: Array<string> = [];
+            if (
+              conclusion.outcome === "solved" &&
+              row.hints_used === 0 &&
+              row.retest_of === null &&
+              row.match_json === null &&
+              propositionIds.length > 0
+            ) {
+              const chains = canonicalChains(
+                (yield* sql<ChainRow>`SELECT * FROM learning_chains ORDER BY created_at`).map(
+                  chainView,
+                ),
+                lifecycle,
+              );
+              const credits = implicitCreditTargets(propositionIds, chains);
+              if (credits.length > 0) {
+                const creditById = new Map(
+                  credits.map((entry) => [entry.propositionId, entry.weight]),
+                );
+                const ancestors = yield* reviewsOf(
+                  credits.map((entry) => entry.propositionId),
+                  lifecycle,
+                );
+                for (const { row: current, createdAt, view } of ancestors.reviews) {
+                  const weight = creditById.get(view.propositionId);
+                  if (weight === undefined) continue;
+                  const boosted = applyImplicitReview({
+                    row: current,
+                    createdAt,
+                    weight,
+                    cadence,
+                    now: conclusion.concludedAt,
+                  });
+                  if (boosted !== null) {
+                    yield* saveReview(view.propositionId, boosted);
+                    boostedIds.push(view.propositionId);
+                  }
+                }
+              }
+            }
+            return { row, boostedIds };
           }),
         )
         .pipe(Effect.mapError(dbError("Could not save the verdict.")));
       if (settled !== undefined)
         yield* ideasChanged(
-          decodeTargets(settled.targets_json).flatMap((target) =>
-            target.propositionId === null ? [] : [target.propositionId],
-          ),
+          [
+            ...decodeTargets(settled.row.targets_json).flatMap((target) =>
+              target.propositionId === null ? [] : [target.propositionId],
+            ),
+            ...settled.boostedIds,
+          ],
           [threadId],
         );
-      return settled;
+      return settled?.row;
     });
 
     /** The summary of a canvas problem's drawing, or why there is nothing to hand in. */
@@ -1894,10 +2036,20 @@ export const layer = Layer.effect(
       if (current.status !== "open")
         return yield* fail("That problem was already submitted or replaced.");
       const stored = storedProblem(current);
-      const { workspace, parts, match } = stored;
+      const { workspace, parts, match, lab, faded, critique } = stored;
+      const fadedBlankCount =
+        faded === undefined || faded === null
+          ? 0
+          : faded.filter((step) => step.kind === "blank").length;
       const problem = solutionProblem(input, {
         hasWorkspace: workspace !== null,
         hasCanvas: stored.canvas !== null,
+        hasLab: lab !== undefined && lab !== null,
+        fadedBlankCount,
+        critique:
+          critique === undefined || critique === null
+            ? null
+            : { stepCount: critique.steps.length, allowMultiple: critique.allowMultiple === true },
         partCount: parts.length,
         match:
           match === null
@@ -1984,12 +2136,32 @@ export const layer = Layer.effect(
                   : "The picture of your drawing did not arrive. Submit it again.",
               ),
         save: (picture) => {
+          const critiqueSteps =
+            critique === undefined || critique === null || input.gaveUp
+              ? undefined
+              : [...new Set(input.critiqueSteps ?? [])].toSorted((a, b) => a - b);
           const attempt: LearningProblemAttempt = {
             ...(parts.length > 0
               ? { answers: parts.map((_, index) => input.answers?.[index]?.trim() ?? "") }
-              : input.text?.trim()
-                ? { text: input.text.trim() }
-                : {}),
+              : fadedBlankCount > 0
+                ? {
+                    fadedAnswers: Array.from(
+                      { length: fadedBlankCount },
+                      (_, index) => input.fadedAnswers?.[index]?.trim() ?? "",
+                    ),
+                  }
+                : input.text?.trim()
+                  ? { text: input.text.trim() }
+                  : {}),
+            ...(lab !== undefined && lab !== null && input.lab !== undefined
+              ? { lab: input.lab }
+              : {}),
+            ...(critique !== undefined && critique !== null
+              ? {
+                  ...(critiqueSteps === undefined ? {} : { critiqueSteps }),
+                  critiqueCorrect: gradeCritique(critique, critiqueSteps, input.gaveUp),
+                }
+              : {}),
             ...(check === undefined
               ? {}
               : { check: { exitCode: check.exitCode, timedOut: check.timedOut } }),
@@ -2655,9 +2827,20 @@ export const layer = Layer.effect(
             UNION SELECT thread_id FROM learning_chains
           )
         `;
-        const reviews: Array<LearningReview> = (yield* reviewsOf(null, lifecycle)).reviews.map(
-          ({ view }) => view,
+        const { nowMs, reviews: reviewEntries } = yield* reviewsOf(null, lifecycle);
+        const freshnessById = new Map(
+          reviewEntries.map(({ row, view, retention }) => [
+            view.propositionId,
+            reviewFreshness({ row, view, retention, nowMs }),
+          ]),
         );
+        const fragileById = fragilePremisesByProposition(chains, freshnessById);
+        const reviews: Array<LearningReview> = reviewEntries.map(({ view }) => {
+          const fragile = fragileById.get(view.propositionId);
+          return fragile === undefined || fragile.length === 0
+            ? view
+            : { ...view, fragilePremiseIds: [...fragile] };
+        });
         // Only an idea merged straight into a live one can be split out; one merged into a
         // merged-away idea comes back with it.
         const merged = retired

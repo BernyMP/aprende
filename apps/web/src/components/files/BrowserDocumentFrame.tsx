@@ -7,7 +7,10 @@ import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@aprende/contracts";
 import {
+  type HtmlRenderLabState,
   type HtmlRenderShortcut,
+  htmlRenderLabLockMessage,
+  htmlRenderLabResetMessage,
   htmlRenderShortcutsMessage,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
@@ -15,6 +18,7 @@ import {
   readHtmlRenderContentHeight,
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
+  readHtmlRenderLabState,
   readHtmlRenderLinkRequest,
 } from "@aprende/shared/htmlRender";
 import {
@@ -179,6 +183,9 @@ export function HtmlRenderDocument(props: {
   readonly onContentHeight?: (height: number) => void;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
+  readonly onLabState?: ((state: HtmlRenderLabState) => void) | undefined;
+  readonly labResetNonce?: number | undefined;
+  readonly labLocked?: boolean | undefined;
 }) {
   const theme = useHtmlRenderTheme();
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -244,7 +251,20 @@ export function HtmlRenderDocument(props: {
   const open = useEffectEvent((url: string) => {
     void openExternalLink(url).catch((cause: unknown) => console.error(cause));
   });
-  const { onFullscreenChange } = props;
+  const { onFullscreenChange, labLocked, labResetNonce } = props;
+  const postLabLock = () => {
+    if (labLocked === undefined) return;
+    frameRef.current?.contentWindow?.postMessage(htmlRenderLabLockMessage(labLocked), "*");
+  };
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- posts lock state to the sandboxed lab iframe
+  useEffect(postLabLock, [labLocked]);
+  const lastResetNonceRef = useRef(labResetNonce);
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- posts a lab reset message to the sandboxed iframe when the nonce increments
+  useEffect(() => {
+    if (labResetNonce === undefined || labResetNonce === lastResetNonceRef.current) return;
+    lastResetNonceRef.current = labResetNonce;
+    frameRef.current?.contentWindow?.postMessage(htmlRenderLabResetMessage(), "*");
+  }, [labResetNonce]);
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- reports fullscreen to the parent while the image viewer is open, and clears it on unmount
   useEffect(() => {
     if (expandedImage === null) return;
@@ -258,6 +278,11 @@ export function HtmlRenderDocument(props: {
     const height = readHtmlRenderContentHeight(event.data);
     if (height !== undefined) {
       props.onContentHeight?.(height);
+      return;
+    }
+    const labState = readHtmlRenderLabState(event.data);
+    if (labState !== undefined) {
+      props.onLabState?.(labState);
       return;
     }
     if (document.activeElement !== frame || navigator.userActivation?.isActive === false) return;
@@ -308,6 +333,7 @@ export function HtmlRenderDocument(props: {
           // Covers a theme change that landed while the page was loading.
           postTheme();
           postShortcuts();
+          postLabLock();
         }}
         // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
         className={cn("border-0 scheme-light", props.className)}

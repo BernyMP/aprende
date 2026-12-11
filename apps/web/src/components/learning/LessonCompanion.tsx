@@ -1,14 +1,17 @@
 import {
   planNodeMastery,
+  type LearningPlanNode,
+  type LearningPlanNodeMastery,
   type LearningThreadState,
   type ScopedThreadRef,
 } from "@aprende/contracts";
-import { FolderIcon } from "lucide-react";
+import { FolderIcon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import { useRightPanelStore } from "../../rightPanelStore";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ideaReviewText } from "./lesson.logic";
 import { PlanMap, PlanStatus, PlanStrip } from "./PlanMap";
@@ -69,11 +72,35 @@ export function LessonCompanion(props: {
   );
 }
 
+const MASTERY_LABEL: Record<LearningPlanNodeMastery, string> = {
+  verified: "Verified",
+  answered: "Answered",
+  shaky: "Needs repair",
+  started: "Started",
+  ahead: "Ahead",
+};
+
+const MASTERY_BADGE_VARIANT: Record<
+  LearningPlanNodeMastery,
+  "success" | "secondary" | "error" | "info" | "outline"
+> = {
+  verified: "success",
+  answered: "secondary",
+  shaky: "error",
+  started: "info",
+  ahead: "outline",
+};
+
 function PlanSection(props: { readonly state: LearningThreadState }) {
   const { plan, currentNodeId, questions, problems } = props.state;
   const [width, setWidth] = useState<number | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   if (plan === null) return null;
   const mastery = planNodeMastery(questions, problems);
+  const selectedNode =
+    selectedNodeId === null
+      ? null
+      : (plan.nodes.find((node) => node.id === selectedNodeId) ?? null);
   const measure = (element: HTMLDivElement | null) => {
     if (element === null) return;
     return observeResize(element, () =>
@@ -87,10 +114,89 @@ function PlanSection(props: { readonly state: LearningThreadState }) {
       <PlanStatus plan={plan} currentNodeId={currentNodeId} mastery={mastery} />
       <div ref={measure}>
         {width === null ? null : (
-          <PlanMap plan={plan} currentNodeId={currentNodeId} mastery={mastery} fitWidth={width} />
+          <PlanMap
+            plan={plan}
+            currentNodeId={currentNodeId}
+            mastery={mastery}
+            fitWidth={width}
+            selectedNodeId={selectedNode?.id ?? null}
+            onSelectNode={(nodeId) =>
+              setSelectedNodeId((current) => (current === nodeId ? null : nodeId))
+            }
+          />
         )}
       </div>
+      {selectedNode === null ? null : (
+        <StepDetailCard
+          node={selectedNode}
+          mastery={mastery.get(selectedNode.id) ?? "ahead"}
+          current={selectedNode.id === currentNodeId}
+          checkCount={
+            questions.filter(
+              (question) => question.planNodeId === selectedNode.id && question.purpose === "check",
+            ).length
+          }
+          problemCount={problems.filter((problem) => problem.planNodeId === selectedNode.id).length}
+          onClose={() => setSelectedNodeId(null)}
+        />
+      )}
     </section>
+  );
+}
+
+function StepDetailCard(props: {
+  readonly node: LearningPlanNode;
+  readonly mastery: LearningPlanNodeMastery;
+  readonly current: boolean;
+  readonly checkCount: number;
+  readonly problemCount: number;
+  readonly onClose: () => void;
+}) {
+  const { node, mastery, current, checkCount, problemCount } = props;
+  const summary = node.summary?.trim();
+  return (
+    <div
+      role="region"
+      aria-label={`Step details: ${node.title}`}
+      className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-3.5 shadow-sheet"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <p className="min-w-0 font-medium text-foreground text-sm leading-snug break-words">
+          {node.title}
+        </p>
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          aria-label="Close step details"
+          onClick={props.onClose}
+        >
+          <XIcon aria-hidden />
+        </Button>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge size="sm" variant={MASTERY_BADGE_VARIANT[mastery]}>
+          {MASTERY_LABEL[mastery]}
+        </Badge>
+        {node.approach === undefined ? null : (
+          <Badge size="sm" variant={node.approach === "problem" ? "accent" : "secondary"}>
+            {node.approach === "problem" ? "Problem first" : "Worked example"}
+          </Badge>
+        )}
+        {current ? (
+          <Badge size="sm" variant="info">
+            Current step
+          </Badge>
+        ) : null}
+      </div>
+      {summary === undefined || summary.length === 0 ? null : (
+        <p className="text-muted-foreground text-xs leading-relaxed break-words">{summary}</p>
+      )}
+      <p className="text-muted-foreground text-xs tabular-nums">
+        {checkCount} {checkCount === 1 ? "check" : "checks"}
+        {" · "}
+        {problemCount} {problemCount === 1 ? "problem" : "problems"}
+      </p>
+    </div>
   );
 }
 

@@ -62,6 +62,8 @@ export interface ReviewRow {
   readonly lastReviewedAt: string | null;
   readonly lastLapseAt: string | null;
   readonly snoozedUntil: string | null;
+  readonly implicitBoosts?: number | undefined;
+  readonly lastImplicitAt?: string | null | undefined;
 }
 
 /** A proposition with no row has never been reviewed. */
@@ -74,6 +76,8 @@ export const NEW_REVIEW: ReviewRow = {
   lastReviewedAt: null,
   lastLapseAt: null,
   snoozedUntil: null,
+  implicitBoosts: 0,
+  lastImplicitAt: null,
 };
 
 /**
@@ -138,6 +142,8 @@ export function reviewView(input: {
   readonly cadence: LearnerReturnCadence | undefined;
   /** It is in a notebook whose exam window is open. */
   readonly examSoon?: boolean | undefined;
+  /** Live upstream premises whose memory is due or fading. */
+  readonly fragilePremiseIds?: ReadonlyArray<string> | undefined;
   readonly nowMs: number;
   readonly zone: DateTime.TimeZone;
 }): LearningReview {
@@ -158,6 +164,8 @@ export function reviewView(input: {
       "day",
     ),
   );
+  const boosts = row.implicitBoosts ?? 0;
+  const fragile = input.fragilePremiseIds ?? [];
   return {
     propositionId: input.propositionId,
     dueAt: DateTime.formatIso(DateTime.makeUnsafe(dueAt)),
@@ -165,6 +173,9 @@ export function reviewView(input: {
     retrievability: retrievability((input.nowMs - from) / DAY_MS, stability),
     lastReviewedAt: row.lastReviewedAt,
     snoozedUntil: row.snoozedUntil,
+    ...(boosts > 0 ? { implicitBoosts: boosts } : {}),
+    ...(row.lastImplicitAt ? { lastImplicitAt: row.lastImplicitAt } : {}),
+    ...(fragile.length > 0 ? { fragilePremiseIds: [...fragile] } : {}),
   };
 }
 

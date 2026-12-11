@@ -4,6 +4,7 @@ import {
   LEARNING_CHECK_TIMEOUT_SECONDS,
   type LearningCheckOutcome,
   type LearningCheckRun,
+  type LearningLabSubmission,
   type LearningProblemView,
   type LearningProblemWorkspace,
   type ScopedThreadRef,
@@ -25,12 +26,15 @@ import { toastManager } from "../ui/toast";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
+import { CritiqueOpen, CritiqueReviewed } from "./CritiqueProblem";
+import { FadedWorkedProblem } from "./FadedWorkedProblem";
 import { HandedInPicture } from "./HandedInPicture";
+import { LabProblem, LabSubmitted } from "./LabProblem";
 import { MatchGraded, MatchOpen } from "./MatchProblem";
 import { DRAWING_WORDING } from "./practiceCanvas.logic";
 import { practiceCanvasTarget } from "./practiceCanvasSketch";
 import { handInSketch } from "./sketchHandIn";
-import type { MatchPick } from "./ProblemCard.logic";
+import { fadedBlankCount, toggleCritiqueStep, type MatchPick } from "./ProblemCard.logic";
 import { LabelMarkdown } from "./QuestionCard";
 import { waitingCardProps } from "./waitingCardFocus";
 import { SHEET_CLASS } from "./Folio";
@@ -53,7 +57,22 @@ interface WorkDraft {
   readonly answers: ReadonlyArray<string>;
   /** One per item, for a match; undefined until the learner picks. */
   readonly picks: ReadonlyArray<MatchPick | undefined>;
+  /** One per blank step, for a faded worked example. */
+  readonly fadedAnswers: ReadonlyArray<string>;
+  /** 0-based indexes of steps flagged as flawed, for a critique problem. */
+  readonly critiqueSteps: ReadonlyArray<number>;
+  /** Latest reported state from an interactive micro-lab. */
+  readonly lab: LearningLabSubmission | null;
 }
+
+const EMPTY_DRAFT: WorkDraft = {
+  text: "",
+  answers: [],
+  picks: [],
+  fadedAnswers: [],
+  critiqueSteps: [],
+  lab: null,
+};
 
 // The timeline unmounts rows scrolled out of view; keep unsent work until it is submitted.
 const workDrafts = new Map<string, WorkDraft>();
@@ -69,6 +88,17 @@ export function ProblemCard(props: {
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
   const { problem } = props;
+  const lab = problem.lab ?? null;
+  const faded = problem.faded ?? null;
+  const critique = problem.critique ?? null;
+  const [liveLab, setLiveLab] = useState<LearningLabSubmission | null>(
+    () => workDrafts.get(problem.id)?.lab ?? null,
+  );
+  const handleLabState = (next: LearningLabSubmission) => {
+    const current = workDrafts.get(problem.id) ?? EMPTY_DRAFT;
+    workDrafts.set(problem.id, { ...current, lab: next });
+    setLiveLab(next);
+  };
   // Set when a match is submitted with focus in this card: the open card, Submit included, goes
   // away, so the graded outcome takes focus when it mounts.
   const outcomeFocus = useRef(false);
@@ -112,11 +142,22 @@ export function ProblemCard(props: {
           cwd={props.markdownCwd}
         />
       ) : null}
+      {lab !== null ? (
+        <LabProblem
+          lab={lab}
+          environmentId={props.threadRef.environmentId}
+          threadRef={props.threadRef}
+          locked={problem.status !== "open"}
+          liveState={liveLab}
+          onLabState={problem.status === "open" ? handleLabState : undefined}
+        />
+      ) : null}
       {problem.status === "open" ? (
         <OpenProblem
           problem={problem}
           threadRef={props.threadRef}
           markdownCwd={props.markdownCwd}
+          liveLab={liveLab}
           holdOutcomeFocus={holdOutcomeFocus}
         />
       ) : problem.status === "submitted" ? (
@@ -124,6 +165,7 @@ export function ProblemCard(props: {
           <SubmittedWork
             problem={problem}
             environmentId={props.threadRef.environmentId}
+            markdownCwd={props.markdownCwd}
             onImageExpand={props.onImageExpand}
           />
           <p className="text-muted-foreground">Waiting for the tutor's verdict.</p>
@@ -142,6 +184,22 @@ export function ProblemCard(props: {
           <Parts problem={problem} answers={undefined} />
           {problem.match !== null ? (
             <MatchGraded problemId={problem.id} match={problem.match} submitted={undefined} />
+          ) : null}
+          {faded !== null ? (
+            <FadedWorkedProblem
+              problemId={problem.id}
+              faded={faded}
+              answers={undefined}
+              markdownCwd={props.markdownCwd}
+            />
+          ) : null}
+          {critique !== null ? (
+            <CritiqueReviewed
+              critique={critique}
+              pickedSteps={undefined}
+              pickedCorrect={null}
+              gaveUp={false}
+            />
           ) : null}
           <p className="text-muted-foreground">Replaced before you submitted it.</p>
         </div>
@@ -368,11 +426,12 @@ function OpenProblem(props: {
   readonly problem: LearningProblemView;
   readonly threadRef: ScopedThreadRef;
   readonly markdownCwd: string | undefined;
+  readonly liveLab: LearningLabSubmission | null;
   readonly holdOutcomeFocus: (hold: boolean) => void;
 }) {
   const { problem } = props;
   const [draft, setDraftState] = useState<WorkDraft>(
-    () => workDrafts.get(problem.id) ?? { text: "", answers: [], picks: [] },
+    () => workDrafts.get(problem.id) ?? EMPTY_DRAFT,
   );
   const [pending, setPending] = useState(false);
   const [revealing, setRevealing] = useState(false);
@@ -408,18 +467,33 @@ function OpenProblem(props: {
 
   const coding = problem.workspace !== null;
   const { match, canvas } = problem;
+  const lab = problem.lab ?? null;
+  const faded = problem.faded ?? null;
+  const critique = problem.critique ?? null;
   const hasParts = problem.parts.length > 0;
   const answers = problem.parts.map((_, index) => draft.answers[index] ?? "");
   const picks = match?.items.map((_, index) => draft.picks[index]) ?? [];
   const unanswered = picks.filter((pick) => pick === undefined).length;
+  const fadedCount = faded !== null ? fadedBlankCount(faded) : 0;
+  const fadedAnswers = Array.from(
+    { length: fadedCount },
+    (_, index) => draft.fadedAnswers[index] ?? "",
+  );
+  const critiqueSteps = draft.critiqueSteps;
   const hasWork =
     canvas !== null
       ? true
       : match !== null
         ? unanswered === 0
-        : hasParts
-          ? answers.some((answer) => answer.trim().length > 0)
-          : draft.text.trim().length > 0;
+        : lab !== null
+          ? props.liveLab !== null || draft.text.trim().length > 0
+          : faded !== null
+            ? fadedAnswers.some((answer) => answer.trim().length > 0)
+            : critique !== null
+              ? critiqueSteps.length > 0 && draft.text.trim().length > 0
+              : hasParts
+                ? answers.some((answer) => answer.trim().length > 0)
+                : draft.text.trim().length > 0;
   const submitCanvasWork = async (gaveUp: boolean) => {
     if (canvas === null) return;
     const { environmentId } = props.threadRef;
@@ -476,11 +550,25 @@ function OpenProblem(props: {
           ? gaveUp
             ? {}
             : { picks: picks.map((pick) => (pick === "dontKnow" ? null : (pick ?? null))) }
-          : hasParts
-            ? { answers }
-            : draft.text.trim()
-              ? { text: draft.text }
-              : {}),
+          : lab !== null
+            ? {
+                ...(props.liveLab !== null ? { lab: props.liveLab } : {}),
+                ...(draft.text.trim() ? { text: draft.text } : {}),
+              }
+            : faded !== null
+              ? { fadedAnswers }
+              : critique !== null
+                ? gaveUp
+                  ? {
+                      ...(critiqueSteps.length > 0 ? { critiqueSteps } : {}),
+                      ...(draft.text.trim() ? { text: draft.text } : {}),
+                    }
+                  : { critiqueSteps, text: draft.text }
+                : hasParts
+                  ? { answers }
+                  : draft.text.trim()
+                    ? { text: draft.text }
+                    : {}),
       },
     });
     if (result._tag === "Failure") {
@@ -531,6 +619,38 @@ function OpenProblem(props: {
               picks: match.items.map((_, at) => (at === index ? pick : current.picks[at])),
             }))
           }
+        />
+      ) : lab !== null ? (
+        <Textarea
+          aria-label="Observation note"
+          size="line"
+          placeholder="Optional note on what you observed"
+          value={draft.text}
+          onChange={(event) => setDraft({ text: event.target.value })}
+        />
+      ) : faded !== null ? (
+        <FadedWorkedProblem
+          problemId={problem.id}
+          faded={faded}
+          answers={fadedAnswers}
+          markdownCwd={props.markdownCwd}
+          onChange={(next) => setDraft({ fadedAnswers: next })}
+        />
+      ) : critique !== null ? (
+        <CritiqueOpen
+          critique={critique}
+          selectedSteps={critiqueSteps}
+          explanation={draft.text}
+          onToggleStep={(index) =>
+            setDraft((current) => ({
+              critiqueSteps: toggleCritiqueStep(
+                current.critiqueSteps,
+                index,
+                critique.allowMultiple,
+              ),
+            }))
+          }
+          onExplanationChange={(next) => setDraft({ text: next })}
         />
       ) : hasParts ? (
         <Parts
@@ -591,10 +711,13 @@ function OpenProblem(props: {
 function SubmittedWork(props: {
   readonly problem: LearningProblemView;
   readonly environmentId: EnvironmentId;
+  readonly markdownCwd: string | undefined;
   readonly onImageExpand: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
   const attempt = props.problem.attempt;
   if (attempt === null) return null;
+  const faded = props.problem.faded ?? null;
+  const critique = props.problem.critique ?? null;
   return (
     <>
       {attempt.drawing !== undefined ? (
@@ -611,6 +734,23 @@ function SubmittedWork(props: {
           problemId={props.problem.id}
           match={props.problem.match}
           submitted={attempt.picks ?? []}
+        />
+      ) : null}
+      {attempt.lab !== undefined ? <LabSubmitted lab={attempt.lab} /> : null}
+      {faded !== null ? (
+        <FadedWorkedProblem
+          problemId={props.problem.id}
+          faded={faded}
+          answers={attempt.fadedAnswers ?? []}
+          markdownCwd={props.markdownCwd}
+        />
+      ) : null}
+      {critique !== null ? (
+        <CritiqueReviewed
+          critique={critique}
+          pickedSteps={attempt.critiqueSteps ?? []}
+          pickedCorrect={critique.pickedCorrect ?? attempt.critiqueCorrect ?? null}
+          gaveUp={attempt.gaveUp}
         />
       ) : null}
       {attempt.text !== undefined ? (
@@ -693,6 +833,7 @@ function ConcludedProblem(props: {
       <SubmittedWork
         problem={problem}
         environmentId={props.environmentId}
+        markdownCwd={props.markdownCwd}
         onImageExpand={props.onImageExpand}
       />
       {graded ? null : (

@@ -1,6 +1,8 @@
 import {
   LEARNING_CANVAS_GRID_CELLS,
   LEARNING_CHECK_TIMEOUT_SECONDS,
+  LEARNING_MAX_CRITIQUE_STEPS,
+  LEARNING_MAX_FADED_STEPS,
   LEARNING_MAX_MATCH_ITEMS,
   LEARNING_MAX_MATCH_OPTIONS,
   LEARNING_MAX_OPTIONS,
@@ -9,6 +11,7 @@ import {
   LearnerProfile,
   LearnerProfilePatch,
   LearningDueReviews,
+  LearningFadedStep,
   LearningKnowledge,
   LearningMissType,
   LearningNotebookGoal,
@@ -20,6 +23,8 @@ import {
   LearningPlanEdge,
   LearningPlanNode,
   LearningProblemCanvas,
+  LearningProblemCritique,
+  LearningProblemLab,
   LearningProblemMode,
   LearningProblemOutcome,
   LearningQuestionFormat,
@@ -92,7 +97,7 @@ const AskQuestionTool = Tool.make("ask_question", {
   .annotate(Tool.OpenWorld, false);
 
 const PoseProblemTool = Tool.make("pose_problem", {
-  description: `Show the learner one practice problem as a card, below everything you write this turn. Commit a complete model solution and graded hints first. The card gives one text box for one piece of work, a field per entry in parts, a pick per item in match, a canvas for a structure they draw, or with a workspace, starter files in a new folder the learner edits and runs. Their work and the hints they used arrive as their next message. Posing replaces an unanswered question or problem.`,
+  description: `Show the learner one practice problem as a card, below everything you write this turn. Commit a complete model solution and graded hints first. Choose one format: plain text box, parts, match, canvas, workspace, lab (an interactive HTML simulation whose state they submit via window.aprendeLab.report), faded (worked steps followed by blanks they complete), or critique (numbered steps where they flag the flaw and explain why). Their work and hints used arrive next turn. Posing replaces an unanswered question or problem.`,
   parameters: Schema.Struct({
     mode: LearningProblemMode.annotate({
       description:
@@ -171,6 +176,22 @@ const PoseProblemTool = Tool.make("pose_problem", {
     canvas: Schema.optional(
       LearningProblemCanvas.annotate({
         description: `When the answer is a structure: a tree, a flow, a labelled diagram, points or a rough sketch on axes; never have them type one out as links, indents or brackets. Not for a definition (text), code (workspace), a pairing or sorting (match), or a point or curve whose exact position is the answer (have them write its values). x, y (an element's top-left corner), w and h count whole cells of a ${LEARNING_CANVAS_GRID_CELLS} by ${LEARNING_CANVAS_GRID_CELLS} grid from the top left. With background axes, axes span the grid: xMin to xMax left to right, yMin to yMax bottom to top. An arrow joins the ids in from and to, the same id for a loop. fixed: they cannot move, delete or label it. Leave the answer out of the starter. The drawing is all they hand in: the card has no answer box, so any words go on the canvas as text.`,
+      }),
+    ),
+    lab: Schema.optional(
+      LearningProblemLab.annotate({
+        description:
+          "Interactive HTML micro-lab the learner manipulates to solve the task (sliders, draggable points, live simulation). Self-contained HTML/CSS/JS using theme CSS variables and no vh units. Call window.aprendeLab.report({ summary, values?, checks?, autoSolved? }) on every change so their live configuration submits to you, and window.aprendeLab.onReset(fn) to support Reset.",
+      }),
+    ),
+    faded: Schema.optional(
+      Schema.Array(LearningFadedStep).annotate({
+        description: `Faded worked example: 2 to ${LEARNING_MAX_FADED_STEPS} ordered steps mixing kind "given" (content + optional reason) and kind "blank" (prompt + optional expected answer hidden until concluded). Start with only the last step blank, then fade earlier steps across examples.`,
+      }),
+    ),
+    critique: Schema.optional(
+      LearningProblemCritique.annotate({
+        description: `Spot-the-flaw critique: 2 to ${LEARNING_MAX_CRITIQUE_STEPS} numbered steps of an argument, proof or snippet with 0-based flawedSteps committed up front (hidden until submit). The learner flags the flawed step(s) and explains why it fails.`,
       }),
     ),
   }),

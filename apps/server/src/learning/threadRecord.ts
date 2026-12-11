@@ -1,14 +1,19 @@
 import {
   LearningAnswer,
   LearningAssessment,
+  LearningFadedStep,
   LearningPlan,
   LearningProblemAttempt,
   LearningProblemCanvasView,
   LearningProblemConclusion,
+  LearningProblemCritique,
+  LearningProblemLabView,
   LearningProblemTarget,
   LearningProblemWorkspace,
   LearningSessionMode,
   type LearningPhase,
+  type LearningProblemCritiqueView,
+  type LearningProblemFadedView,
   type LearningProblemMatch,
   type LearningProblemView,
   type LearningQuestionView,
@@ -18,7 +23,12 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { gradeMatch, type StoredProblem, type StoredQuestion } from "./learningLogic.ts";
+import {
+  gradeCritique,
+  gradeMatch,
+  type StoredProblem,
+  type StoredQuestion,
+} from "./learningLogic.ts";
 import { makeLifecycle } from "./propositionLifecycle.ts";
 
 export interface QuestionRow {
@@ -56,6 +66,9 @@ export interface ProblemRow {
   readonly workspace_json: string | null;
   readonly match_json: string | null;
   readonly canvas_json: string | null;
+  readonly lab_json: string | null;
+  readonly faded_json: string | null;
+  readonly critique_json: string | null;
   readonly created_at: string;
 }
 
@@ -74,6 +87,12 @@ export const decodeConclusion = Schema.decodeUnknownSync(
 );
 const decodeWorkspace = Schema.decodeUnknownSync(Schema.fromJsonString(LearningProblemWorkspace));
 const decodeCanvas = Schema.decodeUnknownSync(Schema.fromJsonString(LearningProblemCanvasView));
+export const LabJson = Schema.fromJsonString(LearningProblemLabView);
+const decodeLab = Schema.decodeUnknownSync(LabJson);
+export const FadedJson = Schema.fromJsonString(Schema.Array(LearningFadedStep));
+const decodeFaded = Schema.decodeUnknownSync(FadedJson);
+export const CritiqueJson = Schema.fromJsonString(LearningProblemCritique);
+const decodeCritique = Schema.decodeUnknownSync(CritiqueJson);
 /** A match in the order the learner sees, shuffled once when it is posed. */
 export const MatchJson = Schema.fromJsonString(
   Schema.Struct({
@@ -141,6 +160,9 @@ export const storedProblem = (row: ProblemRow): StoredProblem => ({
   workspace: row.workspace_json === null ? null : decodeWorkspace(row.workspace_json),
   match: row.match_json === null ? null : decodeMatch(row.match_json),
   canvas: row.canvas_json === null ? null : decodeCanvas(row.canvas_json),
+  lab: row.lab_json === null ? null : decodeLab(row.lab_json),
+  faded: row.faded_json === null ? null : decodeFaded(row.faded_json),
+  critique: row.critique_json === null ? null : decodeCritique(row.critique_json),
 });
 
 export const problemView = (row: ProblemRow): LearningProblemView => {
@@ -184,6 +206,36 @@ export const problemView = (row: ProblemRow): LearningProblemView => {
             })),
           } satisfies LearningProblemMatch),
     canvas: problem.canvas,
+    lab: problem.lab ?? null,
+    faded:
+      problem.faded === undefined || problem.faded === null
+        ? null
+        : ({
+            steps: problem.faded.map((step) =>
+              step.kind === "given"
+                ? step
+                : {
+                    kind: "blank" as const,
+                    ...(step.label === undefined ? {} : { label: step.label }),
+                    prompt: step.prompt,
+                    expected: concluded ? (step.expected ?? null) : null,
+                  },
+            ),
+          } satisfies LearningProblemFadedView),
+    critique:
+      problem.critique === undefined || problem.critique === null
+        ? null
+        : ({
+            steps: problem.critique.steps,
+            allowMultiple: problem.critique.allowMultiple === true,
+            flawedSteps:
+              row.status === "submitted" || concluded ? [...problem.critique.flawedSteps] : null,
+            pickedCorrect:
+              (row.status === "submitted" || concluded) && attempt !== null
+                ? (attempt.critiqueCorrect ??
+                  gradeCritique(problem.critique, attempt.critiqueSteps, attempt.gaveUp))
+                : null,
+          } satisfies LearningProblemCritiqueView),
   };
 };
 

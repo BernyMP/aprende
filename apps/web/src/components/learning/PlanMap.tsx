@@ -54,9 +54,11 @@ function Step(props: {
   readonly node: PlacedNode;
   readonly mastery: LearningPlanNodeMastery;
   readonly current: boolean;
+  readonly selected: boolean;
+  readonly onSelect: ((nodeId: string) => void) | undefined;
   readonly compact: boolean;
 }) {
-  const { node, mastery, current, compact } = props;
+  const { node, mastery, current, selected, onSelect, compact } = props;
   const box = { left: node.x, top: node.y, width: node.width, height: node.height };
   if (node.start) {
     return (
@@ -77,18 +79,17 @@ function Step(props: {
       ? "You are here"
       : `You are here, ${STEP_LABEL[mastery].toLowerCase()}`
     : STEP_LABEL[mastery];
-  const step = (
-    <li
-      style={box}
-      className={cn(
-        "absolute flex items-center justify-center rounded-2xl border leading-snug",
-        compact ? "gap-1.5 px-2 text-xs" : "gap-2 px-3 text-sm",
-        STEP_CLASS[mastery],
-        current && "font-medium shadow-lip",
-        current && untested && "border-info bg-card text-foreground",
-        node.goal && mastery === "ahead" && !current && "border-dashed border-foreground/30",
-      )}
-    >
+  const cardClasses = cn(
+    "flex items-center justify-center rounded-2xl border leading-snug",
+    compact ? "gap-1.5 px-2 text-xs" : "gap-2 px-3 text-sm",
+    STEP_CLASS[mastery],
+    current && "font-medium shadow-lip",
+    current && untested && "border-info bg-card text-foreground",
+    node.goal && mastery === "ahead" && !current && "border-dashed border-foreground/30",
+    selected && "border-info ring-2 ring-inset ring-info/35 shadow-sheet",
+  );
+  const content = (
+    <>
       <span className="sr-only">
         {statusLabel}
         {node.goal ? ", your goal" : ""}:
@@ -110,15 +111,50 @@ function Step(props: {
       >
         {node.title}
       </span>
+    </>
+  );
+  const hasSummary = node.summary !== undefined && node.summary.trim().length > 0;
+
+  if (onSelect !== undefined) {
+    const button = (
+      <button
+        type="button"
+        aria-pressed={selected}
+        onClick={() => onSelect(node.id)}
+        className={cn(
+          cardClasses,
+          "size-full cursor-pointer outline-none transition-[border-color,box-shadow] duration-150 hover:border-foreground/35 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        )}
+      >
+        {content}
+      </button>
+    );
+    return (
+      <li style={box} className="absolute">
+        {hasSummary ? (
+          <Tooltip>
+            <TooltipTrigger render={button} />
+            <TooltipPopup side="right">{node.summary}</TooltipPopup>
+          </Tooltip>
+        ) : (
+          button
+        )}
+      </li>
+    );
+  }
+
+  const step = (
+    <li style={box} className={cn("absolute", cardClasses)}>
+      {content}
     </li>
   );
-  return node.summary === undefined || node.summary.trim().length === 0 ? (
-    step
-  ) : (
+  return hasSummary ? (
     <Tooltip>
       <TooltipTrigger render={step} />
       <TooltipPopup side="right">{node.summary}</TooltipPopup>
     </Tooltip>
+  ) : (
+    step
   );
 }
 
@@ -193,6 +229,8 @@ export function PlanMap(props: {
   readonly mastery: ReadonlyMap<string, LearningPlanNodeMastery>;
   /** The width to fit; the thread column's when absent. */
   readonly fitWidth?: number;
+  readonly selectedNodeId?: string | null;
+  readonly onSelectNode?: (nodeId: string) => void;
 }) {
   const layout = layoutPlan(props.plan, props.fitWidth);
   const masteryOf = (id: string) => props.mastery.get(id) ?? "ahead";
@@ -228,6 +266,8 @@ export function PlanMap(props: {
               node={node}
               mastery={masteryOf(node.id)}
               current={node.id === props.currentNodeId}
+              selected={props.selectedNodeId === node.id}
+              onSelect={props.onSelectNode}
               compact={layout.compact}
             />
           ))}

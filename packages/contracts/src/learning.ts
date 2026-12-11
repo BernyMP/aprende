@@ -302,6 +302,132 @@ export const LearningProblemMatch = Schema.Struct({
 });
 export type LearningProblemMatch = typeof LearningProblemMatch.Type;
 
+/** Caps on a problem's interactive micro-lab and the state the learner reports back. */
+export const LEARNING_MAX_LAB_HTML_CHARS = 512_000;
+export const LEARNING_MAX_LAB_TITLE_CHARS = 200;
+export const LEARNING_MAX_LAB_GOAL_CHARS = 400;
+const LEARNING_MAX_LAB_SUMMARY_CHARS = 1_000;
+const LEARNING_MAX_LAB_VALUES_JSON_CHARS = 6_000;
+const LEARNING_MAX_LAB_CHECKS = 12;
+
+export const LearningLabCheck = Schema.Struct({
+  label: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  passed: Schema.Boolean,
+});
+export type LearningLabCheck = typeof LearningLabCheck.Type;
+
+/** What an interactive micro-lab reports back when the learner manipulates it and submits. */
+export const LearningLabSubmission = Schema.Struct({
+  summary: TrimmedNonEmptyString.check(Schema.isMaxLength(LEARNING_MAX_LAB_SUMMARY_CHARS)),
+  /** Structured key/value parameters serialized as JSON (capped on submit). */
+  valuesJson: Schema.optional(
+    Schema.String.check(Schema.isMaxLength(LEARNING_MAX_LAB_VALUES_JSON_CHARS)),
+  ),
+  checks: Schema.optional(
+    Schema.Array(LearningLabCheck).check(Schema.isMaxLength(LEARNING_MAX_LAB_CHECKS)),
+  ),
+  /** Optional hint from the lab itself that its built-in target condition was satisfied. */
+  autoSolved: Schema.optional(Schema.Boolean),
+});
+export type LearningLabSubmission = typeof LearningLabSubmission.Type;
+
+/** What the tutor passes to pose an interactive micro-lab problem. */
+export const LearningProblemLab = Schema.Struct({
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(LEARNING_MAX_LAB_TITLE_CHARS)),
+  html: TrimmedNonEmptyString.check(Schema.isMaxLength(LEARNING_MAX_LAB_HTML_CHARS)),
+  height: Schema.Int.check(Schema.isBetween({ minimum: 80, maximum: 2000 })),
+  goal: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(LEARNING_MAX_LAB_GOAL_CHARS)),
+  ),
+});
+export type LearningProblemLab = typeof LearningProblemLab.Type;
+
+/** An interactive micro-lab as the learner sees it, backed by a sandboxed HTML attachment. */
+export const LearningProblemLabView = Schema.Struct({
+  title: Schema.String,
+  attachmentId: TrimmedNonEmptyString,
+  height: Schema.Int,
+  goal: Schema.optional(Schema.String),
+});
+export type LearningProblemLabView = typeof LearningProblemLabView.Type;
+
+/** Caps on a faded worked example problem. */
+export const LEARNING_MAX_FADED_STEPS = 10;
+export const LEARNING_MAX_FADED_LABEL_CHARS = 100;
+
+export const LearningFadedStep = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("given"),
+    label: Schema.optional(
+      TrimmedNonEmptyString.check(Schema.isMaxLength(LEARNING_MAX_FADED_LABEL_CHARS)),
+    ),
+    content: BoundedText,
+    reason: Schema.optional(BoundedText),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("blank"),
+    label: Schema.optional(
+      TrimmedNonEmptyString.check(Schema.isMaxLength(LEARNING_MAX_FADED_LABEL_CHARS)),
+    ),
+    prompt: BoundedText,
+    expected: Schema.optional(BoundedText),
+  }),
+]);
+export type LearningFadedStep = typeof LearningFadedStep.Type;
+
+export const LearningFadedStepView = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("given"),
+    label: Schema.optional(Schema.String),
+    content: Schema.String,
+    reason: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("blank"),
+    label: Schema.optional(Schema.String),
+    prompt: Schema.String,
+    /** Stays null until the problem is concluded. */
+    expected: Schema.NullOr(Schema.String),
+  }),
+]);
+export type LearningFadedStepView = typeof LearningFadedStepView.Type;
+
+export const LearningProblemFadedView = Schema.Struct({
+  steps: Schema.Array(LearningFadedStepView),
+});
+export type LearningProblemFadedView = typeof LearningProblemFadedView.Type;
+
+/** Caps on a spot-the-flaw critique problem. */
+export const LEARNING_MAX_CRITIQUE_STEPS = 10;
+export const LEARNING_MAX_CRITIQUE_LABEL_CHARS = 100;
+
+export const LearningCritiqueStep = Schema.Struct({
+  label: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(LEARNING_MAX_CRITIQUE_LABEL_CHARS)),
+  ),
+  content: BoundedText,
+});
+export type LearningCritiqueStep = typeof LearningCritiqueStep.Type;
+
+export const LearningProblemCritique = Schema.Struct({
+  steps: Schema.Array(LearningCritiqueStep),
+  flawedSteps: Schema.Array(Schema.Int),
+  allowMultiple: Schema.optional(Schema.Boolean),
+});
+export type LearningProblemCritique = typeof LearningProblemCritique.Type;
+
+/**
+ * A critique problem as the learner sees it. `flawedSteps` and `pickedCorrect` stay null until
+ * the learner submits, so the flawed step(s) are revealed only after commitment.
+ */
+export const LearningProblemCritiqueView = Schema.Struct({
+  steps: Schema.Array(LearningCritiqueStep),
+  allowMultiple: Schema.Boolean,
+  flawedSteps: Schema.NullOr(Schema.Array(Schema.Int)),
+  pickedCorrect: Schema.NullOr(Schema.Boolean),
+});
+export type LearningProblemCritiqueView = typeof LearningProblemCritiqueView.Type;
+
 export const LearningProblemAttempt = Schema.Struct({
   text: Schema.optional(Schema.String),
   /** One answer per part, in order, empty where the learner left a part blank. */
@@ -312,6 +438,14 @@ export const LearningProblemAttempt = Schema.Struct({
   check: Schema.optional(LearningCheckOutcome),
   /** For a canvas problem: the picture of the drawing the tutor was sent, the learner's own. */
   drawing: Schema.optional(ChatImageAttachment),
+  /** For an interactive micro-lab problem: the state reported by the lab on submit. */
+  lab: Schema.optional(LearningLabSubmission),
+  /** For a faded worked example: one answer per blank step, in order. */
+  fadedAnswers: Schema.optional(Schema.Array(Schema.String)),
+  /** For a critique problem: 0-based indexes of the step(s) the learner marked as flawed. */
+  critiqueSteps: Schema.optional(Schema.Array(Schema.Int)),
+  /** For a critique problem: whether the picked flawed step(s) matched the committed flaw(s). */
+  critiqueCorrect: Schema.optional(Schema.Boolean),
   gaveUp: Schema.Boolean,
   submittedAt: IsoDateTime,
 });
@@ -352,6 +486,9 @@ export const LearningProblemView = Schema.Struct({
   workspace: Schema.NullOr(LearningProblemWorkspace),
   match: Schema.NullOr(LearningProblemMatch),
   canvas: Schema.NullOr(LearningProblemCanvasView),
+  lab: Schema.optional(Schema.NullOr(LearningProblemLabView)),
+  faded: Schema.optional(Schema.NullOr(LearningProblemFadedView)),
+  critique: Schema.optional(Schema.NullOr(LearningProblemCritiqueView)),
 });
 export type LearningProblemView = typeof LearningProblemView.Type;
 
@@ -769,6 +906,18 @@ export const LearningSubmitSolutionInput = Schema.Struct({
    * which also drops one that cannot be used instead of refusing.
    */
   canvasImage: Schema.optional(ChatImageAttachment),
+  /** For an interactive micro-lab problem: the learner's reported lab state. */
+  lab: Schema.optional(LearningLabSubmission),
+  /** For a faded worked example: one answer per blank step, in order. */
+  fadedAnswers: Schema.optional(
+    Schema.Array(Schema.String.check(Schema.isMaxLength(LEARNING_MAX_TEXT_CHARS))).check(
+      Schema.isMaxLength(LEARNING_MAX_FADED_STEPS),
+    ),
+  ),
+  /** For a critique problem: 0-based indexes of the step(s) marked as flawed. */
+  critiqueSteps: Schema.optional(
+    Schema.Array(Schema.Int).check(Schema.isMaxLength(LEARNING_MAX_CRITIQUE_STEPS)),
+  ),
   gaveUp: Schema.Boolean,
 });
 export type LearningSubmitSolutionInput = typeof LearningSubmitSolutionInput.Type;
@@ -859,6 +1008,12 @@ export const LearningReview = Schema.Struct({
   retrievability: Schema.Number,
   lastReviewedAt: Schema.NullOr(IsoDateTime),
   snoozedUntil: Schema.NullOr(IsoDateTime),
+  /** Number of times FIRe implicit repetition reinforced this idea via a derived conclusion. */
+  implicitBoosts: Schema.optional(Schema.Int),
+  /** Most recent FIRe implicit reinforcement timestamp, when any. */
+  lastImplicitAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  /** Live upstream premises whose memory is currently due or fading. */
+  fragilePremiseIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
 });
 export type LearningReview = typeof LearningReview.Type;
 
