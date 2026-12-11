@@ -49,8 +49,10 @@ import {
   type LearningRevealHintInput,
   type LearningReview,
   type LearningRunCheckInput,
+  type LearningSequenceResult,
   type LearningSetTutorPromptInput,
   type LearningSnoozeReviewInput,
+  type LearningSubmitSequenceInput,
   type LearningEditPropositionInput,
   type LearningPropositionIdsInput,
   type LearningMergePropositionsInput,
@@ -97,6 +99,7 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import { forgetRemovedThreadWorktree } from "../workspace/threadWorktree.ts";
 import {
   applyImplicitReview,
+  compressDueFrontier,
   fragilePremisesByProposition,
   implicitCreditTargets,
 } from "./fire.ts";
@@ -107,8 +110,11 @@ import {
   assessedStrand,
   assessmentProblem,
   checkProgram,
+  compileSequenceBeats,
   conclusionProblem,
+  fieldGuideDraftProblem,
   formatAnswerMessage,
+  formatSequenceMessage,
   formatSolutionMessage,
   gradeAnswer,
   gradeCritique,
@@ -122,14 +128,18 @@ import {
   problemDraftProblem,
   questionDraftProblem,
   MODE_NAME,
+  sequenceDraftProblem,
+  sequenceSubmissionProblem,
   sessionToolProblem,
   shuffleMatch,
   shuffleOptions,
   solutionProblem,
   workspaceUsesPython,
+  type FieldGuideDraft,
   type PlanNodeDraft,
   type ProblemDraft,
   type QuestionDraft,
+  type SequenceDraft,
   type StrandDraft,
   type WorkspaceDraft,
 } from "./learningLogic.ts";
@@ -164,6 +174,9 @@ import {
   decodeStrings,
   decodeTargets,
   FadedJson,
+  FieldGuideTrapsJson,
+  fieldGuideView,
+  type FieldGuideRow,
   IntsJson,
   LabJson,
   makeThreadRecord,
@@ -172,6 +185,10 @@ import {
   problemView,
   type QuestionRow,
   questionView,
+  SequenceBeatsJson,
+  SequenceResultsJson,
+  type SequenceRow,
+  sequenceView,
   StringsJson,
   storedProblem,
   storedQuestion,
@@ -263,6 +280,17 @@ export class LearningService extends Context.Service<
       threadId: ThreadId,
       input: ConcludeProblemInput,
     ) => Effect.Effect<void, LearningError>;
+    readonly poseSequence: (
+      threadId: ThreadId,
+      draft: SequenceDraft,
+    ) => Effect.Effect<{ readonly sequenceId: string }, LearningError>;
+    readonly submitSequence: (
+      input: LearningSubmitSequenceInput,
+    ) => Effect.Effect<LearningSequenceResult, LearningError>;
+    readonly publishFieldGuide: (
+      threadId: ThreadId,
+      draft: FieldGuideDraft,
+    ) => Effect.Effect<{ readonly guideId: string }, LearningError>;
     readonly finishMeasuring: (
       threadId: ThreadId,
       input: {
@@ -526,6 +554,9 @@ const encodeMatch = Schema.encodeSync(MatchJson);
 const encodeLab = Schema.encodeSync(LabJson);
 const encodeFaded = Schema.encodeSync(FadedJson);
 const encodeCritique = Schema.encodeSync(CritiqueJson);
+const encodeSequenceBeats = Schema.encodeSync(SequenceBeatsJson);
+const encodeSequenceResults = Schema.encodeSync(SequenceResultsJson);
+const encodeFieldGuideTraps = Schema.encodeSync(FieldGuideTrapsJson);
 
 /** Why a plan step keeps its lesson's topic from being marked learned. */
 const MASTERY_REASON: Record<Exclude<LearningPlanNodeMastery, "verified" | "answered">, string> = {
@@ -943,12 +974,13 @@ export const layer = Layer.effect(
         }),
       );
 
-    // One card waits for the learner at a time: a new question or problem replaces an open one.
+    // One card waits for the learner at a time: a new question, problem or sequence replaces an open one.
     const skipOpenItems = (threadId: ThreadId) =>
       Effect.all(
         [
           sql`UPDATE learning_questions SET status = 'skipped' WHERE thread_id = ${threadId} AND status = 'open'`,
           sql`UPDATE learning_problems SET status = 'skipped' WHERE thread_id = ${threadId} AND status = 'open'`,
+          sql`UPDATE learning_sequences SET status = 'skipped' WHERE thread_id = ${threadId} AND status = 'open'`,
         ],
         { discard: true },
       );
@@ -2284,6 +2316,262 @@ export const layer = Layer.effect(
         return yield* fail(unconcludable((yield* readProblem(threadId, input.problemId)).status));
     });
 
+    const poseSequence: LearningService["Service"]["poseSequence"] = Effect.fn(
+      "LearningService.poseSequence",
+    )(function* (threadId, draft) {
+      const plan = yield* readPlan(threadId).pipe(
+        Effect.mapError(dbError("Could not read the plan.")),
+      );
+      const problem = sequenceDraftProblem(
+        draft,
+        plan === null ? null : new Set(plan.nodes.map((node) => node.id)),
+        yield* sessionMode(threadId),
+      );
+      if (problem !== undefined) return yield* fail(problem);
+      const lifecycle = yield* loadLifecycle().pipe(
+        Effect.mapError(dbError("Could not read the knowledge graph.")),
+      );
+      const named = [...new Set(draft.targets.map((target) => target.trim()))];
+      const names = new Map(
+        (yield* sql<{ proposition_id: string; name: string }>`
+          SELECT proposition_id, name FROM learning_propositions
+          WHERE proposition_id IN ${sql.in([...new Set([...named, ...named.map(lifecycle.canonical)])])}
+        `.pipe(Effect.mapError(dbError("Could not read the knowledge graph.")))).map((row) => [
+          row.proposition_id,
+          row.name,
+        ]),
+      );
+      const targets = draft.targets.map((target) => {
+        const id = target.trim();
+        const name = names.get(id);
+        if (name === undefined || !lifecycle.isLive(id))
+          return { name: name ?? id, propositionId: null };
+        const survivor = lifecycle.canonical(id);
+        return { name: names.get(survivor) ?? name, propositionId: survivor };
+      });
+      const sequenceId = yield* newId("seq");
+      const createdAt = yield* nowIso;
+      const compiled = compileSequenceBeats(draft.beats, sequenceId);
+      yield* sql
+        .withTransaction(
+          skipOpenItems(threadId).pipe(
+            Effect.andThen(
+              sql`INSERT INTO learning_sequences ${sql.insert({
+                sequence_id: sequenceId,
+                thread_id: threadId,
+                title: draft.title.trim(),
+                plan_node_id: draft.planNodeId ?? null,
+                targets_json: encodeTargets(targets),
+                beats_json: encodeSequenceBeats(compiled),
+                status: "open",
+                results_json: null,
+                paused_at_beat: null,
+                completed_at: null,
+                created_at: createdAt,
+              })}`,
+            ),
+          ),
+        )
+        .pipe(Effect.mapError(dbError("Could not save the sequence.")));
+      yield* changed(threadId);
+      return { sequenceId };
+    });
+
+    const submitSequence: LearningService["Service"]["submitSequence"] = Effect.fn(
+      "LearningService.submitSequence",
+    )(function* (input) {
+      const existing = yield* sql<SequenceRow>`
+        SELECT * FROM learning_sequences WHERE sequence_id = ${input.sequenceId} AND thread_id = ${input.threadId}
+      `.pipe(Effect.mapError(dbError("Could not read the sequence.")));
+      const row = existing[0];
+      if (row === undefined) return yield* fail("That sequence does not exist in this session.");
+      if (row.status !== "open")
+        return yield* fail("That sequence was already finished or replaced.");
+      const view = sequenceView(row);
+      const pausedAtBeat = input.pausedAtBeat ?? null;
+      const validation = sequenceSubmissionProblem(input.results, view.beats.length, pausedAtBeat);
+      if (validation !== undefined) return yield* fail(validation);
+
+      const completedAt = yield* nowIso;
+      const status = pausedAtBeat !== null ? "paused" : "completed";
+      const settled = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const updated = yield* sql<SequenceRow>`
+              UPDATE learning_sequences
+              SET status = ${status},
+                  results_json = ${encodeSequenceResults(input.results)},
+                  paused_at_beat = ${pausedAtBeat},
+                  completed_at = ${completedAt}
+              WHERE sequence_id = ${input.sequenceId} AND thread_id = ${input.threadId} AND status = 'open'
+              RETURNING *
+            `;
+            const nextRow = updated[0];
+            if (nextRow === undefined) return undefined;
+
+            // Update FSRS + FIRe when a completed sequence cleanly verifies targets.
+            const lifecycle = yield* loadLifecycle();
+            const propositionIds = [
+              ...new Set(
+                view.targets.flatMap((target) =>
+                  target.propositionId === null || !lifecycle.isLive(target.propositionId)
+                    ? []
+                    : [lifecycle.canonical(target.propositionId)],
+                ),
+              ),
+            ];
+            const boostedIds: Array<string> = [];
+            if (status === "completed" && propositionIds.length > 0 && input.results.length > 0) {
+              const allPassed = input.results.every((r) => r.passed && r.attempts <= 1);
+              const anyMissed = input.results.some((r) => !r.passed);
+              const outcome: LearningProblemOutcome = allPassed
+                ? "solved"
+                : anyMissed
+                  ? "partial"
+                  : "solved";
+              const { cadence, reviews } = yield* reviewsOf(propositionIds, lifecycle);
+              for (const { row: current, createdAt, view: review } of reviews) {
+                const next = nextReview({
+                  row: current,
+                  createdAt,
+                  due: review.due,
+                  outcome,
+                  hintsUsed: 0,
+                  isRetest: false,
+                  recognition: false,
+                  targetCount: propositionIds.length,
+                  cadence,
+                  now: completedAt,
+                });
+                if (next !== null) yield* saveReview(review.propositionId, next);
+              }
+              if (allPassed) {
+                const chains = canonicalChains(
+                  (yield* sql<ChainRow>`SELECT * FROM learning_chains ORDER BY created_at`).map(
+                    chainView,
+                  ),
+                  lifecycle,
+                );
+                const credits = implicitCreditTargets(propositionIds, chains);
+                if (credits.length > 0) {
+                  const creditById = new Map(
+                    credits.map((entry) => [entry.propositionId, entry.weight]),
+                  );
+                  const ancestors = yield* reviewsOf(
+                    credits.map((entry) => entry.propositionId),
+                    lifecycle,
+                  );
+                  for (const { row: current, createdAt, view: anc } of ancestors.reviews) {
+                    const weight = creditById.get(anc.propositionId);
+                    if (weight === undefined) continue;
+                    const boosted = applyImplicitReview({
+                      row: current,
+                      createdAt,
+                      weight,
+                      cadence,
+                      now: completedAt,
+                    });
+                    if (boosted !== null) {
+                      yield* saveReview(anc.propositionId, boosted);
+                      boostedIds.push(anc.propositionId);
+                    }
+                  }
+                }
+              }
+            }
+            return { nextRow, boostedIds, propositionIds };
+          }),
+        )
+        .pipe(Effect.mapError(dbError("Could not save the sequence results.")));
+      if (settled === undefined)
+        return yield* fail("That sequence was already finished or replaced.");
+
+      yield* ideasChanged([...settled.propositionIds, ...settled.boostedIds], [input.threadId]);
+      const [currentSeq] = yield* withCurrentTargets([sequenceView(settled.nextRow)]).pipe(
+        Effect.mapError(dbError("Could not read updated sequence targets.")),
+      );
+      yield* sendToTutor(
+        input.threadId,
+        "learning-sequence",
+        formatSequenceMessage({
+          id: currentSeq!.id,
+          title: currentSeq!.title,
+          targets: currentSeq!.targets,
+          beats: currentSeq!.beats,
+          results: input.results,
+          pausedAtBeat,
+          note: input.note,
+        }),
+      ).pipe(Effect.ignore({ log: true, message: "Could not send sequence trace to the tutor." }));
+      return { sequence: currentSeq! };
+    });
+
+    const publishFieldGuide: LearningService["Service"]["publishFieldGuide"] = Effect.fn(
+      "LearningService.publishFieldGuide",
+    )(function* (threadId, draft) {
+      const problem = fieldGuideDraftProblem(draft);
+      if (problem !== undefined) return yield* fail(problem);
+      const lesson = yield* lessonOf(threadId).pipe(Effect.orElseSucceed(() => null));
+      const rawProjectId = yield* threadProjectId(threadId).pipe(Effect.orElseSucceed(() => null));
+      const isScratch =
+        rawProjectId === null
+          ? true
+          : yield* managedFolders
+              .isScratchProject(rawProjectId)
+              .pipe(Effect.orElseSucceed(() => true));
+      const projectId = isScratch ? null : rawProjectId;
+      const topicId = lesson?.topic.id ?? null;
+
+      // Pin either the named interactive lab problem or the latest lab posed in this lesson.
+      const problemRows = yield* sql<ProblemRow>`
+        SELECT * FROM learning_problems WHERE thread_id = ${threadId} AND lab_json IS NOT NULL
+        ORDER BY created_at DESC, rowid DESC
+      `.pipe(Effect.mapError(dbError("Could not read lesson labs.")));
+      const chosenLabRow =
+        draft.labProblemId === undefined
+          ? problemRows[0]
+          : problemRows.find((row) => row.problem_id === draft.labProblemId);
+      const chosenLab =
+        chosenLabRow === undefined ? null : (storedProblem(chosenLabRow).lab ?? null);
+
+      const existingGuide = yield* sql<{ guide_id: string }>`
+        SELECT guide_id FROM learning_field_guides WHERE thread_id = ${threadId} LIMIT 1
+      `.pipe(Effect.mapError(dbError("Could not read the field guide.")));
+      const guideId = existingGuide[0]?.guide_id ?? (yield* newId("guide"));
+      const updatedAt = yield* nowIso;
+      const cleanInvariants = draft.invariants.map((item) => item.trim());
+      const cleanTraps = (draft.traps ?? []).map((trap) => ({
+        mistake: trap.mistake.trim(),
+        fix: trap.fix.trim(),
+      }));
+      yield* sql`
+        INSERT INTO learning_field_guides (
+          guide_id, thread_id, project_id, topic_id, title, summary,
+          invariants_json, traps_json, lab_attachment_id, lab_title, lab_height, updated_at
+        )
+        VALUES (
+          ${guideId}, ${threadId}, ${projectId}, ${topicId}, ${draft.title.trim()}, ${draft.summary.trim()},
+          ${encodeStrings(cleanInvariants)}, ${encodeFieldGuideTraps(cleanTraps)},
+          ${chosenLab?.attachmentId ?? null}, ${chosenLab?.title ?? null}, ${chosenLab?.height ?? null},
+          ${updatedAt}
+        )
+        ON CONFLICT (thread_id) DO UPDATE SET
+          project_id = excluded.project_id,
+          topic_id = excluded.topic_id,
+          title = excluded.title,
+          summary = excluded.summary,
+          invariants_json = excluded.invariants_json,
+          traps_json = excluded.traps_json,
+          lab_attachment_id = excluded.lab_attachment_id,
+          lab_title = excluded.lab_title,
+          lab_height = excluded.lab_height,
+          updated_at = excluded.updated_at
+      `.pipe(Effect.mapError(dbError("Could not save the field guide.")));
+      yield* changed(threadId);
+      if (projectId !== null) yield* PubSub.publish(notebookChanges, projectId);
+      return { guideId };
+    });
+
     const pendingProposal = (projectId: ProjectId) =>
       sql<ProposalRow>`
         SELECT * FROM learning_outline_proposals
@@ -2341,6 +2629,10 @@ export const layer = Layer.effect(
         const outline = yield* readOutline(projectId);
         const lessons = yield* lessonLinks(projectId);
         const topicIds = new Set(outline.topics.map((topic) => topic.id));
+        const guideRows = yield* sql<FieldGuideRow>`
+          SELECT * FROM learning_field_guides WHERE project_id = ${projectId}
+          ORDER BY updated_at DESC, rowid DESC
+        `;
         return {
           outline,
           lessons: lessons
@@ -2349,6 +2641,7 @@ export const layer = Layer.effect(
           proposal: yield* pendingProposal(projectId),
           goal: yield* readGoal(projectId),
           topicReviews: yield* topicReviews(projectId, topicIds),
+          fieldGuides: guideRows.map(fieldGuideView),
         } satisfies LearningNotebook;
       },
       Effect.mapError(dbError("Could not read the notebook.")),
@@ -2835,11 +3128,27 @@ export const layer = Layer.effect(
           ]),
         );
         const fragileById = fragilePremisesByProposition(chains, freshnessById);
+        const dueOrderedIds = reviewEntries
+          .map(({ view }) => view)
+          .filter((view) => view.due)
+          .toSorted(byLeastRetained)
+          .map((view) => view.propositionId);
+        const { frontier } = compressDueFrontier(dueOrderedIds, chains);
+        const frontierCoversById = new Map(
+          frontier.map((entry) => [entry.propositionId, entry.covers.length]),
+        );
         const reviews: Array<LearningReview> = reviewEntries.map(({ view }) => {
           const fragile = fragileById.get(view.propositionId);
-          return fragile === undefined || fragile.length === 0
-            ? view
-            : { ...view, fragilePremiseIds: [...fragile] };
+          const coversCount = frontierCoversById.get(view.propositionId);
+          return {
+            ...view,
+            ...(fragile !== undefined && fragile.length > 0
+              ? { fragilePremiseIds: [...fragile] }
+              : {}),
+            ...(coversCount !== undefined
+              ? { isFrontier: true, ...(coversCount > 0 ? { coversCount } : {}) }
+              : {}),
+          };
         });
         // Only an idea merged straight into a live one can be split out; one merged into a
         // merged-away idea comes back with it.
@@ -2909,6 +3218,19 @@ export const layer = Layer.effect(
           ),
           LEARNING_REVIEW_BATCH_SIZE,
         );
+        const chains = canonicalChains(
+          (yield* sql<ChainRow>`SELECT * FROM learning_chains ORDER BY created_at`).map(chainView),
+          lifecycle,
+        );
+        const dueByNotebook = new Map<string, Array<(typeof due)[number]>>();
+        for (const entry of due) {
+          for (const projectId of entry.notebookIds) {
+            if (projectId === null) continue;
+            const list = dueByNotebook.get(projectId) ?? [];
+            list.push(entry);
+            dueByNotebook.set(projectId, list);
+          }
+        }
         const recentProblems = yield* sql<{
           created_at: string;
           submitted_at: string | null;
@@ -2929,15 +3251,33 @@ export const layer = Layer.effect(
           WHERE attempt_json IS NOT NULL AND json_extract(attempt_json, '$.submittedAt') >= ${since}
         `;
         return {
-          notebooks: assigned.notebooks.map((notebook) => ({
-            projectId: ProjectId.make(notebook.projectId),
-            due: notebook.due,
-            batch: notebook.batch.map(({ view }) => ({
-              id: view.id,
-              name: view.name,
-              statement: view.statement,
-            })),
-          })),
+          notebooks: assigned.notebooks.map((notebook) => {
+            const nbDue = dueByNotebook.get(notebook.projectId) ?? [];
+            const nbById = new Map(nbDue.map((entry) => [entry.view.id, entry.view]));
+            const compressed = compressDueFrontier(
+              nbDue.map((entry) => entry.view.id),
+              chains,
+            );
+            const frontierIdeas = compressed.frontier
+              .slice(0, LEARNING_REVIEW_BATCH_SIZE)
+              .flatMap((entry) => {
+                const view = nbById.get(entry.propositionId);
+                return view === undefined
+                  ? []
+                  : [{ id: view.id, name: view.name, statement: view.statement }];
+              });
+            return {
+              projectId: ProjectId.make(notebook.projectId),
+              due: notebook.due,
+              batch: notebook.batch.map(({ view }) => ({
+                id: view.id,
+                name: view.name,
+                statement: view.statement,
+              })),
+              frontier: frontierIdeas,
+              coveredByFrontier: compressed.coveredCount,
+            };
+          }),
           loose: { due: assigned.loose },
           secondsPerIdea: secondsPerIdea(
             recentProblems.map((row) => ({
@@ -2978,12 +3318,33 @@ export const layer = Layer.effect(
           .map(({ view }) => view)
           .filter((view) => view.due && names.has(view.propositionId))
           .toSorted(byLeastRetained);
-        const shown = due.slice(0, input.limit ?? 20);
+        const chains = canonicalChains(
+          (yield* sql<ChainRow>`SELECT * FROM learning_chains ORDER BY created_at`).map(chainView),
+          lifecycle,
+        );
+        const compressed = compressDueFrontier(
+          due.map((view) => view.propositionId),
+          chains,
+        );
+        const dueById = new Map(due.map((view) => [view.propositionId, view]));
+        const frontierCovers = new Map(
+          compressed.frontier.map((entry) => [entry.propositionId, entry.covers.length]),
+        );
+        // Put minimal FIRe frontier roots first so the tutor tests highest-leverage ideas first,
+        // while keeping covered due propositions visible behind them.
+        const orderedIds = [
+          ...compressed.frontier.map((entry) => entry.propositionId),
+          ...due.map((view) => view.propositionId).filter((id) => !frontierCovers.has(id)),
+        ];
+        const shown = orderedIds.slice(0, input.limit ?? 20);
         return {
           total: due.length,
-          propositions: shown.flatMap((view) => {
-            const proposition = names.get(view.propositionId);
-            return proposition === undefined
+          frontierTotal: compressed.frontier.length,
+          propositions: shown.flatMap((id) => {
+            const view = dueById.get(id);
+            const proposition = names.get(id);
+            const coversCount = frontierCovers.get(id) ?? 0;
+            return proposition === undefined || view === undefined
               ? []
               : [
                   {
@@ -2991,6 +3352,7 @@ export const layer = Layer.effect(
                     name: proposition.name,
                     statement: proposition.statement,
                     dueAt: view.dueAt,
+                    ...(coversCount > 0 ? { coversCount } : {}),
                   },
                 ];
           }),
@@ -3296,6 +3658,9 @@ export const layer = Layer.effect(
       askQuestion,
       poseProblem,
       concludeProblem,
+      poseSequence,
+      submitSequence,
+      publishFieldGuide,
       finishMeasuring,
       setPlan,
       searchGraph,

@@ -10,6 +10,7 @@ import {
   AlertTriangleIcon,
   ArrowDownRightIcon,
   ArrowUpLeftIcon,
+  CompassIcon,
   Maximize2Icon,
   MinusIcon,
   PlusIcon,
@@ -136,6 +137,7 @@ export function KnowledgeAtlas(props: KnowledgeAtlasProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [frontierOnly, setFrontierOnly] = useState(false);
 
   const dragRef = useRef<{
     pointerId: number;
@@ -149,6 +151,12 @@ export function KnowledgeAtlas(props: KnowledgeAtlasProps) {
   const layout = layoutKnowledgeAtlas(propositions, chains);
   const nodesById = new Map(layout.nodes.map((node) => [node.id, node]));
   const visibleById = new Map(propositions.map((proposition) => [proposition.id, proposition]));
+  const frontierIds = new Set(
+    propositions
+      .filter((proposition) => reviewsById.get(proposition.id)?.isFrontier === true)
+      .map((proposition) => proposition.id),
+  );
+  const frontierHighlight = frontierOnly && frontierIds.size > 0;
 
   const activeSelectedId = selectedId !== null && visibleById.has(selectedId) ? selectedId : null;
   const activeHoveredId = hoveredId !== null && visibleById.has(hoveredId) ? hoveredId : null;
@@ -294,6 +302,17 @@ export function KnowledgeAtlas(props: KnowledgeAtlasProps) {
             <AlertTriangleIcon aria-hidden className="size-3 text-warning" />
             <span>Shaky foundation</span>
           </span>
+          {frontierIds.size > 0 ? (
+            <Button
+              size="xs"
+              variant={frontierHighlight ? "default" : "outline"}
+              aria-pressed={frontierHighlight}
+              onClick={() => setFrontierOnly((current) => !current)}
+            >
+              <CompassIcon aria-hidden />
+              Frontier ({frontierIds.size})
+            </Button>
+          ) : null}
         </div>
 
         {/* Bottom-right zoom controls */}
@@ -418,7 +437,7 @@ export function KnowledgeAtlas(props: KnowledgeAtlasProps) {
                 ? "info"
                 : isDownstreamEdge
                   ? "correct"
-                  : focusId !== null
+                  : focusId !== null || frontierHighlight
                     ? "dim"
                     : "default";
 
@@ -446,16 +465,21 @@ export function KnowledgeAtlas(props: KnowledgeAtlasProps) {
           {layout.nodes.map((node) => {
             const proposition = visibleById.get(node.id);
             if (proposition === undefined) return null;
-            const info = atlasNodeHealth(reviewsById.get(node.id));
+            const review = reviewsById.get(node.id);
+            const info = atlasNodeHealth(review);
+            const isFrontier = review?.isFrontier === true;
+            const coversCount = isFrontier ? (review?.coversCount ?? 0) : 0;
             const isSelected = node.id === activeSelectedId;
             const isUpstreamNode = focusId !== null && upstream.has(node.id);
             const isDownstreamNode = focusId !== null && downstream.has(node.id);
             const receded =
-              focusId !== null &&
-              !isSelected &&
-              node.id !== focusId &&
-              !isUpstreamNode &&
-              !isDownstreamNode;
+              focusId !== null
+                ? !isSelected &&
+                  node.id !== focusId &&
+                  !isUpstreamNode &&
+                  !isDownstreamNode &&
+                  !(frontierHighlight && isFrontier)
+                : frontierHighlight && !isFrontier;
 
             return (
               <AtlasNodeCard
@@ -466,6 +490,8 @@ export function KnowledgeAtlas(props: KnowledgeAtlasProps) {
                 fragileFoundation={info.fragileFoundation}
                 implicitBoosts={info.implicitBoosts}
                 retrievability={info.retrievability}
+                isFrontier={isFrontier}
+                coversCount={coversCount}
                 selected={isSelected}
                 cone={isUpstreamNode ? "upstream" : isDownstreamNode ? "downstream" : null}
                 receded={receded}
@@ -519,13 +545,24 @@ function AtlasNodeCard(props: {
   readonly fragileFoundation: boolean;
   readonly implicitBoosts: number;
   readonly retrievability: number | null;
+  readonly isFrontier: boolean;
+  readonly coversCount: number;
   readonly selected: boolean;
   readonly cone: "upstream" | "downstream" | null;
   readonly receded: boolean;
   readonly onSelect: () => void;
   readonly onHover: (active: boolean) => void;
 }) {
-  const { node, proposition, health, fragileFoundation, implicitBoosts, retrievability } = props;
+  const {
+    node,
+    proposition,
+    health,
+    fragileFoundation,
+    implicitBoosts,
+    retrievability,
+    isFrontier,
+    coversCount,
+  } = props;
   const gaugeWidth =
     retrievability === null || health === "untested"
       ? null
@@ -535,6 +572,8 @@ function AtlasNodeCard(props: {
     <button
       type="button"
       data-atlas-node={node.id}
+      data-atlas-frontier={isFrontier ? "true" : undefined}
+      data-atlas-receded={props.receded ? "true" : undefined}
       aria-pressed={props.selected}
       style={{
         left: node.x,
@@ -552,11 +591,13 @@ function AtlasNodeCard(props: {
         "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         props.selected
           ? "border-info ring-2 ring-inset ring-info/30 shadow-sheet"
-          : props.cone === "upstream"
-            ? "border-info/60 shadow-xs"
-            : props.cone === "downstream"
-              ? "border-correct/60 shadow-xs"
-              : "border-border hover:border-foreground/30 hover:shadow-sheet",
+          : isFrontier
+            ? "border-primary/60 ring-1 ring-inset ring-primary/25 shadow-xs"
+            : props.cone === "upstream"
+              ? "border-info/60 shadow-xs"
+              : props.cone === "downstream"
+                ? "border-correct/60 shadow-xs"
+                : "border-border hover:border-foreground/30 hover:shadow-sheet",
         props.receded && "opacity-35",
       )}
     >
@@ -576,7 +617,12 @@ function AtlasNodeCard(props: {
                 />
               ) : null}
             </span>
-            {implicitBoosts > 0 ? (
+            {isFrontier ? (
+              <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-primary/10 px-1.5 py-0.5 font-medium text-primary">
+                <CompassIcon aria-hidden className="size-2.5" />
+                {coversCount > 0 ? `Frontier +${coversCount}` : "Frontier"}
+              </span>
+            ) : implicitBoosts > 0 ? (
               <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-correct">
                 <SparklesIcon aria-hidden className="size-2.5" />+{implicitBoosts} via chain
               </span>
@@ -642,6 +688,8 @@ function AtlasInspector(props: {
   });
 
   const snoozed = review !== undefined && review.snoozedUntil !== null && !review.due;
+  const isFrontier = review?.isFrontier === true;
+  const coversCount = isFrontier ? (review?.coversCount ?? 0) : 0;
 
   return (
     <aside
@@ -654,6 +702,11 @@ function AtlasInspector(props: {
           <Badge size="sm" variant={HEALTH_BADGE_VARIANT[info.health]}>
             {HEALTH_LABEL[info.health]}
           </Badge>
+          {isFrontier ? (
+            <Badge size="sm" variant="accent">
+              Frontier
+            </Badge>
+          ) : null}
         </div>
         <Button
           size="icon-xs"
@@ -699,6 +752,15 @@ function AtlasInspector(props: {
                   : `Next review ${shortDate(review.dueAt)}`}
             </span>
           </p>
+          {isFrontier && coversCount > 0 ? (
+            <p className="inline-flex items-start gap-1.5 rounded-xl border border-primary/30 bg-primary/8 px-3 py-2 text-foreground">
+              <CompassIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-primary" />
+              <span>
+                Frontier capability: solving this cleanly refreshes {coversCount}{" "}
+                {coversCount === 1 ? "due foundation" : "due foundations"} via FIRe.
+              </span>
+            </p>
+          ) : null}
           {info.implicitBoosts > 0 ? (
             <p className="inline-flex items-start gap-1.5 rounded-xl border border-correct/30 bg-correct-surface px-3 py-2 text-foreground">
               <SparklesIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-correct" />

@@ -18,6 +18,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.learningAnswer]: AuthOrchestrationOperateScope,
   [WS_METHODS.learningRevealHint]: AuthOrchestrationOperateScope,
   [WS_METHODS.learningSubmitSolution]: AuthOrchestrationOperateScope,
+  [WS_METHODS.learningSubmitSequence]: AuthOrchestrationOperateScope,
   // Runs the tutor's check command on the learner's machine, like their own terminal.
   [WS_METHODS.learningRunCheck]: AuthOrchestrationOperateScope,
   // A practice terminal is an interactive shell in the problem's folder.

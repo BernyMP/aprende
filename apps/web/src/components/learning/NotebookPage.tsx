@@ -3,6 +3,7 @@ import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/model
 import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
 import {
   type EnvironmentId,
+  type LearningFieldGuide,
   type LearningNotebook,
   type LearningOutlineOp,
   type LearningOutlineTopic,
@@ -12,6 +13,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import {
+  BookOpenIcon,
   ChevronRightIcon,
   CircleCheckIcon,
   CircleDashedIcon,
@@ -34,6 +36,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { Dialog, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { Input } from "../ui/input";
 import {
@@ -68,6 +71,7 @@ import {
   type TopicFreshness,
   type TopicProgress,
 } from "./notebook.logic";
+import { buildFieldGuideRefreshMessage, FieldGuideCard } from "./FieldGuideCard";
 import { NotebookGoalStrip } from "./NotebookGoal";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { OutlineProposalCard } from "./OutlineProposalCard";
@@ -75,6 +79,7 @@ import { reviewIdeasLabel } from "./knowledge.logic";
 import { ReviewButton } from "./TodaysStudy";
 import { reportNotebookResult, useNotebook } from "./useNotebook";
 import { useStartLesson } from "./useStartLesson";
+import { useStartSession } from "./useStartSession";
 import { useStudyToday } from "./useStudyToday";
 
 const PROGRESS_ICON: Record<TopicProgress, typeof CircleIcon> = {
@@ -163,6 +168,7 @@ function NotebookBody(props: {
   const environmentId = project.environmentId;
   const handleNewThread = useNewThreadHandler();
   const startLessonOn = useStartLesson();
+  const startSession = useStartSession();
   const editOutline = useAtomCommand(serverEnvironment.editOutline, {
     label: "change your outline",
     reportFailure: false,
@@ -177,6 +183,7 @@ function NotebookBody(props: {
   });
   const canSetGoal = useAtomValue(serverEnvironment.setNotebookGoal.permissionAtom(environmentId));
   const [starting, setStarting] = useState(false);
+  const [activeGuide, setActiveGuide] = useState<LearningFieldGuide | null>(null);
   const dueHere = useStudyToday(environmentId)?.notebooks.find(
     (entry) => entry.projectId === project.id,
   );
@@ -198,6 +205,28 @@ function NotebookBody(props: {
     setStarting(true);
     await startLessonOn(project, topic);
     setStarting(false);
+  };
+
+  const refreshGuide = async (guide: LearningFieldGuide) => {
+    const topicId = guide.topicId;
+    const started = await startSession(project, {
+      title: `60s Refresh: ${guide.title}`,
+      text: buildFieldGuideRefreshMessage(guide),
+      failureTitle: "Could not start the refresh",
+      ...(topicId !== null
+        ? {
+            beforeStart: async (threadId) =>
+              reportNotebookResult(
+                await setLessonTopic({
+                  environmentId,
+                  input: { projectId: project.id, threadId, topicId },
+                }),
+                "Could not start the refresh",
+              ),
+          }
+        : {}),
+    });
+    if (started) setActiveGuide(null);
   };
 
   const removeTopic = async (topic: LearningOutlineTopic) => {
@@ -237,6 +266,14 @@ function NotebookBody(props: {
   const remaining = topics.length - counts.learned - counts.known;
   const reviewOf = new Map(notebook.topicReviews.map((review) => [review.topicId, review]));
   const reviews = reviewSummary(notebook.topicReviews);
+  const guideByTopicId = new Map<string, LearningFieldGuide>();
+  for (const guide of notebook.fieldGuides ?? []) {
+    if (guide.topicId === null) continue;
+    const existing = guideByTopicId.get(guide.topicId);
+    if (existing === undefined || guide.updatedAt > existing.updatedAt) {
+      guideByTopicId.set(guide.topicId, guide);
+    }
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -324,6 +361,8 @@ function NotebookBody(props: {
                   latestLesson={latestLessonOf(topic.id)}
                   canMoveUp={neighborPlacement(topics, topic.id, "up") !== undefined}
                   canMoveDown={neighborPlacement(topics, topic.id, "down") !== undefined}
+                  hasFieldGuide={guideByTopicId.has(topic.id)}
+                  onOpenFieldGuide={() => setActiveGuide(guideByTopicId.get(topic.id) ?? null)}
                   starting={starting}
                   onStart={() => void startLesson(topic)}
                   onEdit={edit}
@@ -341,6 +380,28 @@ function NotebookBody(props: {
           {lessons.length > 0 ? <AllLessons lessons={lessons} lessonProps={lessonProps} /> : null}
         </div>
       </div>
+      <Dialog
+        open={activeGuide !== null}
+        onOpenChange={(open) => {
+          if (!open) setActiveGuide(null);
+        }}
+      >
+        <DialogPopup className="max-w-2xl">
+          {activeGuide !== null ? (
+            <>
+              <DialogTitle className="sr-only">{activeGuide.title}</DialogTitle>
+              <DialogPanel>
+                <FieldGuideCard
+                  guide={activeGuide}
+                  environmentId={environmentId}
+                  markdownCwd={project.workspaceRoot}
+                  onRefresh={() => refreshGuide(activeGuide)}
+                />
+              </DialogPanel>
+            </>
+          ) : null}
+        </DialogPopup>
+      </Dialog>
     </div>
   );
 }
@@ -364,6 +425,8 @@ export function TopicRow(props: {
   readonly latestLesson: EnvironmentThreadShell | undefined;
   readonly canMoveUp: boolean;
   readonly canMoveDown: boolean;
+  readonly hasFieldGuide?: boolean;
+  readonly onOpenFieldGuide?: () => void;
   readonly starting: boolean;
   readonly onStart: () => void;
   readonly onEdit: (ops: ReadonlyArray<LearningOutlineOp>) => Promise<boolean>;
@@ -441,6 +504,17 @@ export function TopicRow(props: {
           {content}
         </Link>
       )}
+      {props.hasFieldGuide && props.onOpenFieldGuide !== undefined ? (
+        <Button
+          className="mt-2.5 shrink-0"
+          size="xs"
+          variant="ghost-muted"
+          onClick={props.onOpenFieldGuide}
+        >
+          <BookOpenIcon />
+          Field guide
+        </Button>
+      ) : null}
       <Menu>
         <MenuTrigger
           render={

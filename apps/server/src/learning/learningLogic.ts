@@ -8,8 +8,11 @@ import {
   LEARNING_MAX_CANVAS_LABEL_CHARS,
   LEARNING_MAX_CRITIQUE_LABEL_CHARS,
   LEARNING_MAX_CRITIQUE_STEPS,
+  LEARNING_MAX_FADED_GIVEN,
   LEARNING_MAX_FADED_LABEL_CHARS,
   LEARNING_MAX_FADED_STEPS,
+  LEARNING_MAX_GUIDE_INVARIANTS,
+  LEARNING_MAX_GUIDE_TRAPS,
   LEARNING_MAX_LAB_GOAL_CHARS,
   LEARNING_MAX_LAB_HTML_CHARS,
   LEARNING_MAX_LAB_TITLE_CHARS,
@@ -17,17 +20,23 @@ import {
   LEARNING_MAX_MATCH_OPTION_CHARS,
   LEARNING_MAX_MATCH_OPTIONS,
   LEARNING_MAX_OPTIONS,
+  LEARNING_MAX_ORDER_ITEMS,
   LEARNING_MAX_OUTLINE_TOPICS,
   LEARNING_MAX_PROBLEM_PART_CHARS,
   LEARNING_MAX_PROBLEM_PARTS,
+  LEARNING_MAX_SEQUENCE_BEATS,
+  LEARNING_MAX_SPOT_FLAW_STEPS,
   LEARNING_MAX_WORKSPACE_FILE_CHARS,
   LEARNING_MAX_WORKSPACE_FILES,
+  LEARNING_MIN_SEQUENCE_BEATS,
   LEARNING_STRAND_PHRASE_MAX_CHARS,
   learningAnswerMessageHeader,
+  learningSequenceMessageHeader,
   learningSolutionMessageHeader,
   type LearningAnswer,
   type LearningCheckRun,
   type LearningFadedStep,
+  type LearningFieldGuideTrap,
   type LearningLabSubmission,
   type LearningMissType,
   type LearningOutlineOp,
@@ -42,6 +51,9 @@ import {
   type LearningProblemOutcome,
   type LearningProblemTarget,
   type LearningProblemWorkspace,
+  type LearningSequenceBeat,
+  type LearningSequenceBeatResult,
+  type LearningSequenceBeatView,
   type LearningAssessment,
   type LearningPhase,
   type LearningPlanApproach,
@@ -1519,6 +1531,256 @@ export function formatLessonState(input: LessonStateInput): string | undefined {
     text = render(dropped);
   }
   return capBytes(text, LESSON_STATE_MAX_BYTES);
+}
+
+export interface SequenceDraft {
+  readonly title: string;
+  readonly planNodeId?: string | undefined;
+  readonly targets: ReadonlyArray<string>;
+  readonly beats: ReadonlyArray<LearningSequenceBeat>;
+}
+
+/** The reason a compiled 0ms sequence cannot be shown, or undefined when valid. */
+export function sequenceDraftProblem(
+  draft: SequenceDraft,
+  planNodeIds: ReadonlySet<string> | null,
+  mode: LearningSessionMode,
+): string | undefined {
+  if (draft.title.trim().length === 0) return "Give the sequence a short title.";
+  if (draft.targets.length === 0 || draft.targets.some((target) => target.trim().length === 0))
+    return "Name at least one target: a proposition id from graph_search, or a short name.";
+  if (
+    draft.beats.length < LEARNING_MIN_SEQUENCE_BEATS ||
+    draft.beats.length > LEARNING_MAX_SEQUENCE_BEATS
+  )
+    return `A sequence needs ${LEARNING_MIN_SEQUENCE_BEATS} to ${LEARNING_MAX_SEQUENCE_BEATS} beats.`;
+  for (let index = 0; index < draft.beats.length; index++) {
+    const beat = draft.beats[index]!;
+    const label = `Beat ${index + 1}`;
+    if (beat.prompt.trim().length === 0) return `${label} has an empty prompt.`;
+    if (beat.explanation.trim().length === 0) return `${label} needs an explanation.`;
+    if (
+      beat.target !== undefined &&
+      !draft.targets.some((target) => target.trim() === beat.target!.trim())
+    )
+      return `${label} target "${beat.target}" is not one of the sequence's targets.`;
+    switch (beat.kind) {
+      case "choice":
+        if (beat.options.length < 2 || beat.options.length > LEARNING_MAX_OPTIONS)
+          return `${label} (choice) needs 2 to ${LEARNING_MAX_OPTIONS} options.`;
+        if (beat.options.some((opt) => opt.trim().length === 0))
+          return `${label} (choice) has an empty option.`;
+        if (new Set(beat.options.map((opt) => opt.trim())).size !== beat.options.length)
+          return `${label} (choice) has duplicate options.`;
+        if (
+          !Number.isInteger(beat.correct) ||
+          beat.correct < 0 ||
+          beat.correct >= beat.options.length
+        )
+          return `${label} (choice) correct must be a 0-based index into options.`;
+        break;
+      case "order":
+        if (beat.items.length < 3 || beat.items.length > LEARNING_MAX_ORDER_ITEMS)
+          return `${label} (order) needs 3 to ${LEARNING_MAX_ORDER_ITEMS} items.`;
+        if (beat.items.some((item) => item.trim().length === 0))
+          return `${label} (order) has an empty item.`;
+        break;
+      case "spot_flaw":
+        if (beat.steps.length < 2 || beat.steps.length > LEARNING_MAX_SPOT_FLAW_STEPS)
+          return `${label} (spot_flaw) needs 2 to ${LEARNING_MAX_SPOT_FLAW_STEPS} steps.`;
+        if (beat.steps.some((step) => step.trim().length === 0))
+          return `${label} (spot_flaw) has an empty step.`;
+        if (
+          !Number.isInteger(beat.flawedStep) ||
+          beat.flawedStep < 0 ||
+          beat.flawedStep >= beat.steps.length
+        )
+          return `${label} (spot_flaw) flawedStep must be a 0-based index into steps.`;
+        break;
+      case "faded_blank":
+        if (beat.given.length === 0 || beat.given.length > LEARNING_MAX_FADED_GIVEN)
+          return `${label} (faded_blank) needs 1 to ${LEARNING_MAX_FADED_GIVEN} given steps.`;
+        if (beat.given.some((step) => step.trim().length === 0))
+          return `${label} (faded_blank) has an empty given step.`;
+        if (beat.blankPrompt.trim().length === 0)
+          return `${label} (faded_blank) needs a blankPrompt.`;
+        if (beat.modelAnswer.trim().length === 0)
+          return `${label} (faded_blank) needs a modelAnswer.`;
+        break;
+      case "predict":
+        if (beat.modelAnswer.trim().length === 0) return `${label} (predict) needs a modelAnswer.`;
+        break;
+    }
+  }
+  return planNodeIdProblem(draft.planNodeId, planNodeIds, mode);
+}
+
+/** Compiles and deterministically shuffles sequence beats for 0ms client execution. */
+export function compileSequenceBeats(
+  beats: ReadonlyArray<LearningSequenceBeat>,
+  seed: string,
+): ReadonlyArray<LearningSequenceBeatView> {
+  return beats.map((beat, index) => {
+    const beatSeed = `${seed}:${index}`;
+    const target = beat.target === undefined ? {} : { target: beat.target.trim() };
+    switch (beat.kind) {
+      case "choice": {
+        const shuffled = shuffleOptions(
+          beat.options.map((opt) => opt.trim()),
+          [beat.correct],
+          beatSeed,
+        );
+        return {
+          kind: "choice" as const,
+          prompt: beat.prompt.trim(),
+          options: [...shuffled.options],
+          correct: shuffled.correctOptions[0]!,
+          explanation: beat.explanation.trim(),
+          ...target,
+        };
+      }
+      case "order": {
+        const clean = beat.items.map((item) => item.trim());
+        const order = [...shuffledOrder(clean.length, beatSeed)];
+        // Avoid handing the learner an already-solved order.
+        if (order.every((orig, pos) => orig === pos) && order.length >= 2) {
+          [order[0], order[1]] = [order[1]!, order[0]!];
+        }
+        const items = order.map((orig) => clean[orig]!);
+        const correctOrder = clean.map((_, orig) => order.indexOf(orig));
+        return {
+          kind: "order" as const,
+          prompt: beat.prompt.trim(),
+          items,
+          correctOrder,
+          explanation: beat.explanation.trim(),
+          ...target,
+        };
+      }
+      case "spot_flaw":
+        return {
+          kind: "spot_flaw" as const,
+          prompt: beat.prompt.trim(),
+          steps: beat.steps.map((step) => step.trim()),
+          flawedStep: beat.flawedStep,
+          explanation: beat.explanation.trim(),
+          ...target,
+        };
+      case "faded_blank":
+        return {
+          kind: "faded_blank" as const,
+          prompt: beat.prompt.trim(),
+          given: beat.given.map((step) => step.trim()),
+          blankPrompt: beat.blankPrompt.trim(),
+          accepted: (beat.accepted ?? []).map((entry) => entry.trim()).filter(Boolean),
+          modelAnswer: beat.modelAnswer.trim(),
+          explanation: beat.explanation.trim(),
+          ...target,
+        };
+      case "predict":
+        return {
+          kind: "predict" as const,
+          prompt: beat.prompt.trim(),
+          accepted: (beat.accepted ?? []).map((entry) => entry.trim()).filter(Boolean),
+          modelAnswer: beat.modelAnswer.trim(),
+          explanation: beat.explanation.trim(),
+          ...target,
+        };
+    }
+  });
+}
+
+export function sequenceSubmissionProblem(
+  results: ReadonlyArray<LearningSequenceBeatResult>,
+  beatCount: number,
+  pausedAtBeat: number | null | undefined,
+): string | undefined {
+  if (
+    pausedAtBeat !== undefined &&
+    pausedAtBeat !== null &&
+    (!Number.isInteger(pausedAtBeat) || pausedAtBeat < 0 || pausedAtBeat >= beatCount)
+  )
+    return "pausedAtBeat must be a 0-based beat index.";
+  const seen = new Set<number>();
+  for (const entry of results) {
+    if (!Number.isInteger(entry.beatIndex) || entry.beatIndex < 0 || entry.beatIndex >= beatCount)
+      return `Beat index ${entry.beatIndex} is out of range.`;
+    if (seen.has(entry.beatIndex)) return `Beat ${entry.beatIndex} was reported twice.`;
+    seen.add(entry.beatIndex);
+  }
+  if (results.length === 0 && (pausedAtBeat === undefined || pausedAtBeat === null))
+    return "Submit at least one completed beat or pause at a beat.";
+  return undefined;
+}
+
+/** Diagnostic trace handed back to the tutor after a 0ms sequence finishes or pauses. */
+export function formatSequenceMessage(input: {
+  readonly id: string;
+  readonly title: string;
+  readonly targets: ReadonlyArray<LearningProblemTarget>;
+  readonly beats: ReadonlyArray<LearningSequenceBeatView>;
+  readonly results: ReadonlyArray<LearningSequenceBeatResult>;
+  readonly pausedAtBeat: number | null;
+  readonly note?: string | undefined;
+}): string {
+  const passed = input.results.filter((r) => r.passed).length;
+  const lines = [
+    learningSequenceMessageHeader(input.id),
+    `Sequence "${input.title}": ${
+      input.pausedAtBeat !== null
+        ? `paused at beat ${input.pausedAtBeat + 1} of ${input.beats.length} (${passed}/${input.results.length} passed so far).`
+        : `completed (${passed}/${input.beats.length} passed).`
+    }`,
+    `Targets: ${input.targets
+      .map((target) =>
+        target.propositionId === null ? target.name : `${target.name} (${target.propositionId})`,
+      )
+      .join("; ")}`,
+  ];
+  for (const entry of input.results) {
+    const beat = input.beats[entry.beatIndex];
+    if (beat === undefined) continue;
+    const secs = (entry.durationMs / 1000).toFixed(1);
+    const status = entry.skipped ? "skipped" : entry.passed ? "passed" : "missed";
+    const detail = entry.response?.trim() ? ` | response: ${entry.response.trim()}` : "";
+    lines.push(
+      `${entry.beatIndex + 1}. [${beat.kind}] ${status} (${entry.attempts} ${entry.attempts === 1 ? "try" : "tries"}, ${secs}s): ${beat.prompt}${detail}`,
+    );
+  }
+  if (input.note?.trim()) lines.push(`Learner asked while pausing: ${input.note.trim()}`);
+  lines.push(
+    input.pausedAtBeat !== null
+      ? "The learner paused to clear up a stick point. Repair the exact confusion briefly, then continue."
+      : passed === input.beats.length
+        ? "All beats passed cleanly. Move forward without repeating what held."
+        : "Repair the missed beats briefly before moving on.",
+  );
+  return lines.join("\n");
+}
+
+export interface FieldGuideDraft {
+  readonly title: string;
+  readonly summary: string;
+  readonly invariants: ReadonlyArray<string>;
+  readonly traps?: ReadonlyArray<LearningFieldGuideTrap> | undefined;
+  /** Optional problemId of an interactive lab in this lesson to pin inside the Field Guide. */
+  readonly labProblemId?: string | undefined;
+}
+
+export function fieldGuideDraftProblem(draft: FieldGuideDraft): string | undefined {
+  if (draft.title.trim().length === 0) return "Give the field guide a title.";
+  if (draft.summary.trim().length === 0) return "Give the field guide a short summary.";
+  if (draft.invariants.length === 0 || draft.invariants.length > LEARNING_MAX_GUIDE_INVARIANTS)
+    return `Include 1 to ${LEARNING_MAX_GUIDE_INVARIANTS} core invariants.`;
+  if (draft.invariants.some((inv) => inv.trim().length === 0)) return "An invariant is empty.";
+  const traps = draft.traps ?? [];
+  if (traps.length > LEARNING_MAX_GUIDE_TRAPS)
+    return `Include at most ${LEARNING_MAX_GUIDE_TRAPS} traps.`;
+  for (const trap of traps) {
+    if (trap.mistake.trim().length === 0 || trap.fix.trim().length === 0)
+      return "Each trap needs both a mistake and a fix.";
+  }
+  return undefined;
 }
 
 /** The text cut to `max` UTF-8 bytes on a character boundary, ending in an ellipsis when cut. */

@@ -173,3 +173,89 @@ export function fragilePremisesByProposition(
   }
   return fragile;
 }
+
+export interface FrontierTarget {
+  readonly propositionId: string;
+  /** Distinct due upstream premises within this node's FIRe cone (depth 1..3). */
+  readonly covers: ReadonlyArray<string>;
+}
+
+/**
+ * Compresses a set of due propositions down to its minimal FIRe frontier: the top-level due
+ * capabilities whose downward FIRe cones (depth 1..3) implicitly refresh the rest.
+ * Preserves the caller's priority order (`dueIds`, least retained first). Cycle-safe.
+ */
+export function compressDueFrontier(
+  dueIds: ReadonlyArray<string>,
+  chains: ReadonlyArray<DerivationEdge>,
+): {
+  readonly frontier: ReadonlyArray<FrontierTarget>;
+  readonly coveredCount: number;
+} {
+  const uniqueDue = [...new Set(dueIds)];
+  if (uniqueDue.length === 0) return { frontier: [], coveredCount: 0 };
+  const dueSet = new Set(uniqueDue);
+  const rank = new Map(uniqueDue.map((id, index) => [id, index]));
+
+  // Each due node's FIRe cone intersected with `dueSet`.
+  const coneOf = new Map<string, ReadonlyArray<string>>();
+  const coveredBy = new Map<string, Set<string>>();
+  for (const id of uniqueDue) {
+    const covers = implicitCreditTargets([id], chains)
+      .map((entry) => entry.propositionId)
+      .filter((premiseId) => dueSet.has(premiseId));
+    coneOf.set(id, covers);
+    for (const premiseId of covers) {
+      let set = coveredBy.get(premiseId);
+      if (set === undefined) {
+        set = new Set<string>();
+        coveredBy.set(premiseId, set);
+      }
+      set.add(id);
+    }
+  }
+
+  const chosen = new Set<string>();
+  const covered = new Set<string>();
+  const select = (id: string) => {
+    chosen.add(id);
+    covered.add(id);
+    for (const premiseId of coneOf.get(id) ?? []) covered.add(premiseId);
+  };
+
+  // Pass 1: Every due node not covered by any other due node is an irreducible frontier root.
+  for (const id of uniqueDue) {
+    if ((coveredBy.get(id)?.size ?? 0) === 0) select(id);
+  }
+
+  // Pass 2: Handle mutual cycles where every node in a strongly connected component covers another.
+  while (covered.size < uniqueDue.length) {
+    let bestId: string | undefined;
+    let bestGain = -1;
+    for (const id of uniqueDue) {
+      if (chosen.has(id)) continue;
+      let gain = covered.has(id) ? 0 : 1;
+      for (const premiseId of coneOf.get(id) ?? []) {
+        if (!covered.has(premiseId)) gain++;
+      }
+      if (gain > bestGain) {
+        bestGain = gain;
+        bestId = id;
+      }
+    }
+    if (bestId === undefined || bestGain <= 0) break;
+    select(bestId);
+  }
+
+  const frontier: Array<FrontierTarget> = [...chosen]
+    .toSorted((left, right) => (rank.get(left) ?? 0) - (rank.get(right) ?? 0))
+    .map((propositionId) => ({
+      propositionId,
+      covers: (coneOf.get(propositionId) ?? []).filter((premiseId) => !chosen.has(premiseId)),
+    }));
+  const coveredSet = new Set<string>();
+  for (const entry of frontier) {
+    for (const premiseId of entry.covers) coveredSet.add(premiseId);
+  }
+  return { frontier, coveredCount: coveredSet.size };
+}

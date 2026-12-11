@@ -160,6 +160,8 @@ import {
   LearningProblemResult,
   LearningRevealHintInput,
   LearningRunCheckInput,
+  LearningSequenceResult,
+  LearningSubmitSequenceInput,
   LearningCheckRun,
   LearningTerminalEvent,
   LearningTerminalOpenInput,
@@ -251,6 +253,7 @@ export const WS_METHODS = {
   learningAnswer: "learning.answer",
   learningRevealHint: "learning.revealHint",
   learningSubmitSolution: "learning.submitSolution",
+  learningSubmitSequence: "learning.submitSequence",
   learningRunCheck: "learning.runCheck",
   learningTerminalOpen: "learning.terminal.open",
   learningTerminalWrite: "learning.terminal.write",
@@ -775,6 +778,12 @@ const WsLearningSubmitSolutionRpc = Rpc.make(WS_METHODS.learningSubmitSolution, 
   error: LearningRpcError,
 });
 
+const WsLearningSubmitSequenceRpc = Rpc.make(WS_METHODS.learningSubmitSequence, {
+  payload: LearningSubmitSequenceInput,
+  success: LearningSequenceResult,
+  error: LearningRpcError,
+});
+
 const WsLearningRunCheckRpc = Rpc.make(WS_METHODS.learningRunCheck, {
   payload: LearningRunCheckInput,
   success: LearningCheckRun,
@@ -957,6 +966,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsLearningAnswerRpc,
   WsLearningRevealHintRpc,
   WsLearningSubmitSolutionRpc,
+  WsLearningSubmitSequenceRpc,
   WsLearningRunCheckRpc,
   WsLearningTerminalOpenRpc,
   WsLearningTerminalWriteRpc,

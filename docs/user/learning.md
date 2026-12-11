@@ -24,9 +24,9 @@ A session starts with what you want to understand. Type your goal in the compose
 
 **Lesson**, in the side panel, keeps your path in view while you talk: the map, the ideas this
 lesson recorded with when each comes back for review, where you started, and a link to the
-notebook's folder. It opens by itself the first time a lesson gets its path, on screens wide enough
-to show it beside the conversation. Close it like any panel tab, and bring it back with the panel's
-**+** menu or `L` in an empty panel.
+notebook's folder. Above the conversation, the **Stage** rail lets you pin the active card, path,
+or Field Guide into **Focus** mode so it stays front and center while you talk, and the mic button
+in the composer lets you speak your thinking out loud using your browser's speech recognition.
 
 ## Answering
 
@@ -94,6 +94,9 @@ whole answer. Erase everything on it to answer without it.
 
 Three other practice cards shape themselves to what you are practicing:
 
+- **Compiled sequences** run 2 to 8 quick beats locally with zero waiting between beats (choices,
+  ordering steps, spotting a flaw, faded blanks, and quick predictions). You can pause on any beat
+  to ask the tutor a question, and two misses in a row offer an immediate repair pause.
 - **Interactive labs** put a live simulation inside the card (such as sliders, draggable points or
   steppable traces). As you manipulate it, the card shows your current state and any built-in checks;
   **Submit** sends that configuration to the tutor, and **Reset** restores the starting state.
@@ -180,9 +183,10 @@ command palette, or `mod+alt+o` (customize `notebook.open`).
   with a suggested outline, and later lessons may suggest changes, such as a missing topic. A
   suggestion shows as a card in the lesson and on the notebook; nothing changes until you choose
   **Accept**.
-- When a lesson's topic is learned, a card at the end of the lesson lists what it recorded: the
-  ideas, how your checks and problems went, and when the first review is due. Its button starts or
-  continues the notebook's next topic, or goes back to the notebook when none is left.
+- When a lesson's topic is learned, the tutor publishes a **Field Guide** capturing the core
+  mental-model invariants, traps you repaired, and any interactive lab from the lesson. It appears
+  at the end of the lesson and stays pinned on the topic in your notebook outline so you can reload
+  the idea in seconds or launch a 60-second refresh.
 
 Sessions started outside a notebook have no outline.
 
@@ -225,12 +229,10 @@ Each idea shows when its next review is. **Due for review** lists the ones due n
 session on the ideas you are most likely to forget, up to 10, where the tutor asks you to recall
 them.
 
-**Today**, at the top of the Notebooks page, shows when ideas are due: each notebook with ideas
-due, with a rough time for one session from how long your problems usually take, and **Review** to
-start it in that notebook. A notebook's page has the same **Review**. An idea taught in several
-notebooks shows in each. Ideas from quick questions or archived or deleted notebooks show as
-**Other ideas**, which opens **Due for review**. A line says on how many of the last 7 days you
-studied.
+**Keep sharp**, at the top of the Notebooks page, compresses due ideas down to the smallest set of
+**frontier checks** whose derivation chains cover the rest. Solving a frontier check cleanly
+implicitly refreshes its underlying foundations via FIRe, so you stay sharp in a few minutes
+instead of grinding through dozens of individual flashcards.
 
 How a problem goes sets the next review. Recalling an idea without hints, in your own words or
 work, spaces it further out, the more so the longer you held on to it; this counts even before it

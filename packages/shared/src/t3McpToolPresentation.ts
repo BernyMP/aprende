@@ -368,6 +368,8 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   ask_question: tool(["Ask", "Asking", "Asked", "a question"], "learning"),
   pose_problem: tool(["Pose", "Posing", "Posed", "a problem"], "learning"),
   conclude_problem: tool(["Judge", "Judging", "Judged", "their work"], "learning"),
+  run_sequence: tool(["Run", "Preparing", "Prepared", "an interactive sequence"], "learning"),
+  publish_field_guide: tool(["Publish", "Publishing", "Published", "a field guide"], "learning"),
   finish_measuring: tool(["Record", "Recording", "Recorded", "where they stand"], "learning"),
   set_plan: tool(["Plan", "Planning", "Planned", "the path"], "learning"),
   graph_search: tool(["Search", "Searching", "Searched", "what they know"], "learning"),

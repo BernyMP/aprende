@@ -10,7 +10,14 @@ import type { AtomCommandResult } from "@aprende/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertTriangleIcon, EllipsisIcon, ListIcon, NetworkIcon, SparklesIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  CompassIcon,
+  EllipsisIcon,
+  ListIcon,
+  NetworkIcon,
+  SparklesIcon,
+} from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
@@ -22,6 +29,7 @@ import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useProjects } from "~/state/entities";
 
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import {
@@ -46,6 +54,7 @@ import {
   defaultKeepId,
   defaultPracticeProjectId,
   dueForReview,
+  frontierDueForReview,
   knowledgeSubject,
   propositionMatches,
   taughtInSubject,
@@ -243,7 +252,14 @@ export function KnowledgeList(props: {
     propositions.some((proposition) => taughtInSubject(proposition, project.id, sessions)),
   );
   const subject = subjects.length > 1 ? knowledgeSubject(props.search.subject, subjects) : null;
+  const subjectPropositions =
+    subject === null
+      ? propositions
+      : propositions.filter((proposition) => taughtInSubject(proposition, subject, sessions));
   const due = allDue.filter((proposition) => taughtInSubject(proposition, subject, sessions));
+  const frontier = frontierDueForReview(subjectPropositions, reviews);
+  const coveredCount =
+    frontier.length > 0 && frontier.length < due.length ? due.length - frontier.length : 0;
   const visible = (view === "due" ? allDue : propositions).filter(
     (proposition) =>
       proposition.id === revealed ||
@@ -292,7 +308,20 @@ export function KnowledgeList(props: {
   };
 
   const selection = propositions.filter((proposition) => selected.has(proposition.id));
-  const reviewBatch = due.slice(0, LEARNING_REVIEW_BATCH_SIZE);
+  const reviewPool = coveredCount > 0 ? frontier : due;
+  const reviewBatch = reviewPool.slice(0, LEARNING_REVIEW_BATCH_SIZE);
+  const reviewBarLabel =
+    coveredCount > 0
+      ? frontier.length > reviewBatch.length
+        ? `${reviewBatch.length} of ${frontier.length} frontier checks (covering ${due.length} due ideas)`
+        : frontier.length === 1
+          ? `1 frontier check covers all ${due.length} due ideas`
+          : `${frontier.length} frontier checks cover all ${due.length} due ideas`
+      : due.length === 1
+        ? "1 idea is due for review"
+        : due.length > reviewBatch.length
+          ? `${due.length} ideas are due; review the ${reviewBatch.length} you are most likely to forget`
+          : `${due.length} ideas are due for review`;
   const reviewProjectId =
     projects.find((project) => project.id === subject)?.id ??
     defaultPracticeProjectId(reviewBatch, sessions);
@@ -458,13 +487,7 @@ export function KnowledgeList(props: {
       ) : reviewBatch.length > 0 ? (
         <PracticeBar
           kind="review"
-          label={
-            due.length === 1
-              ? "1 idea is due for review"
-              : due.length > reviewBatch.length
-                ? `${due.length} ideas are due; review the ${reviewBatch.length} you are most likely to forget`
-                : `${due.length} ideas are due for review`
-          }
+          label={reviewBarLabel}
           selection={reviewBatch}
           projects={projects}
           defaultProjectId={reviewProjectId}
@@ -629,7 +652,14 @@ export function PropositionRow(props: {
           />
         ) : (
           <>
-            <span className="font-medium break-words text-foreground">{proposition.name}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium break-words text-foreground">{proposition.name}</span>
+              {props.review?.isFrontier ? (
+                <Badge size="sm" variant="accent">
+                  Frontier
+                </Badge>
+              ) : null}
+            </div>
             <p className="break-words text-foreground/90">{proposition.statement}</p>
           </>
         )}
@@ -857,6 +887,7 @@ function ReviewStatus(props: {
   const snoozed = review.snoozedUntil !== null && !review.due;
   const implicitBoosts = review.implicitBoosts ?? 0;
   const fragileCount = review.fragilePremiseIds?.length ?? 0;
+  const coversCount = review.isFrontier ? (review.coversCount ?? 0) : 0;
   return (
     <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs">
       <span className={review.due ? "font-medium text-foreground" : undefined}>
@@ -866,6 +897,12 @@ function ReviewStatus(props: {
             ? `Snoozed until ${shortDate(review.dueAt)}`
             : `Next review ${shortDate(review.dueAt)}`}
       </span>
+      {coversCount > 0 ? (
+        <span className="inline-flex items-center gap-1 text-primary">
+          <CompassIcon aria-hidden className="size-3" />
+          {coversCount === 1 ? "Covers 1 due foundation" : `Covers ${coversCount} due foundations`}
+        </span>
+      ) : null}
       {implicitBoosts > 0 ? (
         <span className="inline-flex items-center gap-1 text-correct">
           <SparklesIcon aria-hidden className="size-3" />

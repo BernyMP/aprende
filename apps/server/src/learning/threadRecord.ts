@@ -2,6 +2,7 @@ import {
   LearningAnswer,
   LearningAssessment,
   LearningFadedStep,
+  LearningFieldGuideTrap,
   LearningPlan,
   LearningProblemAttempt,
   LearningProblemCanvasView,
@@ -10,13 +11,18 @@ import {
   LearningProblemLabView,
   LearningProblemTarget,
   LearningProblemWorkspace,
+  LearningSequenceBeatResult,
+  LearningSequenceBeatView,
   LearningSessionMode,
+  type LearningFieldGuide,
   type LearningPhase,
   type LearningProblemCritiqueView,
   type LearningProblemFadedView,
   type LearningProblemMatch,
   type LearningProblemView,
   type LearningQuestionView,
+  type LearningSequenceView,
+  type ProjectId,
   type ThreadId,
 } from "@aprende/contracts";
 import * as Effect from "effect/Effect";
@@ -72,6 +78,35 @@ export interface ProblemRow {
   readonly created_at: string;
 }
 
+export interface SequenceRow {
+  readonly sequence_id: string;
+  readonly thread_id: string;
+  readonly title: string;
+  readonly plan_node_id: string | null;
+  readonly targets_json: string;
+  readonly beats_json: string;
+  readonly status: string;
+  readonly results_json: string | null;
+  readonly paused_at_beat: number | null;
+  readonly completed_at: string | null;
+  readonly created_at: string;
+}
+
+export interface FieldGuideRow {
+  readonly guide_id: string;
+  readonly thread_id: string;
+  readonly project_id: string | null;
+  readonly topic_id: string | null;
+  readonly title: string;
+  readonly summary: string;
+  readonly invariants_json: string;
+  readonly traps_json: string;
+  readonly lab_attachment_id: string | null;
+  readonly lab_title: string | null;
+  readonly lab_height: number | null;
+  readonly updated_at: string;
+}
+
 export const StringsJson = Schema.fromJsonString(Schema.Array(Schema.String));
 export const IntsJson = Schema.fromJsonString(Schema.Array(Schema.Int));
 export const decodeStrings = Schema.decodeUnknownSync(StringsJson);
@@ -93,6 +128,12 @@ export const FadedJson = Schema.fromJsonString(Schema.Array(LearningFadedStep));
 const decodeFaded = Schema.decodeUnknownSync(FadedJson);
 export const CritiqueJson = Schema.fromJsonString(LearningProblemCritique);
 const decodeCritique = Schema.decodeUnknownSync(CritiqueJson);
+export const SequenceBeatsJson = Schema.fromJsonString(Schema.Array(LearningSequenceBeatView));
+const decodeSequenceBeats = Schema.decodeUnknownSync(SequenceBeatsJson);
+export const SequenceResultsJson = Schema.fromJsonString(Schema.Array(LearningSequenceBeatResult));
+const decodeSequenceResults = Schema.decodeUnknownSync(SequenceResultsJson);
+export const FieldGuideTrapsJson = Schema.fromJsonString(Schema.Array(LearningFieldGuideTrap));
+const decodeFieldGuideTraps = Schema.decodeUnknownSync(FieldGuideTrapsJson);
 /** A match in the order the learner sees, shuffled once when it is posed. */
 export const MatchJson = Schema.fromJsonString(
   Schema.Struct({
@@ -239,6 +280,35 @@ export const problemView = (row: ProblemRow): LearningProblemView => {
   };
 };
 
+export const sequenceView = (row: SequenceRow): LearningSequenceView => ({
+  id: row.sequence_id,
+  threadId: row.thread_id as ThreadId,
+  title: row.title,
+  planNodeId: row.plan_node_id,
+  targets: decodeTargets(row.targets_json),
+  beats: decodeSequenceBeats(row.beats_json),
+  status: row.status as LearningSequenceView["status"],
+  createdAt: row.created_at,
+  results: row.results_json === null ? null : decodeSequenceResults(row.results_json),
+  pausedAtBeat: row.paused_at_beat,
+  completedAt: row.completed_at,
+});
+
+export const fieldGuideView = (row: FieldGuideRow): LearningFieldGuide => ({
+  id: row.guide_id,
+  threadId: row.thread_id as ThreadId,
+  projectId: row.project_id === null ? null : (row.project_id as ProjectId),
+  topicId: row.topic_id,
+  title: row.title,
+  summary: row.summary,
+  invariants: decodeStrings(row.invariants_json),
+  traps: decodeFieldGuideTraps(row.traps_json),
+  labAttachmentId: row.lab_attachment_id,
+  labTitle: row.lab_title,
+  labHeight: row.lab_height,
+  updatedAt: row.updated_at,
+});
+
 /**
  * Reads of one session's learning record that need only the database. LearningService builds on
  * them, and so does TutorInstructions, which provider adapters get and LearningService cannot reach.
@@ -365,20 +435,38 @@ export const makeThreadRecord = Effect.gen(function* () {
     const problemRows = yield* sql<ProblemRow>`
       SELECT * FROM learning_problems WHERE thread_id = ${threadId} ORDER BY created_at, rowid
     `;
+    const sequenceRows = yield* sql<SequenceRow>`
+      SELECT * FROM learning_sequences WHERE thread_id = ${threadId} ORDER BY created_at, rowid
+    `;
+    const guideRows = yield* sql<FieldGuideRow>`
+      SELECT * FROM learning_field_guides WHERE thread_id = ${threadId} LIMIT 1
+    `;
     const plan = yield* readPlan(threadId);
     const mode = (yield* readSessionMode(threadId)) ?? "lesson";
     const assessment =
       assessmentRows[0] === undefined ? null : decodeAssessment(assessmentRows[0].assessment_json);
     const questions = questionRows.map(questionView);
     const problems = yield* withCurrentTargets(problemRows.map(problemView));
+    const sequences = yield* withCurrentTargets(sequenceRows.map(sequenceView));
+    const fieldGuide = guideRows[0] === undefined ? null : fieldGuideView(guideRows[0]);
     const currentNodeId =
-      [...questions, ...problems]
+      [...questions, ...problems, ...sequences]
         .filter((item) => item.planNodeId !== null)
         .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
         .at(-1)?.planNodeId ?? null;
     const phase: LearningPhase =
       mode !== "lesson" || plan !== null ? "teach" : assessment !== null ? "plan" : "measure";
-    return { mode, phase, questions, problems, assessment, plan, currentNodeId };
+    return {
+      mode,
+      phase,
+      questions,
+      problems,
+      sequences,
+      fieldGuide,
+      assessment,
+      plan,
+      currentNodeId,
+    };
   });
 
   return {

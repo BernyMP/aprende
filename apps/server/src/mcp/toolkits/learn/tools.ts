@@ -3,15 +3,20 @@ import {
   LEARNING_CHECK_TIMEOUT_SECONDS,
   LEARNING_MAX_CRITIQUE_STEPS,
   LEARNING_MAX_FADED_STEPS,
+  LEARNING_MAX_GUIDE_INVARIANTS,
+  LEARNING_MAX_GUIDE_TRAPS,
   LEARNING_MAX_MATCH_ITEMS,
   LEARNING_MAX_MATCH_OPTIONS,
   LEARNING_MAX_OPTIONS,
   LEARNING_MAX_PROBLEM_PARTS,
+  LEARNING_MAX_SEQUENCE_BEATS,
   LEARNING_MAX_WORKSPACE_FILES,
+  LEARNING_MIN_SEQUENCE_BEATS,
   LearnerProfile,
   LearnerProfilePatch,
   LearningDueReviews,
   LearningFadedStep,
+  LearningFieldGuideTrap,
   LearningKnowledge,
   LearningMissType,
   LearningNotebookGoal,
@@ -29,6 +34,7 @@ import {
   LearningProblemOutcome,
   LearningQuestionFormat,
   LearningQuestionPurpose,
+  LearningSequenceBeat,
   LearningStrandLevel,
   OrchestratorMcpFailure,
 } from "@aprende/contracts";
@@ -530,10 +536,67 @@ const SetNotebookGoalTool = Tool.make("set_notebook_goal", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
+const RunSequenceTool = Tool.make("run_sequence", {
+  description: `Compile a ${LEARNING_MIN_SEQUENCE_BEATS} to ${LEARNING_MAX_SEQUENCE_BEATS} beat interactive sequence the learner runs locally at 0ms latency (no waiting between beats). Mix beat kinds: choice, order (Parsons/causal steps given in correct order), spot_flaw, faded_blank, or predict. The app tracks accuracy, retries and timing, pauses automatically if they miss twice or ask for help, and returns the full trace next turn.`,
+  parameters: Schema.Struct({
+    title: Text.annotate({ description: "Short sequence title, like 'Narrowing quick check'." }),
+    planNodeId: Schema.optional(Schema.String.annotate({ description: "Optional plan node id." })),
+    targets: Schema.Array(Text).annotate({
+      description: "Proposition ids from graph_search, or short names for ideas not in the graph.",
+    }),
+    beats: Schema.Array(LearningSequenceBeat).annotate({
+      description: `${LEARNING_MIN_SEQUENCE_BEATS} to ${LEARNING_MAX_SEQUENCE_BEATS} beats executed in order.`,
+    }),
+  }),
+  success: Schema.Struct({ sequenceId: Schema.String, message: Schema.String }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Run an interactive sequence")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false);
+
+const PublishFieldGuideTool = Tool.make("publish_field_guide", {
+  description:
+    "Publish or update this lesson's permanent Living Field Guide: the compact mental model (core invariants, traps repaired, and optional pinned interactive lab) that stays on the notebook so the learner can reload the whole idea in seconds later.",
+  parameters: Schema.Struct({
+    title: Text.annotate({ description: "Topic or mental model title." }),
+    summary: Text.annotate({ description: "One or two crisp sentences capturing the big idea." }),
+    invariants: Schema.Array(Text).annotate({
+      description: `1 to ${LEARNING_MAX_GUIDE_INVARIANTS} load-bearing principles from which the rest can be re-derived.`,
+    }),
+    traps: Schema.optional(
+      Schema.Array(LearningFieldGuideTrap).annotate({
+        description: `Up to ${LEARNING_MAX_GUIDE_TRAPS} misconceptions repaired in this lesson (mistake + fix).`,
+      }),
+    ),
+    labProblemId: Schema.optional(
+      Schema.String.annotate({
+        description:
+          "Optional problemId of an interactive lab from this lesson to pin; defaults to the latest lab if any.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({ guideId: Schema.String, message: Schema.String }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Publish a field guide")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
+
 export const LearnToolkit = Toolkit.make(
   AskQuestionTool,
   PoseProblemTool,
   ConcludeProblemTool,
+  RunSequenceTool,
+  PublishFieldGuideTool,
   FinishMeasuringTool,
   SetPlanTool,
   GraphSearchTool,

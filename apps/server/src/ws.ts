@@ -1654,6 +1654,7 @@ export const layerWsRpc = (currentSession: EnvironmentAuth.AuthenticatedSession)
         [WS_METHODS.learningAnswer]: (input) => learning.answer(input),
         [WS_METHODS.learningRevealHint]: (input) => learning.revealHint(input),
         [WS_METHODS.learningSubmitSolution]: (input) => learning.submitSolution(input),
+        [WS_METHODS.learningSubmitSequence]: (input) => learning.submitSequence(input),
         [WS_METHODS.learningRunCheck]: (input) => learning.runCheck(input),
         [WS_METHODS.learningTerminalOpen]: (input) => practiceTerminals.open(input),
         [WS_METHODS.learningTerminalWrite]: (input) => practiceTerminals.write(input),

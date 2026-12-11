@@ -261,3 +261,101 @@ it("selects a node in KnowledgeAtlas, shows upstream/downstream links in Inspect
     .element(inspector.getByText("Vectors whose linear combinations reach the whole space."))
     .toBeVisible();
 });
+
+it("compresses due reviews to frontier roots in KnowledgeList and spotlights them in KnowledgeAtlas", async () => {
+  const frontierReviews: ReadonlyArray<LearningReview> = [
+    {
+      propositionId: propSpan.id,
+      dueAt: "2026-11-10T00:00:00.000Z",
+      due: true,
+      retrievability: 0.45,
+      lastReviewedAt: "2026-11-01T00:00:00.000Z",
+      snoozedUntil: null,
+      isFrontier: false,
+    } as unknown as LearningReview,
+    {
+      propositionId: propBasis.id,
+      dueAt: "2026-11-11T00:00:00.000Z",
+      due: true,
+      retrievability: 0.55,
+      lastReviewedAt: "2026-11-01T00:00:00.000Z",
+      snoozedUntil: null,
+      isFrontier: false,
+    } as unknown as LearningReview,
+    {
+      propositionId: propDim.id,
+      dueAt: "2026-11-12T00:00:00.000Z",
+      due: true,
+      retrievability: 0.65,
+      lastReviewedAt: "2026-11-02T00:00:00.000Z",
+      snoozedUntil: null,
+      isFrontier: true,
+      coversCount: 2,
+    } as unknown as LearningReview,
+  ];
+
+  const knowledge: LearningKnowledgeView = {
+    propositions: [propSpan, propBasis, propDim],
+    chains,
+    sessions: [
+      {
+        threadId: THREAD_ID,
+        projectId: PROJECT_ID,
+        title: "Linear algebra foundations",
+        createdAt: "2026-11-01T00:00:00.000Z",
+      } as unknown as LearningKnowledgeView["sessions"][number],
+    ],
+    reviews: frontierReviews,
+    merged: [],
+    deleted: [],
+  };
+
+  await using screen = await render(
+    <div className="flex h-[640px] w-[1080px] flex-col">
+      <KnowledgeList environmentId={ENV_ID} knowledge={knowledge} search={{}} />
+    </div>,
+    { router: "/knowledge" },
+  );
+
+  // List view shows the calm compressed PracticeBar copy and Frontier row indicators.
+  await expect.element(screen.getByText("1 frontier check covers all 3 due ideas")).toBeVisible();
+  await expect.element(screen.getByText("Frontier")).toBeVisible();
+  await expect.element(screen.getByText("Covers 2 due foundations")).toBeVisible();
+
+  // Switch to Atlas view and verify the frontier pill, filter toggle, and Inspector callout.
+  await screen.rerender(
+    <div className="flex h-[640px] w-[1080px] flex-col">
+      <KnowledgeList environmentId={ENV_ID} knowledge={knowledge} search={{ layout: "atlas" }} />
+    </div>,
+  );
+
+  const frontierFilter = screen.getByRole("button", { name: "Frontier (1)" });
+  await expect.element(frontierFilter).toBeVisible();
+  await expect.element(frontierFilter).toHaveAttribute("aria-pressed", "false");
+
+  const dimNode = screen.container.querySelector<HTMLButtonElement>(
+    `[data-atlas-node="${propDim.id}"]`,
+  )!;
+  const spanNode = screen.container.querySelector<HTMLButtonElement>(
+    `[data-atlas-node="${propSpan.id}"]`,
+  )!;
+  expect(dimNode.dataset.atlasFrontier).toBe("true");
+  expect(dimNode.textContent).toContain("Frontier +2");
+
+  // Activating the Frontier filter spotlights frontier roots and dims non-frontier nodes.
+  await frontierFilter.click();
+  await expect.element(frontierFilter).toHaveAttribute("aria-pressed", "true");
+  expect(dimNode.dataset.atlasReceded).toBeUndefined();
+  expect(spanNode.dataset.atlasReceded).toBe("true");
+
+  // Clicking the frontier node opens Inspector with the FIRe capability callout.
+  await userEvent.click(dimNode);
+  const inspector = screen.getByRole("complementary", { name: "Idea inspector" });
+  await expect
+    .element(
+      inspector.getByText(
+        "Frontier capability: solving this cleanly refreshes 2 due foundations via FIRe.",
+      ),
+    )
+    .toBeVisible();
+});

@@ -121,6 +121,8 @@ export type TimelineAttempt = Pick<
 export type LearningCardTool =
   | "ask_question"
   | "pose_problem"
+  | "run_sequence"
+  | "publish_field_guide"
   | "propose_outline"
   | "finish_measuring"
   | "set_plan";
@@ -132,6 +134,8 @@ function learningCardFor(learning: {
   switch (learning.tool) {
     case "ask_question":
     case "pose_problem":
+    case "run_sequence":
+    case "publish_field_guide":
     case "propose_outline":
       // A failed call stored nothing to show.
       return learning.recordId === null

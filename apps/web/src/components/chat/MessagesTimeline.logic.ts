@@ -848,7 +848,8 @@ export function deriveUnsettledRunId(
 const isAnswerCard = (
   entry: TimelineEntry,
 ): entry is Extract<TimelineEntry, { kind: "learning" }> =>
-  entry.kind === "learning" && (entry.tool === "ask_question" || entry.tool === "pose_problem");
+  entry.kind === "learning" &&
+  (entry.tool === "ask_question" || entry.tool === "pose_problem" || entry.tool === "run_sequence");
 
 /**
  * Puts each question or problem card after the rest of its turn. Tutors write their reply after

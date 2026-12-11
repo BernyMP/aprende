@@ -3646,3 +3646,123 @@ it.effect("runs interactive lab, faded worked example, and spot-the-flaw critiqu
     }).pipe(Effect.provide(makeLayer(sent)));
   }),
 );
+
+it.effect(
+  "compiles 0ms sequences, publishes living field guides, and compresses due reviews to the FIRe frontier",
+  () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+      yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+
+        // Build a 3-node due derivation chain A -> B -> C.
+        const recorded = yield* learning.recordGraph(threadId, {
+          propositions: [
+            { key: "a", name: "Base types", statement: "Primitive values carry literal types." },
+            { key: "b", name: "Widening", statement: "Mutable bindings widen literals." },
+            { key: "c", name: "Const assertions", statement: "as const preserves literal types." },
+          ],
+          chains: [
+            { premises: ["a"], conclusion: "b" },
+            { premises: ["b"], conclusion: "c" },
+          ],
+        });
+        const idOf = (key: string) => recorded.propositions.find((p) => p.key === key)!.id;
+        const aId = idOf("a");
+        const bId = idOf("b");
+        const cId = idOf("c");
+
+        yield* TestClock.adjust("2 days");
+
+        // 1. FIRe frontier compression across getKnowledge and dueForReview.
+        const knowledge = yield* learning.getKnowledge();
+        const cReview = knowledge.reviews.find((r) => r.propositionId === cId)!;
+        const aReview = knowledge.reviews.find((r) => r.propositionId === aId)!;
+        assert.isTrue(cReview.isFrontier);
+        assert.equal(cReview.coversCount, 2);
+        assert.isUndefined(aReview.isFrontier);
+
+        const due = yield* learning.dueForReview(threadId, { allNotebooks: true });
+        assert.equal(due.total, 3);
+        assert.equal(due.frontierTotal, 1);
+        assert.equal(due.propositions[0]!.id, cId);
+        assert.equal(due.propositions[0]!.coversCount, 2);
+
+        // 2. Compiled 0ms sequence: pose + submit clean pass -> sends trace & boosts ancestors via FIRe.
+        const { sequenceId } = yield* learning.poseSequence(threadId, {
+          title: "Widening rapid check",
+          targets: [cId],
+          beats: [
+            {
+              kind: "choice",
+              prompt: "What is the type of `let x = 'hi'`?",
+              options: ["string", "'hi'", "unknown"],
+              correct: 0,
+              explanation: "Mutable let widens literals to string.",
+            },
+            {
+              kind: "order",
+              prompt: "Order the inference steps.",
+              items: ["Read literal", "Check mutability", "Widen to string"],
+              explanation: "Inference reads literal, checks let, then widens.",
+            },
+          ],
+        });
+        const openState = yield* learning.getThreadState(threadId);
+        assert.equal(openState.sequences?.length, 1);
+        assert.equal(openState.sequences![0]!.id, sequenceId);
+
+        const { sequence } = yield* learning.submitSequence({
+          threadId,
+          sequenceId,
+          results: [
+            { beatIndex: 0, passed: true, attempts: 1, durationMs: 1400 },
+            { beatIndex: 1, passed: true, attempts: 1, durationMs: 2200 },
+          ],
+        });
+        assert.equal(sequence.status, "completed");
+        assert.include(
+          (yield* Ref.get(sent)).at(-1)!,
+          'Sequence "Widening rapid check": completed (2/2 passed).',
+        );
+
+        const afterKnowledge = yield* learning.getKnowledge();
+        assert.equal(
+          afterKnowledge.reviews.find((r) => r.propositionId === bId)!.implicitBoosts,
+          1,
+        );
+        assert.equal(
+          afterKnowledge.reviews.find((r) => r.propositionId === aId)!.implicitBoosts,
+          1,
+        );
+
+        // 3. Living Field Guide auto-pins latest lab in the lesson.
+        yield* learning.poseProblem(threadId, {
+          ...problemDraft,
+          lab: {
+            title: "Type widening playground",
+            html: "<!doctype html><html><body><p>lab</p></body></html>",
+            height: 260,
+          },
+        });
+        const { guideId } = yield* learning.publishFieldGuide(threadId, {
+          title: "Widening & const assertions",
+          summary: "Mutable bindings widen literals; const assertions lock them.",
+          invariants: [
+            "let widens literals to their base type",
+            "as const freezes nested literals",
+          ],
+          traps: [
+            {
+              mistake: "Expecting object properties on const to stay literal",
+              fix: "const freezes the binding, not its properties",
+            },
+          ],
+        });
+        const guideState = yield* learning.getThreadState(threadId);
+        assert.equal(guideState.fieldGuide?.id, guideId);
+        assert.equal(guideState.fieldGuide?.labTitle, "Type widening playground");
+        assert.isString(guideState.fieldGuide?.labAttachmentId);
+      }).pipe(Effect.provide(makeLayer(sent)));
+    }),
+);

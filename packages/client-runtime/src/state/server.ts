@@ -1401,6 +1401,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:learning:submit-solution",
       tag: WS_METHODS.learningSubmitSolution,
     }),
+    submitLearningSequence: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:learning:submit-sequence",
+      tag: WS_METHODS.learningSubmitSequence,
+    }),
     runLearningCheck: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:learning:run-check",
       tag: WS_METHODS.learningRunCheck,

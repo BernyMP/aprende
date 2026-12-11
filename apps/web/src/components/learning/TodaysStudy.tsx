@@ -9,7 +9,13 @@ import { cn } from "~/lib/utils";
 
 import { Button } from "../ui/button";
 import { SHEET_CLASS } from "./Folio";
-import { ideasToReview, reviewDueLabel, reviewMinutes, todaysStudy } from "./knowledge.logic";
+import {
+  frontierReviewLabel,
+  ideasToReview,
+  reviewDueLabel,
+  reviewMinutes,
+  todaysStudy,
+} from "./knowledge.logic";
 import { usePracticeSession } from "./usePracticeSession";
 import { useStudyToday } from "./useStudyToday";
 
@@ -35,7 +41,7 @@ export function TodaysStudy(props: {
     <section aria-labelledby="home-today-heading" className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h2 id="home-today-heading" className={props.headingClassName}>
-          Ready to review
+          Keep sharp
         </h2>
         {study.studiedDays > 0 ? (
           <p className="text-muted-foreground text-xs">
@@ -44,22 +50,24 @@ export function TodaysStudy(props: {
         ) : null}
       </div>
       <ul className={cn(SHEET_CLASS, "flex flex-col divide-y divide-border text-sm")}>
-        {today.rows.map((row) => (
-          <StudyRow
-            key={row.notebook.id}
-            name={row.notebook.title}
-            detail={`${reviewDueLabel(row.due)} · about ${reviewMinutes(row.due, study.secondsPerIdea)} min`}
-          >
-            <ReviewButton
-              project={row.notebook}
-              batch={row.batch}
-              size="xs"
-              aria-label={`Review ${row.notebook.title}`}
-            >
-              Review
-            </ReviewButton>
-          </StudyRow>
-        ))}
+        {today.rows.map((row) => {
+          const compressed = row.coveredByFrontier > 0 && row.frontierCount > 0;
+          const detail = compressed
+            ? `${frontierReviewLabel(row.frontierCount, row.coveredByFrontier, row.due)} · about ${reviewMinutes(row.frontierCount, study.secondsPerIdea)} min`
+            : `${reviewDueLabel(row.due)} · about ${reviewMinutes(row.due, study.secondsPerIdea)} min`;
+          return (
+            <StudyRow key={row.notebook.id} name={row.notebook.title} detail={detail}>
+              <ReviewButton
+                project={row.notebook}
+                batch={row.frontier}
+                size="xs"
+                aria-label={`Review ${row.notebook.title}`}
+              >
+                Review
+              </ReviewButton>
+            </StudyRow>
+          );
+        })}
         {today.otherDue > 0 ? (
           <StudyRow name="Other ideas" detail={ideasToReview(today.otherDue)}>
             <Button

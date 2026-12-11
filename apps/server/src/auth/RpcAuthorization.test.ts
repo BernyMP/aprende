@@ -32,6 +32,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.learningAnswer,
       WS_METHODS.learningRevealHint,
       WS_METHODS.learningSubmitSolution,
+      WS_METHODS.learningSubmitSequence,
       WS_METHODS.learningRunCheck,
       WS_METHODS.learningSnoozeReview,
       WS_METHODS.learningEditProposition,

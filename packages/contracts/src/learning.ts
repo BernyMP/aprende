@@ -10,6 +10,8 @@ export const LEARNING_TOOL_NAMES = [
   "ask_question",
   "pose_problem",
   "conclude_problem",
+  "run_sequence",
+  "publish_field_guide",
   "finish_measuring",
   "set_plan",
   "graph_search",
@@ -758,6 +760,190 @@ export const LearningTopicReview = Schema.Struct({
 });
 export type LearningTopicReview = typeof LearningTopicReview.Type;
 
+/** Caps for compiled 0ms interactive sequences. */
+export const LEARNING_MIN_SEQUENCE_BEATS = 2;
+export const LEARNING_MAX_SEQUENCE_BEATS = 8;
+export const LEARNING_MAX_ORDER_ITEMS = 7;
+export const LEARNING_MAX_SPOT_FLAW_STEPS = 8;
+export const LEARNING_MAX_FADED_GIVEN = 5;
+
+/** One instant local beat inside a compiled learning sequence. */
+export const LearningSequenceBeat = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("choice"),
+    prompt: BoundedText,
+    options: Schema.Array(BoundedText),
+    correct: Schema.Int,
+    explanation: BoundedText,
+    target: Schema.optional(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("order"),
+    prompt: BoundedText,
+    /** Items in correct causal/logical order; the server shuffles them for the learner. */
+    items: Schema.Array(BoundedText),
+    explanation: BoundedText,
+    target: Schema.optional(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("spot_flaw"),
+    prompt: BoundedText,
+    steps: Schema.Array(BoundedText),
+    /** 0-based index of the flawed step. */
+    flawedStep: Schema.Int,
+    explanation: BoundedText,
+    target: Schema.optional(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("faded_blank"),
+    prompt: BoundedText,
+    /** Worked steps shown above the blank. */
+    given: Schema.Array(BoundedText),
+    blankPrompt: BoundedText,
+    /** Optional accepted short answers checked locally (case/whitespace insensitive). */
+    accepted: Schema.optional(Schema.Array(BoundedText)),
+    modelAnswer: BoundedText,
+    explanation: BoundedText,
+    target: Schema.optional(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("predict"),
+    prompt: BoundedText,
+    /** Optional accepted short answers checked locally (case/whitespace insensitive). */
+    accepted: Schema.optional(Schema.Array(BoundedText)),
+    modelAnswer: BoundedText,
+    explanation: BoundedText,
+    target: Schema.optional(TrimmedNonEmptyString),
+  }),
+]);
+export type LearningSequenceBeat = typeof LearningSequenceBeat.Type;
+
+/**
+ * Beat as rendered on the client for 0ms local execution. Choice options and order items arrive
+ * already shuffled by the server.
+ */
+export const LearningSequenceBeatView = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("choice"),
+    prompt: Schema.String,
+    options: Schema.Array(Schema.String),
+    correct: Schema.Int,
+    explanation: Schema.String,
+    target: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("order"),
+    prompt: Schema.String,
+    /** Shuffled items shown to the learner. */
+    items: Schema.Array(Schema.String),
+    /** Indexes into `items` giving the valid order. */
+    correctOrder: Schema.Array(Schema.Int),
+    explanation: Schema.String,
+    target: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("spot_flaw"),
+    prompt: Schema.String,
+    steps: Schema.Array(Schema.String),
+    flawedStep: Schema.Int,
+    explanation: Schema.String,
+    target: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("faded_blank"),
+    prompt: Schema.String,
+    given: Schema.Array(Schema.String),
+    blankPrompt: Schema.String,
+    accepted: Schema.Array(Schema.String),
+    modelAnswer: Schema.String,
+    explanation: Schema.String,
+    target: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("predict"),
+    prompt: Schema.String,
+    accepted: Schema.Array(Schema.String),
+    modelAnswer: Schema.String,
+    explanation: Schema.String,
+    target: Schema.optional(Schema.String),
+  }),
+]);
+export type LearningSequenceBeatView = typeof LearningSequenceBeatView.Type;
+
+export const LearningSequenceStatus = Schema.Literals(["open", "completed", "paused", "skipped"]);
+export type LearningSequenceStatus = typeof LearningSequenceStatus.Type;
+
+export const LearningSequenceBeatResult = Schema.Struct({
+  beatIndex: Schema.Int,
+  passed: Schema.Boolean,
+  skipped: Schema.optional(Schema.Boolean),
+  attempts: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  durationMs: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  response: Schema.optional(Schema.String.check(Schema.isMaxLength(LEARNING_MAX_TEXT_CHARS))),
+});
+export type LearningSequenceBeatResult = typeof LearningSequenceBeatResult.Type;
+
+export const LearningSequenceView = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  threadId: ThreadId,
+  title: Schema.String,
+  planNodeId: Schema.NullOr(Schema.String),
+  targets: Schema.Array(LearningProblemTarget),
+  beats: Schema.Array(LearningSequenceBeatView),
+  status: LearningSequenceStatus,
+  createdAt: IsoDateTime,
+  results: Schema.NullOr(Schema.Array(LearningSequenceBeatResult)),
+  pausedAtBeat: Schema.NullOr(Schema.Int),
+  completedAt: Schema.NullOr(IsoDateTime),
+});
+export type LearningSequenceView = typeof LearningSequenceView.Type;
+
+export const LearningSubmitSequenceInput = Schema.Struct({
+  threadId: ThreadId,
+  sequenceId: TrimmedNonEmptyString,
+  results: Schema.Array(LearningSequenceBeatResult).check(
+    Schema.isMaxLength(LEARNING_MAX_SEQUENCE_BEATS),
+  ),
+  /** Set when the learner paused early (or auto-paused on consecutive misses) to ask the tutor. */
+  pausedAtBeat: Schema.optional(Schema.NullOr(Schema.Int)),
+  /** Optional learner question when pausing mid-sequence. */
+  note: Schema.optional(Schema.String.check(Schema.isMaxLength(LEARNING_MAX_TEXT_CHARS))),
+});
+export type LearningSubmitSequenceInput = typeof LearningSubmitSequenceInput.Type;
+
+export const LearningSequenceResult = Schema.Struct({ sequence: LearningSequenceView });
+export type LearningSequenceResult = typeof LearningSequenceResult.Type;
+
+/** Caps on a topic's Living Field Guide. */
+export const LEARNING_MAX_GUIDE_INVARIANTS = 5;
+export const LEARNING_MAX_GUIDE_TRAPS = 5;
+
+export const LearningFieldGuideTrap = Schema.Struct({
+  mistake: BoundedText,
+  fix: BoundedText,
+});
+export type LearningFieldGuideTrap = typeof LearningFieldGuideTrap.Type;
+
+/**
+ * A distilled, permanent mental-model artifact for a learned topic: core invariants, traps the
+ * learner actually repaired, and an optional pinned interactive lab that stays playable later.
+ */
+export const LearningFieldGuide = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  threadId: ThreadId,
+  projectId: Schema.NullOr(ProjectId),
+  topicId: Schema.NullOr(TopicId),
+  title: BoundedText,
+  summary: BoundedText,
+  invariants: Schema.Array(BoundedText),
+  traps: Schema.Array(LearningFieldGuideTrap),
+  labAttachmentId: Schema.NullOr(Schema.String),
+  labTitle: Schema.NullOr(Schema.String),
+  labHeight: Schema.NullOr(Schema.Int),
+  updatedAt: IsoDateTime,
+});
+export type LearningFieldGuide = typeof LearningFieldGuide.Type;
+
 export const LearningNotebook = Schema.Struct({
   outline: LearningOutline,
   lessons: Schema.Array(LearningLessonTopic),
@@ -765,6 +951,8 @@ export const LearningNotebook = Schema.Struct({
   proposal: Schema.NullOr(LearningOutlineProposal),
   goal: LearningNotebookGoal,
   topicReviews: Schema.Array(LearningTopicReview),
+  /** Distilled Living Field Guides published for this notebook's topics. */
+  fieldGuides: Schema.optional(Schema.Array(LearningFieldGuide)),
 });
 export type LearningNotebook = typeof LearningNotebook.Type;
 
@@ -835,6 +1023,10 @@ export const LearningThreadState = Schema.Struct({
   proposals: Schema.Array(LearningOutlineProposal),
   /** Ideas this lesson recorded, in the order it first recorded them. */
   ideas: Schema.Array(LearningThreadIdea),
+  /** Compiled 0ms interactive sequences posed in this lesson. */
+  sequences: Schema.optional(Schema.Array(LearningSequenceView)),
+  /** The distilled Field Guide published for this lesson, when any. */
+  fieldGuide: Schema.optional(Schema.NullOr(LearningFieldGuide)),
 });
 export type LearningThreadState = typeof LearningThreadState.Type;
 
@@ -1014,6 +1206,10 @@ export const LearningReview = Schema.Struct({
   lastImplicitAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   /** Live upstream premises whose memory is currently due or fading. */
   fragilePremiseIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** True when this idea is a minimal FIRe frontier root for review. */
+  isFrontier: Schema.optional(Schema.Boolean),
+  /** How many due upstream ideas are implicitly refreshed by solving this frontier idea. */
+  coversCount: Schema.optional(Schema.Int),
 });
 export type LearningReview = typeof LearningReview.Type;
 
@@ -1047,15 +1243,19 @@ export const LearningKnowledgeView = Schema.Struct({
 });
 export type LearningKnowledgeView = typeof LearningKnowledgeView.Type;
 
-/** What `review_due` gives the tutor: the most likely forgotten first, up to its limit. */
+/** What `review_due` gives the tutor: FIRe-compressed frontier ideas first, up to its limit. */
 export const LearningDueReviews = Schema.Struct({
   total: Schema.Int,
+  /** Number of minimal frontier ideas whose FIRe cones cover the full due backlog. */
+  frontierTotal: Schema.optional(Schema.Int),
   propositions: Schema.Array(
     Schema.Struct({
       id: TrimmedNonEmptyString,
       name: Schema.String,
       statement: Schema.String,
       dueAt: IsoDateTime,
+      /** How many due prerequisite ideas solving this cleanly implicitly refreshes. */
+      coversCount: Schema.optional(Schema.Int),
     }),
   ),
 });
@@ -1081,6 +1281,10 @@ export const LearningStudyToday = Schema.Struct({
       projectId: ProjectId,
       due: Schema.Int,
       batch: Schema.Array(LearningStudyIdea),
+      /** FIRe-compressed minimal frontier targets whose cones cover this notebook's due ideas. */
+      frontier: Schema.optional(Schema.Array(LearningStudyIdea)),
+      /** How many additional due ideas are implicitly refreshed by solving `frontier`. */
+      coveredByFrontier: Schema.optional(Schema.Int),
     }),
   ),
   loose: Schema.Struct({ due: Schema.Int }),
@@ -1176,6 +1380,7 @@ export type LearnerProfilePatch = typeof LearnerProfilePatch.Type;
 
 const ANSWER_MESSAGE_PATTERN = /^\[Answer to question ([A-Za-z0-9-]+)\]/;
 const SOLUTION_MESSAGE_PATTERN = /^\[Work on problem ([A-Za-z0-9-]+)\]/;
+const SEQUENCE_MESSAGE_PATTERN = /^\[Sequence ([A-Za-z0-9-]+)\]/;
 
 /** First line of the message that carries a learner's answer back to the tutor. */
 export const learningAnswerMessageHeader = (questionId: string) =>
@@ -1193,13 +1398,20 @@ export const learningSolutionMessageHeader = (problemId: string) =>
 export const learningSolutionMessageProblemId = (text: string): string | null =>
   SOLUTION_MESSAGE_PATTERN.exec(text)?.[1] ?? null;
 
+/** First line of the message that carries a completed or paused sequence trace back to the tutor. */
+export const learningSequenceMessageHeader = (sequenceId: string) => `[Sequence ${sequenceId}]`;
+
+const learningSequenceMessageId = (text: string): string | null =>
+  SEQUENCE_MESSAGE_PATTERN.exec(text)?.[1] ?? null;
+
 const SESSION_START_HEADER = "[Session start]";
 
 /** The app's opening message for a session, sent for the learner when they start a lesson. */
 export const learningSessionStartMessage = (text: string) => `${SESSION_START_HEADER}\n${text}`;
 
-/** Whether a user message exists only for the tutor: an opening, an answer or work on a problem. */
+/** Whether a user message exists only for the tutor: an opening, an answer, work or a sequence trace. */
 export const isTutorOnlyLearningMessage = (text: string): boolean =>
   text.startsWith(`${SESSION_START_HEADER}\n`) ||
   learningAnswerMessageQuestionId(text) !== null ||
-  learningSolutionMessageProblemId(text) !== null;
+  learningSolutionMessageProblemId(text) !== null ||
+  learningSequenceMessageId(text) !== null;

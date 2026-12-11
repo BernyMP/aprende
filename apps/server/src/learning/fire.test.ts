@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyImplicitReview,
+  compressDueFrontier,
   fragilePremisesByProposition,
   implicitCreditTargets,
 } from "./fire.ts";
@@ -98,5 +99,30 @@ describe("fragilePremisesByProposition", () => {
     expect(fragile.get("c")).toEqual(["a"]);
     expect(fragile.get("d")).toEqual(["a"]);
     expect(fragile.has("a")).toBe(false);
+  });
+});
+
+describe("compressDueFrontier", () => {
+  it("collapses a due chain to its top frontier root and counts covered due premises", () => {
+    const chains = [
+      { premises: ["a"], conclusion: "b" },
+      { premises: ["b"], conclusion: "c" },
+      { premises: ["d"], conclusion: "c" },
+    ];
+    const result = compressDueFrontier(["a", "b", "c", "d", "standalone"], chains);
+    expect(result.frontier.map((entry) => entry.propositionId)).toEqual(["c", "standalone"]);
+    expect(result.frontier[0]!.covers.toSorted()).toEqual(["a", "b", "d"]);
+    expect(result.coveredCount).toBe(3);
+  });
+
+  it("handles mutual cycles deterministically without dropping coverage", () => {
+    const chains = [
+      { premises: ["x"], conclusion: "y" },
+      { premises: ["y"], conclusion: "x" },
+    ];
+    const result = compressDueFrontier(["x", "y"], chains);
+    expect(result.frontier).toHaveLength(1);
+    expect(result.frontier[0]!.propositionId).toBe("x");
+    expect(result.coveredCount).toBe(1);
   });
 });

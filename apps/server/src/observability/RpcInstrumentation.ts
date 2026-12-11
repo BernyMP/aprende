@@ -59,6 +59,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.learningAnswer]: "learning",
   [WS_METHODS.learningRevealHint]: "learning",
   [WS_METHODS.learningSubmitSolution]: "learning",
+  [WS_METHODS.learningSubmitSequence]: "learning",
   [WS_METHODS.learningRunCheck]: "learning",
   [WS_METHODS.learningTerminalOpen]: "learning",
   [WS_METHODS.learningTerminalWrite]: "learning",
