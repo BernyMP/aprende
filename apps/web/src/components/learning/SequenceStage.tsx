@@ -254,21 +254,44 @@ function OpenSequence(props: {
     if (!isLastBeat) advanceToBeat(currentIndex + 1);
   };
 
-  const choiceKeyActive =
-    beat?.kind === "choice" && currentResult === null && !submitting && !pauseComposerOpen;
+  const keyboardActive = !submitting && !pauseComposerOpen && beat !== undefined;
   const choiceOptionCount = beat?.kind === "choice" ? beat.options.length : 0;
+  const flawStepCount = beat?.kind === "spot_flaw" ? beat.steps.length : 0;
 
-  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- subscribes to window keydown for instant 1-6 option shortcuts on choice beats
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- subscribes to window keydown for 0ms keyboard flow (1-6/A-F picks, Enter to advance)
   useEffect(() => {
-    if (!choiceKeyActive) return;
+    if (!keyboardActive) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
       if (isEditableElement(event.target) || isEditableElement(document.activeElement)) return;
-      if (!/^[1-6]$/.test(event.key)) return;
-      const index = Number(event.key) - 1;
-      if (index < 0 || index >= choiceOptionCount) return;
-      event.preventDefault();
-      handleChoicePick(index);
+      if (currentResult !== null) {
+        if (event.key === "Enter" && !twoMissBreak) {
+          event.preventDefault();
+          if (isLastBeat) void submitTrace(null);
+          else advanceToBeat(currentIndex + 1);
+        }
+        return;
+      }
+      if (beat.kind === "choice") {
+        let index = -1;
+        if (/^[1-6]$/.test(event.key)) {
+          index = Number(event.key) - 1;
+        } else if (/^[a-fA-F]$/.test(event.key)) {
+          index = event.key.toUpperCase().charCodeAt(0) - 65;
+        }
+        if (index >= 0 && index < choiceOptionCount) {
+          event.preventDefault();
+          handleChoicePick(index);
+        }
+        return;
+      }
+      if (beat.kind === "spot_flaw" && /^[1-9]$/.test(event.key)) {
+        const index = Number(event.key) - 1;
+        if (index >= 0 && index < flawStepCount) {
+          event.preventDefault();
+          handleFlawPick(index);
+        }
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

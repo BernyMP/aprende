@@ -1,6 +1,7 @@
 import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
 import type { LearningProposition } from "@aprende/contracts";
 import { Link } from "@tanstack/react-router";
+import { ZapIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { usePrimaryEnvironmentId } from "~/state/environments";
@@ -9,6 +10,7 @@ import { cn } from "~/lib/utils";
 
 import { Button } from "../ui/button";
 import { SHEET_CLASS } from "./Folio";
+import { InstantSprintDialog } from "./InstantSprintDialog";
 import {
   frontierReviewLabel,
   ideasToReview,
@@ -30,7 +32,8 @@ export function TodaysStudy(props: {
 }) {
   const environmentId = usePrimaryEnvironmentId();
   const study = useStudyToday(environmentId);
-  if (study === null) return null;
+  const [sprintTarget, setSprintTarget] = useState<EnvironmentProject | null>(null);
+  if (study === null || environmentId === null) return null;
   const today = todaysStudy(
     study,
     props.notebooks.filter((notebook) => notebook.environmentId === environmentId),
@@ -57,14 +60,25 @@ export function TodaysStudy(props: {
             : `${reviewDueLabel(row.due)} · about ${reviewMinutes(row.due, study.secondsPerIdea)} min`;
           return (
             <StudyRow key={row.notebook.id} name={row.notebook.title} detail={detail}>
-              <ReviewButton
-                project={row.notebook}
-                batch={row.frontier}
-                size="xs"
-                aria-label={`Review ${row.notebook.title}`}
-              >
-                Review
-              </ReviewButton>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  aria-label={`Quick sprint ${row.notebook.title}`}
+                  onClick={() => setSprintTarget(row.notebook)}
+                >
+                  <ZapIcon aria-hidden />
+                  Sprint
+                </Button>
+                <ReviewButton
+                  project={row.notebook}
+                  batch={row.frontier}
+                  size="xs"
+                  aria-label={`Review ${row.notebook.title}`}
+                >
+                  Review
+                </ReviewButton>
+              </div>
             </StudyRow>
           );
         })}
@@ -81,6 +95,16 @@ export function TodaysStudy(props: {
           </StudyRow>
         ) : null}
       </ul>
+      <InstantSprintDialog
+        open={sprintTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setSprintTarget(null);
+        }}
+        environmentId={environmentId}
+        projectId={sprintTarget?.id}
+        project={sprintTarget ?? undefined}
+        title={sprintTarget?.title ?? "Frontier sprint"}
+      />
     </section>
   );
 }

@@ -1293,6 +1293,55 @@ export const LearningStudyToday = Schema.Struct({
 });
 export type LearningStudyToday = typeof LearningStudyToday.Type;
 
+export const LearningSprintGrade = Schema.Literals(["missed", "shaky", "solid", "instant"]);
+export type LearningSprintGrade = typeof LearningSprintGrade.Type;
+
+export const LearningSprintCard = Schema.Struct({
+  propositionId: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  statement: TrimmedNonEmptyString,
+  retrievability: Schema.Number,
+  coversCount: Schema.Int,
+  coversNames: Schema.Array(TrimmedNonEmptyString),
+  fragilePremiseNames: Schema.Array(TrimmedNonEmptyString),
+});
+export type LearningSprintCard = typeof LearningSprintCard.Type;
+
+export const LearningBuildSprintInput = Schema.Struct({
+  projectId: Schema.optional(ProjectId),
+  propositionIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }))),
+});
+export type LearningBuildSprintInput = typeof LearningBuildSprintInput.Type;
+
+export const LearningSprint = Schema.Struct({
+  cards: Schema.Array(LearningSprintCard),
+  totalDue: Schema.Int,
+  frontierCount: Schema.Int,
+  coveredByFrontier: Schema.Int,
+});
+export type LearningSprint = typeof LearningSprint.Type;
+
+export const LearningGradeSprintCardInput = Schema.Struct({
+  propositionId: TrimmedNonEmptyString,
+  grade: LearningSprintGrade,
+});
+export type LearningGradeSprintCardInput = typeof LearningGradeSprintCardInput.Type;
+
+export const LearningSprintRefreshedPremise = Schema.Struct({
+  propositionId: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  credit: Schema.Number,
+});
+export type LearningSprintRefreshedPremise = typeof LearningSprintRefreshedPremise.Type;
+
+export const LearningGradeSprintCardResult = Schema.Struct({
+  propositionId: TrimmedNonEmptyString,
+  nextDueAt: IsoDateTime,
+  refreshedPremises: Schema.Array(LearningSprintRefreshedPremise),
+});
+export type LearningGradeSprintCardResult = typeof LearningGradeSprintCardResult.Type;
+
 const LEARNING_MAX_SNOOZE_DAYS = 365;
 
 export const LearningSnoozeReviewInput = Schema.Struct({

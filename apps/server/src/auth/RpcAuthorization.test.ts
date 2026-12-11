@@ -34,6 +34,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.learningSubmitSolution,
       WS_METHODS.learningSubmitSequence,
       WS_METHODS.learningRunCheck,
+      WS_METHODS.learningGradeSprintCard,
       WS_METHODS.learningSnoozeReview,
       WS_METHODS.learningEditProposition,
       WS_METHODS.learningDeletePropositions,
@@ -51,7 +52,11 @@ describe("RPC authorization scopes", () => {
   });
 
   it("lets a read-only connection see the learner's knowledge and what is due today", () => {
-    for (const method of [WS_METHODS.learningGetKnowledge, WS_METHODS.learningStudyToday]) {
+    for (const method of [
+      WS_METHODS.learningGetKnowledge,
+      WS_METHODS.learningStudyToday,
+      WS_METHODS.learningBuildSprint,
+    ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
     }
   });

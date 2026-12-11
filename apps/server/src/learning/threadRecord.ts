@@ -354,6 +354,45 @@ export const makeThreadRecord = Effect.gen(function* () {
 
   // A card and the tutor's copy of the learner's work name each target as the idea reads now:
   // renamed, or merged into another, and two targets merged into one as one.
+  const resolveTargetBatch = Effect.fn("LearningService.resolveTargetBatch")(function* (
+    ids: ReadonlyArray<string>,
+  ) {
+    const lifecycle = yield* loadLifecycle();
+    const names = new Map(
+      (yield* sql<{ proposition_id: string; name: string }>`
+        SELECT proposition_id, name FROM learning_propositions
+        WHERE proposition_id IN ${sql.in([...new Set(ids.map(lifecycle.canonical))])}
+      `).map((row) => [row.proposition_id, row.name]),
+    );
+    return { lifecycle, names };
+  });
+
+  const applyCurrentTargets = <
+    Problem extends { readonly targets: ReadonlyArray<LearningProblemTarget> },
+  >(
+    problems: ReadonlyArray<Problem>,
+    resolved: {
+      readonly lifecycle: ReturnType<typeof makeLifecycle>;
+      readonly names: ReadonlyMap<string, string>;
+    },
+  ): Array<Problem> =>
+    problems.map((problem) => {
+      const current = problem.targets.map((target) => {
+        if (target.propositionId === null || !resolved.lifecycle.isLive(target.propositionId))
+          return target;
+        const id = resolved.lifecycle.canonical(target.propositionId);
+        return { name: resolved.names.get(id) ?? target.name, propositionId: id };
+      });
+      return {
+        ...problem,
+        targets: [
+          ...new Map(
+            current.map((target) => [target.propositionId ?? `name:${target.name}`, target]),
+          ).values(),
+        ],
+      };
+    });
+
   const withCurrentTargets = Effect.fn("LearningService.withCurrentTargets")(function* <
     Problem extends { readonly targets: ReadonlyArray<LearningProblemTarget> },
   >(problems: ReadonlyArray<Problem>) {
@@ -367,28 +406,8 @@ export const makeThreadRecord = Effect.gen(function* () {
       ),
     ];
     if (ids.length === 0) return problems;
-    const lifecycle = yield* loadLifecycle();
-    const names = new Map(
-      (yield* sql<{ proposition_id: string; name: string }>`
-        SELECT proposition_id, name FROM learning_propositions
-        WHERE proposition_id IN ${sql.in([...new Set(ids.map(lifecycle.canonical))])}
-      `).map((row) => [row.proposition_id, row.name]),
-    );
-    return problems.map((problem) => {
-      const current = problem.targets.map((target) => {
-        if (target.propositionId === null || !lifecycle.isLive(target.propositionId)) return target;
-        const id = lifecycle.canonical(target.propositionId);
-        return { name: names.get(id) ?? target.name, propositionId: id };
-      });
-      return {
-        ...problem,
-        targets: [
-          ...new Map(
-            current.map((target) => [target.propositionId ?? `name:${target.name}`, target]),
-          ).values(),
-        ],
-      };
-    });
+    const resolved = yield* resolveTargetBatch(ids);
+    return applyCurrentTargets(problems, resolved);
   });
 
   /** The live ideas this session recorded, as they read now, in the order it first recorded them. */
@@ -446,8 +465,22 @@ export const makeThreadRecord = Effect.gen(function* () {
     const assessment =
       assessmentRows[0] === undefined ? null : decodeAssessment(assessmentRows[0].assessment_json);
     const questions = questionRows.map(questionView);
-    const problems = yield* withCurrentTargets(problemRows.map(problemView));
-    const sequences = yield* withCurrentTargets(sequenceRows.map(sequenceView));
+    const rawProblems = problemRows.map(problemView);
+    const rawSequences = sequenceRows.map(sequenceView);
+    const targetIds = [
+      ...new Set(
+        [...rawProblems, ...rawSequences].flatMap((item) =>
+          item.targets.flatMap((target) =>
+            target.propositionId === null ? [] : [target.propositionId],
+          ),
+        ),
+      ),
+    ];
+    const resolvedTargets = targetIds.length === 0 ? null : yield* resolveTargetBatch(targetIds);
+    const problems =
+      resolvedTargets === null ? rawProblems : applyCurrentTargets(rawProblems, resolvedTargets);
+    const sequences =
+      resolvedTargets === null ? rawSequences : applyCurrentTargets(rawSequences, resolvedTargets);
     const fieldGuide = guideRows[0] === undefined ? null : fieldGuideView(guideRows[0]);
     const currentNodeId =
       [...questions, ...problems, ...sequences]

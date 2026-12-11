@@ -3766,3 +3766,62 @@ it.effect(
       }).pipe(Effect.provide(makeLayer(sent)));
     }),
 );
+
+it.effect(
+  "buildSprint compresses due ideas to frontier cards and gradeSprintCard updates FSRS + FIRe premises at 0ms",
+  () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+      yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        const recorded = yield* learning.recordGraph(threadId, {
+          propositions: [
+            { key: "p1", name: "Base rule", statement: "Base rule holds." },
+            { key: "p2", name: "Middle step", statement: "Middle step follows from base." },
+            { key: "p3", name: "Top theorem", statement: "Top theorem follows from middle." },
+          ],
+          chains: [
+            { premises: ["p1"], conclusion: "p2" },
+            { premises: ["p2"], conclusion: "p3" },
+          ],
+        });
+        const idOf = (key: string) => recorded.propositions.find((p) => p.key === key)!.id;
+        const p1 = idOf("p1");
+        const p2 = idOf("p2");
+        const p3 = idOf("p3");
+
+        yield* TestClock.adjust("2 days");
+
+        const sprint = yield* learning.buildSprint({});
+        assert.equal(sprint.totalDue, 3);
+        assert.equal(sprint.frontierCount, 1);
+        assert.equal(sprint.coveredByFrontier, 2);
+        assert.equal(sprint.cards.length, 1);
+        assert.equal(sprint.cards[0]!.propositionId, p3);
+        assert.equal(sprint.cards[0]!.coversCount, 2);
+        assert.sameMembers([...sprint.cards[0]!.coversNames], ["Base rule", "Middle step"]);
+
+        // Grading the frontier card as "instant" refreshes both underlying premises via FIRe.
+        const graded = yield* learning.gradeSprintCard({
+          propositionId: p3,
+          grade: "instant",
+        });
+        assert.equal(graded.propositionId, p3);
+        assert.equal(graded.refreshedPremises.length, 2);
+        assert.sameMembers(
+          graded.refreshedPremises.map((p) => p.propositionId),
+          [p1, p2],
+        );
+
+        const afterSprint = yield* learning.buildSprint({});
+        assert.isFalse(afterSprint.cards.some((c) => c.propositionId === p3));
+
+        // Grading a targeted proposition as "missed" records a lapse without FIRe credit.
+        const missed = yield* learning.gradeSprintCard({
+          propositionId: p1,
+          grade: "missed",
+        });
+        assert.equal(missed.refreshedPremises.length, 0);
+      }).pipe(Effect.provide(makeLayer(sent)));
+    }),
+);

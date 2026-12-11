@@ -28,6 +28,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.learningTerminalClose]: AuthTerminalOperateScope,
   [WS_METHODS.learningSetTutorPrompt]: AuthSettingsWriteScope,
   [WS_METHODS.learningSetProfile]: AuthSettingsWriteScope,
+  [WS_METHODS.learningGradeSprintCard]: AuthOrchestrationOperateScope,
   [WS_METHODS.learningSnoozeReview]: AuthOrchestrationOperateScope,
   [WS_METHODS.learningEditProposition]: AuthOrchestrationOperateScope,
   [WS_METHODS.learningDeletePropositions]: AuthOrchestrationOperateScope,

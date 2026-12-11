@@ -95,8 +95,13 @@ whole answer. Erase everything on it to answer without it.
 Three other practice cards shape themselves to what you are practicing:
 
 - **Compiled sequences** run 2 to 8 quick beats locally with zero waiting between beats (choices,
-  ordering steps, spotting a flaw, faded blanks, and quick predictions). You can pause on any beat
-  to ask the tutor a question, and two misses in a row offer an immediate repair pause.
+  ordering steps, spotting a flaw, faded blanks, and quick predictions). Pick with `1`–`6` or
+  `A`–`F`, press `Enter` to advance, or pause on any beat to ask the tutor; two misses in a row
+  offer an immediate repair pause.
+- **Quick sprint** refreshes due FIRe frontier ideas locally at 0ms without starting a tutor turn
+  (`Space`/`Enter` to reveal, `1`–`4` to grade, automatic FIRe boosts to underlying premises, and
+  one-click **Repair with tutor** for any missed idea). Start one from **Keep sharp** on Home or
+  from the review bar in **Knowledge**.
 - **Interactive labs** put a live simulation inside the card (such as sliders, draggable points or
   steppable traces). As you manipulate it, the card shows your current state and any built-in checks;
   **Submit** sends that configuration to the tutor, and **Reset** restores the starting state.

@@ -1454,6 +1454,15 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    buildLearningSprint: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:learning:build-sprint",
+      tag: WS_METHODS.learningBuildSprint,
+    }),
+    gradeLearningSprintCard: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:learning:grade-sprint-card",
+      tag: WS_METHODS.learningGradeSprintCard,
+      onSuccess: rereadKnowledge,
+    }),
     snoozeReview: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:learning:snooze-review",
       tag: WS_METHODS.learningSnoozeReview,

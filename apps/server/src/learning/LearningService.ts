@@ -24,6 +24,10 @@ import {
   predictedPlanNodes,
   type LearningAnswerInput,
   type LearningAnswerResult,
+  type LearningBuildSprintInput,
+  type LearningGradeSprintCardInput,
+  type LearningGradeSprintCardResult,
+  type LearningSprint,
   type LearnerProfilePatch,
   type LearnerProfile,
   type LearningChain,
@@ -150,6 +154,7 @@ import {
   canonicalChains,
   decodeMergeSnapshot,
   encodeMergeSnapshot,
+  makeLifecycle,
   mergedBefore,
   mergeReviews,
   type Lifecycle,
@@ -350,6 +355,14 @@ export class LearningService extends Context.Service<
     readonly getKnowledge: () => Effect.Effect<LearningKnowledgeView, LearningError>;
     /** What is due in each notebook, the learner's pace and recent study days; writes nothing. */
     readonly studyToday: () => Effect.Effect<LearningStudyToday, LearningError>;
+    /** Builds an instant 0ms FIRe-compressed review sprint directly from SQLite. */
+    readonly buildSprint: (
+      input: LearningBuildSprintInput,
+    ) => Effect.Effect<LearningSprint, LearningError>;
+    /** Grades one card in an instant review sprint, updating FSRS and FIRe premises immediately. */
+    readonly gradeSprintCard: (
+      input: LearningGradeSprintCardInput,
+    ) => Effect.Effect<LearningGradeSprintCardResult, LearningError>;
     /** Propositions due for spaced review, the least retained first, scoped as `searchGraph` is. */
     readonly dueForReview: (
       threadId: ThreadId,
@@ -650,6 +663,13 @@ export const layer = Layer.effect(
     const dbError = (message: string) => (cause: unknown) => fail(message, cause);
     const changed = (threadId: ThreadId) => PubSub.publish(changes, threadId);
     const profileLock = yield* Semaphore.make(1);
+    let cachedProfile: LearnerProfile | null = null;
+    const readProfileCached = Effect.fn("LearningService.readProfileCached")(function* () {
+      if (cachedProfile !== null) return cachedProfile;
+      const profile = yield* readLearnerProfile(promptLocation);
+      cachedProfile = profile;
+      return profile;
+    });
     const goalLock = yield* Semaphore.make(1);
     // The server runs on the learner's machine, so its zone is the learner's day. A browser on
     // another machine in another zone counts days in its own zone, so near midnight its exam
@@ -747,7 +767,7 @@ export const layer = Layer.effect(
               LEFT JOIN learning_reviews r ON r.proposition_id = p.proposition_id
               WHERE p.proposition_id IN ${sql.in(propositionIds)}
             `;
-      const cadence = (yield* readLearnerProfile(promptLocation)).returnCadence;
+      const cadence = (yield* readProfileCached()).returnCadence;
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       const examSoon = yield* examSoonPropositions(nowMs);
       const dueAtMs = (input: {
@@ -1175,6 +1195,84 @@ export const layer = Layer.effect(
         .toSorted((left, right) => right.view.createdAt.localeCompare(left.view.createdAt));
     });
 
+    interface LivePropReviewRow extends PropositionRow, ReviewJoinRow {}
+
+    /**
+     * Reads all live propositions together with their review rows and sources in one pass, so
+     * `getKnowledge`, `studyToday`, and `buildSprint` scan `learning_propositions` once instead
+     * of three times.
+     */
+    const readGraphWithReviews = Effect.fn("LearningService.readGraphWithReviews")(function* (
+      lifecycle: Lifecycle,
+      options?: { readonly saveMigrated?: boolean },
+    ) {
+      const joinedRows = yield* sql<LivePropReviewRow>`
+        SELECT p.proposition_id, p.name, p.statement, p.created_at, ${reviewColumns}
+        FROM learning_propositions p
+        LEFT JOIN learning_reviews r ON r.proposition_id = p.proposition_id
+        WHERE p.merged_into IS NULL AND p.deleted_at IS NULL
+      `;
+      const sources = yield* sql<SourceRow>`
+        SELECT s.proposition_id, s.thread_id, COALESCE(t.project_id, s.project_id) AS project_id
+        FROM learning_proposition_sources s
+        LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id
+        ORDER BY s.created_at
+      `;
+      const byProposition = Map.groupBy(sources, (source) =>
+        lifecycle.canonical(source.proposition_id),
+      );
+      const cadence = (yield* readProfileCached()).returnCadence;
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const examSoon = yield* examSoonPropositions(nowMs);
+      const graph = [];
+      const reviews = [];
+      for (const joined of joinedRows) {
+        const own = [
+          ...new Map(
+            (byProposition.get(joined.proposition_id) ?? []).map((source) => [
+              source.thread_id,
+              source,
+            ]),
+          ).values(),
+        ];
+        const createdAt = lifecycle.createdAt(joined.proposition_id, joined.created_at);
+        graph.push({
+          view: propositionView({ ...joined, created_at: createdAt }, own),
+          notebookIds: own.map((source) => source.project_id),
+        });
+        const stored = reviewRow(joined);
+        const migrated = migrateLeitner(stored, cadence);
+        if (migrated !== null && options?.saveMigrated !== false)
+          yield* sql`
+            UPDATE learning_reviews
+            SET stability = ${migrated.stability}, difficulty = ${migrated.difficulty}, reps = ${migrated.reps}
+            WHERE proposition_id = ${joined.proposition_id} AND stability IS NULL
+          `.pipe(Effect.ignore({ log: true, message: "Could not save a migrated review." }));
+        const row = migrated ?? stored;
+        const soon = lifecycle
+          .members(joined.proposition_id)
+          .some((member) => examSoon.has(member));
+        reviews.push({
+          row,
+          hasRow: joined.box !== null,
+          createdAt,
+          examSoon: soon,
+          retention: desiredRetention(cadence, soon),
+          view: reviewView({
+            propositionId: joined.proposition_id,
+            createdAt,
+            row,
+            cadence,
+            examSoon: soon,
+            nowMs,
+            zone,
+          }),
+        });
+      }
+      graph.sort((left, right) => right.view.createdAt.localeCompare(left.view.createdAt));
+      return { cadence, nowMs, graph, reviews };
+    });
+
     /**
      * Of these notebook ids, the ones that exist: not deleted and not the quick-question project.
      * With `listedOnHome`, not archived either, as Home lists notebooks.
@@ -1183,19 +1281,24 @@ export const layer = Layer.effect(
       notebookIds: ReadonlyArray<string | null>,
       options?: { readonly listedOnHome?: boolean },
     ) {
-      const live = new Set<string>();
-      for (const id of new Set(notebookIds)) {
-        if (id === null) continue;
-        const project = ProjectId.make(id);
-        const found = yield* projects.getById(project);
-        if (
-          Option.isSome(found) &&
-          !(options?.listedOnHome === true && found.value.archivedAt != null) &&
-          !(yield* managedFolders.isScratchProject(project))
-        )
-          live.add(id);
-      }
-      return live;
+      const uniqueIds = [...new Set(notebookIds.filter((id): id is string => id !== null))];
+      const checks = yield* Effect.forEach(
+        uniqueIds,
+        (id) =>
+          Effect.gen(function* () {
+            const project = ProjectId.make(id);
+            const found = yield* projects.getById(project);
+            if (
+              Option.isNone(found) ||
+              (options?.listedOnHome === true && found.value.archivedAt != null) ||
+              (yield* managedFolders.isScratchProject(project))
+            )
+              return null;
+            return id;
+          }),
+        { concurrency: "unbounded" },
+      );
+      return new Set(checks.filter((id): id is string => id !== null));
     });
 
     const notebookScope = Effect.fn("LearningService.notebookScope")(function* (
@@ -3095,24 +3198,33 @@ export const layer = Layer.effect(
       "LearningService.getKnowledge",
     )(
       function* () {
-        const lifecycle = yield* loadLifecycle();
-        const propositions = (yield* readGraph(lifecycle)).map((entry) => entry.view);
-        const chains = canonicalChains(
-          (yield* sql<ChainRow>`SELECT * FROM learning_chains ORDER BY created_at`).map(chainView),
-          lifecycle,
-        );
         const retired = yield* sql<{
           proposition_id: string;
           name: string;
           statement: string;
+          created_at: string;
           deleted_at: string | null;
           merged_into: string | null;
           merge_snapshot_json: string | null;
         }>`
-          SELECT proposition_id, name, statement, deleted_at, merged_into, merge_snapshot_json
+          SELECT proposition_id, name, statement, created_at, deleted_at, merged_into, merge_snapshot_json
           FROM learning_propositions
           WHERE deleted_at IS NOT NULL OR merged_into IS NOT NULL
         `;
+        const lifecycle = makeLifecycle(
+          retired.map((row) => ({
+            id: row.proposition_id,
+            createdAt: row.created_at,
+            deletedAt: row.deleted_at,
+            mergedInto: row.merged_into,
+          })),
+        );
+        const { nowMs, graph, reviews: reviewEntries } = yield* readGraphWithReviews(lifecycle);
+        const propositions = graph.map((entry) => entry.view);
+        const chains = canonicalChains(
+          (yield* sql<ChainRow>`SELECT * FROM learning_chains ORDER BY created_at`).map(chainView),
+          lifecycle,
+        );
         const sessions = yield* sql<SessionRow>`
           SELECT thread_id, project_id, title, created_at FROM orchestration_v2_projection_threads
           WHERE deleted_at IS NULL AND thread_id IN (
@@ -3120,7 +3232,6 @@ export const layer = Layer.effect(
             UNION SELECT thread_id FROM learning_chains
           )
         `;
-        const { nowMs, reviews: reviewEntries } = yield* reviewsOf(null, lifecycle);
         const freshnessById = new Map(
           reviewEntries.map(({ row, view, retention }) => [
             view.propositionId,
@@ -3200,8 +3311,12 @@ export const layer = Layer.effect(
     )(
       function* () {
         const lifecycle = yield* loadLifecycle();
-        const { nowMs, reviews } = yield* reviewsOf(null, lifecycle, { saveMigrated: false });
-        const graph = new Map((yield* readGraph(lifecycle)).map((entry) => [entry.view.id, entry]));
+        const {
+          nowMs,
+          graph: graphEntries,
+          reviews,
+        } = yield* readGraphWithReviews(lifecycle, { saveMigrated: false });
+        const graph = new Map(graphEntries.map((entry) => [entry.view.id, entry]));
         const due = reviews
           .map(({ view }) => view)
           .filter((view) => view.due)
@@ -3306,6 +3421,200 @@ export const layer = Layer.effect(
       },
       Effect.mapError(dbError("Could not read today's study.")),
     );
+
+    const buildSprint: LearningService["Service"]["buildSprint"] = Effect.fn(
+      "LearningService.buildSprint",
+    )(
+      function* (input) {
+        const lifecycle = yield* loadLifecycle();
+        const {
+          nowMs,
+          graph: graphEntries,
+          reviews: reviewEntries,
+        } = yield* readGraphWithReviews(lifecycle, { saveMigrated: false });
+        const chains = canonicalChains(
+          (yield* sql<ChainRow>`SELECT * FROM learning_chains ORDER BY created_at`).map(chainView),
+          lifecycle,
+        );
+        const entryById = new Map(graphEntries.map((entry) => [entry.view.id, entry]));
+        const reviewById = new Map(reviewEntries.map((entry) => [entry.view.propositionId, entry]));
+        const freshnessById = new Map(
+          reviewEntries.map(({ row, view, retention }) => [
+            view.propositionId,
+            reviewFreshness({ row, view, retention, nowMs }),
+          ]),
+        );
+        const fragileById = fragilePremisesByProposition(chains, freshnessById);
+
+        let candidateIds: Array<string>;
+        if (input.propositionIds !== undefined && input.propositionIds.length > 0) {
+          const requested = [
+            ...new Set(
+              input.propositionIds
+                .map(lifecycle.canonical)
+                .filter((id) => entryById.has(id) && reviewById.has(id)),
+            ),
+          ];
+          candidateIds = requested.toSorted((left, right) =>
+            byLeastRetained(reviewById.get(left)!.view, reviewById.get(right)!.view),
+          );
+        } else {
+          candidateIds = reviewEntries
+            .map(({ view }) => view)
+            .filter((view) => {
+              if (!view.due) return false;
+              const entry = entryById.get(view.propositionId);
+              if (entry === undefined) return false;
+              if (input.projectId !== undefined) return entry.notebookIds.includes(input.projectId);
+              return true;
+            })
+            .toSorted(byLeastRetained)
+            .map((view) => view.propositionId);
+        }
+
+        const compressed = compressDueFrontier(candidateIds, chains);
+        const limit = input.limit ?? LEARNING_REVIEW_BATCH_SIZE;
+        const cards = compressed.frontier.slice(0, limit).flatMap((entry) => {
+          const graphEntry = entryById.get(entry.propositionId);
+          const reviewEntry = reviewById.get(entry.propositionId);
+          if (graphEntry === undefined || reviewEntry === undefined) return [];
+          const coversNames = entry.covers.flatMap((id) => {
+            const covered = entryById.get(id);
+            return covered === undefined ? [] : [covered.view.name];
+          });
+          const fragilePremiseNames = (fragileById.get(entry.propositionId) ?? []).flatMap((id) => {
+            const premise = entryById.get(id);
+            return premise === undefined ? [] : [premise.view.name];
+          });
+          return [
+            {
+              propositionId: graphEntry.view.id,
+              name: graphEntry.view.name,
+              statement: graphEntry.view.statement,
+              retrievability: reviewEntry.view.retrievability,
+              coversCount: entry.covers.length,
+              coversNames,
+              fragilePremiseNames,
+            },
+          ];
+        });
+        return {
+          cards,
+          totalDue: candidateIds.length,
+          frontierCount: compressed.frontier.length,
+          coveredByFrontier: compressed.coveredCount,
+        };
+      },
+      Effect.mapError(dbError("Could not build the review sprint.")),
+    );
+
+    const gradeSprintCard: LearningService["Service"]["gradeSprintCard"] = Effect.fn(
+      "LearningService.gradeSprintCard",
+    )(function* (input) {
+      const lifecycle = yield* loadLifecycle().pipe(
+        Effect.mapError(dbError("Could not read proposition lifecycle.")),
+      );
+      const canonicalId = lifecycle.canonical(input.propositionId);
+      const now = yield* nowIso;
+      const nowMs = Date.parse(now);
+      const graded = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* ideasIn([canonicalId], "live");
+            const { cadence, reviews } = yield* reviewsOf([canonicalId], lifecycle);
+            const target = reviews[0];
+            if (target === undefined) return yield* fail("That idea no longer exists.");
+            const outcome: LearningProblemOutcome =
+              input.grade === "missed" ? "missed" : input.grade === "shaky" ? "partial" : "solved";
+            const hintsUsed = input.grade === "shaky" ? 1 : 0;
+            const computed = nextReview({
+              row: target.row,
+              createdAt: target.createdAt,
+              due: target.view.due,
+              outcome,
+              hintsUsed,
+              isRetest: false,
+              recognition: false,
+              targetCount: 1,
+              cadence,
+              now,
+            });
+            const nextRow =
+              computed !== null && input.grade === "instant" && computed.stability !== null
+                ? { ...computed, stability: computed.stability * 1.25 }
+                : computed;
+            if (nextRow !== null) yield* saveReview(canonicalId, nextRow);
+
+            const refreshedPremises: Array<{
+              readonly propositionId: string;
+              readonly name: string;
+              readonly credit: number;
+            }> = [];
+            if (input.grade === "solid" || input.grade === "instant") {
+              const chains = canonicalChains(
+                (yield* sql<ChainRow>`SELECT * FROM learning_chains ORDER BY created_at`).map(
+                  chainView,
+                ),
+                lifecycle,
+              );
+              const credits = implicitCreditTargets([canonicalId], chains);
+              if (credits.length > 0) {
+                const creditById = new Map(
+                  credits.map((entry) => [entry.propositionId, entry.weight]),
+                );
+                const ancestorIds = credits.map((entry) => entry.propositionId);
+                const ancestors = yield* reviewsOf(ancestorIds, lifecycle);
+                const nameRows = yield* sql<{ proposition_id: string; name: string }>`
+                  SELECT proposition_id, name FROM learning_propositions
+                  WHERE proposition_id IN ${sql.in(ancestorIds)}
+                `;
+                const nameById = new Map(nameRows.map((row) => [row.proposition_id, row.name]));
+                for (const { row: current, createdAt, view: anc } of ancestors.reviews) {
+                  const weight = creditById.get(anc.propositionId);
+                  if (weight === undefined) continue;
+                  const boosted = applyImplicitReview({
+                    row: current,
+                    createdAt,
+                    weight,
+                    cadence,
+                    now,
+                  });
+                  if (boosted !== null) {
+                    yield* saveReview(anc.propositionId, boosted);
+                    refreshedPremises.push({
+                      propositionId: anc.propositionId,
+                      name: nameById.get(anc.propositionId) ?? anc.propositionId,
+                      credit: weight,
+                    });
+                  }
+                }
+              }
+            }
+            const effectiveRow = nextRow ?? target.row;
+            const nextView = reviewView({
+              propositionId: canonicalId,
+              createdAt: target.createdAt,
+              row: effectiveRow,
+              cadence,
+              examSoon: target.examSoon,
+              nowMs,
+              zone,
+            });
+            return { nextDueAt: nextView.dueAt, refreshedPremises };
+          }),
+        )
+        .pipe(Effect.mapError(keepRefusal("Could not save the sprint grade.")));
+
+      yield* ideasChanged([
+        canonicalId,
+        ...graded.refreshedPremises.map((entry) => entry.propositionId),
+      ]);
+      return {
+        propositionId: canonicalId,
+        nextDueAt: graded.nextDueAt,
+        refreshedPremises: graded.refreshedPremises,
+      };
+    });
 
     const dueForReview: LearningService["Service"]["dueForReview"] = Effect.fn(
       "LearningService.dueForReview",
@@ -3639,8 +3948,7 @@ export const layer = Layer.effect(
       yield* ideasChanged([input.id, survivorId]);
     });
 
-    const getProfile: LearningService["Service"]["getProfile"] = () =>
-      readLearnerProfile(promptLocation);
+    const getProfile: LearningService["Service"]["getProfile"] = () => readProfileCached();
 
     const updateProfile: LearningService["Service"]["updateProfile"] = (patch) =>
       Object.values(patch).every((value) => value === undefined)
@@ -3650,6 +3958,7 @@ export const layer = Layer.effect(
             Effect.gen(function* () {
               const next = applyProfilePatch(yield* readLearnerProfile(promptLocation), patch);
               yield* writeLearnerProfile(promptLocation, next);
+              cachedProfile = next;
               return next;
             }),
           ).pipe(Effect.mapError(dbError("Could not save your preferences.")));
@@ -3676,6 +3985,8 @@ export const layer = Layer.effect(
       setTutorPrompt,
       getKnowledge,
       studyToday,
+      buildSprint,
+      gradeSprintCard,
       dueForReview,
       snoozeReview,
       editProposition,

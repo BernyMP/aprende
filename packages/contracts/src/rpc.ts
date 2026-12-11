@@ -154,8 +154,12 @@ import {
 import {
   LearningAnswerInput,
   LearningAnswerResult,
+  LearningBuildSprintInput,
   LearningError,
+  LearningGradeSprintCardInput,
+  LearningGradeSprintCardResult,
   LearningKnowledgeView,
+  LearningSprint,
   LearningStudyToday,
   LearningProblemResult,
   LearningRevealHintInput,
@@ -264,6 +268,8 @@ export const WS_METHODS = {
   learningSetTutorPrompt: "learning.setTutorPrompt",
   learningGetKnowledge: "learning.getKnowledge",
   learningStudyToday: "learning.studyToday",
+  learningBuildSprint: "learning.buildSprint",
+  learningGradeSprintCard: "learning.gradeSprintCard",
   learningSnoozeReview: "learning.snoozeReview",
   learningEditProposition: "learning.editProposition",
   learningDeletePropositions: "learning.deletePropositions",
@@ -841,6 +847,18 @@ const WsLearningStudyTodayRpc = Rpc.make(WS_METHODS.learningStudyToday, {
   error: LearningRpcError,
 });
 
+const WsLearningBuildSprintRpc = Rpc.make(WS_METHODS.learningBuildSprint, {
+  payload: LearningBuildSprintInput,
+  success: LearningSprint,
+  error: LearningRpcError,
+});
+
+const WsLearningGradeSprintCardRpc = Rpc.make(WS_METHODS.learningGradeSprintCard, {
+  payload: LearningGradeSprintCardInput,
+  success: LearningGradeSprintCardResult,
+  error: LearningRpcError,
+});
+
 const WsLearningSnoozeReviewRpc = Rpc.make(WS_METHODS.learningSnoozeReview, {
   payload: LearningSnoozeReviewInput,
   error: LearningRpcError,
@@ -977,6 +995,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsLearningSetTutorPromptRpc,
   WsLearningGetKnowledgeRpc,
   WsLearningStudyTodayRpc,
+  WsLearningBuildSprintRpc,
+  WsLearningGradeSprintCardRpc,
   WsLearningSnoozeReviewRpc,
   WsLearningEditPropositionRpc,
   WsLearningDeletePropositionsRpc,

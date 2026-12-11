@@ -17,6 +17,7 @@ import {
   ListIcon,
   NetworkIcon,
   SparklesIcon,
+  ZapIcon,
 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -60,6 +61,7 @@ import {
   taughtInSubject,
   type PracticeKind,
 } from "./knowledge.logic";
+import { InstantSprintDialog } from "./InstantSprintDialog";
 import { KnowledgeAtlas } from "./KnowledgeAtlas";
 import { reportNotebookResult } from "./useNotebook";
 import { usePracticeSession } from "./usePracticeSession";
@@ -487,6 +489,7 @@ export function KnowledgeList(props: {
       ) : reviewBatch.length > 0 ? (
         <PracticeBar
           kind="review"
+          environmentId={props.environmentId}
           label={reviewBarLabel}
           selection={reviewBatch}
           projects={projects}
@@ -932,6 +935,7 @@ function ReviewStatus(props: {
 
 function PracticeBar(props: {
   readonly kind: PracticeKind;
+  readonly environmentId?: EnvironmentId;
   readonly label: string;
   readonly selection: ReadonlyArray<LearningProposition>;
   readonly projects: ReadonlyArray<EnvironmentProject>;
@@ -941,6 +945,7 @@ function PracticeBar(props: {
 }) {
   const [chosenProjectId, setProjectId] = useState<ProjectId | null>(null);
   const [starting, setStarting] = useState(false);
+  const [sprintOpen, setSprintOpen] = useState(false);
   const startPractice = usePracticeSession();
   const project =
     props.projects.find((candidate) => candidate.id === chosenProjectId) ??
@@ -977,6 +982,27 @@ function PracticeBar(props: {
             ))}
           </SelectPopup>
         </Select>
+      ) : null}
+      {props.kind === "review" && props.environmentId !== undefined ? (
+        <>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={starting}
+            onClick={() => setSprintOpen(true)}
+          >
+            <ZapIcon aria-hidden />
+            Quick sprint
+          </Button>
+          <InstantSprintDialog
+            open={sprintOpen}
+            onOpenChange={setSprintOpen}
+            environmentId={props.environmentId}
+            project={project}
+            propositionIds={props.selection.map((item) => item.id)}
+            title={project !== undefined ? `${project.title} sprint` : "Frontier sprint"}
+          />
+        </>
       ) : null}
       <Button
         size="sm"
