@@ -26,6 +26,34 @@ describe("aprende/require-disposable-render", () => {
       "});",
     ].join("\n"),
   );
+  browserTest.valid(
+    "allows router: false with its reason above or beside it",
+    [
+      'import { render } from "../test/render";',
+      'it("renders", async () => {',
+      "  await using a = await render(null, {",
+      "    // AppRoot brings its own router.",
+      "    router: false,",
+      "  });",
+      "  await using b = await render(null, { router: false }); // no routes involved",
+      "  // This route brings its own RouterProvider.",
+      "  await using c = await render(null, {",
+      "    router: false,",
+      "  });",
+      '  await using d = await render(null, { router: "/threads/1" });',
+      "});",
+    ].join("\n"),
+  );
+  browserTest.invalid(
+    "rejects router: false with no reason",
+    [
+      'import { render } from "../test/render";',
+      'it("renders", async () => {',
+      "  await using screen = await render(null, { router: false });",
+      "});",
+    ].join("\n"),
+    (output) => assert.match(output, /`router: false` needs a one-line comment/),
+  );
   browserTest.invalid("rejects react-dom/client", 'import { createRoot } from "react-dom/client";');
   browserTest.invalid("rejects act from react", 'import { act } from "react";');
   browserTest.invalid(

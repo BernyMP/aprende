@@ -8,11 +8,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
-import {
-  layer,
-  observeBackgroundActivitySubscription,
-  retainedBackgroundScopes,
-} from "./backgroundActivityReporter.ts";
+import * as BackgroundActivityReporter from "./backgroundActivityReporter.ts";
 
 describe("observeBackgroundActivitySubscription", () => {
   it.effect("retains an observed subscription until its last finalizer runs", () =>
@@ -20,7 +16,7 @@ describe("observeBackgroundActivitySubscription", () => {
       const environmentId = EnvironmentId.make("environment-observation-test");
       const scope = { type: "diagnostics" as const };
       const observe = () =>
-        observeBackgroundActivitySubscription({
+        BackgroundActivityReporter.observeBackgroundActivitySubscription({
           environmentId,
           method: WS_METHODS.subscribeResourceTelemetry,
           input: {},
@@ -28,13 +24,13 @@ describe("observeBackgroundActivitySubscription", () => {
       const releaseFirst = yield* observe();
       const releaseSecond = yield* observe();
 
-      expect(retainedBackgroundScopes(environmentId)).toEqual([scope]);
+      expect(BackgroundActivityReporter.retainedBackgroundScopes(environmentId)).toEqual([scope]);
 
       yield* releaseFirst;
-      expect(retainedBackgroundScopes(environmentId)).toEqual([scope]);
+      expect(BackgroundActivityReporter.retainedBackgroundScopes(environmentId)).toEqual([scope]);
 
       yield* releaseSecond;
-      expect(retainedBackgroundScopes(environmentId)).toEqual([]);
+      expect(BackgroundActivityReporter.retainedBackgroundScopes(environmentId)).toEqual([]);
     }),
   );
 });
@@ -73,7 +69,9 @@ describe("layer", () => {
       } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
 
       yield* Layer.build(
-        layer.pipe(Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry))),
+        BackgroundActivityReporter.layer.pipe(
+          Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+        ),
       );
       yield* TestClock.adjust("1 second");
       expect(calls).toBe(1);
@@ -98,7 +96,9 @@ describe("layer", () => {
       } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
 
       yield* Layer.build(
-        layer.pipe(Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry))),
+        BackgroundActivityReporter.layer.pipe(
+          Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+        ),
       );
       yield* TestClock.adjust("1 second");
       expect(calls).toBe(1);

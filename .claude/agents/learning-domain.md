@@ -17,5 +17,5 @@ When you answer:
 
 - Lead with the answer. Cite each rule you rely on by its date and receipt URL, and the file and line you checked.
 - For a plan or diff, say which rules it keeps and which it breaks, and what to change. If it changes tutor-facing text (the tutor prompt, tool descriptions or tool results), say which `evals/tutor-teaching` cases cover it, or that it needs a new case that fails before the change.
-- When no rule settles the question, say so plainly and name the decision the developer has to make. Once they settle it, the main conversation adds it to `rules.md` as one line: `YYYY-MM-DD: <rule>. Receipt: <PR or issue URL>`.
+- When no rule settles the question, say so plainly and name the decision the developer has to make. Once they settle it, the main conversation adds it to `rules.md`.
 - Keep it short: a few sentences or a short list.

@@ -29,7 +29,7 @@ vi.mock(import("~/state/assets"), async (original) => {
   };
 });
 vi.mock(import("~/state/session"), async (original) => {
-  const { Option } = await import("effect");
+  const Option = await import("effect/Option");
   const { PrimaryConnectionTarget } = await import("@aprende/client-runtime/connection");
   const { EnvironmentId } = await import("@aprende/contracts");
   const target = new PrimaryConnectionTarget({

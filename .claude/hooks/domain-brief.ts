@@ -6,22 +6,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-const MAX_BRIEF_LINES = 3;
-
-const globToRegExp = (glob: string): RegExp => {
-  let source = "";
-  for (let index = 0; index < glob.length; index++) {
-    const char = glob[index]!;
-    if (char === "*" && glob[index + 1] === "*") {
-      const slash = glob[index + 2] === "/";
-      source += slash ? "(?:.*/)?" : ".*";
-      index += slash ? 2 : 1;
-    } else if (char === "*") source += "[^/]*";
-    else if (char === "?") source += "[^/]";
-    else source += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-  }
-  return new RegExp(`^${source}$`);
-};
+import { contentLines, globToRegExp, MAX_BRIEF_LINES } from "../../scripts/lib/domain-agents.ts";
 
 const findRepoRoot = (filePath: string): string | null => {
   let dir = NodePath.dirname(filePath);
@@ -34,10 +19,7 @@ const findRepoRoot = (filePath: string): string | null => {
 };
 
 const readLines = (file: string): Array<string> =>
-  NodeFS.readFileSync(file, "utf8")
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "" && !line.startsWith("#"));
+  contentLines(NodeFS.readFileSync(file, "utf8")).map(({ text }) => text);
 
 // Claims the (session, domain) pair; false when an earlier edit in this session already did.
 const firstTimeThisSession = (sessionId: string, domain: string): boolean => {

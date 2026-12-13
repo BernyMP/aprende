@@ -9,4 +9,4 @@ Thanks for helping people learn hard things.
 
 - **Upstream:** aprende is a fork of [T3 Code](https://github.com/pingdotgg/t3code) (MIT, by T3 Tools Inc.). Fixes from T3 Code are ported by hand; keep its copyright notice in `LICENSE`. Credit it by name and link only, without T3 logos, branding or endpoints. Report bugs in aprende here, not to T3 Code.
 
-See [AGENTS.md](AGENTS.md) for how the codebase works and the testing rules.
+See [AGENTS.md](AGENTS.md) for how the codebase works and [Testing](docs/internals/testing.md) for the testing rules.

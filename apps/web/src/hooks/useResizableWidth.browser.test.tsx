@@ -37,7 +37,7 @@ describe("useResizableWidth", () => {
       expect(screen.container.textContent).toBe("350");
 
       await screen.unmount();
-      await using restored = await render(<Panel defaultWidth={200} />, { router: false });
+      await using restored = await render(<Panel defaultWidth={200} />, { router: false }); // the same router-free host
       expect(restored.container.textContent).toBe("350");
     } finally {
       if (previous === null) localStorage.removeItem(STORAGE_KEY);
