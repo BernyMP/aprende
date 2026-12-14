@@ -57,20 +57,22 @@ export function mapTopics(input: {
   });
 }
 
-export type MapStepState = "ahead" | "learning" | "checked" | "repair";
+/** A step's place on the mastery scale. Mastered needs spaced reviews, so a lesson stops at solid. */
+export type MapStepState = "new" | "met" | "growing" | "solid" | "repair";
 
 export const MAP_STEP_STATE_LABEL: Record<MapStepState, string> = {
-  ahead: "Ahead",
-  learning: "Started",
-  checked: "Checked",
+  new: "New",
+  met: "Met",
+  growing: "Growing",
+  solid: "Solid",
   repair: "Needs repair",
 };
 
 const STEP_STATE: Record<LearningPlanNodeMastery, MapStepState> = {
-  ahead: "ahead",
-  started: "learning",
-  answered: "checked",
-  verified: "checked",
+  ahead: "new",
+  started: "met",
+  answered: "growing",
+  verified: "solid",
   shaky: "repair",
 };
 

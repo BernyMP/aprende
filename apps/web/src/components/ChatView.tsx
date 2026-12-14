@@ -1630,6 +1630,9 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const sendAppMessageStable = useStableCallback(sendAppMessage);
+  const wrapUpLesson = useStableCallback(() => {
+    void sendAppMessage("Let's wrap up here.").catch(() => undefined);
+  });
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
 
   const threadPanelInlineOpen = useRightPanelStore((state) =>
@@ -2673,17 +2676,12 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
+              onWrapUp={isServerThread && !isWorking && !wrapUpShown ? wrapUpLesson : undefined}
             />
           </header>
         )}
 
         <div className="relative flex min-h-0 min-w-0 flex-1">
-          {isServerThread && activeThreadRef && !embedded && !isDraftHeroState ? (
-            <LessonMapRail
-              threadRef={activeThreadRef}
-              projectId={activeProject && !activeProject.isScratch ? activeProject.id : null}
-            />
-          ) : null}
           <ThreadFindCanvas
             findOptions={{
               skills: timelineSkills,
@@ -3102,6 +3100,12 @@ export default function ChatView(props: ChatViewProps) {
               </>
             )}
           </ThreadFindCanvas>
+          {isServerThread && activeThreadRef && !embedded && !isDraftHeroState ? (
+            <LessonMapRail
+              threadRef={activeThreadRef}
+              projectId={activeProject && !activeProject.isScratch ? activeProject.id : null}
+            />
+          ) : null}
         </div>
       </div>
 

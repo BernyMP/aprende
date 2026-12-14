@@ -150,13 +150,15 @@ it.each(["open", "answered"] as const)(
     await expect.element(page.getByText("What does an edge mean?")).toBeVisible();
     if (status === "answered") {
       await expect.element(composer).toHaveFocus();
-      await expect.element(composer).toHaveAttribute("aria-placeholder", "Ask anything");
+      await expect
+        .element(composer)
+        .toHaveAttribute("aria-placeholder", "Ask anything, or just say “I'm lost”");
       return;
     }
     await expect.element(page.getByRole("radio", { name: /A must come before B/ })).toHaveFocus();
     await expect
       .element(composer)
-      .toHaveAttribute("aria-placeholder", "Stuck? Ask about this question…");
+      .toHaveAttribute("aria-placeholder", "Ask anything, or just say “I'm lost”");
     // Stepped back, not shut: the learner can still ask something.
     await userEvent.click(composer);
     await userEvent.keyboard("Why?");
@@ -282,7 +284,7 @@ it("a plan arriving in a lesson shows its steps on the map rail", async () => {
   });
   // The card comes from the learning record, so the record has loaded.
   await expect.element(page.getByText("What does an edge mean?")).toBeVisible();
-  const map = page.getByRole("navigation", { name: "Map" });
+  const map = page.getByRole("navigation", { name: "Your path" });
   await expect.element(map).not.toBeInTheDocument();
 
   await pushLearning({ ...thread.learning!, plan: PLAN, currentNodeId: "edges" });

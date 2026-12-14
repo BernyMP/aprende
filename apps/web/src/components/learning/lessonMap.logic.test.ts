@@ -64,14 +64,15 @@ describe("mapSteps", () => {
       new Map([
         ["a", "verified"],
         ["b", "shaky"],
+        ["loop", "answered"],
       ]),
       "b",
     );
     expect(steps.map((step) => [step.id, step.state, step.current])).toEqual([
-      ["a", "checked", false],
+      ["a", "solid", false],
       ["b", "repair", true],
-      ["c", "ahead", false],
-      ["loop", "ahead", false],
+      ["c", "new", false],
+      ["loop", "growing", false],
     ]);
   });
 });

@@ -1,12 +1,16 @@
 import { scopedThreadKey } from "@aprende/client-runtime/environment";
+import { planNodeMastery, type LearningThreadState } from "@aprende/contracts";
 import { ArrowDownIcon, EyeIcon, EyeOffIcon, MessageCircleReplyIcon } from "lucide-react";
 import { Activity, type ReactNode, useRef, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { cn } from "~/lib/utils";
 import type { TimelineEntry } from "../../session-logic";
 import { useChatCanvas } from "../chat/ChatCanvasContext";
 import { closeThreadFind } from "../chat/threadFindStore";
 import { Button } from "../ui/button";
+import { Kicker, Tick } from "./Folio";
 import { CurrentStepContext } from "./LearningTimelineRow";
+import { MAP_STEP_STATE_LABEL, mapSteps } from "./lessonMap.logic";
 import { LessonStepContent, type StepContentProps } from "./LessonStepContent";
 import {
   currentLessonCard,
@@ -17,6 +21,7 @@ import {
 } from "./lessonStep";
 import { ProblemCard } from "./ProblemCard";
 import { QuestionCard } from "./QuestionCard";
+import { READING_TYPE } from "./readingType";
 import { SequenceStage } from "./SequenceStage";
 import { useLearningThreadQuery } from "./useLearningThread";
 
@@ -251,12 +256,13 @@ export function LessonStudioStage({
         <Activity key={stepKey} mode={panel === "active" ? "visible" : "hidden"}>
           {scroller(
             <>
+              {state ? <StepHeading state={state} /> : null}
               {framed &&
                 step?.content.map((entry) => (
                   <div
                     key={entry.id}
                     ref={entry.id === step.replyId ? reply : undefined}
-                    className="min-w-0 scroll-mt-6"
+                    className={cn("min-w-0 scroll-mt-6", READING_TYPE)}
                   >
                     <LessonStepContent entry={entry} {...content} />
                   </div>
@@ -312,5 +318,31 @@ export function LessonStudioStage({
         </CurrentStepContext>
       ) : null}
     </>
+  );
+}
+
+/** Names the step on the path the card belongs to, after the step just made solid. */
+function StepHeading(props: { readonly state: LearningThreadState }) {
+  const { plan, questions, problems, currentNodeId } = props.state;
+  if (plan === null) return null;
+  const steps = mapSteps(plan, planNodeMastery(questions, problems), currentNodeId);
+  const here = steps.findIndex((step) => step.current);
+  if (here < 0) return null;
+  const before = steps[here - 1];
+  return (
+    <div className="flex flex-col items-start gap-4">
+      {before && (before.state === "solid" || before.state === "growing") ? (
+        <p className="flex items-center gap-2 rounded-xl bg-correct/10 px-3 py-2 font-medium text-correct text-sm">
+          <Tick />
+          Step {here} · {before.title}
+          <span className="font-normal text-muted-foreground">
+            {MAP_STEP_STATE_LABEL[before.state]}.
+          </span>
+        </p>
+      ) : null}
+      <Kicker className="text-logo">
+        Step {here + 1} · {steps[here]!.title}
+      </Kicker>
+    </div>
   );
 }

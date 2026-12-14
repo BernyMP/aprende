@@ -126,14 +126,14 @@ export function LearningTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
 }
 
 // The map rail shows the steps; the row keeps the path's status line where it changed.
-/** History records that the path was drawn; the map rail is the one place that tracks progress. */
+/** History records that the path was laid out; Your path is the one place that tracks progress. */
 function PlanRow(props: { readonly state: LearningThreadState }) {
   const steps = props.state.plan?.nodes.length ?? 0;
   if (steps === 0) return null;
   return (
     <p className="px-1 py-2 text-muted-foreground text-sm">
-      Your tutor mapped {steps} {steps === 1 ? "step" : "steps"} to your goal. Follow them on the
-      map.
+      Your tutor laid out {steps} {steps === 1 ? "step" : "steps"} to your goal, shown under Your
+      path.
     </p>
   );
 }

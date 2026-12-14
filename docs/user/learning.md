@@ -23,10 +23,11 @@ A session starts with what you want to understand. Type your goal in the compose
    already know the ground, steps start with a problem for you to try.
 
 A session shows one thing to do: the **Current step**, with the tutor's words for it above. Earlier
-turns are under **History**. The **Map** runs down the left: your notebook's topics in order, the
-one you are on opened to its steps. On a narrow window it folds into a map button. Ask anything in the composer at the
-bottom; the step waits for you. The mic button there lets you speak your thinking out loud using
-your browser's speech recognition.
+turns are under **History**. The top bar shows which step of your path you are on, and **Wrap up**
+asks the tutor to close the session where you are. **Your path** runs down the right: your goal,
+this lesson's steps from new to solid, and your notebook's topics. On a narrow window it folds into
+a button. Ask anything in the composer at the bottom; the step waits for you. The mic button there
+lets you speak your thinking out loud using your browser's speech recognition.
 
 ## Answering
 
