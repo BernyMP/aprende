@@ -78,7 +78,7 @@ export function learnerProfileSection(profile: LearnerProfile): string {
       ? ""
       : `## Getting to know the learner
 
-Early in this session, once their goal is clear, ask ${asks.length === 1 ? "a short `ask_question` card" : "two short `ask_question` cards, one per turn,"} with purpose \`goal\` and format \`choice\`:
+After their first checked step, never during the opening, ask ${asks.length === 1 ? "a short `ask_question` card" : "two short `ask_question` cards, one per turn,"} with purpose \`goal\` and format \`choice\`:
 
 ${asks.map((ask, index) => `${index + 1}. ${ask}`).join("\n")}
 

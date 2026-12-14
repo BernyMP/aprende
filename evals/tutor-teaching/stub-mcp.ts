@@ -11,6 +11,7 @@ import { savedExamNote } from "../../apps/server/src/learning/notebookGoals.ts";
 import {
   poseProblemMessage,
   setMapMessage,
+  setProfileMessage,
 } from "../../apps/server/src/mcp/toolkits/learn/handlers.ts";
 import {
   decodeToolInput,
@@ -39,6 +40,8 @@ export interface StubConfig {
   readonly missingPrograms?: Readonly<Record<string, string>>;
   /** The learner's day, YYYY-MM-DD: the one the tutor's CLI states as today. */
   readonly today: string;
+  /** The saved learner profile, which set_profile only fills. */
+  readonly profile?: Readonly<Record<string, unknown>>;
 }
 
 const config = JSON.parse(NodeFS.readFileSync(process.env.STUB_CONFIG!, "utf8")) as StubConfig;
@@ -88,6 +91,21 @@ const resultFor = (
     return { problemId: `prob-${number}`, message: poseProblemMessage(note) };
   if (name === "set_plan")
     return { version: 1, message: config.results[variantOf(name, input, log)] };
+  if (name === "set_profile") {
+    // As the server saves it: a goal kind in a notebook goes on the notebook, and set fields stay.
+    const outline = config.results.get_outline as { inNotebook?: boolean };
+    const fields = input as Record<string, unknown>;
+    const onNotebook = outline.inNotebook === true && typeof fields.goalKind === "string";
+    const saved = config.profile ?? {};
+    const kept = Object.entries(fields).flatMap(([key, value]) =>
+      value === null || value === undefined || (key === "goalKind" && onNotebook)
+        ? []
+        : saved[key] !== undefined && saved[key] !== value
+          ? [key]
+          : [],
+    );
+    return { profile: saved, message: setProfileMessage({ kept, onNotebook }) };
+  }
   if (name === "run_sequence")
     return { sequenceId: `seq-${number}`, message: config.results[name] };
   if (name === "set_map") {

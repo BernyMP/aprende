@@ -176,11 +176,11 @@ const stubConfig = (entry: TutorCase): StubConfig => ({
     ...(firstOutlineResult(entry) === undefined
       ? {}
       : { get_outline_first: firstOutlineResult(entry) }),
-    set_profile: { profile: {}, message: LEARN_TOOL_MESSAGES.set_profile },
     html_render: { message: "The learner sees the render now." },
     html_preview: { message: "Previewed." },
   },
   today: TODAY,
+  profile: entry.profile,
   missingPrograms: Object.fromEntries(
     (entry.mocks?.missingPrograms ?? []).map((program) => [
       program,

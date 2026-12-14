@@ -540,14 +540,16 @@ export function predictedPlanNodes(questions: ReadonlyArray<MasteryQuestion>): R
 }
 
 /**
- * Each plan node's mastery from its checks and problems, in the order they were answered. Only
- * a graded pass clears a graded failure; nodes with nothing answered are absent, so `ahead`.
+ * Each plan node's mastery from its checks and problems, in the order they were answered. One
+ * right choice right after the teaching could be recognition, so a node is verified by a solved
+ * problem or a second graded pass with no failure between; a graded failure starts the count
+ * over. Nodes with nothing answered are absent, so `ahead`.
  */
 export function planNodeMastery(
   questions: ReadonlyArray<MasteryQuestion>,
   problems: ReadonlyArray<MasteryProblem>,
 ): ReadonlyMap<string, LearningPlanNodeMastery> {
-  type Result = "pass" | "fail" | "recall" | "recallUnknown";
+  type Result = "solved" | "pass" | "fail" | "recall" | "recallUnknown";
   const results = new Map<string, Array<{ readonly at: string; readonly result: Result }>>();
   const add = (nodeId: string, at: string, result: Result) =>
     results.set(nodeId, [...(results.get(nodeId) ?? []), { at, result }]);
@@ -567,7 +569,7 @@ export function planNodeMastery(
   for (const problem of problems) {
     const { conclusion, planNodeId } = problem;
     if (planNodeId === null || problem.status !== "concluded" || conclusion === null) continue;
-    add(planNodeId, conclusion.concludedAt, conclusion.outcome === "solved" ? "pass" : "fail");
+    add(planNodeId, conclusion.concludedAt, conclusion.outcome === "solved" ? "solved" : "fail");
   }
 
   const mastery = new Map<string, LearningPlanNodeMastery>();
@@ -575,14 +577,17 @@ export function planNodeMastery(
   for (const [nodeId, events] of results) {
     let state: LearningPlanNodeMastery = "ahead";
     let gradedFailed = false;
+    let passes = 0;
     // A stable sort, so results answered at the same moment keep their order.
     for (const { result } of events.toSorted((a, b) => a.at.localeCompare(b.at))) {
-      if (result === "pass") {
-        state = "verified";
+      if (result === "solved" || result === "pass") {
+        passes = result === "solved" ? 2 : passes + 1;
+        state = passes >= 2 ? "verified" : "answered";
         gradedFailed = false;
       } else if (result === "fail") {
         state = "shaky";
         gradedFailed = true;
+        passes = 0;
       } else if (result === "recallUnknown") state = "shaky";
       else if (!gradedFailed && state !== "verified") state = "answered";
     }

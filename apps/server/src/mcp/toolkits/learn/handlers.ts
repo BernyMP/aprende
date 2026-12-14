@@ -15,7 +15,7 @@ export const LEARN_TOOL_MESSAGES = {
   conclude_problem:
     "The learner sees your verdict and the model solution now. After a miss, repair before the next problem.",
   run_sequence:
-    "The learner runs this sequence locally at zero latency and sees every beat below your words. Wait for their trace or pause question next turn without restating the beats.",
+    "The learner reads everything you write in this turn, then runs these beats below it. If your words are still unwritten, write them now. If they are written, add one short sentence at most, with nothing about the beats or how to answer. Their trace arrives as their next message.",
   finish_measuring: "Recorded and shown to the learner. Plan next with set_plan.",
   finish_measuring_new:
     "Recorded and shown to the learner. Plan next with set_plan: mark worked the nodes they have nothing to attempt with yet, and problem the ones they can attempt from what they hold.",
@@ -28,6 +28,8 @@ export const LEARN_TOOL_MESSAGES = {
     "The learner sees the map now. Every topic on it is learned: check the goal itself with a new case.",
   set_profile:
     "Saved. It applies from the next session; follow it from now on, and do not ask for these again.",
+  set_profile_on_notebook:
+    "Their goal kind is saved on this notebook's goal, not their profile, so other subjects keep theirs.",
 } as const;
 
 /** What set_map answers: the topic this session now teaches, and on a first map, how to go on. */
@@ -43,6 +45,21 @@ export const setMapMessage = (result: {
     ? `The learner sees the map now, with an Undo.${date} ${topic} In this same turn, without describing the map: set_plan for this topic, resolve your opening prediction, and start its first step with a card.`
     : `${LEARN_TOOL_MESSAGES.set_map}${date} ${topic}`;
 };
+
+/** What set_profile answers: where each part went, and what stayed as the learner set it. */
+export const setProfileMessage = (saved: {
+  readonly kept: ReadonlyArray<string>;
+  readonly onNotebook: boolean;
+}) =>
+  [
+    LEARN_TOOL_MESSAGES.set_profile,
+    ...(saved.onNotebook ? [LEARN_TOOL_MESSAGES.set_profile_on_notebook] : []),
+    ...(saved.kept.length === 0
+      ? []
+      : [
+          `Kept ${saved.kept.join(", ")} as they set it in Settings; follow theirs, and they can change it there.`,
+        ]),
+  ].join(" ");
 
 /** What pose_problem answers, led by what the server dropped from the draft, if anything. */
 export const poseProblemMessage = (note: string | undefined) =>
@@ -167,13 +184,12 @@ const handlers = {
   ),
   set_profile: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
-      yield* callerThread("set_profile");
+      const threadId = yield* callerThread("set_profile");
       const learning = yield* LearningService.LearningService;
-      const profile = yield* learning.updateProfile(input).pipe(Effect.mapError(toFailure));
-      return {
-        profile,
-        message: LEARN_TOOL_MESSAGES.set_profile,
-      };
+      const saved = yield* learning
+        .saveTutorProfile(threadId, input)
+        .pipe(Effect.mapError(toFailure));
+      return { profile: saved.profile, message: setProfileMessage(saved) };
     }),
   ),
   get_outline: McpToolAccess.readsAsCaller(() =>

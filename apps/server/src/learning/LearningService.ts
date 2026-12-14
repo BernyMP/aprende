@@ -406,6 +406,23 @@ export class LearningService extends Context.Service<
     readonly updateProfile: (
       patch: LearnerProfilePatch,
     ) => Effect.Effect<LearnerProfile, LearningError>;
+    /**
+     * The tutor saves what the learner said about themselves. A goal kind said in a notebook
+     * belongs to that notebook's goal; the profile only gains fields still unset, so the tutor
+     * never overwrites or clears what the learner chose in Settings.
+     */
+    readonly saveTutorProfile: (
+      threadId: ThreadId,
+      patch: LearnerProfilePatch,
+    ) => Effect.Effect<
+      {
+        readonly profile: LearnerProfile;
+        /** Fields kept as the learner set them. */
+        readonly kept: ReadonlyArray<keyof LearnerProfile>;
+        readonly onNotebook: boolean;
+      },
+      LearningError
+    >;
     readonly subscribeNotebook: (
       projectId: ProjectId,
     ) => Stream.Stream<LearningNotebook, LearningError>;
@@ -4064,6 +4081,36 @@ export const layer = Layer.effect(
             }),
           ).pipe(Effect.mapError(dbError("Could not save your preferences.")));
 
+    const saveTutorProfile: LearningService["Service"]["saveTutorProfile"] = Effect.fn(
+      "LearningService.saveTutorProfile",
+    )(function* (threadId, patch) {
+      const projectId = yield* threadProjectId(threadId);
+      const inNotebook = !(yield* managedFolders.isScratchProject(projectId));
+      const onNotebook = inNotebook && typeof patch.goalKind === "string";
+      if (onNotebook) yield* setNotebookGoal({ projectId }, { goalKind: patch.goalKind });
+      return yield* Semaphore.withPermit(
+        profileLock,
+        Effect.gen(function* () {
+          const current = yield* readLearnerProfile(promptLocation);
+          const kept: Array<keyof LearnerProfile> = [];
+          const fill: Record<string, unknown> = {};
+          for (const [key, value] of Object.entries(patch) as Array<
+            [keyof LearnerProfile, unknown]
+          >) {
+            if (value === undefined || value === null) continue;
+            if (key === "goalKind" && onNotebook) continue;
+            if (current[key] === undefined) fill[key] = value;
+            else if (current[key] !== value) kept.push(key);
+          }
+          if (Object.keys(fill).length === 0) return { profile: current, kept, onNotebook };
+          const next = applyProfilePatch(current, fill as LearnerProfilePatch);
+          yield* writeLearnerProfile(promptLocation, next);
+          cachedProfile = next;
+          return { profile: next, kept, onNotebook };
+        }).pipe(Effect.mapError(dbError("Could not save their preferences."))),
+      );
+    });
+
     return LearningService.of({
       askQuestion,
       poseProblem,
@@ -4096,6 +4143,7 @@ export const layer = Layer.effect(
       unmergeProposition,
       getProfile,
       updateProfile,
+      saveTutorProfile,
       subscribeNotebook,
       editOutline,
       resolveProposal,

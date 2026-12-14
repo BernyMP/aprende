@@ -95,12 +95,18 @@ describe("planNodeMastery", () => {
     ["an answered recall check", "answered", () => [recall(false)]],
     ["a recall check they did not know", "shaky", () => [recall(true)]],
     ["a repaired recall check", "answered", () => [recall(true), recall(false)]],
-    ["a correct choice check", "verified", () => [choice(true)]],
+    ["a correct choice check", "answered", () => [choice(true)]],
+    ["two correct choice checks", "verified", () => [choice(true), choice(true)]],
+    [
+      "a right check, a wrong one, then a right one",
+      "answered",
+      () => [choice(true), choice(false), choice(true)],
+    ],
     ["a wrong choice check", "shaky", () => [choice(false)]],
     ["a choice check they did not know", "shaky", () => [choice(false, true)]],
     ["a wrong choice check, then a recall check", "shaky", () => [choice(false), recall(false)]],
-    ["a wrong choice check, then a right one", "verified", () => [choice(false), choice(true)]],
-    ["a right choice check, then a recall check", "verified", () => [choice(true), recall(false)]],
+    ["a wrong choice check, then a right one", "answered", () => [choice(false), choice(true)]],
+    ["a right choice check, then a recall check", "answered", () => [choice(true), recall(false)]],
     [
       "a right choice check, then a recall they did not know",
       "shaky",
@@ -126,7 +132,7 @@ describe("planNodeMastery", () => {
       "shaky",
       () => [choice(true), problem("missed")],
     ],
-    ["a prediction, then a right check", "verified", () => [predict(false), choice(true)]],
+    ["a prediction, then a right check", "answered", () => [predict(false), choice(true)]],
     ["a problem on no plan node", "ahead", () => [problem("missed", "concluded", null)]],
   ])("%s is %s", (_name, expected, make) => {
     clock = 0;
@@ -144,7 +150,7 @@ describe("planNodeMastery", () => {
     const missed = problem("missed");
     const late = choice(true);
     expect(planNodeMastery([early], [missed]).get("n")).toBe("shaky");
-    expect(planNodeMastery([late], [missed]).get("n")).toBe("verified");
+    expect(planNodeMastery([late], [missed]).get("n")).toBe("answered");
   });
 
   it("keeps each plan node apart", () => {
@@ -154,7 +160,7 @@ describe("planNodeMastery", () => {
       [problem("missed", "concluded", "b")],
     );
     expect([mastery.get("a"), mastery.get("b"), mastery.get("c")]).toEqual([
-      "verified",
+      "answered",
       "shaky",
       undefined,
     ]);

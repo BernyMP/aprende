@@ -2675,6 +2675,32 @@ it.effect("keeps a goal per notebook and clears to nothing", () =>
         assert.notInclude(text, examLine);
       }
 
+      // What the tutor saves from a notebook's session puts the goal kind on that notebook and
+      // only fills profile fields the learner left unset.
+      const fromTutor = yield* learning.saveTutorProfile(otherThreadId, {
+        goalKind: "skill",
+        returnCadence: "weekly",
+        language: null,
+      });
+      assert.deepEqual(fromTutor, {
+        profile: { goalKind: "understanding", returnCadence: "weekly" },
+        kept: [],
+        onNotebook: true,
+      });
+      assert.equal((yield* goalOf("chemistry"))?.goalKind, "skill");
+      const again = yield* learning.saveTutorProfile(otherThreadId, { returnCadence: "daily" });
+      assert.deepEqual(again.kept, ["returnCadence"]);
+      const outside = yield* learning.saveTutorProfile(scratchThread, { goalKind: "gist" });
+      assert.deepEqual(outside, {
+        profile: { goalKind: "understanding", returnCadence: "weekly" },
+        kept: ["goalKind"],
+        onNotebook: false,
+      });
+      yield* learning.setNotebookGoal(
+        { projectId: ProjectId.make("chemistry") },
+        { goalKind: null },
+      );
+
       const { goal: cleared } = yield* learning.setNotebookGoal(
         { projectId: algebra },
         { goalKind: null, goalText: null, examDate: null },
