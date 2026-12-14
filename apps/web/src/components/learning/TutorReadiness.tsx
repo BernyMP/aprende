@@ -120,7 +120,7 @@ export function TutorReadiness(props: {
           )}
         />
         <span className="truncate">
-          {readiness.kind === "ready" ? `${readiness.name} · ready` : "Looking for your tutor…"}
+          {readiness.kind === "ready" ? `${readiness.name} connected` : "Looking for your tutor…"}
         </span>
       </p>
     );

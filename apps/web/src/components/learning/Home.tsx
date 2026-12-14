@@ -1,9 +1,9 @@
 import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/models";
 import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
+import type { LearningOutlineTopic } from "@aprende/contracts";
 import { Link } from "@tanstack/react-router";
-import { ArrowRightIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
-import { type RefObject, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
 import { readLocalStorageValue, writeLocalStorageValue } from "~/hooks/useLocalStorage";
@@ -12,6 +12,7 @@ import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 
+import { AppMark } from "../AppMark";
 import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -28,12 +29,17 @@ import { type OpeningSession, useOpeningSessionStore } from "./openingSession";
 import { OpeningTapsPanel } from "./OpeningTaps";
 import { StartInput } from "./StartInput";
 import {
+  dueToday,
   type GoalNext,
+  goalHeadline,
   goalNext,
   goalNextLine,
   goalOnToday,
   goalProgress,
   goalsByRecency,
+  greeting,
+  lastStudiedLabel,
+  lastUsed,
   weekRhythm,
 } from "./today.logic";
 import { TutorReadiness, useTutorReadiness } from "./TutorReadiness";
@@ -48,10 +54,13 @@ const HAD_GOALS_KEY = "aprende:home:had-goals";
 
 const goalKey = (project: EnvironmentProject) => `${project.environmentId}:${project.id}`;
 
+/** The clock's minute is UTC; Date reads it back in the learner's own zone. */
+const useToday = () => new Date(`${useNowMinute()}:00Z`);
+
 /**
  * Where aprende opens. With nothing yet it is one question and one input. Once the learner has
- * started something it is Today: the one thing to continue, what else they are learning, and the
- * same input for something new.
+ * started something it is the day's page: the one thing to continue, what is due, what else they
+ * are learning, and the same input for something new.
  */
 export function Home(props: {
   /** Every goal the learner could be shown. */
@@ -69,6 +78,7 @@ export function Home(props: {
   const readiness = useTutorReadiness(startEnvironmentId);
   const startGoal = useStartGoal();
   const opening = useOpeningSessionStore((state) => state.opening);
+  const today = useToday();
   const [words, setWords] = useState("");
   const [starting, setStarting] = useState(false);
   const [heldBack, setHeldBack] = useState(false);
@@ -134,11 +144,10 @@ export function Home(props: {
           {starting && opening !== null ? (
             <OpeningView opening={opening} />
           ) : showToday ? (
-            <div className="mx-auto flex w-full max-w-3xl flex-col gap-10 px-4 py-10 sm:px-8 sm:py-12">
-              <header className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
-                <h1 className="type-display text-display-md text-foreground">Today</h1>
-                <WeekRhythm />
-              </header>
+            <div className="mx-auto flex w-full max-w-4xl flex-col gap-8 px-4 py-10 sm:px-8 sm:py-12">
+              <h1 className="type-display text-display-md text-foreground">
+                {greeting(today.getHours())}
+              </h1>
               <div className="flex flex-col gap-3">
                 {input(false)}
                 {heldBackNote}
@@ -152,7 +161,12 @@ export function Home(props: {
                 actionRef={continueRef}
                 tutorReady={readiness.kind !== "setup"}
                 onHeldBack={() => setHeldBack(true)}
-              />
+              >
+                <div className="grid gap-4 sm:grid-cols-2 [&:not(:has(section))]:hidden">
+                  <DueCard goals={goals} />
+                  <WeekCard />
+                </div>
+              </TodayGoals>
               <HomeQuickQuestions
                 questions={props.questions}
                 headingClassName={SECTION_HEADING_CLASS}
@@ -164,23 +178,62 @@ export function Home(props: {
           ) : (
             <section
               aria-labelledby={headingId}
-              className="mx-auto my-auto flex w-full max-w-2xl flex-col gap-6 px-6 py-12 sm:px-10"
+              className="mx-auto my-auto grid w-full max-w-6xl gap-10 px-6 py-12 sm:px-10 lg:grid-cols-3"
             >
-              <h1
-                id={headingId}
-                className="type-display animate-enter text-balance text-display-lg text-foreground sm:text-display-xl"
-              >
-                What do you want to <em>learn</em>?
-              </h1>
-              {input(true)}
-              {heldBackNote}
-              <TutorReadiness environmentId={startEnvironmentId} />
+              <div className="flex min-w-0 flex-col justify-center gap-6 lg:col-span-2">
+                <Kicker>Your own tutor, on your own computer</Kicker>
+                <h1
+                  id={headingId}
+                  className="type-display animate-enter text-balance text-display-lg text-foreground sm:text-display-xl"
+                >
+                  What do you want to <em>understand</em>?
+                </h1>
+                <p className="max-w-prose text-lg text-muted-foreground text-pretty">
+                  Name anything hard. Your tutor opens with one quick guess to find where you are,
+                  then builds the path from there.
+                </p>
+                {input(true)}
+                {heldBackNote}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <TutorReadiness environmentId={startEnvironmentId} />
+                  {readiness.kind === "setup" ? null : (
+                    <span className="text-muted-foreground text-xs">
+                      Runs on your own login. What you learn stays on your computer.
+                    </span>
+                  )}
+                </div>
+              </div>
+              <HowASessionMoves />
             </section>
           )}
         </div>
         <HomeStatusBar />
       </div>
     </SidebarInset>
+  );
+}
+
+const SESSION_MOVES = [
+  ["Guess first", "You predict before you're told."],
+  ["See why", "One step of reasoning at a time."],
+  ["Make it yours", "Explain it back. Repair what's shaky."],
+] as const;
+
+/** Beside the first question on a wide window: the mark, and how a session goes. */
+function HowASessionMoves() {
+  return (
+    <aside className="relative flex min-h-96 flex-col justify-end gap-5 overflow-hidden rounded-3xl bg-primary p-8 text-primary-foreground max-lg:hidden">
+      <AppMark aria-hidden className="absolute -top-8 -right-12 size-72 opacity-15" />
+      <Kicker className="relative text-primary-foreground/70">How every session moves</Kicker>
+      <ol className="relative flex flex-col gap-4">
+        {SESSION_MOVES.map(([name, line]) => (
+          <li key={name} className="flex flex-col gap-0.5">
+            <span className="font-semibold font-ui text-lg">{name}</span>
+            <span className="text-primary-foreground/80 text-sm">{line}</span>
+          </li>
+        ))}
+      </ol>
+    </aside>
   );
 }
 
@@ -200,7 +253,7 @@ function OpeningView(props: { readonly opening: OpeningSession }) {
           {opening.title}
         </h1>
         <p role="status" className="text-muted-foreground">
-          Drawing your map…
+          Building your path…
         </p>
       </div>
       <OpeningTapsPanel environmentId={opening.environmentId} threadId={opening.threadId} />
@@ -208,36 +261,108 @@ function OpeningView(props: { readonly opening: OpeningSession }) {
   );
 }
 
-/** Seven quiet dots: which of the last seven days had study. A rhythm, not a streak. */
-function WeekRhythm() {
-  const study = useStudyToday(usePrimaryEnvironmentId());
-  // The clock's minute is UTC; Date reads it back in the learner's own zone.
-  const today = new Date(`${useNowMinute()}:00Z`);
-  if (study === null || study.studiedDays === 0) return null;
-  const label = `${study.studiedDays} of the last 7 days`;
+const CARD_CLASS = cn(SHEET_CLASS, "flex min-w-0 flex-col gap-4 p-5");
+const CARD_TITLE_CLASS = "font-semibold font-ui text-foreground text-lg text-balance";
+const CARD_FOOT_CLASS =
+  "mt-auto flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-muted-foreground text-xs";
+
+/**
+ * A few faded ideas and one short review of exactly those. How many more are due is never
+ * shown: the next few are here after this review.
+ */
+function DueCard(props: { readonly goals: ReadonlyArray<EnvironmentProject> }) {
+  const environmentId = usePrimaryEnvironmentId();
+  const study = useStudyToday(environmentId);
+  const goals = props.goals.filter((goal) => goal.environmentId === environmentId);
+  const due =
+    study === null
+      ? null
+      : dueToday(study, (projectId) => goals.find((goal) => goal.id === projectId)?.title);
+  // Grading empties the list this card is drawn from, so a review keeps the ideas it opened on.
+  const [reviewing, setReviewing] = useState<NonNullable<typeof due>["ideas"] | null>(null);
+  const ideas = reviewing ?? due?.ideas ?? [];
+  if (environmentId === null || ideas.length === 0) return null;
+  const [first] = ideas;
+  const oneGoal = ideas.every((idea) => idea.projectId === first?.projectId)
+    ? goals.find((goal) => goal.id === first?.projectId)
+    : undefined;
+
   return (
-    <p className="flex items-center gap-3 text-muted-foreground text-xs">
+    <section aria-labelledby="home-due-title" className={CARD_CLASS}>
+      <Kicker>Due today</Kicker>
+      <h2 id="home-due-title" className={CARD_TITLE_CLASS}>
+        {due?.more !== false
+          ? "A few ideas are ready for a quick check"
+          : ideas.length === 1
+            ? "1 idea is ready for a quick check"
+            : `${ideas.length} ideas are ready for a quick check`}
+      </h2>
+      <ul className="flex flex-col gap-2 text-sm">
+        {ideas.map((idea) => (
+          <li key={idea.id} className="flex min-w-0 items-baseline justify-between gap-3">
+            <span className="min-w-0 truncate text-foreground">{idea.name}</span>
+            <span className="shrink-0 text-muted-foreground text-xs">{idea.goal}</span>
+          </li>
+        ))}
+      </ul>
+      <p className={CARD_FOOT_CLASS}>
+        Checking now moves them toward solid.
+        <Button size="sm" variant="outline" onClick={() => setReviewing(ideas)}>
+          Review
+        </Button>
+      </p>
+      <InstantSprintDialog
+        open={reviewing !== null}
+        onOpenChange={(open) => {
+          if (!open) setReviewing(null);
+        }}
+        environmentId={environmentId}
+        projectId={oneGoal?.id}
+        project={oneGoal}
+        propositionIds={ideas.map((idea) => idea.id)}
+        title="Quick review"
+      />
+    </section>
+  );
+}
+
+/** Which of the last seven days had study. A plain fact, with no streak to keep. */
+function WeekCard() {
+  const study = useStudyToday(usePrimaryEnvironmentId());
+  const today = useToday();
+  if (study === null || study.studiedDays === 0) return null;
+  return (
+    <section aria-labelledby="home-week-title" className={CARD_CLASS}>
+      <Kicker id="home-week-title" as="h2">
+        This week
+      </Kicker>
+      <p className="flex items-baseline gap-2.5">
+        <span className="type-display text-display-md text-foreground tabular-nums">
+          {study.studiedDays}
+        </span>
+        <span className="text-muted-foreground text-sm">
+          {study.studiedDays === 1 ? "day" : "days"} studied, of the last 7
+        </span>
+      </p>
       {study.studiedWeek === undefined ? null : (
-        <span aria-hidden className="flex items-center gap-2">
+        <div aria-hidden className="flex gap-2.5">
           {weekRhythm(study.studiedWeek, today).map((day, index) => (
             <span
               // oxlint-disable-next-line react/no-array-index-key -- seven fixed slots, one per day
               key={index}
               className={cn(
-                "flex flex-col items-center gap-1 leading-none",
-                day.today && "font-medium text-foreground",
+                "flex flex-col items-center gap-1.5 text-muted-foreground text-xs leading-none",
+                day.today && "font-semibold text-foreground",
               )}
             >
-              <span
-                className={cn("size-2 rounded-full", day.studied ? "bg-correct" : "bg-border")}
-              />
+              <span className={cn("size-5 rounded-md", day.studied ? "bg-primary" : "bg-border")} />
               {day.weekday.charAt(0)}
             </span>
           ))}
-        </span>
+        </div>
       )}
-      {label}
-    </p>
+      <p className={CARD_FOOT_CLASS}>No streak to protect.</p>
+    </section>
   );
 }
 
@@ -246,27 +371,37 @@ interface GoalProps {
   readonly sessions: ReadonlyArray<EnvironmentThreadShell>;
 }
 
-/** A goal's map and sessions, reduced to what Home shows of it. */
+/** A goal's path and sessions, reduced to what Home shows of it. */
 function useGoalState({ project, sessions }: GoalProps) {
   const notebook = useNotebook(project.environmentId, project.id);
   const study = useStudyToday(usePrimaryEnvironmentId());
-  const nowMs = Date.parse(`${useNowMinute()}:00Z`);
+  const today = useToday();
   const topics = notebook?.outline.topics ?? [];
   const links = notebook?.lessons ?? [];
   const scope = { environmentId: project.environmentId, projectId: project.id, links };
   const next = goalNext({ ...scope, topics, sessions });
-  const due = study?.notebooks.find((entry) => entry.projectId === project.id)?.due ?? 0;
+  const listed = notebookLessons(sessions, scope).lessons;
+  const studiedAt = listed.map(lastUsed).toSorted().at(-1);
+  const progress = goalProgress(topics, notebook?.topicReviews ?? []);
   return {
     loaded: notebook !== null,
-    /** Known only once loaded: a goal with no map may not belong on Today. */
+    /** Known only once loaded: a goal with no path may not belong on Today. */
     onToday:
       notebook !== null &&
-      goalOnToday({ hasMap: topics.length > 0 || notebook.proposal !== null, sessions }, nowMs),
+      goalOnToday(
+        { hasMap: topics.length > 0 || notebook.proposal !== null, sessions },
+        today.getTime(),
+      ),
     next,
-    line: goalNextLine(next, due, topics.length > 0),
-    progress: goalProgress(topics, notebook?.topicReviews ?? []),
-    fading: due > 0,
-    listed: notebookLessons(sessions, scope).lessons,
+    topics,
+    headline: goalHeadline(next, project.title, topics),
+    line: goalNextLine(next, topics.length > 0),
+    progress,
+    fading:
+      progress.fading ||
+      (study?.notebooks.some((entry) => entry.projectId === project.id && entry.due > 0) ?? false),
+    studied: studiedAt === undefined ? null : lastStudiedLabel(studiedAt, today),
+    listed,
   };
 }
 
@@ -281,11 +416,14 @@ interface TodayGoalsProps extends StartGuard {
   readonly goals: ReadonlyArray<EnvironmentProject>;
   readonly sessionsOf: (project: EnvironmentProject) => ReadonlyArray<EnvironmentThreadShell>;
   readonly actionRef: RefObject<HTMLButtonElement | null>;
+  /** What sits between the Continue card and the other goals. */
+  readonly children: ReactNode;
 }
 
 /**
- * Today's goals: the first one Today shows gets the Continue card and the rest are rows. Whether
- * a goal is shown is known only once its map loads, so a goal that is not shown hands the card on.
+ * Today's goals: the first one Today shows gets the Continue card and the rest get a card each.
+ * Whether a goal is shown is known only once its path loads, so a goal that is not shown hands the
+ * Continue card on.
  */
 function TodayGoals(props: TodayGoalsProps) {
   const [lead, ...rest] = props.goals;
@@ -312,6 +450,7 @@ function LeadGoal(
         tutorReady={props.tutorReady}
         onHeldBack={props.onHeldBack}
       />
+      {props.children}
       {rest.length === 0 ? null : (
         <section
           aria-labelledby="home-learning-now"
@@ -320,9 +459,9 @@ function LeadGoal(
           <h2 id="home-learning-now" className={SECTION_HEADING_CLASS}>
             Also learning
           </h2>
-          <ul className={cn(SHEET_CLASS, "flex flex-col divide-y divide-border")}>
+          <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {rest.map((other) => (
-              <GoalRow
+              <GoalCard
                 key={goalKey(other)}
                 project={other}
                 sessions={props.sessionsOf(other)}
@@ -346,18 +485,29 @@ function ContinueCard(
   },
 ) {
   const { project, state } = props;
-  const [reviewing, setReviewing] = useState(false);
-  const { done, total } = state.progress;
+  const { headline } = state;
+  const goalLink = (title: string) => (
+    <Link
+      className="underline-offset-4 hover:underline"
+      to="/notebook/$environmentId/$projectId"
+      params={{ environmentId: project.environmentId, projectId: project.id }}
+    >
+      {title}
+    </Link>
+  );
 
   return (
     <article
       aria-labelledby="home-continue-title"
-      className={cn(SHEET_CLASS, "flex animate-enter flex-col gap-6 p-6 sm:p-8")}
+      className={cn(
+        SHEET_CLASS,
+        "flex animate-enter flex-wrap items-end justify-between gap-x-8 gap-y-6 p-6 sm:p-8",
+      )}
     >
-      <div className="flex flex-col gap-3">
+      <div className="flex min-w-0 flex-1 flex-col gap-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Kicker as="span" className="text-info">
-            Continue
+            {headline.kicker}
           </Kicker>
           <TutorStateLabel threads={state.listed} />
         </div>
@@ -365,114 +515,103 @@ function ContinueCard(
           id="home-continue-title"
           className="type-display text-balance text-display-md text-foreground sm:text-display-lg"
         >
-          <Link
-            className="underline-offset-4 hover:underline"
-            to="/notebook/$environmentId/$projectId"
-            params={{ environmentId: project.environmentId, projectId: project.id }}
-          >
-            {project.title}
-          </Link>
+          {headline.goal === null ? goalLink(headline.title) : headline.title}
         </h2>
         <p className="max-w-prose text-muted-foreground text-pretty">
-          {state.loaded ? state.line : " "}
+          {!state.loaded ? (
+            " "
+          ) : headline.goal === null ? (
+            headline.detail
+          ) : (
+            <>
+              {goalLink(headline.goal)} · {headline.detail}
+            </>
+          )}
+          {state.fading ? " · Fading" : ""}
         </p>
+        <TopicStrip topics={state.topics} next={state.next} />
       </div>
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-4">
-        <GoalAction
-          project={project}
-          next={state.next}
-          loaded={state.loaded}
-          hero
-          actionRef={props.actionRef}
-          tutorReady={props.tutorReady}
-          onHeldBack={props.onHeldBack}
-        />
-        {total === 0 ? null : (
-          <span className="flex items-center gap-2.5 text-muted-foreground text-sm">
-            <ProgressRing done={done} total={total} />
-            {done} of {total} topics
-          </span>
-        )}
-      </div>
-      {state.fading ? (
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-4 text-muted-foreground text-sm">
-          Some ideas here are fading. A short review brings them back.
-          <Button size="sm" variant="outline" onClick={() => setReviewing(true)}>
-            Quick review
-          </Button>
-        </p>
-      ) : null}
-      <InstantSprintDialog
-        open={reviewing}
-        onOpenChange={setReviewing}
-        environmentId={project.environmentId}
-        projectId={project.id}
+      <GoalAction
         project={project}
-        title="Quick review"
+        next={state.next}
+        loaded={state.loaded}
+        hero
+        actionRef={props.actionRef}
+        tutorReady={props.tutorReady}
+        onHeldBack={props.onHeldBack}
       />
     </article>
   );
 }
 
-/** A row appears once its goal's map has loaded and Today shows it, so none flashes and leaves. */
-function GoalRow(props: GoalProps & StartGuard) {
+/** A card appears once its goal's path has loaded and Today shows it, so none flashes and leaves. */
+function GoalCard(props: GoalProps & StartGuard) {
   const { project } = props;
   const state = useGoalState(props);
-  const { done, total, fading } = state.progress;
+  const { done, total } = state.progress;
   if (!state.onToday) return null;
+  const facts = [
+    total === 0 ? null : `${done} of ${total} topics`,
+    state.studied,
+    state.fading ? "Fading" : null,
+  ].filter((fact) => fact !== null);
   return (
-    <li className="flex min-w-0 items-center gap-4 px-5 py-4">
-      <ProgressRing done={done} total={total} />
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+    <li className={CARD_CLASS}>
+      <div className="flex min-w-0 flex-col gap-1">
         <Link
-          className="truncate font-medium text-foreground underline-offset-2 hover:underline"
+          className="truncate font-semibold font-ui text-foreground underline-offset-2 hover:underline"
           to="/notebook/$environmentId/$projectId"
           params={{ environmentId: project.environmentId, projectId: project.id }}
         >
           {project.title}
         </Link>
-        <span className="truncate text-muted-foreground text-sm">
-          {state.line}
-          {fading ? " · Fading" : ""}
-        </span>
+        <span className="text-muted-foreground text-sm text-pretty">{state.line}</span>
+        <TutorStateLabel threads={state.listed} />
       </div>
-      <TutorStateLabel threads={state.listed} className="max-sm:hidden" />
-      <GoalAction
-        project={project}
-        next={state.next}
-        loaded
-        tutorReady={props.tutorReady}
-        onHeldBack={props.onHeldBack}
-      />
+      <TopicStrip topics={state.topics} next={state.next} />
+      <div className={CARD_FOOT_CLASS}>
+        <span className="min-w-0 truncate">{facts.join(" · ")}</span>
+        <GoalAction
+          project={project}
+          next={state.next}
+          loaded
+          tutorReady={props.tutorReady}
+          onHeldBack={props.onHeldBack}
+        />
+      </div>
     </li>
   );
 }
 
-/** Topics done of all, as a small ring; an empty ring before a goal has its map. */
-function ProgressRing(props: { readonly done: number; readonly total: number }) {
-  const share = props.total === 0 ? 0 : Math.min(1, props.done / props.total);
+/** One tile per topic, in path order: done, the one that is next, and not yet. */
+function TopicStrip(props: {
+  readonly topics: ReadonlyArray<LearningOutlineTopic>;
+  readonly next: GoalNext;
+}) {
+  const { topics, next } = props;
+  if (topics.length === 0) return null;
+  const nextId = next.kind === "open" ? null : (next.topic?.id ?? null);
+  const done = topics.filter((topic) => topic.status !== "todo").length;
   return (
-    <svg
+    <span
       role="img"
-      aria-label={props.total === 0 ? "No map yet" : `${props.done} of ${props.total} topics done`}
-      viewBox="0 0 24 24"
-      className="size-6 shrink-0 -rotate-90"
+      aria-label={`${done} of ${topics.length} topics done`}
+      className="flex flex-wrap gap-1"
     >
-      <circle cx="12" cy="12" r="9" fill="none" strokeWidth={3} className="stroke-border" />
-      {share === 0 ? null : (
-        <circle
-          cx="12"
-          cy="12"
-          r="9"
-          fill="none"
-          strokeWidth={3}
-          strokeLinecap="round"
-          pathLength={100}
-          strokeDasharray={`${share * 100} 100`}
-          className="stroke-correct"
+      {topics.map((topic) => (
+        <span
+          key={topic.id}
+          className={cn(
+            "size-3 rounded-sm",
+            topic.status !== "todo"
+              ? "bg-primary"
+              : topic.id === nextId
+                ? "bg-message-action"
+                : "bg-border",
+          )}
         />
-      )}
-    </svg>
+      ))}
+    </span>
   );
 }
 
@@ -496,13 +635,13 @@ function GoalAction(
     ...(props.actionRef === undefined ? {} : { ref: props.actionRef }),
     ...(hero ? {} : { "aria-label": `Continue ${project.title}` }),
   } as const;
-  const arrow = hero ? <ArrowRightIcon /> : null;
+  const enter = hero ? <span aria-hidden>↵</span> : null;
 
   if (!props.loaded)
     return (
       <Button {...look} disabled>
         Continue
-        {arrow}
+        {enter}
       </Button>
     );
   if (next.kind === "resume")
@@ -517,7 +656,7 @@ function GoalAction(
         }
       >
         Continue
-        {arrow}
+        {enter}
       </Button>
     );
   if (next.kind === "open")
@@ -551,7 +690,7 @@ function GoalAction(
       }}
     >
       {starting ? "Starting…" : "Continue"}
-      {starting ? null : arrow}
+      {starting ? null : enter}
     </Button>
   );
 }

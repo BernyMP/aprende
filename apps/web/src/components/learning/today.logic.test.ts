@@ -2,7 +2,16 @@ import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/model
 import { ThreadId } from "@aprende/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { goalNext, goalNextLine, goalOnToday, goalsByRecency, weekRhythm } from "./today.logic";
+import {
+  dueToday,
+  goalHeadline,
+  goalNext,
+  goalNextLine,
+  goalOnToday,
+  goalsByRecency,
+  lastStudiedLabel,
+  weekRhythm,
+} from "./today.logic";
 
 const session = (id: string, usedAt: string | null, overrides: object = {}) =>
   ({
@@ -152,19 +161,98 @@ describe("goalOnToday", () => {
   });
 });
 
-describe("goalNextLine", () => {
-  const start = { kind: "start", topic: topic("why position matters") } as never;
+describe("goalHeadline", () => {
+  const topics = [topic("a", "learned"), topic("b"), topic("c")];
+  const first = session("s", null);
 
-  it("names a warm-up of at most three ideas, never the backlog", () => {
-    expect(goalNextLine(start, 0, true)).toBe("Next: WHY POSITION MATTERS");
-    expect(goalNextLine(start, 1, true)).toBe("1 idea to warm up, then: WHY POSITION MATTERS");
-    expect(goalNextLine(start, 37, true)).toBe("3 ideas to warm up, then: WHY POSITION MATTERS");
+  it.each([
+    [
+      "a topic in progress leads, with its place in the goal under it",
+      { kind: "resume", session: first, topic: topics[1] },
+      { kicker: "Pick up where you left off", title: "B", goal: "Chess", detail: "Topic 2 of 3" },
+    ],
+    [
+      "a topic not begun is what comes next",
+      { kind: "start", topic: topics[2] },
+      { kicker: "Next up", title: "C", goal: "Chess", detail: "Topic 3 of 3" },
+    ],
+    [
+      "the first session has no topic to name, so the goal leads",
+      { kind: "resume", session: first, topic: null },
+      {
+        kicker: "Pick up where you left off",
+        title: "Chess",
+        goal: null,
+        detail: "Where you left off: your first steps.",
+      },
+    ],
+    [
+      "nothing left to start",
+      { kind: "open" },
+      { kicker: "Up to date", title: "Chess", goal: null, detail: "Every topic is done." },
+    ],
+  ] as const)("%s", (_name, next, expected) => {
+    expect(goalHeadline(next as never, "Chess", topics as never)).toEqual(expected);
   });
 
-  it("says the first session is still where the learner is, with or without a map", () => {
-    const resume = { kind: "resume", session: session("s", null), topic: null } as never;
-    expect(goalNextLine(resume, 0, true)).toBe("Where you left off: your first steps.");
-    expect(goalNextLine(resume, 0, false)).toBe("Your first steps, and the map they draw.");
+  it("speaks of the path before a goal has one", () => {
+    const resume = { kind: "resume", session: first, topic: null } as never;
+    expect(goalNextLine(resume, false)).toBe("Your first steps, and the path they build.");
+  });
+});
+
+describe("dueToday", () => {
+  const idea = (id: string) => ({ id, name: id, statement: "" });
+  const entry = (
+    projectId: string,
+    due: number,
+    batch: ReadonlyArray<string>,
+    frontier?: ReadonlyArray<string>,
+  ) => ({
+    projectId,
+    due,
+    batch: batch.map(idea),
+    ...(frontier === undefined ? {} : { frontier: frontier.map(idea) }),
+  });
+  const titles: Record<string, string> = { stats: "Statistics", js: "JavaScript", music: "Music" };
+  const due = (notebooks: ReadonlyArray<ReturnType<typeof entry>>, loose = 0) => {
+    const result = dueToday({ notebooks, loose: { due: loose } } as never, (id) => titles[id]);
+    return { ideas: result.ideas.map((shown) => `${shown.goal}: ${shown.id}`), more: result.more };
+  };
+
+  it("offers at most three ideas, each goal's most faded in turn, and never the backlog", () => {
+    expect(
+      due([entry("stats", 30, ["s1", "s2", "s3", "s4"]), entry("js", 7, ["j1", "j2"])]),
+    ).toEqual({ ideas: ["Statistics: s1", "JavaScript: j1", "Statistics: s2"], more: true });
+  });
+
+  it("prefers the ideas that refresh the ones under them, and shows an idea once", () => {
+    expect(
+      due([entry("stats", 3, ["s1", "s2", "s3"], ["top"]), entry("music", 1, [], ["top"])]),
+    ).toEqual({ ideas: ["Statistics: top"], more: true });
+  });
+
+  it("leaves out ideas of a goal Today does not list", () => {
+    expect(due([entry("gone", 2, ["g1", "g2"]), entry("js", 1, ["j1"])])).toEqual({
+      ideas: ["JavaScript: j1"],
+      more: true,
+    });
+    expect(due([entry("js", 2, ["j1", "j2"])])).toEqual({
+      ideas: ["JavaScript: j1", "JavaScript: j2"],
+      more: false,
+    });
+  });
+});
+
+describe("lastStudiedLabel", () => {
+  it("names the day, and past a week the date, never how long the learner was away", () => {
+    // Sunday 13 December 2026, local time.
+    const today = new Date(2026, 11, 13, 21);
+    const at = (day: number, hour: number) => new Date(2026, 11, day, hour).toISOString();
+    expect(lastStudiedLabel(at(13, 1), today)).toBe("Today");
+    expect(lastStudiedLabel(at(12, 23), today)).toBe("Yesterday");
+    expect(lastStudiedLabel(at(9, 9), today)).toBe("Wednesday");
+    expect(lastStudiedLabel(at(2, 9), today)).toBe("Dec 2");
   });
 });
 

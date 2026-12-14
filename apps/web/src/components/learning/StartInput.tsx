@@ -1,4 +1,4 @@
-import { ArrowRightIcon, PaperclipIcon, XIcon } from "lucide-react";
+import { ArrowRightIcon, PaperclipIcon, UploadIcon, XIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -82,14 +82,18 @@ export function StartInput(props: {
             rows={1}
             autoFocus={props.autoFocus}
             aria-labelledby={props.labelledBy}
-            aria-label={props.labelledBy === undefined ? "What do you want to learn?" : undefined}
+            aria-label={
+              props.labelledBy === undefined ? "What do you want to understand?" : undefined
+            }
             aria-describedby={hintId}
             className={cn(
               "field-sizing-content max-h-40 w-full resize-none bg-transparent text-foreground outline-none placeholder:text-muted-foreground/70",
               hero ? "py-2 text-xl leading-snug" : "py-1.5 text-base",
             )}
             placeholder={
-              hero ? "Anything, in your own words" : "Something new? Say what you want to learn"
+              hero
+                ? "How do neural networks actually learn"
+                : "Something new? Say what you want to understand"
             }
             value={value}
             onChange={(event) => props.onValueChange(event.currentTarget.value)}
@@ -131,39 +135,53 @@ export function StartInput(props: {
             </ul>
           )}
         </div>
-        <Button
-          type="submit"
-          size={hero ? "icon-lg" : "icon"}
-          variant="press"
-          aria-label="Start learning"
-          disabled={value.trim() === ""}
-        >
-          <ArrowRightIcon />
-        </Button>
+        {hero ? (
+          <Button type="submit" size="hero" variant="press" disabled={value.trim() === ""}>
+            Start
+            <span aria-hidden>↵</span>
+          </Button>
+        ) : (
+          <Button
+            type="submit"
+            size="icon"
+            variant="press"
+            aria-label="Start"
+            disabled={value.trim() === ""}
+          >
+            <ArrowRightIcon />
+          </Button>
+        )}
       </form>
       {hero ? (
         <>
-          <ul aria-label="Examples" className="flex flex-wrap gap-2">
-            {EXAMPLE_GOALS.map((example) => (
-              <li key={example}>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    props.onValueChange(example);
-                    inputRef.current?.focus();
-                  }}
-                >
-                  {example}
-                </Button>
-              </li>
-            ))}
-          </ul>
-          <p id={hintId} className="text-muted-foreground text-sm">
-            {getPathForFile === undefined
-              ? "Paste a link or a file path to learn from your own material."
-              : "Drop a chapter or your notes here, or paste a link, to learn from your own material."}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-muted-foreground text-sm">Or try</span>
+            <ul aria-label="Examples" className="contents">
+              {EXAMPLE_GOALS.map((example) => (
+                <li key={example}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      props.onValueChange(example);
+                      inputRef.current?.focus();
+                    }}
+                  >
+                    {example}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <p id={hintId} className="flex items-center gap-2 text-muted-foreground text-sm">
+            <UploadIcon aria-hidden className="size-4 shrink-0" />
+            <span>
+              <strong className="font-semibold text-foreground">Have material?</strong>{" "}
+              {getPathForFile === undefined
+                ? "Paste a link or a file path and learn from that."
+                : "Drop in a PDF, your notes or a repo and learn from that."}
+            </span>
           </p>
         </>
       ) : (

@@ -100,7 +100,7 @@ Three other practice cards shape themselves to what you are practicing:
   offer an immediate repair pause.
 - **Quick sprint** refreshes due FIRe frontier ideas locally at 0ms without starting a tutor turn
   (`Space`/`Enter` to reveal, `1`–`4` to grade, automatic FIRe boosts to underlying premises, and
-  one-click **Repair with tutor** for any missed idea). Start one from **Quick review** on Home or
+  one-click **Repair with tutor** for any missed idea). Start one from **Review** on Home or
   from the review bar in **Knowledge**.
 - **Interactive labs** put a live simulation inside the card (such as sliders, draggable points or
   steppable traces). As you manipulate it, the card shows your current state and any built-in checks;
@@ -233,7 +233,7 @@ Each idea shows when its next review is. **Due for review** lists the ones due n
 session on the ideas you are most likely to forget, up to 10, where the tutor asks you to recall
 them.
 
-**Quick review**, on Home when ideas are fading, compresses due ideas down to the smallest set of
+**Quick sprint**, from the review bar in **Knowledge**, compresses due ideas down to the smallest set of
 **frontier checks** whose derivation chains cover the rest. Solving a frontier check cleanly
 implicitly refreshes its underlying foundations via FIRe, so you stay sharp in a few minutes
 instead of grinding through dozens of individual flashcards.

@@ -1,10 +1,9 @@
 /** Things a learner might type, shown as chips that fill the input. */
 export const EXAMPLE_GOALS: ReadonlyArray<string> = [
-  "How transformers pay attention",
-  "Reading sheet music",
-  "SQL joins",
-  "Why interest rates move",
-  "Organic reaction mechanisms",
+  "Bayes' rule",
+  "TypeScript generics",
+  "Balance sheets",
+  "Why planes fly",
 ];
 
 const TITLE_MAX = 60;

@@ -160,7 +160,7 @@ function sessionsByGoal(sessions: ReadonlyArray<EnvironmentThreadShell>) {
   return byGoal;
 }
 
-const startInput = () => page.getByRole("textbox", { name: "What do you want to learn?" });
+const startInput = () => page.getByRole("textbox", { name: "What do you want to understand?" });
 
 it("opens a fresh install on the input, with tutor setup beside it instead of in front", async () => {
   setup({ providers: NOT_INSTALLED });
@@ -180,7 +180,7 @@ it("opens a fresh install on the input, with tutor setup beside it instead of in
 
   state.createNew.mockReturnValue(new Promise(() => {}));
   appAtomRegistry.set(state.providers as Atom.Writable<unknown>, READY);
-  await expect.element(screen.getByText("Claude Code · ready")).toBeVisible();
+  await expect.element(screen.getByText("Claude Code connected")).toBeVisible();
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(state.createNew).toHaveBeenCalledOnce());
 });
@@ -202,8 +202,8 @@ it("starts a goal from one line and Enter, showing its session before the server
   expect(state.createNew).not.toHaveBeenCalled();
 
   // An example fills the input and leaves starting to the learner.
-  await userEvent.click(screen.getByRole("button", { name: "SQL joins" }));
-  await expect.element(startInput()).toHaveValue("SQL joins");
+  await userEvent.click(screen.getByRole("button", { name: "Bayes' rule" }));
+  await expect.element(startInput()).toHaveValue("Bayes' rule");
   expect(state.createNew).not.toHaveBeenCalled();
 
   await userEvent.fill(startInput(), "I want to learn how transformers pay attention");
@@ -259,8 +259,19 @@ it("puts the next thing on the goal studied last under Continue and Enter", asyn
       proposal: null,
     },
   };
-  // A long backlog on the goal in front: Today shows a short warm-up, never the count.
-  state.study = { notebooks: [{ projectId: "goal-music", due: 37 }], studiedDays: 0 };
+  // A long backlog on the goal in front: Today offers a few ideas, never the count.
+  const idea = (name: string) => ({ id: name, name, statement: "" });
+  state.study = {
+    notebooks: [
+      {
+        projectId: "goal-music",
+        due: 37,
+        batch: ["Clefs", "Rests", "Ledger lines", "Ties"].map(idea),
+      },
+    ],
+    loose: { due: 0 },
+    studiedDays: 0,
+  };
   await using screen = await mount({
     goals: [transformers, music, goal("goal-server", "server")],
     sessions: [
@@ -273,8 +284,12 @@ it("puts the next thing on the goal studied last under Continue and Enter", asyn
     ],
   });
 
-  const card = screen.getByRole("article", { name: "Reading sheet music" });
-  await expect.element(card).toMatchTextContent("3 ideas to warm up, then: Rhythm");
+  const card = screen.getByRole("article", { name: "Rhythm" });
+  await expect.element(card).toMatchTextContent("Next up");
+  await expect.element(card).toMatchTextContent("Reading sheet music · Topic 2 of 2");
+  const due = screen.getByRole("region", { name: "A few ideas are ready for a quick check" });
+  await expect.element(due).toMatchTextContent("Ledger lines");
+  expect(due.getByText("Ties").query()).toBeNull();
   expect(screen.container.textContent).not.toContain("37");
   // The folder was touched last, and still Today neither leads with it nor lists it.
   expect(screen.getByText("server").query()).toBeNull();

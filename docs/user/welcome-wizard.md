@@ -1,15 +1,16 @@
 # First run
 
-aprende opens on one question: **What do you want to learn?** There is no setup to click through.
+aprende opens on one question: **What do you want to understand?** There is no setup to click
+through.
 
-## What do you want to learn?
+## What do you want to understand?
 
 Type it in your own words and press `Enter`. aprende titles the goal from your words and opens its
 first session at once, so the tutor starts from what you wrote instead of asking again. The
 examples under the input fill it in for you to edit; they do not start anything.
 
 To learn from your own material, paste a link or a file path with your words. In the desktop app
-you can also drop a chapter or your notes on the input.
+you can also drop a PDF, your notes or a folder on the input.
 
 While the tutor prepares, the session offers two optional taps: how much you already know, and
 what it is for. They go to the tutor with your first answer. Skip them and nothing is lost.
@@ -19,17 +20,21 @@ what it is for. They go to the tutor with your first answer. Skip them and nothi
 The tutor runs in Claude Code or Codex on your computer, signed in with your own account. aprende
 never asks for an API key or a password.
 
-One line under the input says whether a tutor is ready, such as **Claude Code · ready**. If none
+One line under the input says whether a tutor is ready, such as **Claude Code connected**. If none
 is installed or signed in, that line becomes the fix: the command to run in your own terminal and
 **Check again**. You can type while it checks; `Enter` waits until a tutor is ready. You need only
 one. If aprende finds one but cannot start it, set where it is installed in **Settings → Tutor**.
 
 ## Coming back
 
-Once you have started something, aprende opens on **Today**: one **Continue** card with the next
-thing on what you studied last, and `Enter` starts it. Anything else you are learning is listed
-below with its progress and its next step, and the input stays at the top for something new. The
-row of dots shows which of the last seven days you studied.
+Once you have started something, aprende opens on your day. One card holds the next thing on what
+you studied last, and `Enter` continues it. **Due today** offers a few faded ideas for a quick
+check, and **Review** goes through exactly those; it never shows a backlog count. **This week**
+shows which of the last seven days you studied. Anything else you are learning has a card below
+with its progress and its next step, and the input stays at the top for something new.
+
+Something you started but never got a path for leaves this page after a week. Search still finds
+it.
 
 ## Using aprende from another device
 

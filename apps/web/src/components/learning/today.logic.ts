@@ -2,6 +2,7 @@ import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/model
 import type {
   LearningLessonTopic,
   LearningOutlineTopic,
+  LearningStudyToday,
   LearningTopicReview,
 } from "@aprende/contracts";
 
@@ -9,7 +10,7 @@ import { isListedLesson, notebookLessons, topicFreshness } from "./notebook.logi
 
 type Session = EnvironmentThreadShell;
 
-const lastUsed = (session: Pick<Session, "latestUserMessageAt" | "createdAt">) =>
+export const lastUsed = (session: Pick<Session, "latestUserMessageAt" | "createdAt">) =>
   session.latestUserMessageAt ?? session.createdAt;
 
 /**
@@ -119,25 +120,108 @@ export function goalOnToday(
   return !died && nowMs - Date.parse(lastUsed(latest)) < UNSTARTED_DAYS * 24 * 60 * 60 * 1000;
 }
 
-/** A session opens with at most this many review beats before new material. */
-const WARM_UP_MAX = 3;
-
-/** The line under a goal's title: its next thing, never a backlog count. */
-export function goalNextLine(next: GoalNext, due: number, hasMap: boolean): string {
-  const warmUp = Math.min(WARM_UP_MAX, Math.max(0, due));
+/** A goal's next thing in a line, for where the goal's own title is the heading. */
+export function goalNextLine(next: GoalNext, hasMap: boolean): string {
   switch (next.kind) {
     case "start":
-      return warmUp === 0
-        ? `Next: ${next.topic.title}`
-        : `${warmUp} ${warmUp === 1 ? "idea" : "ideas"} to warm up, then: ${next.topic.title}`;
+      return `Next: ${next.topic.title}`;
     case "resume":
       if (next.topic !== null) return `Where you left off: ${next.topic.title}`;
       return hasMap
         ? "Where you left off: your first steps."
-        : "Your first steps, and the map they draw.";
+        : "Your first steps, and the path they build.";
     case "open":
       return hasMap ? "Every topic is done." : "Nothing started yet.";
   }
+}
+
+/**
+ * The Continue card's words. The thing to do is the heading: a topic, with its goal and place
+ * under it, or the goal itself when there is no topic to name (`goal` is then null).
+ */
+export function goalHeadline(
+  next: GoalNext,
+  goalTitle: string,
+  topics: ReadonlyArray<LearningOutlineTopic>,
+): {
+  readonly kicker: string;
+  readonly title: string;
+  readonly goal: string | null;
+  readonly detail: string;
+} {
+  const named = next.kind === "open" ? null : next.topic;
+  if (named !== null) {
+    const place = topics.findIndex((topic) => topic.id === named.id) + 1;
+    return {
+      kicker: next.kind === "resume" ? "Pick up where you left off" : "Next up",
+      title: named.title,
+      goal: goalTitle,
+      detail: `Topic ${place} of ${topics.length}`,
+    };
+  }
+  return {
+    kicker: next.kind === "resume" ? "Pick up where you left off" : "Up to date",
+    title: goalTitle,
+    goal: null,
+    detail: goalNextLine(next, topics.length > 0),
+  };
+}
+
+/** How many ideas Today offers for a quick check at once. */
+const DUE_SHOWN = 3;
+
+/**
+ * The few ideas Today offers for a quick check: the most faded of each goal in turn, so one goal's
+ * backlog does not crowd out the rest. `more` says others are due too; how many is never shown.
+ */
+export function dueToday(
+  study: Pick<LearningStudyToday, "notebooks" | "loose">,
+  titleOf: (projectId: string) => string | undefined,
+) {
+  const queues = study.notebooks.flatMap((entry) => {
+    const goal = titleOf(entry.projectId);
+    return goal === undefined
+      ? []
+      : [
+          (entry.frontier ?? entry.batch).map((idea) => ({
+            ...idea,
+            goal,
+            projectId: entry.projectId,
+          })),
+        ];
+  });
+  const ideas: Array<(typeof queues)[number][number]> = [];
+  for (
+    let round = 0;
+    ideas.length < DUE_SHOWN && queues.some((queue) => round < queue.length);
+    round++
+  ) {
+    for (const queue of queues) {
+      const idea = queue[round];
+      if (idea === undefined || ideas.length === DUE_SHOWN) continue;
+      if (!ideas.some((shown) => shown.id === idea.id)) ideas.push(idea);
+    }
+  }
+  const due = study.notebooks.reduce((sum, entry) => sum + entry.due, study.loose.due);
+  return { ideas, more: due > ideas.length };
+}
+
+/** When a goal was last studied, as a day and never as a count of days away. */
+export function lastStudiedLabel(studiedAt: string, today: Date): string {
+  const studied = new Date(studiedAt);
+  const startOf = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const days = Math.round((startOf(today).getTime() - startOf(studied).getTime()) / 86_400_000);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return studied.toLocaleDateString("en", { weekday: "long" });
+  return studied.toLocaleDateString("en", { month: "short", day: "numeric" });
+}
+
+/** The greeting for an hour of the learner's local day. */
+export function greeting(hour: number): string {
+  if (hour < 12) return "Good morning.";
+  if (hour < 18) return "Good afternoon.";
+  return "Good evening.";
 }
 
 export interface GoalProgress {
