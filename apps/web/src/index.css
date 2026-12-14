@@ -94,13 +94,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --appearance-contrast-boost: 0%;
   --appearance-contrast-border-boost: 0%;
   --appearance-contrast-target: black;
-  --app-scrollbar-thumb: rgb(217 217 217);
-  --app-scrollbar-thumb-hover: rgb(191 191 191);
+  --app-scrollbar-thumb: #cbc6b7;
+  --app-scrollbar-thumb-hover: #a9a493;
   /*
    * Compact UI geometry. Keep these values semantic so sidebar, palette,
    * tooltip, and toolbar controls cannot quietly drift apart.
    */
-  --control-radius: 0.5rem;
+  --control-radius: 0.625rem;
   --sidebar-content-inset: 0.5rem;
   --sidebar-control-gap: 0.5rem;
   --sidebar-icon-color: color-mix(
@@ -169,13 +169,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    default stacks are mirrored in `appearanceFonts.ts`. */
 @theme {
   --font-sans:
-    -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+    "Figtree Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono:
-    ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
-  /* Folio's voices: Fraunces for display headings, Bricolage Grotesque for
-     pressable controls and numerals. Inter (font-sans) stays the reading face. */
-  --font-display: "Fraunces Variable", Georgia, serif;
-  --font-ui: "Bricolage Grotesque Variable", "Inter Variable", system-ui, sans-serif;
+    "Atkinson Hyperlegible Mono Variable", "SF Mono", "SFMono-Regular", Menlo, Consolas,
+    "Liberation Mono", monospace;
+  /* Three voices beside the interface face: Gabarito for display headings (font-display) and
+     for pressable controls, numerals and keycaps (font-ui); Literata for the tutor's prose
+     and question prompts (font-reading). */
+  --font-display: "Gabarito Variable", ui-rounded, system-ui, sans-serif;
+  --font-ui: "Gabarito Variable", "Figtree Variable", system-ui, sans-serif;
+  --font-reading: "Literata Variable", Georgia, "Times New Roman", serif;
 }
 
 @theme inline {
@@ -246,33 +249,55 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-success-foreground: var(--success-foreground);
   --color-success: var(--success);
   --color-wrong-pick: var(--wrong-pick);
+  --color-wrong-pick-solid: var(--wrong-pick-solid);
   --color-wrong-pick-surface: var(--wrong-pick-surface);
   --color-correct: var(--correct);
+  --color-correct-solid: var(--correct-solid);
   --color-correct-surface: var(--correct-surface);
   --color-emphasis: var(--emphasis);
-  /* Folio type scale: a kicker over display steps for Fraunces headings. */
+  /* Marigold, the one next step on a screen. spark-ink is marigold as text. */
+  --color-spark: var(--spark);
+  --color-spark-foreground: var(--spark-foreground);
+  --color-spark-hover: var(--spark-hover);
+  --color-spark-soft: var(--spark-soft);
+  --color-spark-ink: var(--spark-ink);
+  --color-accent-soft-border: var(--accent-soft-border);
+  --color-border-strong: var(--border-strong);
+  --color-border-control: var(--border-control);
+  /* The mastery scale: new, met, growing, solid, mastered, then the step you are on and
+     an idea to repair. MasteryTile pairs each colour with a quarter disc. */
+  --color-mastery-0: var(--mastery-0);
+  --color-mastery-1: var(--mastery-1);
+  --color-mastery-2: var(--mastery-2);
+  --color-mastery-3: var(--mastery-3);
+  --color-mastery-4: var(--mastery-4);
+  --color-mastery-now: var(--mastery-now);
+  --color-mastery-repair: var(--mastery-repair);
+  /* Type scale: a tracked kicker over Gabarito display steps. */
   --text-kicker: 0.71875rem;
-  --text-kicker--line-height: 1.35;
-  --text-kicker--letter-spacing: 0.11em;
-  --text-display-sm: 1.375rem;
+  --text-kicker--line-height: 1.3;
+  --text-kicker--letter-spacing: 0.09em;
+  --text-display-sm: 1.5rem;
   --text-display-sm--line-height: 1.2;
-  --text-display-md: 1.875rem;
-  --text-display-md--line-height: 1.12;
-  --text-display-lg: 2.625rem;
-  --text-display-lg--line-height: 1.06;
-  --text-display-xl: 3.25rem;
+  --text-display-md: 2rem;
+  --text-display-md--line-height: 1.1;
+  --text-display-lg: 2.75rem;
+  --text-display-lg--line-height: 1.05;
+  --text-display-xl: 3.5rem;
   --text-display-xl--line-height: 1.02;
-  /* Folio elevation has two registers: reading sheets sit on a soft layered
-     shadow; pressable controls stand on a hard lip that compresses on press. */
+  /* Elevation has two registers: things you read lie flat on soft shadows; things you
+     press stand on a 2px lip and travel down onto it. */
+  --shadow-card: var(--card-shadow);
   --shadow-sheet: var(--sheet-shadow);
-  --shadow-lip: 0 3px 0 var(--press-lip);
-  --shadow-lip-pressed: 0 0.5px 0 var(--press-lip);
-  --shadow-lip-strong: 0 3px 0 var(--press-lip-strong);
-  --shadow-lip-strong-pressed: 0 0.5px 0 var(--press-lip-strong);
-  /* Folio motion: every animation runs once on entrance or a state change. */
+  --shadow-lip: 0 2px 0 var(--press-lip);
+  --shadow-lip-pressed: 0 0 0 var(--press-lip);
+  --shadow-lip-strong: 0 2px 0 var(--press-lip-strong);
+  --shadow-lip-strong-pressed: 0 0 0 var(--press-lip-strong);
+  /* Motion: once, on entrance or a state change. Nothing loops. */
   --ease-folio: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-press: cubic-bezier(0.3, 0, 0.5, 1);
   --ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
-  --animate-enter: folio-enter 260ms var(--ease-folio) both;
+  --animate-enter: folio-enter 240ms var(--ease-folio) both;
   --animate-settle: folio-settle 240ms var(--ease-spring) both;
   --animate-draw: folio-draw 360ms var(--ease-folio) 80ms both;
   --color-diff-addition: var(--diff-addition);
@@ -302,6 +327,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-primary: var(--primary);
   --color-logo: var(--logo);
   --color-logo-foreground: var(--logo-foreground);
+  --color-logo-spark: var(--logo-spark);
   --color-popover-foreground: var(--contrast-popover-foreground);
   --color-popover: var(--popover);
   --color-card-foreground: var(--contrast-card-foreground);
@@ -322,8 +348,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-sidebar-row-active: var(--sidebar-row-active);
   --color-sidebar-row-selected: var(--sidebar-row-selected);
   --color-sidebar-border: var(--contrast-sidebar-border);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 8px);
+  --radius-md: calc(var(--radius) - 4px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --radius-2xl: calc(var(--radius) + 8px);
@@ -417,30 +443,21 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-/* Folio display headings: Fraunces, softened upright. An <em> inside one is the
-   single emotional word, set in the wonky italic and the emphasis colour.
-   Font-variation axes have no utility, so the role lives here. */
+/* Display headings: Gabarito at 700. An <em> inside one is the single word that
+   matters, set upright in the emphasis colour (Gabarito has no italic). */
 @utility type-display {
   font-family: var(--font-display);
-  font-weight: 440;
+  font-weight: 700;
   letter-spacing: -0.02em;
-  font-optical-sizing: auto;
-  font-variation-settings:
-    "SOFT" 35,
-    "WONK" 0;
+  text-wrap: balance;
 
   & em {
-    font-style: italic;
-    font-weight: 430;
-    font-variation-settings:
-      "SOFT" 100,
-      "WONK" 1;
+    font-style: normal;
     color: var(--color-emphasis);
-    padding-right: 0.05em;
   }
 }
 
-/* Folio entrances and reveals fall back to a short fade; the tick no longer
+/* Entrances and reveals fall back to a short fade; the tick no longer
    draws and pressables stop moving. */
 @keyframes folio-fade {
   from {
@@ -848,29 +865,29 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     display: none;
   }
 
-  /* Scholar's sidebar line art: sea sky, leaf, bark. The top stays deep so
-     the white stage wordmark and controls keep contrast in both modes. */
-  html[data-theme-id="scholar"] {
-    --stage-art-top: oklch(0.62 0.07 215);
-    --stage-art-mid: oklch(0.5 0.075 150);
-    --stage-art-bottom: oklch(0.34 0.04 60);
-    --stage-art-highlight: oklch(0.96 0.008 88);
-    --stage-art-secondary: oklch(0.74 0.08 140);
-    --stage-art-tertiary: oklch(0.72 0.1 75);
-    --stage-art-line: oklch(0.965 0.006 88);
+  /* The sidebar line art in the brand's indigo, with one marigold accent. The top stays
+     deep so the white stage wordmark and controls keep contrast in both modes. */
+  html[data-theme-id="lampara"] {
+    --stage-art-top: #3336be;
+    --stage-art-mid: #2a2ca8;
+    --stage-art-bottom: #17163f;
+    --stage-art-highlight: #fbf9f3;
+    --stage-art-secondary: #9195ee;
+    --stage-art-tertiary: #ffb01f;
+    --stage-art-line: #fbf9f3;
 
     @variant dark {
-      --stage-art-top: oklch(0.48 0.06 220);
-      --stage-art-mid: oklch(0.38 0.06 150);
-      --stage-art-bottom: oklch(0.24 0.03 60);
-      --stage-art-highlight: oklch(0.92 0.01 85);
-      --stage-art-secondary: oklch(0.64 0.075 140);
-      --stage-art-tertiary: oklch(0.66 0.1 72);
-      --stage-art-line: oklch(0.94 0.008 85);
+      --stage-art-top: #26245e;
+      --stage-art-mid: #1a1935;
+      --stage-art-bottom: #0d0c1d;
+      --stage-art-highlight: #f3f0e6;
+      --stage-art-secondary: #4f53d6;
+      --stage-art-tertiary: #ffb01f;
+      --stage-art-line: #f3f0e6;
     }
   }
 
-  html[data-theme-id="scholar"] {
+  html[data-theme-id="lampara"] {
     --stage-night-top: color-mix(in oklch, var(--stage-art-top) 38%, var(--stage-night-base-top));
     --stage-night-mid: color-mix(in oklch, var(--stage-art-mid) 38%, var(--stage-night-base-mid));
     --stage-night-bottom: color-mix(
@@ -892,7 +909,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --stage-night-line: color-mix(in oklch, var(--stage-art-line) 82%, oklch(1 0 0));
   }
 
-  html[data-theme-id="scholar"] {
+  html[data-theme-id="lampara"] {
     --stage-art-celeste-highlight: var(--stage-art-highlight);
     --stage-art-celeste-secondary: var(--stage-art-secondary);
     --stage-art-violet-highlight: var(--stage-art-highlight);
@@ -1094,7 +1111,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 :root {
   color-scheme: light;
-  --radius: 0.5rem;
+  --radius: 0.75rem;
   --background: var(--color-zinc-25);
   --app-chrome-background: var(--background);
   --toolbar-background: var(--app-chrome-background);
@@ -1112,8 +1129,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --primary: oklch(0.488 0.217 264);
   --primary-foreground: var(--color-white);
   /* The app icon's colours, the same in light and dark like the icon itself. */
-  --logo: #1d4a86;
-  --logo-foreground: #fafaf8;
+  --logo: #2a2ca8;
+  --logo-foreground: #ffffff;
+  --logo-spark: #ffb01f;
   --secondary: var(--color-zinc-50);
   --secondary-foreground: var(--color-zinc-800);
   --muted: var(--color-zinc-50);
@@ -1289,83 +1307,102 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-/* Folio (id "scholar"), aprende's only palette. Mirrors APP_THEME_COLORS in
-   packages/shared/src/themePalettes.ts; the context-chip inks are accents
-   solved for at least 4.5:1 contrast on these surfaces. The wrong-pick ochre
-   marks the learner's wrong answer without reading as an error, and the
-   emphasis vermilion is only for a display heading's italic word. */
-html[data-theme-id="scholar"] {
-  --app-theme-canvas: #f3efe6;
-  --app-theme-chrome: #eae4d8;
-  --app-theme-toolbar: #f3efe6;
-  --app-theme-toolbar-foreground: #1b1815;
-  --app-theme-toolbar-border: #dcd4c5;
-  --app-theme-toolbar-control: #fdfbf7;
-  --app-theme-toolbar-control-foreground: #1b1815;
-  --app-theme-toolbar-control-hover: #eae4d8;
-  --app-theme-surface: #fdfbf7;
-  --app-theme-surface-raised: #fdfbf7;
-  --app-theme-surface-overlay: #fdfbf7;
-  --app-theme-text: #1b1815;
-  --app-theme-text-muted: #5f574d;
-  --app-theme-border: #dcd4c5;
-  --app-theme-input: #c4b9a6;
-  --app-theme-focus: #1e4eb8;
-  --app-theme-accent: #1e4eb8;
-  --app-theme-accent-foreground: #fdfbf7;
-  --app-theme-secondary: #eae4d8;
-  --app-theme-secondary-foreground: #1b1815;
-  --app-theme-muted: #ece6da;
-  --app-theme-muted-foreground: #5f574d;
-  --app-theme-placeholder: #71685c;
-  --app-theme-secondary-label: #5f574d;
-  --app-theme-icon-muted: #5f574d;
-  --app-theme-error: #b2322a;
-  --app-theme-error-foreground: #962a22;
-  --app-theme-error-surface: #fae9e7;
-  --app-theme-warning: #c98a1c;
-  --app-theme-warning-foreground: #824b0c;
-  --app-theme-warning-surface: #fcf2df;
-  --app-theme-update: #1e4eb8;
-  --app-theme-update-foreground: #1e4eb8;
-  --app-theme-update-surface: #e8ecf4;
-  --app-theme-accent-surface: #eae4d8;
-  --app-theme-accent-surface-foreground: #1b1815;
-  --app-theme-message-surface: #eae4d8;
-  --app-theme-message-foreground: #1b1815;
-  --app-theme-message-action: #1b1815;
-  --app-theme-message-action-foreground: #fdfbf7;
-  --app-theme-message-action-hover: #2c2621;
-  --app-theme-code-background: #f8f4ec;
-  --app-theme-code-foreground: #24201b;
-  --app-theme-search-match-background: #ffde8b;
-  --app-theme-search-match-foreground: #21180a;
-  --app-theme-search-match-active-background: #eea52b;
-  --app-theme-search-match-active-foreground: #21180a;
-  --app-theme-sidebar: #eae4d8;
-  --app-theme-sidebar-foreground: #1b1815;
-  --app-theme-sidebar-muted-foreground: #574f45;
-  --app-theme-sidebar-control-surface: #e1dacc;
-  --app-theme-sidebar-row-hover: #e1dacc;
-  --app-theme-sidebar-row-active: #dbd3c4;
-  --app-theme-sidebar-row-selected: #d6cdbd;
-  --app-theme-sidebar-border: #dcd4c5;
-  --app-theme-terminal-background: #fdfbf7;
-  --app-theme-terminal-foreground: #1b1815;
-  --app-theme-terminal-cursor: #1e4eb8;
-  --app-theme-terminal-selection-background: #dbe2f0;
-  --app-theme-terminal-scrollbar: #c4b9a6;
-  --app-theme-terminal-scrollbar-hover: #a1957f;
-  --wrong-pick: #824b0c;
-  --wrong-pick-surface: #fcf2df;
-  --correct: #175a3a;
-  --correct-surface: #e5f4ec;
-  --emphasis: #ab3d20;
-  --press-lip: #cfc4b2;
-  --press-lip-strong: #080705;
-  --sheet-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.88), 0 1px 2px rgb(38 28 16 / 0.05),
-    0 14px 32px -18px rgb(38 28 16 / 0.18);
+/* Lámpara, aprende's only palette. Mirrors APP_THEME_COLORS in
+   packages/shared/src/themePalettes.ts. Three rules carry it: añil (indigo) is what you
+   know, so it takes structure, selection, links, focus and progress; marigold (spark) is
+   the one next step on a screen and never text on a light surface (spark-ink is); a miss
+   (wrong-pick) is bougainvillea, and red stays for destructive actions and real errors.
+   The context-chip inks are solved for at least 4.5:1 contrast on these surfaces. */
+html[data-theme-id="lampara"] {
+  --app-theme-canvas: #f7f5ef;
+  --app-theme-chrome: #efece3;
+  --app-theme-toolbar: #f7f5ef;
+  --app-theme-toolbar-foreground: #17163f;
+  --app-theme-toolbar-border: #e3dfd3;
+  --app-theme-toolbar-control: #ffffff;
+  --app-theme-toolbar-control-foreground: #17163f;
+  --app-theme-toolbar-control-hover: #efece3;
+  --app-theme-surface: #ffffff;
+  --app-theme-surface-raised: #ffffff;
+  --app-theme-surface-overlay: #ffffff;
+  --app-theme-text: #17163f;
+  --app-theme-text-muted: #63628a;
+  --app-theme-border: #e3dfd3;
+  --app-theme-input: #cbc6b7;
+  --app-theme-focus: #2a2ca8;
+  --app-theme-accent: #2a2ca8;
+  --app-theme-accent-foreground: #ffffff;
+  --app-theme-secondary: #efece3;
+  --app-theme-secondary-foreground: #17163f;
+  --app-theme-muted: #f1eee6;
+  --app-theme-muted-foreground: #63628a;
+  --app-theme-placeholder: #6a6990;
+  --app-theme-secondary-label: #45446b;
+  --app-theme-icon-muted: #63628a;
+  --app-theme-error: #cf3341;
+  --app-theme-error-foreground: #b42331;
+  --app-theme-error-surface: #fce8e8;
+  --app-theme-warning: #e09600;
+  --app-theme-warning-foreground: #8a5200;
+  --app-theme-warning-surface: #fff1d1;
+  --app-theme-update: #2a2ca8;
+  --app-theme-update-foreground: #2a2ca8;
+  --app-theme-update-surface: #e6e7fb;
+  --app-theme-accent-surface: #e6e7fb;
+  --app-theme-accent-surface-foreground: #17163f;
+  --app-theme-message-surface: #efece3;
+  --app-theme-message-foreground: #17163f;
+  --app-theme-message-action: #ffb01f;
+  --app-theme-message-action-foreground: #17163f;
+  --app-theme-message-action-hover: #ffa30a;
+  --app-theme-code-background: #f1eee6;
+  --app-theme-code-foreground: #17163f;
+  --app-theme-search-match-background: #ffe19c;
+  --app-theme-search-match-foreground: #17163f;
+  --app-theme-search-match-active-background: #ffb01f;
+  --app-theme-search-match-active-foreground: #17163f;
+  --app-theme-sidebar: #efece3;
+  --app-theme-sidebar-foreground: #17163f;
+  --app-theme-sidebar-muted-foreground: #55547a;
+  --app-theme-sidebar-control-surface: #e8e4d9;
+  --app-theme-sidebar-row-hover: #e8e4d9;
+  --app-theme-sidebar-row-active: #e1dccf;
+  --app-theme-sidebar-row-selected: #ffffff;
+  --app-theme-sidebar-border: #e3dfd3;
+  --app-theme-terminal-background: #ffffff;
+  --app-theme-terminal-foreground: #17163f;
+  --app-theme-terminal-cursor: #2a2ca8;
+  --app-theme-terminal-selection-background: #dcdef9;
+  --app-theme-terminal-scrollbar: #cbc6b7;
+  --app-theme-terminal-scrollbar-hover: #a9a493;
+  --wrong-pick: #a32a6a;
+  --wrong-pick-solid: #c83c86;
+  --wrong-pick-surface: #fbe9f2;
+  --correct: #146c47;
+  --correct-solid: #1a8556;
+  --correct-surface: #e2f4ea;
+  --success: #1a8556;
+  --success-foreground: #146c47;
+  --emphasis: #2a2ca8;
+  --spark: #ffb01f;
+  --spark-foreground: #17163f;
+  --spark-hover: #ffa30a;
+  --spark-soft: #fff1d1;
+  --spark-ink: #8a5200;
+  --accent-soft-border: #b9bbf3;
+  --border-strong: #cbc6b7;
+  --border-control: #8d8ba6;
+  --mastery-0: #e6e2d6;
+  --mastery-1: #b9bcf6;
+  --mastery-2: #9195ee;
+  --mastery-3: #4f53d6;
+  --mastery-4: #21227f;
+  --mastery-now: #ffb01f;
+  --mastery-repair: #c83c86;
+  --press-lip: #cbc6b7;
+  --press-lip-strong: #c97a00;
+  --card-shadow: 0 1px 2px rgb(23 22 63 / 0.06), 0 1px 1px rgb(23 22 63 / 0.04);
+  --sheet-shadow: 0 1px 2px rgb(23 22 63 / 0.06), 0 10px 24px -14px rgb(23 22 63 / 0.22);
   --context-chip-image: #005d8a;
   --context-chip-video: #953c00;
   --context-chip-file: #005d8a;
@@ -1391,77 +1428,95 @@ html[data-theme-id="scholar"] {
   --context-chip-invalid: #a42923;
 
   @variant dark {
-    --app-theme-canvas: #141311;
-    --app-theme-chrome: #0f0e0c;
-    --app-theme-toolbar: #141311;
-    --app-theme-toolbar-foreground: #f3efe7;
-    --app-theme-toolbar-border: #2a2723;
-    --app-theme-toolbar-control: #1f1d1a;
-    --app-theme-toolbar-control-foreground: #f3efe7;
-    --app-theme-toolbar-control-hover: #2a2723;
-    --app-theme-surface: #1f1d1a;
-    --app-theme-surface-raised: #24221e;
-    --app-theme-surface-overlay: #26231f;
-    --app-theme-text: #f3efe7;
-    --app-theme-text-muted: #a0988c;
-    --app-theme-border: #322e29;
-    --app-theme-input: #4a443c;
-    --app-theme-focus: #84aeff;
-    --app-theme-accent: #84aeff;
-    --app-theme-accent-foreground: #10192c;
-    --app-theme-secondary: #26231f;
-    --app-theme-secondary-foreground: #f3efe7;
-    --app-theme-muted: #22201c;
-    --app-theme-muted-foreground: #a0988c;
-    --app-theme-placeholder: #8f877b;
-    --app-theme-secondary-label: #a0988c;
-    --app-theme-icon-muted: #a0988c;
-    --app-theme-error: #e5675e;
-    --app-theme-error-foreground: #f28078;
-    --app-theme-error-surface: #3a2421;
-    --app-theme-warning: #e0a346;
-    --app-theme-warning-foreground: #f1bc5c;
-    --app-theme-warning-surface: #352b1b;
-    --app-theme-update: #84aeff;
-    --app-theme-update-foreground: #84aeff;
-    --app-theme-update-surface: #232a37;
-    --app-theme-accent-surface: #2a2723;
-    --app-theme-accent-surface-foreground: #f3efe7;
-    --app-theme-message-surface: #2a2723;
-    --app-theme-message-foreground: #f3efe7;
-    --app-theme-message-action: #f3efe7;
-    --app-theme-message-action-foreground: #141311;
-    --app-theme-message-action-hover: #ffffff;
-    --app-theme-code-background: #11100e;
-    --app-theme-code-foreground: #ede8df;
-    --app-theme-search-match-background: #8c6c1f;
-    --app-theme-search-match-foreground: #f5f5f5;
-    --app-theme-search-match-active-background: #eea52b;
-    --app-theme-search-match-active-foreground: #21180a;
-    --app-theme-sidebar: #0f0e0c;
-    --app-theme-sidebar-foreground: #f3efe7;
-    --app-theme-sidebar-muted-foreground: #a0988c;
-    --app-theme-sidebar-control-surface: #1c1a17;
-    --app-theme-sidebar-row-hover: #181614;
-    --app-theme-sidebar-row-active: #1f1d1a;
-    --app-theme-sidebar-row-selected: #26231f;
-    --app-theme-sidebar-border: #1f1d1a;
-    --app-theme-terminal-background: #141311;
-    --app-theme-terminal-foreground: #f3efe7;
-    --app-theme-terminal-cursor: #84aeff;
-    --app-theme-terminal-selection-background: #2c3445;
-    --app-theme-terminal-scrollbar: #4a443c;
-    --app-theme-terminal-scrollbar-hover: #625a50;
-    --wrong-pick: #f1bc5c;
-    --wrong-pick-surface: #2e2618;
-    --correct: #80e2b0;
-    --correct-surface: #1f2e25;
-    --emphasis: #ef8b6b;
-    --press-lip: #090807;
-    --press-lip-strong: #aea698;
-    --sheet-shadow:
-      inset 0 1px 0 rgb(255 248 236 / 0.07), 0 1px 2px rgb(0 0 0 / 0.4),
-      0 18px 36px -18px rgb(0 0 0 / 0.72);
+    --app-theme-canvas: #121126;
+    --app-theme-chrome: #0d0c1d;
+    --app-theme-toolbar: #121126;
+    --app-theme-toolbar-foreground: #f3f0e6;
+    --app-theme-toolbar-border: #2d2c55;
+    --app-theme-toolbar-control: #1a1935;
+    --app-theme-toolbar-control-foreground: #f3f0e6;
+    --app-theme-toolbar-control-hover: #222145;
+    --app-theme-surface: #1a1935;
+    --app-theme-surface-raised: #222145;
+    --app-theme-surface-overlay: #26254c;
+    --app-theme-text: #f3f0e6;
+    --app-theme-text-muted: #918eb3;
+    --app-theme-border: #2d2c55;
+    --app-theme-input: #3f3e70;
+    --app-theme-focus: #9da1ff;
+    --app-theme-accent: #9da1ff;
+    --app-theme-accent-foreground: #0f0e2b;
+    --app-theme-secondary: #222145;
+    --app-theme-secondary-foreground: #f3f0e6;
+    --app-theme-muted: #1a1935;
+    --app-theme-muted-foreground: #918eb3;
+    --app-theme-placeholder: #8a87ad;
+    --app-theme-secondary-label: #c0bdd6;
+    --app-theme-icon-muted: #918eb3;
+    --app-theme-error: #cf3341;
+    --app-theme-error-foreground: #ff9494;
+    --app-theme-error-surface: #3b1620;
+    --app-theme-warning: #e09600;
+    --app-theme-warning-foreground: #ffc65c;
+    --app-theme-warning-surface: #3a2c0c;
+    --app-theme-update: #9da1ff;
+    --app-theme-update-foreground: #9da1ff;
+    --app-theme-update-surface: #23234f;
+    --app-theme-accent-surface: #23234f;
+    --app-theme-accent-surface-foreground: #f3f0e6;
+    --app-theme-message-surface: #222145;
+    --app-theme-message-foreground: #f3f0e6;
+    --app-theme-message-action: #ffb01f;
+    --app-theme-message-action-foreground: #17163f;
+    --app-theme-message-action-hover: #ffbe47;
+    --app-theme-code-background: #0d0c1d;
+    --app-theme-code-foreground: #f3f0e6;
+    --app-theme-search-match-background: #6b4a00;
+    --app-theme-search-match-foreground: #fff1d1;
+    --app-theme-search-match-active-background: #ffb01f;
+    --app-theme-search-match-active-foreground: #17163f;
+    --app-theme-sidebar: #0d0c1d;
+    --app-theme-sidebar-foreground: #f3f0e6;
+    --app-theme-sidebar-muted-foreground: #a3a0c2;
+    --app-theme-sidebar-control-surface: #1a1935;
+    --app-theme-sidebar-row-hover: #1a1935;
+    --app-theme-sidebar-row-active: #222145;
+    --app-theme-sidebar-row-selected: #222145;
+    --app-theme-sidebar-border: #2d2c55;
+    --app-theme-terminal-background: #0d0c1d;
+    --app-theme-terminal-foreground: #f3f0e6;
+    --app-theme-terminal-cursor: #ffb01f;
+    --app-theme-terminal-selection-background: #34358a;
+    --app-theme-terminal-scrollbar: #3f3e70;
+    --app-theme-terminal-scrollbar-hover: #5a5990;
+    --wrong-pick: #ff8cc4;
+    --wrong-pick-solid: #c83c86;
+    --wrong-pick-surface: #3a1730;
+    --correct: #5fd6a0;
+    --correct-solid: #1a8556;
+    --correct-surface: #14312a;
+    --success: #1a8556;
+    --success-foreground: #5fd6a0;
+    --emphasis: #9da1ff;
+    --spark: #ffb01f;
+    --spark-foreground: #17163f;
+    --spark-hover: #ffbe47;
+    --spark-soft: #3a2c0c;
+    --spark-ink: #ffc65c;
+    --accent-soft-border: #4a4cae;
+    --border-strong: #3f3e70;
+    --border-control: #6f6da0;
+    --mastery-0: #24234a;
+    --mastery-1: #34358a;
+    --mastery-2: #4f53d6;
+    --mastery-3: #8b8ff5;
+    --mastery-4: #d5d6ff;
+    --mastery-now: #ffb01f;
+    --mastery-repair: #e0559e;
+    --press-lip: #0d0c1d;
+    --press-lip-strong: #a86600;
+    --card-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+    --sheet-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 12px 28px -16px rgb(0 0 0 / 0.7);
     --context-chip-image: #3fb3f1;
     --context-chip-video: #fd8a49;
     --context-chip-file: #3fb3f1;
@@ -1510,14 +1565,11 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --card-foreground: var(--app-theme-text);
   --popover: var(--app-theme-surface-overlay);
   --popover-foreground: var(--app-theme-text);
-  /* Solid controls (CTAs, switches, sliders, the send button) all share the
-     theme's action color so every "act now" affordance reads consistently;
-     the accent keeps driving surfaces, selection, and focus. Palettes without
-     a distinct action color make these identical. */
-  --primary: var(--app-theme-message-action);
-  --primary-foreground: var(--app-theme-message-action-foreground);
-  --logo: var(--app-theme-accent);
-  --logo-foreground: var(--app-theme-accent-foreground);
+  /* primary is añil: selection, links, switches, sliders, progress and tinted
+     chips. The marigold next step is message-action (and spark), which only the
+     default Button and the send control use, so a screen never grows two lamps. */
+  --primary: var(--app-theme-accent);
+  --primary-foreground: var(--app-theme-accent-foreground);
   --info: var(--app-theme-accent);
   --info-foreground: var(--app-theme-accent);
   --secondary: var(--app-theme-secondary);
@@ -1851,8 +1903,11 @@ body {
 }
 
 pre,
-code {
+code,
+kbd {
   font-family: var(--font-mono);
+  /* 0/O and 1/l/I must stay distinct, and => must stay two characters. */
+  font-variant-ligatures: none;
 }
 
 /* Code blocks in chat carry the size preference. Scoped to chat markdown
@@ -1933,6 +1988,27 @@ code {
 
 /* Chat markdown rendering */
 
+/* The tutor's prose and question prompts read in Literata; tables and the controls inside
+   a message stay in the interface face. In the components layer so a font utility on the
+   caller still wins. */
+@layer components {
+  .chat-markdown {
+    font-family: var(--font-reading);
+  }
+
+  .chat-markdown
+    :is(
+      button,
+      table,
+      .chat-markdown-codeblock-header,
+      .chat-markdown-file-link,
+      [data-slot="context-chip-label"],
+      [data-slot="badge"]
+    ) {
+    font-family: var(--font-sans);
+  }
+}
+
 .chat-markdown > :first-child {
   margin-top: 0;
 }
@@ -1963,7 +2039,9 @@ code {
 :is(.chat-markdown, .composer-tiptap) h5,
 :is(.chat-markdown, .composer-tiptap) h6 {
   margin: 1.25rem 0 0.5rem;
-  font-weight: 600;
+  font-family: var(--font-display);
+  font-weight: 650;
+  letter-spacing: -0.006em;
   line-height: 1.3;
   color: var(--contrast-foreground);
 }
@@ -2203,7 +2281,7 @@ code {
 }
 
 .chat-markdown strong {
-  font-weight: 600;
+  font-weight: 650;
 }
 
 .chat-markdown pre {

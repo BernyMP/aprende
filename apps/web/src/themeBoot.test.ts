@@ -82,7 +82,7 @@ const indexCss = NodeFS.readFileSync(new URL("./index.css", import.meta.url), "u
 
 // index.css carries a copy of the palette: light at the block's top level, dark under @variant dark.
 function stylesheetPalette(appearance: ThemeAppearance): Record<string, string> {
-  const start = indexCss.indexOf('html[data-theme-id="scholar"] {\n  --app-theme-canvas');
+  const start = indexCss.indexOf('html[data-theme-id="lampara"] {\n  --app-theme-canvas');
   const darkStart = indexCss.indexOf("@variant dark {", start);
   const block =
     appearance === "light"
