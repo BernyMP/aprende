@@ -1946,7 +1946,6 @@ describe("ClaudeAdapterV2 attachments", () => {
       name: budget,
       prompt: "Read this PDF.",
       expectedText: "Read this PDF.",
-      command: undefined,
       ultrathink: false,
       resumed: false,
       budget,
@@ -1955,7 +1954,6 @@ describe("ClaudeAdapterV2 attachments", () => {
       name: "ordinary text",
       prompt: "What’s in this image?",
       expectedText: "Ultrathink:\nWhat’s in this image?",
-      command: undefined,
       ultrathink: true,
       resumed: false,
       budget: "none",
@@ -1963,8 +1961,7 @@ describe("ClaudeAdapterV2 attachments", () => {
     {
       name: "mid-sentence skill",
       prompt: "please $implement fixes\n\nThen report the result",
-      expectedText: "Ultrathink:\nplease /implement fixes\n\nThen report the result",
-      command: "/implement fixes\n\nThen report the result",
+      expectedText: "Ultrathink:\nplease $implement fixes\n\nThen report the result",
       ultrathink: true,
       resumed: false,
       budget: "none",
@@ -1972,8 +1969,7 @@ describe("ClaudeAdapterV2 attachments", () => {
     {
       name: "prompt-leading skill",
       prompt: "$implement fixes",
-      expectedText: "/implement fixes",
-      command: undefined,
+      expectedText: "$implement fixes",
       ultrathink: false,
       resumed: false,
       budget: "none",
@@ -1982,14 +1978,13 @@ describe("ClaudeAdapterV2 attachments", () => {
       name: "resumed history without persisted counters",
       prompt: "Inspect this file",
       expectedText: "Ultrathink:\nInspect this file",
-      command: undefined,
       ultrathink: true,
       resumed: true,
       budget: "none",
     },
   ])(
     "preserves $name with native PDFs, images, and paths on sends and steering",
-    ({ prompt, expectedText, command, ultrathink, resumed, budget }) =>
+    ({ prompt, expectedText, ultrathink, resumed, budget }) =>
       Effect.scoped(
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
@@ -2361,15 +2356,16 @@ describe("ClaudeAdapterV2 attachments", () => {
           );
           const expectedDocumentPath = path.join(attachmentsDir, attachmentRelativePath(document)!);
           const attachmentNotes = `\n\n[Attached image "diagram.png" is saved at: ${expectedAttachmentPath}]${resumed ? "" : `\n\n[Attached file "requirements.pdf" is saved at: ${expectedDocumentPath}]`}`;
-          const requestBlock = { type: "text" as const, text: expectedText + attachmentNotes };
-          const expectedContent = command
-            ? [
-                requestBlock,
-                expectedImageBlock,
-                ...(!resumed ? [expectedDocumentBlock] : []),
-                { type: "text" as const, text: command + attachmentNotes },
-              ]
-            : [expectedImageBlock, ...(!resumed ? [expectedDocumentBlock] : []), requestBlock];
+          const skillPath = path.join(claudeHome, "skills", "implement", "SKILL.md");
+          const requestText = expectedText.replace(
+            "$implement",
+            `$implement [The user invoked this skill. Follow the instructions at: ${skillPath}]`,
+          );
+          const expectedContent = [
+            expectedImageBlock,
+            ...(!resumed ? [expectedDocumentBlock] : []),
+            { type: "text" as const, text: requestText + attachmentNotes },
+          ];
           assert.deepEqual(offeredMessages[0]?.message.content, expectedContent);
 
           const providerTurnId = idAllocator.derive.providerTurn({
@@ -4580,14 +4576,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
     );
 
-    it.effect("uses only explicit launch or process settings for tutor tool search", () =>
+    it.effect("keeps router configuration while isolating tutor settings", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const home = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-claude-tool-search-",
         });
-        const openedToolSearch = (
+        const openTutor = (
           settingsJson: string,
           cwd = CLAUDE_TEST_RUNTIME_POLICY.cwd,
           environment?: NodeJS.ProcessEnv,
@@ -4614,19 +4610,31 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   }),
                 }),
               );
-              const settings = harness.getOpenedOptions()?.settings;
-              return typeof settings === "object" ? settings.env?.ENABLE_TOOL_SEARCH : undefined;
+              return harness.getOpenedOptions()!;
             }),
           );
+        const toolSearch = ({ settings }: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions) =>
+          typeof settings === "object" ? settings.env?.ENABLE_TOOL_SEARCH : undefined;
         const userAuto = '{"env":{"ENABLE_TOOL_SEARCH":"auto"}}';
-        assert.isUndefined(yield* openedToolSearch(userAuto, home, {}));
-        assert.equal(yield* openedToolSearch("{}", home, {}, `--settings '${userAuto}'`), "true");
+        const standard = yield* openTutor(userAuto, home, {});
+        assert.deepEqual(standard.settingSources, []);
+        assert.isUndefined(toolSearch(standard));
         assert.equal(
-          yield* openedToolSearch("{}", CLAUDE_TEST_RUNTIME_POLICY.cwd, {
-            ENABLE_TOOL_SEARCH: "auto",
-          }),
+          toolSearch(yield* openTutor("{}", home, {}, `--settings '${userAuto}'`)),
           "true",
         );
+        assert.equal(
+          toolSearch(yield* openTutor("{}", home, { ENABLE_TOOL_SEARCH: "auto" })),
+          "true",
+        );
+        const router = yield* openTutor(
+          '{"env":{"ANTHROPIC_BASE_URL":"https://router.example"}}',
+          home,
+          {},
+        );
+        assert.deepEqual(router.settingSources, ["user"]);
+        assert.equal(router.env?.CLAUDE_CODE_SAFE_MODE, "1");
+        assert.equal(router.strictMcpConfig, true);
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -4863,85 +4871,82 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     );
   });
 
-  it.effect(
-    "carries earlier user-only skill instructions on sends and steering with attachments",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-dispatch-" });
-        for (const [name, userOnly] of [
-          ["interrogate", true],
-          ["implement", true],
-          ["review", false],
-        ] as const) {
-          const directory = path.join(homePath, "skills", name);
-          yield* fs.makeDirectory(directory, { recursive: true });
-          yield* fs.writeFileString(
-            path.join(directory, "SKILL.md"),
-            `---\nname: ${name}\ndisable-model-invocation: ${userOnly}\n---\nFollow the ${name} instructions.\n`,
-          );
-        }
-        const harness = yield* makeWakeHarnessWithOptions({
-          settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
-        });
-        const input = makeClaudeTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("skill-dispatch"),
-          text: "$interrogate then $review then $implement the fixes",
-          attachments: [],
-          runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, cwd: homePath },
-        });
-        yield* harness.runtime.startTurn(input);
+  it.effect("references explicitly selected skills on sends and steering with attachments", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-dispatch-" });
+      for (const [name, userOnly] of [
+        ["interrogate", true],
+        ["implement", true],
+        ["review", false],
+      ] as const) {
+        const directory = path.join(homePath, "skills", name);
+        yield* fs.makeDirectory(directory, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(directory, "SKILL.md"),
+          `---\nname: ${name}\ndisable-model-invocation: ${userOnly}\n---\nFollow the ${name} instructions.\n`,
+        );
+      }
+      const harness = yield* makeWakeHarnessWithOptions({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
+      });
+      const input = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("skill-dispatch"),
+        text: "$interrogate then $review then $implement the fixes",
+        attachments: [],
+        runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, cwd: homePath },
+      });
+      yield* harness.runtime.startTurn(input);
 
-        const leadingText = `Ultrathink:\n/interrogate [The user invoked this skill. Follow the instructions at: ${path.join(homePath, "skills", "interrogate", "SKILL.md")}] then /review then /implement the fixes`;
-        assert.deepEqual(harness.offeredMessages[0]?.message.content, [
-          { type: "text", text: leadingText },
-          { type: "text", text: "/implement the fixes" },
-        ]);
+      const text = harness.offeredMessages[0]?.message.content;
+      assert.isString(text);
+      for (const name of ["interrogate", "review", "implement"]) {
+        assert.include(text, path.join(homePath, "skills", name, "SKILL.md"));
+      }
 
-        const attachment = ChatFileAttachment.make({
-          type: "file",
-          id: ChatAttachmentId.make("skill-dispatch-12345678-1234-1234-1234-123456789abc"),
-          name: "requirements.pdf",
-          mimeType: "application/pdf",
-          sizeBytes: 4,
-        });
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        yield* harness.runtime.steerTurn({
-          threadId: harness.threadId,
-          runId: input.runId,
-          providerThread: harness.providerThread,
-          providerTurnId: idAllocator.derive.providerTurn({
-            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
-            nativeTurnId: `turn:${input.attemptId}`,
-          }),
-          message: {
-            createdBy: "user",
-            creationSource: "web",
-            messageId: MessageId.make("skill-dispatch-steer"),
-            text: input.message.text,
-            attachments: [attachment],
-          },
-        });
-        const attachmentNote = `\n\n[Attached file "requirements.pdf" is saved at: ${path.join(harness.attachmentsDir, attachmentRelativePath(attachment)!)}]`;
-        assert.equal(harness.offeredMessages[1]?.priority, "now");
-        assert.deepEqual(harness.offeredMessages[1]?.message.content, [
-          { type: "text", text: `${leadingText}${attachmentNote}` },
-          { type: "text", text: `/implement the fixes${attachmentNote}` },
-        ]);
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
+      const attachment = ChatFileAttachment.make({
+        type: "file",
+        id: ChatAttachmentId.make("skill-dispatch-12345678-1234-1234-1234-123456789abc"),
+        name: "requirements.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 4,
+      });
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      yield* harness.runtime.steerTurn({
+        threadId: harness.threadId,
+        runId: input.runId,
+        providerThread: harness.providerThread,
+        providerTurnId: idAllocator.derive.providerTurn({
+          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          nativeTurnId: `turn:${input.attemptId}`,
+        }),
+        message: {
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make("skill-dispatch-steer"),
+          text: input.message.text,
+          attachments: [attachment],
+        },
+      });
+      const attachmentNote = `\n\n[Attached file "requirements.pdf" is saved at: ${path.join(harness.attachmentsDir, attachmentRelativePath(attachment)!)}]`;
+      assert.equal(harness.offeredMessages[1]?.priority, "now");
+      assert.deepEqual(harness.offeredMessages[1]?.message.content, [
+        { type: "text", text: `${text}${attachmentNote}` },
+      ]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
         ),
       ),
+    ),
   );
 
   // regression: #15475 MCP title arriving after the tool starts must survive to completion

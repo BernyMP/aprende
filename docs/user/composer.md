@@ -244,7 +244,7 @@ provider. On mobile, both are also available before starting a thread on
 
 The slash menu also includes skills enabled for the provider.
 
-After you add or change skills, plugins, or MCP servers, turn on
+After you add or change skills, turn on
 [developer options](./learning.md#developer-options) and use **Restart tutor session** in the
 command palette on web and desktop. The conversation continues, and your next message starts the
 tutor again with the new setup.

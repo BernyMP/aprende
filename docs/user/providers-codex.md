@@ -74,12 +74,11 @@ If you do not want to answer, dismiss the question from its panel. Dismissing
 closes it without sending anything to Codex. This requires a Codex version that
 supports async questions.
 
-## Approve app access
+## Lesson materials
 
-Codex tools can request access to another app. Respond to the named app's request
-in the thread on web, desktop, or mobile. Some tools offer access for one request,
-the current session, or permanently. See [Permission modes](./permission-modes.md)
-for command and file approvals.
+Codex tutors skip project instructions and turn off connected apps, plugins and
+external MCP servers that Codex reports at startup. Point the tutor to any
+local files you want it to read.
 
 ## Codex says I hit a usage limit
 
