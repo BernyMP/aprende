@@ -73,6 +73,8 @@ import { clip, recordedMisconceptions } from "./sessionBriefing.ts";
 export interface QuestionDraft {
   readonly purpose: LearningQuestionPurpose;
   readonly format: LearningQuestionFormat;
+  /** What the learner needs to reason it out, shown on the card above the question. */
+  readonly frame?: string | undefined;
   readonly question: string;
   readonly options?: ReadonlyArray<string> | undefined;
   readonly correctOptions?: ReadonlyArray<number> | undefined;
@@ -120,6 +122,13 @@ export function questionDraftProblem(
     if (!graded && correct.length > 0) return "Goal questions are not graded; omit correctOptions.";
     if (correct.length > 1 && draft.allowMultiple !== true)
       return "More than one correct option needs allowMultiple.";
+    if (graded) {
+      const tell = optionsTell(options, correct, [
+        { text: draft.frame ?? "", where: "The frame" },
+        { text: draft.question, where: "The question" },
+      ]);
+      if (tell !== undefined) return tell;
+    }
   } else {
     if ((draft.options ?? []).length > 0) return "Recall questions take no options.";
     if (graded && (draft.modelAnswer ?? "").trim().length === 0)
@@ -138,6 +147,81 @@ export function questionDraftProblem(
       return "Predict and check questions need the planNodeId they teach.";
   }
   return planNodeIdProblem(draft.planNodeId, planNodeIds, mode);
+}
+
+// Words that say nothing about an answer, so sharing them never gives one away.
+const FILLER_WORDS = new Set(
+  (
+    "a an and are as at be been but by can do does for from has have how if in into is it its " +
+    "more most no not of on one or so than that the their them then there these they this to " +
+    "was were what when which while who why will with you your " +
+    "al con de del el en es la las lo los no para por que se su sus un una y"
+  ).split(" "),
+);
+
+const stem = (word: string) => {
+  if (/^\d/.test(word) || word.length <= 3) return word;
+  const bare = word
+    .replace(/ies$/, "y")
+    .replace(/(ingly|edly|ing|ed|ly)$/, "")
+    .replace(/([^s])s$/, "$1");
+  return bare.length > 3 ? bare.replace(/e$/, "") : bare;
+};
+
+/** A text's content words, lowercased and roughly stemmed, so "turns" meets "turn". */
+function contentWords(text: string): ReadonlySet<string> {
+  const words = text.toLowerCase().match(/\p{L}+|\p{N}+(?:[.,]\p{N}+)?/gu) ?? [];
+  return new Set(
+    words.flatMap((word) =>
+      FILLER_WORDS.has(word) || (word.length < 2 && !/\p{N}/u.test(word)) ? [] : [stem(word)],
+    ),
+  );
+}
+
+/**
+ * Whether a text says the right option: most of the words only the right option uses, at least
+ * two of them. Words the wrong options share prove nothing, so a question that restates the
+ * options' common ground passes.
+ */
+function givesAwayOption(text: string, right: string, wrong: ReadonlyArray<string>): boolean {
+  const others = new Set(wrong.flatMap((option) => [...contentWords(option)]));
+  const telling = [...contentWords(right)].filter((word) => !others.has(word));
+  if (telling.length < 2) return false;
+  const said = contentWords(text);
+  const hits = telling.filter((word) => said.has(word)).length;
+  return hits >= 2 && hits / telling.length >= 0.6;
+}
+
+// Conspicuously longest: by this factor and by this many characters over the longest wrong option.
+const LONGEST_OPTION_FACTOR = 1.3;
+const LONGEST_OPTION_MARGIN = 12;
+
+/**
+ * Why a single-answer choice can be solved without the idea, or undefined: its right option is
+ * conspicuously the longest, or one of `texts`, read before answering, already says it.
+ */
+function optionsTell(
+  options: ReadonlyArray<string>,
+  correct: ReadonlyArray<number>,
+  texts: ReadonlyArray<{ readonly text: string; readonly where: string }>,
+  leakFix = "Leave the answer out of everything they read before answering, or ask about a case it does not settle",
+): string | undefined {
+  if (correct.length !== 1) return undefined;
+  const rightIndex = correct[0]!;
+  const right = options[rightIndex];
+  if (right === undefined) return undefined;
+  const wrong = options.filter((_, index) => index !== rightIndex);
+  const length = (option: string) => option.trim().replace(/\s+/g, " ").length;
+  const longestWrong = Math.max(0, ...wrong.map(length));
+  if (
+    length(right) >= longestWrong * LONGEST_OPTION_FACTOR &&
+    length(right) - longestWrong >= LONGEST_OPTION_MARGIN
+  )
+    return `The right option is the longest by far (${length(right)} characters; the longest wrong one has ${longestWrong}), so it can be picked without knowing the idea. Make every wrong option a mistake learners really make, as specific and as long as the right one, or shorten the right one, then ask again.`;
+  const telling = texts.find((entry) => givesAwayOption(entry.text, right, wrong));
+  return telling === undefined
+    ? undefined
+    : `${telling.where} already says the right option, so answering only repeats it. ${leakFix}, then ask again.`;
 }
 
 function planNodeIdProblem(
@@ -259,6 +343,31 @@ export function planProblem(
   for (const id of ids) {
     const problem = visit(id);
     if (problem !== undefined) return problem;
+  }
+  return undefined;
+}
+
+/**
+ * Why a plan reaches into a later topic of the map, or undefined. A step titled like a topic left
+ * to do after the plan's own is that topic's work, and the session would stay on the earlier one.
+ */
+export function planTopicProblem(
+  nodes: ReadonlyArray<Pick<LearningPlanNode, "title">>,
+  topics: ReadonlyArray<Pick<LearningOutlineTopic, "id" | "title" | "status">>,
+  topicId: string | undefined,
+): string | undefined {
+  const at = topics.findIndex((topic) => topic.id === topicId);
+  if (at < 0) return undefined;
+  const later = new Map(
+    topics
+      .slice(at + 1)
+      .filter((topic) => topic.status === "todo")
+      .map((topic) => [sameTitle(topic.title), topic]),
+  );
+  for (const node of nodes) {
+    const topic = later.get(sameTitle(node.title));
+    if (topic !== undefined)
+      return `“${node.title}” is a later topic on the map [${topic.id}]. Plan only the steps of “${topics[at]!.title}”; when you start that topic, set_plan for it with topicId "${topic.id}".`;
   }
   return undefined;
 }
@@ -1645,6 +1754,22 @@ export function sequenceDraftProblem(
           beat.correct >= beat.options.length
         )
           return `${label} (choice) correct must be a 0-based index into options.`;
+        {
+          // Each earlier beat's explanation shows before this beat is answered.
+          const tell = optionsTell(
+            beat.options,
+            [beat.correct],
+            [
+              { text: beat.prompt, where: `${label}'s prompt` },
+              ...draft.beats.slice(0, index).map((earlier, at) => ({
+                text: earlier.explanation,
+                where: `Beat ${at + 1}'s explanation, shown before ${label} is answered,`,
+              })),
+            ],
+            "Order the beats from the background up, or keep each explanation to its own beat",
+          );
+          if (tell !== undefined) return `${label}: ${tell}`;
+        }
         break;
       case "order":
         if (beat.items.length < 3 || beat.items.length > LEARNING_MAX_ORDER_ITEMS)

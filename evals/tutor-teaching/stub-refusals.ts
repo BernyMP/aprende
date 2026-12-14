@@ -1,17 +1,26 @@
 // The stub's log and the server refusals it replays from it. Pure, so tests can import it.
-import type { LearningPlanEdge, LearningPlanNode, LearningStrand } from "@aprende/contracts";
+import type {
+  LearningOutlineTopic,
+  LearningPlanEdge,
+  LearningPlanNode,
+  LearningSequenceBeat,
+  LearningStrand,
+} from "@aprende/contracts";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import {
   checkProgram,
   conclusionProblem,
+  draftMapTopics,
   planApproachProblem,
   planProblem,
+  planTopicProblem,
   predictFirstProblem,
   problemAsMeant,
   problemDraftProblem,
   questionDraftProblem,
+  sequenceDraftProblem,
   type PlanNodeDraft,
   type ProblemDraft,
   type QuestionDraft,
@@ -89,6 +98,43 @@ export function decodeToolInput(
 
 const listed = <A>(value: unknown) => (Array.isArray(value) ? value : []) as ReadonlyArray<A>;
 
+/** The notebook's map at session start: what get_outline returns. */
+export interface StubOutline {
+  readonly topics?: ReadonlyArray<LearningOutlineTopic>;
+  readonly lessonTopicId?: string | null;
+}
+
+/**
+ * The map and the session's topic as the server would hold them after this log: the stub drafts
+ * set_map's topics from the starting map with ids `t-map-1`, `t-map-2`, …, a map moves the session
+ * to its first topic left to do, and set_plan's topicId moves it there.
+ */
+export function stubLesson(
+  log: ReadonlyArray<StubLogEntry>,
+  outline: StubOutline,
+): { readonly topics: ReadonlyArray<LearningOutlineTopic>; readonly topicId: string | undefined } {
+  let topics = outline.topics ?? [];
+  let topicId = outline.lessonTopicId ?? undefined;
+  for (const entry of log) {
+    if (!("name" in entry) || entry.refused === true) continue;
+    if (entry.name === "set_map" && Array.isArray(entry.input.topics)) {
+      let fresh = 0;
+      const drafted = draftMapTopics(
+        outline.topics ?? [],
+        listed<{ title: string }>(entry.input.topics),
+        () => `t-map-${++fresh}`,
+      );
+      if ("problem" in drafted) continue;
+      topics = drafted.topics;
+      const current = topics.find((topic) => topic.id === topicId);
+      if (current?.status !== "todo") topicId = topics.find((topic) => topic.status === "todo")?.id;
+    }
+    if (entry.name === "set_plan" && typeof entry.input.topicId === "string")
+      topicId = entry.input.topicId;
+  }
+  return { topics, topicId };
+}
+
 /**
  * Why the server would refuse this decoded call, in LearningService's order, or undefined: the draft's
  * own checks, the worked-node gates, then a check program the learner's computer lacks; and a
@@ -100,6 +146,7 @@ export function refusalFor(
   input: Readonly<Record<string, unknown>>,
   log: ReadonlyArray<StubLogEntry>,
   missingPrograms: Readonly<Record<string, string>> = {},
+  outline: StubOutline = {},
 ): string | undefined {
   const made = log.filter(
     (entry): entry is StubCall => "name" in entry && entry.refused === undefined,
@@ -124,11 +171,34 @@ export function refusalFor(
     case "set_plan": {
       const nodes = listed<PlanNodeDraft>(input.nodes);
       const measured = made.findLast((call) => call.name === "finish_measuring");
+      const lesson = stubLesson(log, outline);
+      const named = typeof input.topicId === "string" ? input.topicId.trim() : undefined;
+      if (named !== undefined && !lesson.topics.some((topic) => topic.id === named))
+        return lesson.topics.length === 0
+          ? "This session has no map yet, so leave out topicId."
+          : `topicId "${named}" is not on the map. Its topics: ${lesson.topics.map((topic) => `${topic.title} [${topic.id}]`).join(", ")}.`;
       return (
         planProblem(nodes, listed<LearningPlanEdge>(input.edges)) ??
-        planApproachProblem(nodes, listed<LearningStrand>(measured?.input.strands), plan, predicted)
+        planApproachProblem(
+          nodes,
+          listed<LearningStrand>(measured?.input.strands),
+          plan,
+          predicted,
+        ) ??
+        planTopicProblem(nodes, lesson.topics, named ?? lesson.topicId)
       );
     }
+    case "run_sequence":
+      return sequenceDraftProblem(
+        {
+          title: typeof input.title === "string" ? input.title : "",
+          ...(planNodeId === undefined ? {} : { planNodeId }),
+          targets: listed<string>(input.targets),
+          beats: listed<LearningSequenceBeat>(input.beats),
+        },
+        planNodeIds,
+        "lesson",
+      );
     case "ask_question":
       return (
         // Every case is a lesson, which refuses no tool and plans before teaching.

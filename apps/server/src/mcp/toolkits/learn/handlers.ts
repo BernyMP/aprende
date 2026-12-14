@@ -71,6 +71,17 @@ export const setMapMessage = (result: {
     : `${LEARN_TOOL_MESSAGES.set_map}${date}${map || " "}${topic}`;
 };
 
+/** What set_plan answers, naming the topic the plan teaches when the session has one. */
+export const setPlanMessage = (
+  nodes: ReadonlyArray<{ readonly approach?: string | undefined }>,
+  topic: { readonly id: string; readonly title: string } | undefined,
+) => {
+  const message = nodes.some((node) => node.approach === "worked")
+    ? LEARN_TOOL_MESSAGES.set_plan_worked
+    : LEARN_TOOL_MESSAGES.set_plan;
+  return topic === undefined ? message : `${message} It teaches “${topic.title}” [${topic.id}].`;
+};
+
 /** What set_profile answers: where each part went, and what stayed as the learner set it. */
 export const setProfileMessage = (saved: {
   readonly kept: ReadonlyArray<string>;
@@ -176,13 +187,10 @@ const handlers = {
     Effect.gen(function* () {
       const threadId = yield* callerThread("set_plan");
       const learning = yield* LearningService.LearningService;
-      const { version } = yield* learning.setPlan(threadId, input).pipe(Effect.mapError(toFailure));
-      return {
-        version,
-        message: input.nodes.some((node) => node.approach === "worked")
-          ? LEARN_TOOL_MESSAGES.set_plan_worked
-          : LEARN_TOOL_MESSAGES.set_plan,
-      };
+      const { version, topic } = yield* learning
+        .setPlan(threadId, input)
+        .pipe(Effect.mapError(toFailure));
+      return { version, message: setPlanMessage(input.nodes, topic) };
     }),
   ),
   graph_search: McpToolAccess.readsAsCaller((input) =>

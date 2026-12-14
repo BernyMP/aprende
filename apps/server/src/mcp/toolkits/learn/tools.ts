@@ -60,10 +60,16 @@ const AskQuestionTool = Tool.make("ask_question", {
     format: LearningQuestionFormat.annotate({
       description: "choice: options the app grades. recall: free text you grade next turn.",
     }),
+    frame: Schema.optional(
+      Text.annotate({
+        description:
+          "predict and check: what they need to reason it out (the picture, the terms, what it builds on), shown on the card above the question. Never its answer; the app refuses a frame that says the right option.",
+      }),
+    ),
     question: Text,
     options: Schema.optional(
       Schema.Array(Text).annotate({
-        description: `choice only: 2 to ${LEARNING_MAX_OPTIONS} plain claims of similar length and form. Each shows as one line of Markdown: put code in backticks, and put a multi-line snippet in the question and name it in the options. The app shuffles graded options.`,
+        description: `choice only: 2 to ${LEARNING_MAX_OPTIONS} plain claims of similar length and form; the app refuses a right option far longer than the rest. Each shows as one line of Markdown: put code in backticks, and put a multi-line snippet in the question and name it in the options. The app shuffles graded options.`,
       }),
     ),
     correctOptions: Schema.optional(
@@ -314,6 +320,12 @@ const SetPlanTool = Tool.make("set_plan", {
       }),
     ),
     edges: Schema.Array(LearningPlanEdge),
+    topicId: Schema.optional(
+      Schema.String.annotate({
+        description:
+          "The map topic these steps teach. Plan one topic at a time; to move on, set_plan with the next topic's id.",
+      }),
+    ),
   }),
   success: Schema.Struct({ version: Schema.Int, message: Schema.String }),
   failure: OrchestratorMcpFailure,

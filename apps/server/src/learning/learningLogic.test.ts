@@ -27,6 +27,7 @@ import {
   problemAsMeant,
   problemDraftProblem,
   questionDraftProblem,
+  sequenceDraftProblem,
   LESSON_STATE_MAX_BYTES,
   sequencePaceLine,
   sessionModeRefusedTools,
@@ -141,8 +142,81 @@ describe("questionDraftProblem", () => {
   };
   const plan = new Set(["n1"]);
 
+  // From a live session: a definition right before a predict on it, and a right option far longer than the rest.
+  const memoryCell = {
+    ...base,
+    purpose: "predict" as const,
+    question: "A memory B cell meets its matching antigen. What does that cell most likely do?",
+    options: [
+      "Quickly turns into antibody-making cells",
+      "Waits for a new vaccine dose",
+      "Destroys the antigen by itself",
+      "Stays inactive until a fever starts",
+    ],
+  };
   it.each([
     ["accepts a valid check", base, plan, "lesson", undefined],
+    ["accepts a predict whose options give nothing away", memoryCell, plan, "lesson", undefined],
+    [
+      "refuses a frame that says the right option",
+      {
+        ...memoryCell,
+        frame:
+          "Memory B cells are the ones that, on seeing their antigen again, quickly turn into antibody-making cells.",
+      },
+      plan,
+      "lesson",
+      "The frame already says the right option",
+    ],
+    [
+      "keeps a frame that sets up the case without its answer",
+      {
+        ...memoryCell,
+        frame:
+          "After a first infection, a few B cells stay behind as memory cells. Each one carries a receptor for one antigen shape.",
+      },
+      plan,
+      "lesson",
+      undefined,
+    ],
+    [
+      "refuses a right option conspicuously the longest",
+      {
+        ...memoryCell,
+        options: ["Dies", "Waits", "Quickly turns into antibody-making cells", "Hides"],
+        correctOptions: [2],
+      },
+      plan,
+      "lesson",
+      "longest by far",
+    ],
+    [
+      "keeps a right option slightly longer than the rest",
+      {
+        ...memoryCell,
+        options: [
+          "Becomes a memory T cell instead",
+          "Waits for a helper signal",
+          "Turns into antibody-making cells",
+        ],
+        correctOptions: [2],
+      },
+      plan,
+      "lesson",
+      undefined,
+    ],
+    [
+      "leaves a card with several right options alone",
+      {
+        ...memoryCell,
+        options: ["A short one", "A very much longer option here"],
+        correctOptions: [0, 1],
+        allowMultiple: true,
+      },
+      plan,
+      "lesson",
+      undefined,
+    ],
     [
       "needs a committed answer when graded",
       { ...base, correctOptions: [] },
@@ -254,6 +328,61 @@ describe("questionDraftProblem", () => {
     const problem = questionDraftProblem(draft, nodes, mode);
     if (expected === undefined) expect(problem).toBeUndefined();
     else expect(problem).toContain(expected);
+  });
+});
+
+describe("sequenceDraftProblem", () => {
+  // From a live opening: beat 1's explanation names what beat 2 asks for.
+  const beats = [
+    {
+      kind: "choice" as const,
+      prompt:
+        "Months after a vaccine, which part of the immune system answers a real infection quickly?",
+      options: ["Antibodies still at their peak", "Memory cells left by the vaccine", "A fever"],
+      correct: 1,
+      explanation:
+        "The vaccine leaves behind memory cells. When the real germ shows up they recognize its shape and multiply fast.",
+    },
+    {
+      kind: "choice" as const,
+      prompt: "What happens when the immune system meets the germ a second time?",
+      options: [
+        "It starts from scratch, as slowly as before",
+        "Memory cells recognize its shape and multiply fast",
+        "It ignores the germ it already met",
+      ],
+      correct: 1,
+      explanation: "A second meeting is faster because of memory.",
+    },
+  ];
+  const draft = { title: "Opening", targets: ["Vaccines"], beats };
+
+  it("refuses a beat whose answer an earlier beat's explanation gives", () => {
+    expect(sequenceDraftProblem(draft, null, "lesson")).toContain(
+      "Beat 2: Beat 1's explanation, shown before Beat 2 is answered, already says the right option",
+    );
+  });
+
+  it("accepts the same beats once the explanation keeps to its own beat", () => {
+    const own = [
+      { ...beats[0]!, explanation: "Antibodies fade within weeks; what lasts is a trained cell." },
+      beats[1]!,
+    ];
+    expect(sequenceDraftProblem({ ...draft, beats: own }, null, "lesson")).toBeUndefined();
+  });
+
+  it("refuses a choice beat whose right option is conspicuously the longest", () => {
+    const long = [
+      { ...beats[0]!, options: ["Fever", "Memory cells left behind by the vaccine", "Skin"] },
+      beats[1]!,
+    ];
+    expect(
+      sequenceDraftProblem(
+        { ...draft, beats: [long[0]!, { ...long[1]!, explanation: "x" }] },
+        null,
+        "lesson",
+      ),
+    ).toContain("Beat 1: The right option is the longest by far");
   });
 });
 

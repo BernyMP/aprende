@@ -927,6 +927,45 @@ it.effect("leaves the topic to do when the answer that checks it cannot reach th
   ),
 );
 
+it.effect("moves the session to the topic a plan names, and keeps a plan to its own topic", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      yield* learning.setMap(threadId, mapOf(["Plans", "Schedules", "Sorting"]));
+      const [plans, schedules] = (yield* learning.tutorOutline(threadId)).topics;
+      const here = Effect.map(learning.tutorOutline(threadId), (view) => view.lessonTopicId);
+      const step = (title: string) => ({ id: "s", title, approach: "problem" as const });
+
+      // A later topic folded into this topic's plan would leave the session behind.
+      const folded = yield* learning
+        .setPlan(threadId, {
+          nodes: [step("Edges"), { ...step("schedules "), id: "t" }],
+          edges: [],
+        })
+        .pipe(Effect.flip);
+      assert.include(folded.message, `topicId "${schedules!.id}"`);
+      const unknown = yield* learning
+        .setPlan(threadId, { nodes: [step("Edges")], edges: [], topicId: "t-nope" })
+        .pipe(Effect.flip);
+      assert.include(unknown.message, "is not on the map");
+      assert.equal(yield* here, plans!.id);
+
+      const moved = yield* learning.setPlan(threadId, {
+        nodes: [step("Deadlines")],
+        edges: [],
+        topicId: schedules!.id,
+      });
+      assert.equal(moved.topic?.id, schedules!.id);
+      assert.equal(yield* here, schedules!.id);
+      assert.equal((yield* learning.getThreadState(threadId)).plan?.topicId, schedules!.id);
+      // Revising it without topicId keeps the session where it is.
+      yield* learning.setPlan(threadId, { nodes: [step("Due dates")], edges: [] });
+      assert.equal(yield* here, schedules!.id);
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
+
 it.effect("needs a worked node in a plan over new ground", () =>
   Effect.gen(function* () {
     const sent = yield* Ref.make<ReadonlyArray<string>>([]);

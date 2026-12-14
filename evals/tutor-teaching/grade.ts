@@ -179,11 +179,15 @@ export function sideQuestionTurn(
 const turnsWithGradedCard = (turns: ReadonlyArray<Turn>) =>
   turns.filter((turn) => calls([turn]).some(isGradedCard)).length;
 
+/** A question card's wording as the app stores it: its frame above its question. */
+const cardWording = (call: Call) =>
+  [text(call.input.frame), text(call.input.question)].filter(Boolean).join("\n\n");
+
 const storedQuestion = (call: Call): StoredQuestion => ({
   id: text(call.result.questionId),
   purpose: purposeOf(call) ?? "goal",
   format: call.input.format === "recall" ? "recall" : "choice",
-  prompt: text(call.input.question),
+  prompt: cardWording(call),
   options: strings(call.input.options),
   correctOptions: ints(call.input.correctOptions),
   allowMultiple: call.input.allowMultiple === true,
@@ -1619,7 +1623,7 @@ const describeEvent = (event: TurnEvent | { readonly kind: "learner"; readonly t
   if (event.name === "html_render")
     return `TUTOR VISUAL (${text(event.input.title) || "untitled"}): ${htmlRenderText(text(event.input.html))}`;
   if (event.name === "ask_question")
-    return `TUTOR CARD (${String(event.input.purpose)} question): ${text(event.input.question)}${
+    return `TUTOR CARD (${String(event.input.purpose)} question): ${cardWording(event)}${
       strings(event.input.options).length > 0
         ? `\nOptions: ${strings(event.input.options).join(" | ")}`
         : ""
@@ -1662,19 +1666,22 @@ const askedIn = (turn: Turn): ReadonlyArray<{ readonly asks: string; readonly an
     const beats = (Array.isArray(call.input.beats) ? call.input.beats : []) as Array<
       Record<string, unknown>
     >;
-    return beats.flatMap((beat) => {
+    return beats.flatMap((beat, index) => {
       const options = strings(beat.options);
+      // Each beat's explanation shows once it is answered, before the beats after it.
+      const read = beats.slice(0, index).map((earlier) => text(earlier.explanation));
+      const before = read.length === 0 ? "" : `(Read before it: ${read.join(" / ")})\n`;
       if (beat.kind === "choice")
         return [
           {
-            asks: `TUTOR BEAT: ${text(beat.prompt)}\nOptions: ${options.join(" | ")}`,
+            asks: `${before}TUTOR BEAT: ${text(beat.prompt)}\nOptions: ${options.join(" | ")}`,
             answer: options[Number(beat.correct)] ?? "",
           },
         ];
       if (beat.kind === "predict" || beat.kind === "faded_blank")
         return [
           {
-            asks: `TUTOR BEAT: ${text(beat.prompt)} ${text(beat.blankPrompt)}`.trim(),
+            asks: `${before}TUTOR BEAT: ${text(beat.prompt)} ${text(beat.blankPrompt)}`.trim(),
             answer: text(beat.modelAnswer),
           },
         ];

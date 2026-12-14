@@ -131,6 +131,7 @@ import {
   missingProgramMessage,
   planApproachProblem,
   planProblem,
+  planTopicProblem,
   practiceFolderName,
   predictFirstProblem,
   problemAsMeant,
@@ -329,8 +330,13 @@ export class LearningService extends Context.Service<
       input: {
         readonly nodes: ReadonlyArray<PlanNodeDraft>;
         readonly edges: ReadonlyArray<LearningPlanEdge>;
+        /** The map topic the plan teaches; naming another moves the session there. */
+        readonly topicId?: string | undefined;
       },
-    ) => Effect.Effect<{ readonly version: number }, LearningError>;
+    ) => Effect.Effect<
+      { readonly version: number; readonly topic?: LearningOutlineTopic | undefined },
+      LearningError
+    >;
     /** Searches the calling session's notebook unless `allNotebooks`. */
     readonly searchGraph: (
       threadId: ThreadId,
@@ -1225,7 +1231,7 @@ export const layer = Layer.effect(
                   thread_id: threadId,
                   purpose: draft.purpose,
                   format: draft.format,
-                  prompt: draft.question.trim(),
+                  prompt: [draft.frame?.trim(), draft.question.trim()].filter(Boolean).join("\n\n"),
                   options_json: encodeStrings(arranged.options),
                   correct_options_json: encodeInts(arranged.correctOptions),
                   allow_multiple: draft.allowMultiple === true ? 1 : 0,
@@ -1284,10 +1290,34 @@ export const layer = Layer.effect(
           yield* readPredictedNodes(threadId),
         );
         if (unworked !== undefined) return yield* fail(unworked);
-        const updatedAt = yield* nowIso;
-        const topicId = (yield* lessonOf(threadId).pipe(
+        const lesson = yield* lessonOf(threadId).pipe(
           Effect.mapError(dbError("Could not read the lesson.")),
-        ))?.topic.id;
+        );
+        const named = input.topicId?.trim();
+        let topic = lesson?.topic;
+        let projectId = lesson?.projectId;
+        if (named !== undefined && named !== topic?.id) {
+          projectId = yield* threadProjectId(threadId);
+          const outline =
+            lesson?.outline ??
+            (yield* readOutline(projectId).pipe(
+              Effect.mapError(dbError("Could not read the map.")),
+            ));
+          topic = outline.topics.find((entry) => entry.id === named);
+          if (topic === undefined)
+            return yield* fail(
+              outline.topics.length === 0
+                ? "This session has no map yet, so leave out topicId."
+                : `topicId "${named}" is not on the map. Its topics: ${outline.topics.map((entry) => `${entry.title} [${entry.id}]`).join(", ")}.`,
+            );
+          const crossing = planTopicProblem(input.nodes, outline.topics, topic.id);
+          if (crossing !== undefined) return yield* fail(crossing);
+        } else if (lesson !== null) {
+          const crossing = planTopicProblem(input.nodes, lesson.outline.topics, lesson.topic.id);
+          if (crossing !== undefined) return yield* fail(crossing);
+        }
+        const topicId = topic?.id;
+        const updatedAt = yield* nowIso;
         // A revised plan for the same topic keeps what was checked; a plan for a new topic starts over.
         const since =
           previous !== null && (previous.topicId === undefined || previous.topicId === topicId)
@@ -1306,8 +1336,11 @@ export const layer = Layer.effect(
           VALUES (${threadId}, ${encodePlan(plan)})
           ON CONFLICT (thread_id) DO UPDATE SET plan_json = excluded.plan_json
         `.pipe(Effect.mapError(dbError("Could not save the plan.")));
-        yield* changed(threadId);
-        return { version: plan.version };
+        if (topic !== undefined && projectId !== undefined && topic.id !== lesson?.topic.id) {
+          yield* linkLesson(threadId, projectId, topic.id);
+          yield* notebookChanged(projectId, [threadId]);
+        } else yield* changed(threadId);
+        return { version: plan.version, topic };
       },
     );
 
