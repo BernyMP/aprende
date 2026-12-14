@@ -301,6 +301,34 @@ it.effect("reopens the question when the answer cannot reach the tutor", () =>
   }),
 );
 
+it.effect("sends the learner's opening taps with their next answer, once", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      yield* learning.setOpeningContext({ threadId, familiarity: "new", purpose: null });
+      yield* learning.setOpeningContext({ threadId, familiarity: "basics", purpose: "exam" });
+      yield* learning.setOpeningContext({
+        threadId: otherThreadId,
+        familiarity: "fluent",
+        purpose: null,
+      });
+      const answerNext = Effect.gen(function* () {
+        const { questionId } = yield* learning.askQuestion(threadId, measureQuestion);
+        yield* learning.answer({ threadId, questionId, selectedOptions: [0], dontKnow: false });
+        return (yield* Ref.get(sent)).at(-1)!;
+      });
+
+      const first = yield* answerNext;
+      assert.include(first, "I know some basics");
+      assert.include(first, "an exam");
+      assert.notInclude(first, "new to me");
+      assert.notInclude(first, "I use it often");
+      assert.notInclude(yield* answerNext, "About me");
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
+
 it.effect("replaces an unanswered question and derives the phase and current node", () =>
   Effect.gen(function* () {
     const sent = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -3800,6 +3828,20 @@ it.effect(
         assert.equal(sprint.cards[0]!.propositionId, p3);
         assert.equal(sprint.cards[0]!.coversCount, 2);
         assert.sameMembers([...sprint.cards[0]!.coversNames], ["Base rule", "Middle step"]);
+
+        // A sprint for one subject holds only that subject's ideas, whichever ideas were asked for.
+        const asked = { propositionIds: [p1, p2, p3] };
+        const elsewhere = yield* learning.buildSprint({
+          ...asked,
+          projectId: ProjectId.make("project-other"),
+        });
+        assert.deepEqual(elsewhere.cards, []);
+        assert.equal(elsewhere.totalDue, 0);
+        const here = yield* learning.buildSprint({
+          ...asked,
+          projectId: ProjectId.make("project-learning"),
+        });
+        assert.equal(here.cards[0]!.propositionId, p3);
 
         // Grading the frontier card as "instant" refreshes both underlying premises via FIRe.
         const graded = yield* learning.gradeSprintCard({

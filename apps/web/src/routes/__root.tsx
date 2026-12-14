@@ -17,7 +17,7 @@ import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { DevReplayHost } from "../components/DevReplayHost";
-import { FirstRunGate } from "../components/onboarding/FirstRunGate";
+import { SettingsGate } from "../components/SettingsGate";
 import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
 import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
 import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
@@ -99,8 +99,8 @@ function RootRouteNotFoundView() {
       <div className="flex max-w-sm flex-col items-center gap-4 text-center">
         <h1 className="text-lg font-medium text-foreground">Page not found</h1>
         <p className="text-sm text-muted-foreground">
-          This link doesn't point to a page in {APP_DISPLAY_NAME}. Go home to choose a project or
-          start a thread.
+          This link doesn't point to a page in {APP_DISPLAY_NAME}. Go home to pick up where you left
+          off.
         </p>
         <Button render={<Link to="/" replace />}>Go home</Button>
       </div>
@@ -110,7 +110,7 @@ function RootRouteNotFoundView() {
 
 function RootRouteView() {
   // Above every branch: app services raise toasts for the whole page, so the surface they write to
-  // must not unmount when the root switches branches (for example /welcome to the app shell).
+  // must not unmount when the root switches branches (for example /pair to the app shell).
   return (
     <ToastProvider>
       <AnchoredToastProvider>
@@ -137,18 +137,6 @@ function RootRouteBranch() {
     return hostedPromptLinkLanding;
   }
 
-  if (pathname === "/welcome") {
-    return (
-      <>
-        <CommandPalette>
-          <AppSidebarLayout>
-            <Outlet />
-          </AppSidebarLayout>
-        </CommandPalette>
-      </>
-    );
-  }
-
   if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
     return <Outlet />;
   }
@@ -163,10 +151,7 @@ function RootRouteBranch() {
 
   return (
     <>
-      <FirstRunGate
-        enabled={primaryEnvironmentAuthenticated}
-        hostedStatic={authGateState.status === "hosted-static"}
-      >
+      <SettingsGate>
         {primaryEnvironmentAuthenticated ? <DesktopAppActivationCoordinator /> : null}
         {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
           <DesktopWebLinkCoordinator />
@@ -178,7 +163,7 @@ function RootRouteBranch() {
         {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
         {primaryEnvironmentAuthenticated ? <WelcomeProjectExpander /> : null}
         {appShell}
-      </FirstRunGate>
+      </SettingsGate>
     </>
   );
 }

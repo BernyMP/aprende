@@ -992,6 +992,23 @@ export const LearningSetSessionModeInput = Schema.Struct({
 });
 export type LearningSetSessionModeInput = typeof LearningSetSessionModeInput.Type;
 
+export const LearningFamiliarity = Schema.Literals(["new", "basics", "rusty", "fluent"]);
+export type LearningFamiliarity = typeof LearningFamiliarity.Type;
+
+export const LearningPurpose = Schema.Literals(["curiosity", "exam", "work", "build"]);
+export type LearningPurpose = typeof LearningPurpose.Type;
+
+/**
+ * What the learner tapped while a session's first tutor turn ran. It rides on the next message
+ * the session sends the tutor for them; null clears a tap.
+ */
+export const LearningSetOpeningContextInput = Schema.Struct({
+  threadId: ThreadId,
+  familiarity: Schema.NullOr(LearningFamiliarity),
+  purpose: Schema.NullOr(LearningPurpose),
+});
+export type LearningSetOpeningContextInput = typeof LearningSetOpeningContextInput.Type;
+
 /**
  * Derived: no assessment yet is `measure`, an assessment without a plan is `plan`, then `teach`.
  * A drill or teach-back never measures or plans, so it is `teach` throughout.
@@ -1290,6 +1307,8 @@ export const LearningStudyToday = Schema.Struct({
   loose: Schema.Struct({ due: Schema.Int }),
   secondsPerIdea: Schema.Int,
   studiedDays: Schema.Int,
+  /** The last 7 calendar days, oldest first and today last: whether each had study. */
+  studiedWeek: Schema.optional(Schema.Array(Schema.Boolean)),
 });
 export type LearningStudyToday = typeof LearningStudyToday.Type;
 

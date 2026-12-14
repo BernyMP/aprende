@@ -63,13 +63,11 @@ function isEditableTarget(target: EventTarget | null): boolean {
  * self-grading and 1-click tutor handoff for any missed ideas.
  */
 export function InstantSprintDialog(props: InstantSprintDialogProps) {
-  const sessionKey = `${props.environmentId}:${props.projectId ?? ""}:${(props.propositionIds ?? []).join(",")}`;
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogPopup>
         {props.open ? (
           <InstantSprintBody
-            key={sessionKey}
             environmentId={props.environmentId}
             title={props.title}
             project={props.project}

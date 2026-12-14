@@ -214,6 +214,7 @@ import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { LessonMapRail } from "./learning/LessonMapRail";
+import { OpeningTaps } from "./learning/OpeningTaps";
 import { SessionWrapUp } from "./learning/SessionWrapUp";
 import { StarterQuestions } from "./learning/StarterQuestions";
 import { useWrapUpShown } from "./learning/useLearningThread";
@@ -2715,6 +2716,13 @@ export default function ChatView(props: ChatViewProps) {
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />
+            {isServerThread ? (
+              <OpeningTaps
+                environmentId={environmentId}
+                threadId={threadId}
+                className="mx-auto w-full max-w-3xl shrink-0 px-6 pt-8"
+              />
+            ) : null}
             <div
               {...conversationArea}
               className="relative flex min-h-0 flex-1 flex-col bg-background"

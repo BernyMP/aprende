@@ -7,6 +7,7 @@ import { InstantSprintDialog } from "./InstantSprintDialog";
 
 interface MockState {
   sprint: LearningSprint;
+  buildCalls: Array<unknown>;
   gradedCalls: Array<{ propositionId: string; grade: string }>;
   refreshedPerCall: number;
   startPractice: ReturnType<typeof vi.fn>;
@@ -19,6 +20,7 @@ const mockState: MockState = {
     frontierCount: 0,
     coveredByFrontier: 0,
   },
+  buildCalls: [],
   gradedCalls: [],
   refreshedPerCall: 0,
   startPractice: vi.fn(),
@@ -27,7 +29,10 @@ const mockState: MockState = {
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (_command: unknown, options?: { readonly label?: string }) => {
     if (options?.label === "build instant sprint") {
-      return async () => ({ _tag: "Success" as const, value: mockState.sprint });
+      return async (args: { input: unknown }) => {
+        mockState.buildCalls.push(args.input);
+        return { _tag: "Success" as const, value: mockState.sprint };
+      };
     }
     return async (args: { input: { propositionId: string; grade: string } }) => {
       mockState.gradedCalls.push(args.input);
@@ -60,6 +65,7 @@ const PROJECT_ID = ProjectId.make("proj-1");
 
 function setup(sprint: LearningSprint, refreshedPerCall = 2) {
   mockState.sprint = sprint;
+  mockState.buildCalls = [];
   mockState.gradedCalls = [];
   mockState.refreshedPerCall = refreshedPerCall;
   mockState.startPractice = vi.fn().mockResolvedValue(true);
@@ -154,5 +160,50 @@ describe("InstantSprintDialog", () => {
       ],
       "review",
     );
+  });
+  it("keeps its queue and its place when the list behind it changes after a grade", async () => {
+    const card = (propositionId: string) => ({
+      propositionId,
+      name: `Idea ${propositionId}`,
+      statement: `Statement ${propositionId}`,
+      retrievability: 0.5,
+      coversCount: 0,
+      coversNames: [],
+      fragilePremiseNames: [],
+    });
+    setup(
+      {
+        cards: [card("a"), card("b"), card("c")],
+        totalDue: 3,
+        frontierCount: 3,
+        coveredByFrontier: 0,
+      },
+      0,
+    );
+    const dialog = (propositionIds: ReadonlyArray<string>) => (
+      <InstantSprintDialog
+        open
+        onOpenChange={vi.fn()}
+        environmentId={ENV_ID}
+        projectId={PROJECT_ID}
+        propositionIds={propositionIds}
+        title="TypeScript"
+      />
+    );
+    await using screen = await render(dialog(["a", "b", "c"]), {
+      router: false, // Dialog does not use router links
+    });
+
+    await expect.element(screen.getByText("Card 1 of 3")).toBeInTheDocument();
+    await userEvent.keyboard(" ");
+    await userEvent.keyboard("3");
+    // The graded idea is no longer due, so the page behind hands the dialog a shorter list.
+    await screen.rerender(dialog(["b", "c"]));
+
+    await expect.element(screen.getByText("Card 2 of 3")).toBeInTheDocument();
+    await expect.element(screen.getByText("Idea b")).toBeInTheDocument();
+    expect(mockState.buildCalls).toEqual([
+      { projectId: PROJECT_ID, propositionIds: ["a", "b", "c"] },
+    ]);
   });
 });

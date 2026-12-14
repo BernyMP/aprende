@@ -143,7 +143,7 @@ export const studyTodayCounts = (study: LearningStudyToday): LearningStudyToday 
   })),
 });
 
-export const ideasToReview = (count: number) =>
+const ideasToReview = (count: number) =>
   count === 1 ? "1 idea to review" : `${count} ideas to review`;
 
 /** A notebook row's count: one session reviews up to a batch. */
