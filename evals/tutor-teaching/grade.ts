@@ -849,7 +849,7 @@ export const sentencesIn = (turn: Turn) =>
         : [],
     )
     .join("\n")
-    .split(/(?<=[.!?:])\s+|\n+/)
+    .split(/(?<=[.!?])\s+|\n+/)
     .filter((piece) => /\w{2,}/.test(piece)).length;
 
 /** The turns from the one answering the learner's request to just be told. */

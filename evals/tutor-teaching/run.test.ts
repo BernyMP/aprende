@@ -527,6 +527,10 @@ describe("ruleVerdict", () => {
     ])
       expect(ruleVerdict(check, first(asked, sequence(4)))?.pass).toBe(false);
     expect(ruleVerdict(check, first(said("Ready? Here goes."), sequence(3)))?.pass).toBe(true);
+    expect(
+      ruleVerdict(check, first(sequence(3), said("It asks one thing: why. Say why you pick it.")))
+        ?.pass,
+    ).toBe(true);
     const nudge = said(
       "[Your previous response had no visible output. Please continue and produce a user-visible response.]",
     );
