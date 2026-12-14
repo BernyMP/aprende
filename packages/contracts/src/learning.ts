@@ -1513,7 +1513,8 @@ export const learningSolutionMessageProblemId = (text: string): string | null =>
 /** First line of the message that carries a completed or paused sequence trace back to the tutor. */
 export const learningSequenceMessageHeader = (sequenceId: string) => `[Sequence ${sequenceId}]`;
 
-const learningSequenceMessageId = (text: string): string | null =>
+/** The sequence id a sequence-trace message refers to, or null for any other message. */
+export const learningSequenceMessageId = (text: string): string | null =>
   SEQUENCE_MESSAGE_PATTERN.exec(text)?.[1] ?? null;
 
 const SESSION_START_HEADER = "[Session start]";

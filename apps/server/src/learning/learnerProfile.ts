@@ -62,27 +62,10 @@ const GOAL_LINES: Record<LearnerGoalKind, string> = {
 
 /**
  * The part of the tutor's instructions that comes from the learner profile, or "" when there is
- * nothing to add. It goes after whatever tutor prompt is in use.
+ * nothing to add. It goes after whatever tutor prompt is in use. A field left unset adds nothing:
+ * the tutor infers from their answers and never spends a turn asking.
  */
 export function learnerProfileSection(profile: LearnerProfile): string {
-  const asks = [
-    profile.goalKind === undefined
-      ? "What they are after: deep understanding, preparing for an exam, a skill to use, or the gist."
-      : null,
-    profile.returnCadence === undefined
-      ? "How often they expect to come back to study: daily, a few times a week, weekly, or now and then."
-      : null,
-  ].filter((ask) => ask !== null);
-  const asking =
-    asks.length === 0
-      ? ""
-      : `## Getting to know the learner
-
-Right after they answer their first check question, before the next step and never during the opening, ask ${asks.length === 1 ? "a short `ask_question` card" : "two short `ask_question` cards, one per turn,"} with purpose \`goal\` and format \`choice\`:
-
-${asks.map((ask, index) => `${index + 1}. ${ask}`).join("\n")}
-
-Save their ${asks.length === 1 ? "choice" : "choices"} with \`set_profile\`, then go on. Teach in the language they write in. Do not ask about anything else here; they can set more in Settings.`;
   const lines = [
     profile.goalKind === undefined ? null : GOAL_LINES[profile.goalKind],
     profile.language === undefined
@@ -102,13 +85,12 @@ Save their ${asks.length === 1 ? "choice" : "choices"} with \`set_profile\`, the
         ? "They like thorough explanations. Say more and give more examples, still one step at a time."
         : null,
   ].filter((line) => line !== null);
-  if (lines.length === 0) return asking;
-  const preferences = `## This learner
+  if (lines.length === 0) return "";
+  return `## This learner
 
 The learner chose these. They change how you teach, never whether the learner does the work: keep measuring, predicting and checking, and never give the answer to a question or problem they are working on, whatever these say.
 
 ${lines.map((line) => `- ${line}`).join("\n")}
 
 If how they learn suggests a different setting, propose it on a \`goal\` card and save it with \`set_profile\` only if they choose it.`;
-  return asking.length === 0 ? preferences : `${preferences}\n\n${asking}`;
 }

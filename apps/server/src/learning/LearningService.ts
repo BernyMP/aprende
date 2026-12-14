@@ -292,12 +292,16 @@ export class LearningService extends Context.Service<
     readonly askQuestion: (
       threadId: ThreadId,
       draft: QuestionDraft,
-    ) => Effect.Effect<{ readonly questionId: string }, LearningError>;
+    ) => Effect.Effect<{ readonly questionId: string; readonly replaced: boolean }, LearningError>;
     readonly poseProblem: (
       threadId: ThreadId,
       draft: ProblemDraft,
     ) => Effect.Effect<
-      { readonly problemId: string; readonly note?: string | undefined },
+      {
+        readonly problemId: string;
+        readonly note?: string | undefined;
+        readonly replaced: boolean;
+      },
       LearningError
     >;
     /** `note` tells the tutor when the conclusion finished the lesson's topic. */
@@ -308,7 +312,7 @@ export class LearningService extends Context.Service<
     readonly poseSequence: (
       threadId: ThreadId,
       draft: SequenceDraft,
-    ) => Effect.Effect<{ readonly sequenceId: string }, LearningError>;
+    ) => Effect.Effect<{ readonly sequenceId: string; readonly replaced: boolean }, LearningError>;
     readonly submitSequence: (
       input: LearningSubmitSequenceInput,
     ) => Effect.Effect<LearningSequenceResult, LearningError>;
@@ -1121,15 +1125,13 @@ export const layer = Layer.effect(
       );
 
     // One card waits for the learner at a time: a new question, problem or sequence replaces an open one.
+    /** Skips every open card; true when the learner had one left unanswered. */
     const skipOpenItems = (threadId: ThreadId) =>
-      Effect.all(
-        [
-          sql`UPDATE learning_questions SET status = 'skipped' WHERE thread_id = ${threadId} AND status = 'open'`,
-          sql`UPDATE learning_problems SET status = 'skipped' WHERE thread_id = ${threadId} AND status = 'open'`,
-          sql`UPDATE learning_sequences SET status = 'skipped' WHERE thread_id = ${threadId} AND status = 'open'`,
-        ],
-        { discard: true },
-      );
+      Effect.all([
+        sql`UPDATE learning_questions SET status = 'skipped' WHERE thread_id = ${threadId} AND status = 'open' RETURNING question_id`,
+        sql`UPDATE learning_problems SET status = 'skipped' WHERE thread_id = ${threadId} AND status = 'open' RETURNING problem_id`,
+        sql`UPDATE learning_sequences SET status = 'skipped' WHERE thread_id = ${threadId} AND status = 'open' RETURNING sequence_id`,
+      ]).pipe(Effect.map((skipped) => skipped.some((rows) => rows.length > 0)));
 
     const releaseClaims = (claimed: AttachmentClaims.ClaimedAttachments) =>
       AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths).pipe(
@@ -1213,32 +1215,33 @@ export const layer = Layer.effect(
       const arranged = graded
         ? shuffleOptions(options, draft.correctOptions ?? [], questionId)
         : { options, correctOptions: draft.correctOptions ?? [] };
-      yield* sql
+      const replaced = yield* sql
         .withTransaction(
           skipOpenItems(threadId).pipe(
-            Effect.andThen(
-              sql`INSERT INTO learning_questions ${sql.insert({
-                question_id: questionId,
-                thread_id: threadId,
-                purpose: draft.purpose,
-                format: draft.format,
-                prompt: draft.question.trim(),
-                options_json: encodeStrings(arranged.options),
-                correct_options_json: encodeInts(arranged.correctOptions),
-                allow_multiple: draft.allowMultiple === true ? 1 : 0,
-                model_answer: draft.modelAnswer?.trim() || null,
-                explanation: draft.explanation?.trim() || null,
-                plan_node_id: draft.planNodeId ?? null,
-                status: "open",
-                answer_json: null,
-                created_at: createdAt,
-              })}`,
+            Effect.tap(
+              () =>
+                sql`INSERT INTO learning_questions ${sql.insert({
+                  question_id: questionId,
+                  thread_id: threadId,
+                  purpose: draft.purpose,
+                  format: draft.format,
+                  prompt: draft.question.trim(),
+                  options_json: encodeStrings(arranged.options),
+                  correct_options_json: encodeInts(arranged.correctOptions),
+                  allow_multiple: draft.allowMultiple === true ? 1 : 0,
+                  model_answer: draft.modelAnswer?.trim() || null,
+                  explanation: draft.explanation?.trim() || null,
+                  plan_node_id: draft.planNodeId ?? null,
+                  status: "open",
+                  answer_json: null,
+                  created_at: createdAt,
+                })}`,
             ),
           ),
         )
         .pipe(Effect.mapError(dbError("Could not save the question.")));
       yield* changed(threadId);
-      return { questionId };
+      return { questionId, replaced };
     });
 
     const finishMeasuring: LearningService["Service"]["finishMeasuring"] = Effect.fn(
@@ -1936,77 +1939,78 @@ export const layer = Layer.effect(
               };
             });
       const createdFolder = created?.absolute ?? canvasFolder?.absolute ?? null;
-      yield* sql
+      const replaced = yield* sql
         .withTransaction(
           skipOpenItems(threadId).pipe(
-            Effect.andThen(
-              sql`INSERT INTO learning_problems ${sql.insert({
-                problem_id: problemId,
-                thread_id: threadId,
-                mode: draft.mode,
-                statement: draft.statement.trim(),
-                parts_json:
-                  draft.parts === undefined || draft.parts.length === 0
-                    ? null
-                    : encodeStrings(draft.parts.map((part) => part.trim())),
-                targets_json: encodeTargets(targets),
-                model_solution: draft.modelSolution.trim(),
-                hints_json: encodeStrings(draft.hints.map((hint) => hint.trim())),
-                hints_used: 0,
-                retest_of: draft.retestOf ?? null,
-                plan_node_id: draft.planNodeId ?? null,
-                status: "open",
-                attempt_json: null,
-                conclusion_json: null,
-                workspace_json: created === null ? null : encodeWorkspace(created.workspace),
-                match_json:
-                  draft.match === undefined
-                    ? null
-                    : encodeMatch(shuffleMatch(draft.match, problemId)),
-                canvas_json:
-                  draft.canvas === undefined || canvasFolder === null
-                    ? null
-                    : encodeCanvas({
-                        ...draft.canvas,
-                        elements: draft.canvas.elements ?? [],
-                        sketch: `${canvasFolder.folder}/sketch.excalidraw`,
-                      }),
-                lab_json: createdLab === null ? null : encodeLab(createdLab.view),
-                faded_json:
-                  draft.faded === undefined
-                    ? null
-                    : encodeFaded(
-                        draft.faded.map((step) =>
-                          step.kind === "given"
-                            ? {
-                                kind: "given" as const,
-                                ...(step.label?.trim() ? { label: step.label.trim() } : {}),
-                                content: step.content.trim(),
-                                ...(step.reason?.trim() ? { reason: step.reason.trim() } : {}),
-                              }
-                            : {
-                                kind: "blank" as const,
-                                ...(step.label?.trim() ? { label: step.label.trim() } : {}),
-                                prompt: step.prompt.trim(),
-                                ...(step.expected?.trim()
-                                  ? { expected: step.expected.trim() }
-                                  : {}),
-                              },
+            Effect.tap(
+              () =>
+                sql`INSERT INTO learning_problems ${sql.insert({
+                  problem_id: problemId,
+                  thread_id: threadId,
+                  mode: draft.mode,
+                  statement: draft.statement.trim(),
+                  parts_json:
+                    draft.parts === undefined || draft.parts.length === 0
+                      ? null
+                      : encodeStrings(draft.parts.map((part) => part.trim())),
+                  targets_json: encodeTargets(targets),
+                  model_solution: draft.modelSolution.trim(),
+                  hints_json: encodeStrings(draft.hints.map((hint) => hint.trim())),
+                  hints_used: 0,
+                  retest_of: draft.retestOf ?? null,
+                  plan_node_id: draft.planNodeId ?? null,
+                  status: "open",
+                  attempt_json: null,
+                  conclusion_json: null,
+                  workspace_json: created === null ? null : encodeWorkspace(created.workspace),
+                  match_json:
+                    draft.match === undefined
+                      ? null
+                      : encodeMatch(shuffleMatch(draft.match, problemId)),
+                  canvas_json:
+                    draft.canvas === undefined || canvasFolder === null
+                      ? null
+                      : encodeCanvas({
+                          ...draft.canvas,
+                          elements: draft.canvas.elements ?? [],
+                          sketch: `${canvasFolder.folder}/sketch.excalidraw`,
+                        }),
+                  lab_json: createdLab === null ? null : encodeLab(createdLab.view),
+                  faded_json:
+                    draft.faded === undefined
+                      ? null
+                      : encodeFaded(
+                          draft.faded.map((step) =>
+                            step.kind === "given"
+                              ? {
+                                  kind: "given" as const,
+                                  ...(step.label?.trim() ? { label: step.label.trim() } : {}),
+                                  content: step.content.trim(),
+                                  ...(step.reason?.trim() ? { reason: step.reason.trim() } : {}),
+                                }
+                              : {
+                                  kind: "blank" as const,
+                                  ...(step.label?.trim() ? { label: step.label.trim() } : {}),
+                                  prompt: step.prompt.trim(),
+                                  ...(step.expected?.trim()
+                                    ? { expected: step.expected.trim() }
+                                    : {}),
+                                },
+                          ),
                         ),
-                      ),
-                critique_json:
-                  draft.critique === undefined
-                    ? null
-                    : encodeCritique({
-                        steps: draft.critique.steps.map((step) => ({
-                          ...(step.label?.trim() ? { label: step.label.trim() } : {}),
-                          content: step.content.trim(),
-                        })),
-                        flawedSteps: [...draft.critique.flawedSteps].toSorted((a, b) => a - b),
-                        ...(draft.critique.allowMultiple === true ? { allowMultiple: true } : {}),
-                      }),
-                created_at: createdAt,
-              })}`,
+                  critique_json:
+                    draft.critique === undefined
+                      ? null
+                      : encodeCritique({
+                          steps: draft.critique.steps.map((step) => ({
+                            ...(step.label?.trim() ? { label: step.label.trim() } : {}),
+                            content: step.content.trim(),
+                          })),
+                          flawedSteps: [...draft.critique.flawedSteps].toSorted((a, b) => a - b),
+                          ...(draft.critique.allowMultiple === true ? { allowMultiple: true } : {}),
+                        }),
+                  created_at: createdAt,
+                })}`,
             ),
           ),
         )
@@ -2027,7 +2031,7 @@ export const layer = Layer.effect(
           ),
         );
       yield* changed(threadId);
-      return { problemId, note };
+      return { problemId, note, replaced };
     });
 
     const revealHint: LearningService["Service"]["revealHint"] = Effect.fn(
@@ -2639,29 +2643,30 @@ export const layer = Layer.effect(
       const sequenceId = yield* newId("seq");
       const createdAt = yield* nowIso;
       const compiled = compileSequenceBeats(draft.beats, sequenceId);
-      yield* sql
+      const replaced = yield* sql
         .withTransaction(
           skipOpenItems(threadId).pipe(
-            Effect.andThen(
-              sql`INSERT INTO learning_sequences ${sql.insert({
-                sequence_id: sequenceId,
-                thread_id: threadId,
-                title: draft.title.trim(),
-                plan_node_id: draft.planNodeId ?? null,
-                targets_json: encodeTargets(targets),
-                beats_json: encodeSequenceBeats(compiled),
-                status: "open",
-                results_json: null,
-                paused_at_beat: null,
-                completed_at: null,
-                created_at: createdAt,
-              })}`,
+            Effect.tap(
+              () =>
+                sql`INSERT INTO learning_sequences ${sql.insert({
+                  sequence_id: sequenceId,
+                  thread_id: threadId,
+                  title: draft.title.trim(),
+                  plan_node_id: draft.planNodeId ?? null,
+                  targets_json: encodeTargets(targets),
+                  beats_json: encodeSequenceBeats(compiled),
+                  status: "open",
+                  results_json: null,
+                  paused_at_beat: null,
+                  completed_at: null,
+                  created_at: createdAt,
+                })}`,
             ),
           ),
         )
         .pipe(Effect.mapError(dbError("Could not save the sequence.")));
       yield* changed(threadId);
-      return { sequenceId };
+      return { sequenceId, replaced };
     });
 
     const submitSequence: LearningService["Service"]["submitSequence"] = Effect.fn(
@@ -4260,6 +4265,8 @@ export const layer = Layer.effect(
           >) {
             if (value === undefined || value === null) continue;
             if (key === "goalKind" && onNotebook) continue;
+            // How often they study is global and theirs to set in Settings, never from a session.
+            if (key === "returnCadence") continue;
             if (current[key] === undefined) fill[key] = value;
             else if (current[key] !== value) kept.push(key);
           }

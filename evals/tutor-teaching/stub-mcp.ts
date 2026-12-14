@@ -12,12 +12,15 @@ import type { LearningOutlineTopic } from "@aprende/contracts";
 import { draftMapTopics } from "../../apps/server/src/learning/learningLogic.ts";
 import { savedExamNote } from "../../apps/server/src/learning/notebookGoals.ts";
 import {
+  cardMessage,
+  LEARN_TOOL_MESSAGES,
   poseProblemMessage,
   setMapMessage,
   setProfileMessage,
 } from "../../apps/server/src/mcp/toolkits/learn/handlers.ts";
 import {
   decodeToolInput,
+  leavesCardOpen,
   parseStubLog,
   refusalFor,
   type StubCall,
@@ -89,9 +92,14 @@ const resultFor = (
   note: string | undefined,
 ): unknown => {
   const number = log.length + 1;
-  if (name === "ask_question") return { questionId: `q-${number}`, message: config.results[name] };
+  const replaced = leavesCardOpen(log);
+  if (name === "ask_question")
+    return {
+      questionId: `q-${number}`,
+      message: cardMessage(LEARN_TOOL_MESSAGES.ask_question, replaced),
+    };
   if (name === "pose_problem")
-    return { problemId: `prob-${number}`, message: poseProblemMessage(note) };
+    return { problemId: `prob-${number}`, message: poseProblemMessage(note, replaced) };
   if (name === "set_plan")
     return { version: 1, message: config.results[variantOf(name, input, log)] };
   if (name === "set_profile") {
@@ -110,7 +118,10 @@ const resultFor = (
     return { profile: saved, message: setProfileMessage({ kept, onNotebook }) };
   }
   if (name === "run_sequence")
-    return { sequenceId: `seq-${number}`, message: config.results[name] };
+    return {
+      sequenceId: `seq-${number}`,
+      message: cardMessage(LEARN_TOOL_MESSAGES.run_sequence, replaced),
+    };
   if (name === "set_map") {
     // As the server answers: the session moves to the first topic the map leaves to do.
     const mapped = (config.results.get_outline as { topics?: ReadonlyArray<unknown> }).topics;

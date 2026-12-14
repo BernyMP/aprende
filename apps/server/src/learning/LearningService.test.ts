@@ -661,6 +661,8 @@ it.effect("keeps one card open at a time and retests only problems of the same s
       const question = yield* learning.askQuestion(threadId, measureQuestion);
       const first = yield* learning.poseProblem(threadId, problemDraft);
       const second = yield* learning.poseProblem(threadId, problemDraft);
+      // The tutor is told when a card replaced one the learner had not answered.
+      assert.deepEqual([question.replaced, first.replaced, second.replaced], [false, true, true]);
       const state = yield* learning.getThreadState(threadId);
       assert.equal(state.questions[0]!.id, question.questionId);
       assert.equal(state.questions[0]!.status, "skipped");
@@ -2813,20 +2815,23 @@ it.effect("keeps a goal per notebook and clears to nothing", () =>
       }
 
       // What the tutor saves from a notebook's session puts the goal kind on that notebook and
-      // only fills profile fields the learner left unset.
+      // only fills profile fields the learner left unset. How often they study is theirs to set
+      // in Settings: a session never writes it.
       const fromTutor = yield* learning.saveTutorProfile(otherThreadId, {
         goalKind: "skill",
         returnCadence: "weekly",
         language: null,
       });
       assert.deepEqual(fromTutor, {
-        profile: { goalKind: "understanding", returnCadence: "weekly" },
+        profile: { goalKind: "understanding" },
         kept: [],
         onNotebook: true,
       });
       assert.equal((yield* goalOf("chemistry"))?.goalKind, "skill");
+      assert.isUndefined((yield* learning.getProfile()).returnCadence);
+      yield* learning.updateProfile({ returnCadence: "weekly" });
       const again = yield* learning.saveTutorProfile(otherThreadId, { returnCadence: "daily" });
-      assert.deepEqual(again.kept, ["returnCadence"]);
+      assert.equal(again.profile.returnCadence, "weekly");
       const outside = yield* learning.saveTutorProfile(scratchThread, { goalKind: "gist" });
       assert.deepEqual(outside, {
         profile: { goalKind: "understanding", returnCadence: "weekly" },

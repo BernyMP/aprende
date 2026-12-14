@@ -26,12 +26,29 @@ export interface StubCall {
   readonly refused?: true;
 }
 
-/** Written by run.ts before a turn whose message answers this question card. */
+/** Written by run.ts before a turn whose message answers this card: question, problem or sequence. */
 export interface StubAnswer {
   readonly answered: string;
 }
 
 export type StubLogEntry = StubCall | StubAnswer;
+
+const CARD_IDS: Readonly<Record<string, string>> = {
+  ask_question: "questionId",
+  pose_problem: "problemId",
+  run_sequence: "sequenceId",
+};
+
+/** Whether the learner left the last card unanswered, so a new one replaces it, as the server says. */
+export const leavesCardOpen = (log: ReadonlyArray<StubLogEntry>): boolean => {
+  const card = log.findLast(
+    (entry): entry is StubCall =>
+      "name" in entry && entry.refused === undefined && entry.name in CARD_IDS,
+  );
+  if (card === undefined) return false;
+  const id = (card.result as Record<string, unknown>)[CARD_IDS[card.name]!];
+  return !log.some((entry) => "answered" in entry && entry.answered === id);
+};
 
 export const parseStubLog = (text: string): ReadonlyArray<StubLogEntry> =>
   text
