@@ -641,8 +641,12 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
       cwd: "/workspace",
       allowedTools: overrides.allowedTools ?? [],
       mcpServers: overrides.mcpServers ?? {},
-      environment: {},
+      environment: { CLAUDE_CONFIG_DIR: "/personal", ENABLE_CLAUDEAI_MCP_SERVERS: "true" },
     });
+    assert.deepEqual(options.settingSources, []);
+    assert.equal(options.strictMcpConfig, true);
+    assert.equal(options.env?.ENABLE_CLAUDEAI_MCP_SERVERS, "false");
+    assert.equal(options.env?.CLAUDE_CONFIG_DIR, "/personal");
     // A tutoring session replaces Claude Code's coding prompt and tools.
     assert.equal(options.systemPrompt, DEFAULT_TUTOR_PROMPT);
     assert.deepEqual(options.tools, [...ClaudeAdapterV2.CLAUDE_TUTOR_TOOLS]);
@@ -672,8 +676,11 @@ describe("ClaudeAdapterV2 tutor prompt", () => {
       nativeThreadId: "native-thread-claude-tutor",
       resume: false,
       cwd: "/workspace",
+      managedMcpConfig: true,
       tutorPrompt: "Teach with worked examples.",
     });
+    assert.isUndefined(options.strictMcpConfig);
+    assert.deepEqual(options.settingSources, []);
     assert.equal(options.systemPrompt, "Teach with worked examples.");
   });
 });
@@ -4573,7 +4580,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
     );
 
-    it.effect("pins tool search on when the user's Claude settings choose auto", () =>
+    it.effect("uses only explicit launch or process settings for tutor tool search", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -4611,56 +4618,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               return typeof settings === "object" ? settings.env?.ENABLE_TOOL_SEARCH : undefined;
             }),
           );
-        assert.equal(yield* openedToolSearch('{"env":{"ENABLE_TOOL_SEARCH":"auto"}}'), "true");
-        assert.isUndefined(yield* openedToolSearch('{"env":{"ENABLE_TOOL_SEARCH":"false"}}'));
-        assert.isUndefined(yield* openedToolSearch("{}"));
-        // --settings beats local, project, and user settings.
-        assert.equal(
-          yield* openedToolSearch(
-            '{"env":{"ENABLE_TOOL_SEARCH":"auto"}}',
-            CLAUDE_TEST_RUNTIME_POLICY.cwd,
-            undefined,
-            `--settings '{"env":{"ENABLE_TOOL_SEARCH":"false"}}'`,
-          ),
-          "false",
-        );
-
-        // Claude Code keeps the local file at the repository root, the main checkout's root in a
-        // worktree, and that file beats the user's settings.
-        const repo = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-repo-" });
-        const worktree = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-wt-" });
-        const worktreeGitDir = path.join(repo, ".git", "worktrees", "wt");
-        yield* fileSystem.makeDirectory(worktreeGitDir, { recursive: true });
-        yield* fileSystem.writeFileString(path.join(worktreeGitDir, "commondir"), "../..\n");
-        yield* fileSystem.writeFileString(
-          path.join(worktree, ".git"),
-          `gitdir: ${worktreeGitDir}\n`,
-        );
-        yield* fileSystem.makeDirectory(path.join(repo, ".claude"));
-        yield* fileSystem.makeDirectory(path.join(repo, "packages", "app"), { recursive: true });
-        const rootLocal = (value: string) =>
-          fileSystem.writeFileString(
-            path.join(repo, ".claude", "settings.local.json"),
-            `{"env":{"ENABLE_TOOL_SEARCH":"${value}"}}`,
-          );
         const userAuto = '{"env":{"ENABLE_TOOL_SEARCH":"auto"}}';
-        yield* rootLocal("auto");
-        assert.equal(yield* openedToolSearch("{}", worktree), "true");
-        yield* rootLocal("false");
-        assert.isUndefined(yield* openedToolSearch(userAuto, worktree));
-        assert.isUndefined(yield* openedToolSearch(userAuto, path.join(repo, "packages", "app")));
-
-        // Project settings beat user settings, and the process env applies only when no file sets it.
-        const project = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-project-" });
-        yield* fileSystem.makeDirectory(path.join(project, ".claude"));
-        yield* fileSystem.writeFileString(
-          path.join(project, ".claude", "settings.json"),
-          '{"env":{"ENABLE_TOOL_SEARCH":"auto"}}',
-        );
-        assert.equal(
-          yield* openedToolSearch('{"env":{"ENABLE_TOOL_SEARCH":"false"}}', project),
-          "true",
-        );
+        assert.isUndefined(yield* openedToolSearch(userAuto, home, {}));
+        assert.equal(yield* openedToolSearch("{}", home, {}, `--settings '${userAuto}'`), "true");
         assert.equal(
           yield* openedToolSearch("{}", CLAUDE_TEST_RUNTIME_POLICY.cwd, {
             ENABLE_TOOL_SEARCH: "auto",
