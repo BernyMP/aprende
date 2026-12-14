@@ -4,6 +4,8 @@ import {
   type SearchRange,
 } from "@aprende/shared/paletteSearch";
 
+import { learnerSearchSnippet } from "./ThreadSearchMatch.logic";
+
 /** `text` with each range in semibold foreground. */
 function HighlightedSearchText(props: { text: string; ranges: ReadonlyArray<SearchRange> }) {
   if (props.ranges.length === 0) return props.text;
@@ -26,14 +28,15 @@ export function ThreadSearchMatchExcerpt(props: {
   };
 }) {
   const isUser = props.match.source === "user";
+  const snippet = learnerSearchSnippet(props.match.snippet);
   return (
     <span className="truncate text-xs text-muted-foreground/85">
       <span className={isUser ? "text-info-foreground" : "text-foreground"}>
-        {isUser ? "You:" : "Agent:"}
+        {isUser ? "You:" : "Tutor:"}
       </span>{" "}
       <HighlightedSearchText
-        text={props.match.snippet}
-        ranges={findSearchTokenRanges(props.match.snippet, props.match.query)}
+        text={snippet}
+        ranges={findSearchTokenRanges(snippet, props.match.query)}
       />
     </span>
   );
