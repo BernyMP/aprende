@@ -23,8 +23,8 @@ A session starts with what you want to understand. Type your goal in the compose
    already know the ground, steps start with a problem for you to try.
 
 A session shows one thing to do: the **Current step**, with the tutor's words for it above. Earlier
-turns are under **History**. On a wide window the **Map** runs down the left: your notebook's
-topics in order, the one you are on opened to its steps. Ask anything in the composer at the
+turns are under **History**. The **Map** runs down the left: your notebook's topics in order, the
+one you are on opened to its steps. On a narrow window it folds into a map button. Ask anything in the composer at the
 bottom; the step waits for you. The mic button there lets you speak your thinking out loud using
 your browser's speech recognition.
 
@@ -36,7 +36,8 @@ your browser's speech recognition.
 After you answer, the card shows the correct answer and why.
 
 While a card waits for your answer, opening the session puts you in the card, and the composer
-steps back without closing: type there to ask the tutor about the question instead.
+steps back without closing: type there to ask the tutor about the question instead. A number key
+pressed in the empty composer still picks that option.
 
 ## Practice
 

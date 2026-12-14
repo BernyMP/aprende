@@ -1,6 +1,11 @@
 import { planNodeMastery, type ProjectId, type ScopedThreadRef } from "@aprende/contracts";
 
+import { MapIcon } from "lucide-react";
+import type { ReactNode } from "react";
+
 import { cn } from "~/lib/utils";
+import { Button } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Kicker } from "./Folio";
 import {
   MAP_STEP_STATE_LABEL,
@@ -32,7 +37,8 @@ const STEP_MARK: Record<MapStepState, string> = {
 
 /**
  * The learner's map beside the lesson: the notebook's topics as a path, the current topic opened
- * to its steps. A lesson outside a notebook shows only its steps.
+ * to its steps. A lesson outside a notebook shows only its steps. A narrow window folds it into a
+ * button so it never covers the step.
  */
 export function LessonMapRail(props: {
   readonly threadRef: ScopedThreadRef;
@@ -59,12 +65,8 @@ export function LessonMapRail(props: {
   const solid = topics.filter((topic) => topic.state === "solid").length;
   const hasCurrentTopic = topics.some((topic) => topic.current);
 
-  return (
-    <nav
-      aria-label="Map"
-      data-lesson-map-rail
-      className="scrollbar-gutter-both hidden w-64 shrink-0 flex-col gap-4 overflow-y-auto border-border/60 border-e px-4 py-5 text-sm lg:flex"
-    >
+  const body: ReactNode = (
+    <>
       <div className="flex items-baseline justify-between gap-2">
         <Kicker as="h2">Map</Kicker>
         {topics.length > 0 ? (
@@ -109,7 +111,47 @@ export function LessonMapRail(props: {
         </ol>
       ) : null}
       {!hasCurrentTopic && steps.length > 0 ? <StepList steps={steps} /> : null}
-    </nav>
+    </>
+  );
+
+  return (
+    <>
+      <nav
+        aria-label="Map"
+        data-lesson-map-rail
+        className="scrollbar-gutter-both hidden w-64 shrink-0 flex-col gap-4 overflow-y-auto border-border/60 border-e px-4 py-5 text-sm lg:flex"
+      >
+        {body}
+      </nav>
+      <div className="flex shrink-0 flex-col items-center border-border/60 border-e px-1 py-3 lg:hidden">
+        <Popover>
+          <PopoverTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost-muted"
+                aria-label={notice === null ? "Map" : `Map: ${notice.title}`}
+                title="Map"
+                className="relative"
+              />
+            }
+          >
+            <MapIcon aria-hidden />
+            {notice === null ? null : (
+              <span aria-hidden className="absolute end-1 top-1 size-1.5 rounded-full bg-info" />
+            )}
+          </PopoverTrigger>
+          <PopoverPopup side="right" align="start" width="sm" aria-label="Map">
+            <nav
+              aria-label="Map"
+              className="flex max-h-[70vh] flex-col gap-4 overflow-y-auto text-sm"
+            >
+              {body}
+            </nav>
+          </PopoverPopup>
+        </Popover>
+      </div>
+    </>
   );
 }
 
