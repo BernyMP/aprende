@@ -181,7 +181,12 @@ import {
   reviewView,
   type ReviewRow,
 } from "./reviewSchedule.ts";
-import { openingBriefing, recordedMisconceptions, sessionBriefing } from "./sessionBriefing.ts";
+import {
+  mapUndoneNote,
+  openingBriefing,
+  recordedMisconceptions,
+  sessionBriefing,
+} from "./sessionBriefing.ts";
 import { type OpeningContext, withOpeningContext } from "./openingContext.ts";
 import { assignDueToNotebooks, secondsPerIdea, studiedWeek } from "./studyToday.ts";
 import {
@@ -474,15 +479,24 @@ export class LearningService extends Context.Service<
         readonly first: boolean;
         /** The topic this session teaches now, if any is left to do; absent when the map was kept. */
         readonly lessonTopic?: LearningOutlineTopic | null;
+        /** The map as it stands, absent when the call saved only a title, goal or date. */
+        readonly topics?: ReadonlyArray<LearningOutlineTopic>;
+        /** The map sent was the map already there, so nothing changed. */
+        readonly unchanged?: boolean;
         /** Where a date the tutor saved stands from today. */
         readonly dateNote?: string;
       },
       LearningError
     >;
-    /** The learner undoes the tutor's latest map change. */
+    /**
+     * The learner undoes the tutor's latest map change. The session that made it goes back to
+     * its topic from before, and its tutor hears of the undo with its next message.
+     */
     readonly undoMapChange: (
       input: LearningUndoMapChangeInput,
     ) => Effect.Effect<LearningOutline, LearningError>;
+    /** What the tutor must hear with its next message, once; undefined when nothing waits. */
+    readonly takeTurnNote: (threadId: ThreadId) => Effect.Effect<string | undefined, LearningError>;
     /**
      * What the tutor should know before its first turn: the goal, the map with each topic's
      * state, ideas due for a warm-up and what earlier sessions recorded. It is the session's
@@ -580,6 +594,8 @@ const StoredOutline = Schema.Struct({
       threadId: Schema.NullOr(Schema.String),
       first: Schema.Boolean,
       changedAt: Schema.String,
+      /** The topic the changing session was on before, to go back to on undo. */
+      lessonTopicId: Schema.optional(Schema.NullOr(Schema.String)),
     }),
   ),
 });
@@ -591,6 +607,25 @@ const decodeOps = Schema.decodeUnknownSync(OpsJson);
 
 const withNote = (message: string, note: string | undefined) =>
   note === undefined ? message : `${message}\n\n${note}`;
+
+const sameMap = (a: ReadonlyArray<LearningOutlineTopic>, b: ReadonlyArray<LearningOutlineTopic>) =>
+  a.length === b.length &&
+  a.every(
+    (topic, index) =>
+      topic.id === b[index]!.id &&
+      topic.title === b[index]!.title &&
+      topic.summary === b[index]!.summary &&
+      topic.status === b[index]!.status,
+  );
+
+/** The first topic left to do after `afterId`, wrapping round to the start of the map. */
+const nextTodoTopic = (topics: ReadonlyArray<LearningOutlineTopic>, afterId: string | null) => {
+  const after = afterId === null ? -1 : topics.findIndex((topic) => topic.id === afterId);
+  return (
+    topics.find((topic, index) => index > after && topic.status === "todo") ??
+    topics.find((topic) => topic.status === "todo")
+  );
+};
 
 const mapChangeView = (projectId: ProjectId, change: StoredMapChange): LearningMapChange => ({
   projectId,
@@ -1246,11 +1281,22 @@ export const layer = Layer.effect(
           yield* readPredictedNodes(threadId),
         );
         if (unworked !== undefined) return yield* fail(unworked);
+        const updatedAt = yield* nowIso;
+        const topicId = (yield* lessonOf(threadId).pipe(
+          Effect.mapError(dbError("Could not read the lesson.")),
+        ))?.topic.id;
+        // A revised plan for the same topic keeps what was checked; a plan for a new topic starts over.
+        const since =
+          previous !== null && (previous.topicId === undefined || previous.topicId === topicId)
+            ? previous.since
+            : updatedAt;
         const plan: LearningPlan = {
           nodes: input.nodes,
           edges: input.edges,
           version: (previous?.version ?? 0) + 1,
-          updatedAt: yield* nowIso,
+          updatedAt,
+          ...(topicId === undefined ? {} : { topicId }),
+          ...(since === undefined ? {} : { since }),
         };
         yield* sql`
           INSERT INTO learning_plans (thread_id, plan_json)
@@ -1573,6 +1619,7 @@ export const layer = Layer.effect(
         if (input.sketch !== undefined && image === undefined)
           return yield* fail("Send the sketch as a new PNG upload.");
         const answeredAt = yield* nowIso;
+        const settled: { found?: Effect.Success<ReturnType<typeof topicSettlement>> } = {};
         const recorded = yield* handIn({
           threadId: input.threadId,
           idPrefix: "learning-answer",
@@ -1608,10 +1655,15 @@ export const layer = Layer.effect(
             UPDATE learning_questions SET status = 'open', answer_json = NULL WHERE question_id = ${row.question_id}
           `.pipe(Effect.ignore),
           message: (recorded) =>
-            topicNote(input.threadId).pipe(
-              Effect.map((note) => withNote(formatAnswerMessage(question, recorded), note)),
+            quietly(topicSettlement(input.threadId)).pipe(
+              Effect.map((found) => {
+                settled.found = found;
+                return withNote(formatAnswerMessage(question, recorded), found?.note);
+              }),
             ),
         });
+        // Only once the tutor has the answer, since a failed send takes the answer back.
+        if (settled.found !== undefined) yield* quietly(settled.found.apply);
         yield* changed(input.threadId);
         return {
           question: questionView({
@@ -2012,12 +2064,21 @@ export const layer = Layer.effect(
      * review, in one transaction; the tutor's verdict and the app's grade both land here. The
      * app's grade claims an open problem with the learner's attempt. Undefined when not claimed.
      */
-    // A topic that cannot be settled now settles on the next check; the answer still goes through.
-    const topicNote = (threadId: ThreadId) =>
-      settleLessonTopic(threadId).pipe(
+    // A topic that cannot be settled now settles on the next check; the work still goes through.
+    const quietly = <A, E, R>(settling: Effect.Effect<A | undefined, E, R>) =>
+      settling.pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Could not settle the lesson's topic.", cause).pipe(
             Effect.as(undefined),
+          ),
+        ),
+      );
+    /** Settles the lesson's topic now, for a reply the tutor reads at once. */
+    const topicNote = (threadId: ThreadId) =>
+      quietly(
+        topicSettlement(threadId).pipe(
+          Effect.flatMap((settled) =>
+            settled === undefined ? Effect.undefined : Effect.as(settled.apply, settled.note),
           ),
         ),
       );
@@ -2354,12 +2415,14 @@ export const layer = Layer.effect(
         // The grade stands when the send fails, so the card shows it and the tutor is not told.
         yield* Effect.gen(function* () {
           const [problem] = yield* withCurrentTargets([storedProblem(row)]);
-          const note = yield* topicNote(input.threadId);
+          const settlement = yield* quietly(topicSettlement(input.threadId));
           yield* sendToTutor(
             input.threadId,
             "learning-solution",
-            withNote(formatSolutionMessage(problem!, attempt, row.hints_used), note),
+            withNote(formatSolutionMessage(problem!, attempt, row.hints_used), settlement?.note),
           );
+          // Unsent, the topic settles with the next result the tutor does hear.
+          if (settlement !== undefined) yield* quietly(settlement.apply);
         }).pipe(
           Effect.ignore({ log: true, message: "Could not send a match result to the tutor." }),
         );
@@ -3125,21 +3188,20 @@ export const layer = Layer.effect(
         Effect.mapError(dbError("Could not read the lesson.")),
       );
       if (linked !== null && linked.topic.status === "todo") return linked.topic;
-      const after =
-        linked === null ? -1 : topics.findIndex((topic) => topic.id === linked.topic.id);
-      const next =
-        topics.find((topic, index) => index > after && topic.status === "todo") ??
-        topics.find((topic) => topic.status === "todo");
+      const next = nextTodoTopic(topics, linked?.topic.id ?? null);
       if (next === undefined) return null;
-      yield* sql`
+      yield* linkLesson(threadId, projectId, next.id);
+      return next;
+    });
+
+    const linkLesson = (threadId: ThreadId, projectId: ProjectId, topicId: string) =>
+      sql`
         INSERT INTO learning_lesson_topics (thread_id, project_id, topic_id)
-        VALUES (${threadId}, ${projectId}, ${next.id})
+        VALUES (${threadId}, ${projectId}, ${topicId})
         ON CONFLICT (thread_id) DO UPDATE SET
           project_id = excluded.project_id,
           topic_id = excluded.topic_id
       `.pipe(Effect.mapError(dbError("Could not change the lesson.")));
-      return next;
-    });
 
     const setMap: LearningService["Service"]["setMap"] = Effect.fn("LearningService.setMap")(
       function* (threadId, draft) {
@@ -3157,9 +3219,16 @@ export const layer = Layer.effect(
             const current = yield* readOutline(projectId).pipe(
               Effect.mapError(dbError("Could not read the outline.")),
             );
-            if (drafts === undefined) return { outline: current, first: false, mapped: false };
+            if (drafts === undefined)
+              return { outline: current, first: false, mapped: false, unchanged: false };
             const drafted = draftMapTopics(current.topics, drafts, () => ids[nextId++]!);
             if ("problem" in drafted) return yield* fail(drafted.problem);
+            // A resent map, such as a retried call, keeps the change the learner can undo.
+            if (sameMap(drafted.topics, current.topics))
+              return { outline: current, first: false, mapped: true, unchanged: true };
+            const linked = yield* sql<{ topic_id: string }>`
+              SELECT topic_id FROM learning_lesson_topics WHERE thread_id = ${threadId}
+            `.pipe(Effect.mapError(dbError("Could not read the lesson.")));
             const changedAt = yield* nowIso;
             const outline: LearningOutline = {
               projectId,
@@ -3172,8 +3241,9 @@ export const layer = Layer.effect(
               threadId,
               first: current.topics.length === 0,
               changedAt,
+              lessonTopicId: linked[0]?.topic_id ?? null,
             }).pipe(Effect.mapError(dbError("Could not save the map.")));
-            return { outline, first: current.topics.length === 0, mapped: true };
+            return { outline, first: current.topics.length === 0, mapped: true, unchanged: false };
           }),
         );
         // A suggestion made before this map would apply to topics it may no longer have.
@@ -3202,7 +3272,9 @@ export const layer = Layer.effect(
         ]);
         return {
           first: changed.first,
-          ...(lessonTopic === undefined ? {} : { lessonTopic }),
+          ...(lessonTopic === undefined
+            ? {}
+            : { lessonTopic, topics: changed.outline.topics, unchanged: changed.unchanged }),
           ...(saved?.goal.examDate === undefined || typeof draft.date !== "string"
             ? {}
             : { dateNote: savedExamNote(saved.goal.examDate, saved.today) }),
@@ -3221,42 +3293,92 @@ export const layer = Layer.effect(
           );
           if (change === null || change.view.changedAt !== input.changedAt)
             return yield* fail("That map change can no longer be undone.");
+          const undoneAt = yield* nowIso;
           const restored: LearningOutline = {
             projectId: input.projectId,
             topics: change.stored.previous,
-            updatedAt: yield* nowIso,
+            updatedAt: undoneAt,
           };
           yield* writeOutline(input.projectId, restored).pipe(
             Effect.mapError(dbError("Could not restore the map.")),
           );
-          return restored;
+          const threadId = change.view.threadId;
+          if (threadId === null) return { restored, threadId };
+          // The change moved its session onto the new map, so the undo moves it back.
+          const before = change.stored.lessonTopicId;
+          if (before != null && restored.topics.some((topic) => topic.id === before))
+            yield* linkLesson(threadId, input.projectId, before);
+          else yield* followMap(threadId, input.projectId, restored.topics);
+          yield* sql`
+            INSERT INTO learning_map_undos (thread_id, reason, undone_at)
+            VALUES (${threadId}, ${change.stored.reason}, ${undoneAt})
+            ON CONFLICT (thread_id) DO UPDATE SET
+              reason = excluded.reason,
+              undone_at = excluded.undone_at
+          `.pipe(Effect.mapError(dbError("Could not restore the map.")));
+          return { restored, threadId };
         }),
       );
-      yield* notebookChanged(input.projectId);
-      return outline;
+      yield* notebookChanged(input.projectId, outline.threadId === null ? [] : [outline.threadId]);
+      return outline.restored;
+    });
+
+    const takeTurnNote: LearningService["Service"]["takeTurnNote"] = Effect.fn(
+      "LearningService.takeTurnNote",
+    )(function* (threadId) {
+      const undone = yield* sql<{ reason: string }>`
+        DELETE FROM learning_map_undos WHERE thread_id = ${threadId} RETURNING reason
+      `.pipe(Effect.mapError(dbError("Could not read the map.")));
+      if (undone[0] === undefined) return undefined;
+      const view = yield* tutorOutline(threadId);
+      return mapUndoneNote({
+        reason: undone[0].reason,
+        topics: view.topics,
+        lessonTopicId: view.lessonTopicId,
+      });
     });
 
     /**
-     * Marks a lesson's topic learned once its plan is checked, and moves the session on to the
-     * next topic left to do. Returns a line for the tutor when it did.
+     * Whether the plan made for a lesson's topic is checked. When it is, returns the line for the
+     * tutor and the change that marks the topic learned and moves the session to the next topic
+     * left to do, to apply once that line has reached the tutor.
      */
-    const settleLessonTopic = Effect.fn("LearningService.settleLessonTopic")(function* (
+    const topicSettlement = Effect.fn("LearningService.topicSettlement")(function* (
       threadId: ThreadId,
     ) {
       const lesson = yield* lessonOf(threadId);
       if (lesson === null || lesson.topic.status !== "todo") return undefined;
       const { plan, questions, problems } = yield* readThreadRecord(threadId);
-      if (!lessonPlanChecked(plan, planNodeMastery(questions, problems))) return undefined;
-      const outline = yield* changeOutline(
-        lesson.projectId,
-        [{ type: "setStatus", topicId: lesson.topic.id, status: "learned" }],
-        { strict: false },
+      // A plan saved before plans named their topic is taken as the topic's until it settles one.
+      if (plan === null || (plan.topicId !== undefined && plan.topicId !== lesson.topic.id))
+        return undefined;
+      if (!lessonPlanChecked(plan, planNodeMastery(questions, problems, plan.since)))
+        return undefined;
+      const next = nextTodoTopic(
+        lesson.outline.topics.filter((topic) => topic.id !== lesson.topic.id),
+        lesson.topic.id,
       );
-      const next = yield* followMap(threadId, lesson.projectId, outline.topics);
-      yield* notebookChanged(lesson.projectId, [threadId]);
-      return next === null
-        ? `Every step of “${lesson.topic.title}” is checked, so it is marked learned. Every topic on the map is done: check the goal itself with a new case.`
-        : `Every step of “${lesson.topic.title}” is checked, so it is marked learned. This session now teaches “${next.title}”: set_plan for it, then go on.`;
+      const apply = Effect.gen(function* () {
+        if (plan.topicId === undefined)
+          yield* sql`
+            UPDATE learning_plans SET plan_json = ${encodePlan({ ...plan, topicId: lesson.topic.id })}
+            WHERE thread_id = ${threadId}
+          `.pipe(Effect.mapError(dbError("Could not save the plan.")));
+        const outline = yield* changeOutline(
+          lesson.projectId,
+          [{ type: "setStatus", topicId: lesson.topic.id, status: "learned" }],
+          { strict: false },
+        );
+        yield* followMap(threadId, lesson.projectId, outline.topics);
+        yield* notebookChanged(lesson.projectId, [threadId]);
+      });
+      return {
+        apply,
+        note:
+          next === undefined
+            ? `Every step of “${lesson.topic.title}” is checked, so it is marked learned. Every topic on the map is done: check the goal itself with a new case.`
+            : `Every step of “${lesson.topic.title}” is checked, so it is marked learned. This session now teaches “${next.title}”: set_plan for it, then go on.`,
+      };
     });
 
     const sessionOpening: LearningService["Service"]["sessionOpening"] = Effect.fn(
@@ -4187,6 +4309,7 @@ export const layer = Layer.effect(
       tutorOutline,
       setMap,
       undoMapChange,
+      takeTurnNote,
       sessionOpening,
       setNotebookGoal,
     });

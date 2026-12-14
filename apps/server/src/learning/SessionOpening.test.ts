@@ -11,6 +11,7 @@ const threadId = ThreadId.make("thread-opening");
 const prepare = (
   text: string,
   sessionOpening: LearningService.LearningService["Service"]["sessionOpening"],
+  takeTurnNote: LearningService.LearningService["Service"]["takeTurnNote"] = () => Effect.undefined,
 ) =>
   Effect.gen(function* () {
     const opening = yield* SessionOpening.SessionOpening;
@@ -18,7 +19,9 @@ const prepare = (
   }).pipe(
     Effect.provide(
       SessionOpening.layer.pipe(
-        Layer.provide(Layer.mock(LearningService.LearningService)({ sessionOpening })),
+        Layer.provide(
+          Layer.mock(LearningService.LearningService)({ sessionOpening, takeTurnNote }),
+        ),
       ),
     ),
   );
@@ -32,5 +35,9 @@ it.effect("adds the briefing to a session's opening message and to nothing else"
     // A briefing that cannot be built costs the tutor a read, never the turn.
     const broken = () => Effect.fail(new LearningError({ message: "nope" }));
     expect(yield* prepare(start, broken)).toBe(start);
+    // A note waiting for the tutor, such as an undone map change, goes with any message.
+    const undone = () => Effect.succeed("Undone.");
+    expect(yield* prepare("An answer.", briefed, undone)).toBe("An answer.\n\nUndone.");
+    expect(yield* prepare(start, briefed, undone)).toBe(`${start}\n\nBriefing.\n\nUndone.`);
   }),
 );

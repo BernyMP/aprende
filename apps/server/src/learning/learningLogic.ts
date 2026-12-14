@@ -1299,9 +1299,12 @@ export interface MapTopicDraft {
   readonly held?: boolean | undefined;
 }
 
+const sameTitle = (title: string) => title.trim().toLowerCase().replace(/\s+/g, " ");
+
 /**
- * The map set_map asks for, in its order. A topic kept by id keeps its status, which only a
- * `held` claim raises to learned; a new topic starts todo, or learned when held.
+ * The map set_map asks for, in its order. A topic kept by id, or by its title when the draft
+ * names no id the map has, keeps its status, which only a `held` claim raises to learned; a new
+ * topic starts todo, or learned when held.
  */
 export function draftMapTopics(
   current: ReadonlyArray<LearningOutlineTopic>,
@@ -1312,11 +1315,19 @@ export function draftMapTopics(
   if (drafts.length > LEARNING_MAX_OUTLINE_TOPICS)
     return { problem: `A map holds at most ${LEARNING_MAX_OUTLINE_TOPICS} topics.` };
   const byId = new Map(current.map((topic) => [topic.id, topic]));
+  const named = new Set(drafts.flatMap((draft) => draft.id?.trim() ?? []));
   const kept = new Set<string>();
   const topics: Array<LearningOutlineTopic> = [];
   for (const draft of drafts) {
     const id = draft.id?.trim();
-    const existing = id === undefined ? undefined : byId.get(id);
+    const existing =
+      (id === undefined ? undefined : byId.get(id)) ??
+      current.find(
+        (topic) =>
+          !named.has(topic.id) &&
+          !kept.has(topic.id) &&
+          sameTitle(topic.title) === sameTitle(draft.title),
+      );
     if (existing !== undefined && kept.has(existing.id))
       return { problem: `Topic id "${existing.id}" appears twice. Give each topic once.` };
     const title = draft.title.trim();

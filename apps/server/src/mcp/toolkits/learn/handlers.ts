@@ -2,6 +2,7 @@ import { OrchestratorMcpFailure, type LearningError } from "@aprende/contracts";
 import * as Effect from "effect/Effect";
 
 import * as LearningService from "../../../learning/LearningService.ts";
+import { mapLines } from "../../../learning/sessionBriefing.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { LearnToolkit } from "./tools.ts";
@@ -27,25 +28,39 @@ export const LEARN_TOOL_MESSAGES = {
   set_map_done:
     "The learner sees the map now. Every topic on it is learned: check the goal itself with a new case.",
   set_map_kept: "Saved. The map is unchanged.",
+  set_map_same: "That is the map already there, so nothing changed.",
+  set_map_ids: "To revise the map, send it whole and give each topic you keep its id.",
   set_profile:
     "Saved. It applies from the next session; follow it from now on, and do not ask for these again.",
   set_profile_on_notebook:
     "Their goal kind is saved on this notebook's goal, not their profile, so other subjects keep theirs.",
 } as const;
 
-/** What set_map answers: the topic this session now teaches, and on a first map, how to go on. */
+/**
+ * What set_map answers: the topic this session now teaches, on a first map how to go on, and the
+ * map with its ids, so a revision keeps the topics it means to keep.
+ */
 export const setMapMessage = (result: {
   readonly first: boolean;
   readonly lessonTopic?: { readonly id: string; readonly title: string } | null;
+  readonly topics?: Parameters<typeof mapLines>[0];
+  readonly unchanged?: boolean;
   readonly dateNote?: string;
 }) => {
   const date = result.dateNote === undefined ? "" : ` ${result.dateNote}`;
   if (result.lessonTopic === undefined) return `${LEARN_TOOL_MESSAGES.set_map_kept}${date}`;
-  if (result.lessonTopic === null) return `${LEARN_TOOL_MESSAGES.set_map_done}${date}`;
+  const map =
+    result.topics === undefined
+      ? ""
+      : `\n\n${mapLines(result.topics, result.lessonTopic?.id ?? null).join("\n")}\n${LEARN_TOOL_MESSAGES.set_map_ids}`;
+  if (result.lessonTopic === null) return `${LEARN_TOOL_MESSAGES.set_map_done}${date}${map}`;
   const topic = `This session teaches “${result.lessonTopic.title}” [${result.lessonTopic.id}].`;
-  return result.first
-    ? `The learner sees the map now, with an Undo.${date} ${topic} In this same turn, without describing the map: set_plan for this topic, resolve your opening prediction, and start its first step with a card.`
-    : `${LEARN_TOOL_MESSAGES.set_map}${date} ${topic}`;
+  const lead = result.unchanged
+    ? `${LEARN_TOOL_MESSAGES.set_map_same}${date} ${topic}`
+    : result.first
+      ? `The learner sees the map now, with an Undo.${date} ${topic} In this same turn, without describing the map: set_plan for this topic, resolve your opening prediction, and start its first step with a card.`
+      : `${LEARN_TOOL_MESSAGES.set_map}${date} ${topic}`;
+  return `${lead}${map}`;
 };
 
 /** What set_profile answers: where each part went, and what stayed as the learner set it. */
