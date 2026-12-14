@@ -1,5 +1,4 @@
 import {
-  isExplicitRelativePath,
   isUncPath,
   isWindowsAbsolutePath,
   isWindowsDrivePath,
@@ -33,8 +32,6 @@ function preferredPathSeparator(value: string): "/" | "\\" {
 export function hasTrailingPathSeparator(value: string): boolean {
   return (getAbsolutePathKind(value) === "unix" ? /\/$/ : /[\\/]$/).test(value);
 }
-
-export { isExplicitRelativePath as isExplicitRelativeProjectPath };
 
 function splitPathSegments(value: string, separator: "/" | "\\"): string[] {
   return value.split(separator === "/" ? /\/+/ : /[\\/]+/).filter(Boolean);
@@ -90,37 +87,6 @@ export function isFilesystemBrowseQuery(value: string, platform = ""): boolean {
   );
 }
 
-export function isUnsupportedWindowsProjectPath(value: string, platform: string): boolean {
-  return isWindowsAbsolutePath(value) && !isWindowsPlatform(platform);
-}
-
-export function resolveProjectPathForDispatch(value: string, cwd?: string | null): string {
-  const trimmedValue = value.trim();
-  if (!isExplicitRelativePath(trimmedValue) || !cwd) {
-    return normalizeProjectPathForDispatch(trimmedValue);
-  }
-
-  const absoluteBase = splitAbsolutePath(normalizeProjectPathForDispatch(cwd));
-  if (!absoluteBase) {
-    return normalizeProjectPathForDispatch(trimmedValue);
-  }
-
-  const nextSegments = [...absoluteBase.segments];
-  for (const segment of trimmedValue.split(/[\\/]+/)) {
-    if (segment.length === 0 || segment === ".") continue;
-    if (segment === "..") {
-      nextSegments.pop();
-      continue;
-    }
-    nextSegments.push(segment);
-  }
-
-  const joinedPath = nextSegments.join(absoluteBase.separator);
-  return normalizeProjectPathForDispatch(
-    joinedPath.length === 0 ? absoluteBase.root : `${absoluteBase.root}${joinedPath}`,
-  );
-}
-
 export function findProjectByPath<T extends { workspaceRoot?: string; cwd?: string }>(
   projects: ReadonlyArray<T>,
   candidatePath: string,
@@ -162,11 +128,6 @@ export function inferProjectTitleFromPath(value: string): string {
   return segments.findLast(Boolean) ?? normalized;
 }
 
-export function appendBrowsePathSegment(currentPath: string, segment: string): string {
-  const separator = preferredPathSeparator(currentPath);
-  return `${getBrowseDirectoryPath(currentPath)}${segment}${separator}`;
-}
-
 export function getBrowseLeafPathSegment(currentPath: string): string {
   const lastSeparatorIndex = getLastPathSeparatorIndex(currentPath);
   return currentPath.slice(lastSeparatorIndex + 1);
@@ -178,14 +139,6 @@ export function getBrowseDirectoryPath(currentPath: string): string {
   }
   const lastSeparatorIndex = getLastPathSeparatorIndex(currentPath);
   return lastSeparatorIndex < 0 ? currentPath : currentPath.slice(0, lastSeparatorIndex + 1);
-}
-
-export function ensureBrowseDirectoryPath(currentPath: string): string {
-  const trimmed = currentPath.trim();
-  if (trimmed.length === 0 || hasTrailingPathSeparator(trimmed)) {
-    return trimmed;
-  }
-  return `${trimmed}${preferredPathSeparator(trimmed)}`;
 }
 
 export function getBrowseParentPath(currentPath: string): string | null {

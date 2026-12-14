@@ -1,11 +1,10 @@
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentId, ServerConfig } from "@aprende/contracts";
-import { newProjectFolderName } from "@aprende/shared/path";
 
-import { ensureBrowseDirectoryPath, findProjectByPath } from "../state/projects.ts";
+import { findProjectByPath } from "../state/projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
 
-export function canCreateProjectInEnvironment(
+function canCreateProjectInEnvironment(
   connectionPhase: EnvironmentConnectionPhase | null | undefined,
 ): boolean {
   return connectionPhase === "connected";
@@ -18,13 +17,6 @@ export function availableScratchWorkspaceRoot(
   return canCreateProjectInEnvironment(connectionPhase)
     ? (serverConfig?.scratchWorkspaceRoot ?? null)
     : null;
-}
-
-export function getNewProjectPathPreview(newProjectsRoot: string, name: string): string {
-  const folder = newProjectFolderName(name);
-  if (folder.length === 0) return newProjectsRoot;
-  const base = ensureBrowseDirectoryPath(newProjectsRoot);
-  return `${base}${base.endsWith("\\") ? folder.replaceAll("/", "\\") : folder}`;
 }
 
 export function findExistingAddProject(input: {

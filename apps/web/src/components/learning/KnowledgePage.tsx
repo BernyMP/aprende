@@ -28,6 +28,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { useEnvironments } from "~/state/environments";
 import { useProjects } from "~/state/entities";
 
 import { Badge } from "../ui/badge";
@@ -67,6 +68,8 @@ import { reportNotebookResult } from "./useNotebook";
 import { usePracticeSession } from "./usePracticeSession";
 
 export type KnowledgeSearch = {
+  readonly idea?: string;
+  readonly environment?: string;
   readonly view?: "due" | "deleted";
   readonly subject?: string;
   readonly layout?: "atlas" | "list";
@@ -90,7 +93,12 @@ const quoted = (names: ReadonlyArray<string>) => {
 };
 
 export function KnowledgePage(props: KnowledgeSearch) {
-  const environmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const primary = useAtomValue(primaryEnvironmentIdAtom);
+  const { environments } = useEnvironments();
+  const environmentId =
+    props.environment === undefined
+      ? primary
+      : (environments.find((e) => e.environmentId === props.environment)?.environmentId ?? null);
   const query = useEnvironmentQuery(
     environmentId === null
       ? null
@@ -105,7 +113,12 @@ export function KnowledgePage(props: KnowledgeSearch) {
           <span className="text-sm font-medium text-foreground">Knowledge</span>
         </WorkspacePageHeader>
         {environmentId !== null && query.data !== null ? (
-          <KnowledgeList environmentId={environmentId} knowledge={query.data} search={props} />
+          <KnowledgeList
+            key={JSON.stringify([environmentId, props.idea])}
+            environmentId={environmentId}
+            knowledge={query.data}
+            search={props}
+          />
         ) : (
           <p className="px-6 py-4 text-muted-foreground text-sm">{query.error ?? "Loading…"}</p>
         )}
@@ -215,7 +228,9 @@ export function KnowledgeList(props: {
   const projects = useProjects().filter(
     (project) => project.environmentId === props.environmentId && !project.archivedAt,
   );
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(
+    () => propositions.find((p) => p.id === props.search.idea)?.name ?? "",
+  );
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [revealed, setRevealed] = useState<string | null>(null);
   const [merging, setMerging] = useState<ReadonlyArray<LearningProposition> | null>(null);

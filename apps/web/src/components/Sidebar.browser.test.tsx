@@ -79,7 +79,7 @@ describe("sidebar header new thread", () => {
     });
 
     if (scenario.picker) {
-      expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({ open: "new-thread-in" });
+      expect(openCommandPalette).toHaveBeenCalledTimes(1);
       expect(startThread).not.toHaveBeenCalled();
     } else {
       expect(openCommandPalette).not.toHaveBeenCalled();

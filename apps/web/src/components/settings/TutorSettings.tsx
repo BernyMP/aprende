@@ -38,6 +38,7 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
+import { MaterialFolder } from "./MaterialFolder";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
@@ -88,6 +89,7 @@ export function TutorSettingsPanel() {
     <SettingsPageContainer>
       <ProjectDefaultsSettings />
       {environmentId === null ? null : <TutorAppSection environmentId={environmentId} />}
+      <MaterialFolder />
       <LearnerProfileSection environmentId={environmentId} />
       <FoldedSettingsSection
         id="tutor-prompt"
