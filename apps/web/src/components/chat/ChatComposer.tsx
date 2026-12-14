@@ -1159,7 +1159,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     phase !== "running" &&
     !isComposerApprovalState &&
     activePendingProgress === null;
-  const waitingCardPlaceholder = cardWaits ? `Stuck? Ask about this ${waitingCard}…` : null;
+  const waitingCardPlaceholder = cardWaits ? ASK_COMPOSER_PLACEHOLDER : null;
   // The card is where the learner answers; the composer stays usable for a side question.
   const stepsBackForCard = cardWaits && !composerSendState.hasSendableContent;
   const showComposerTopDrawer =
@@ -3184,7 +3184,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   {prompt.trim() ||
                     (showProviderUnavailable
                       ? "Enable a provider in Settings"
-                      : (waitingCardPlaceholder ?? "Ask the tutor anything..."))}
+                      : ASK_COMPOSER_PLACEHOLDER)}
                 </button>
                 {collapsedComposerImagePreviews}
                 <button
