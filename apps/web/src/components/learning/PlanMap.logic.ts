@@ -18,9 +18,3 @@ export function planProgress(
     shaky: states.filter((state) => state === "shaky").length,
   };
 }
-
-export function planProgressText(progress: PlanProgress): string {
-  const checked = `${progress.checked} of ${progress.steps} ${progress.steps === 1 ? "step" : "steps"} checked`;
-  if (progress.shaky === 0) return checked;
-  return `${checked}, ${progress.shaky} ${progress.shaky === 1 ? "needs" : "need"} repair`;
-}

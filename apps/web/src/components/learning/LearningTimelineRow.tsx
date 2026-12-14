@@ -1,13 +1,11 @@
-import { planNodeMastery, type LearningThreadState } from "@aprende/contracts";
+import type { LearningThreadState } from "@aprende/contracts";
 import { createContext, use } from "react";
 
 import { Button } from "../ui/button";
 
 import { TimelineRowCtx, type TimelineRow } from "../chat/timelineRowContext";
 import { FieldGuideCard } from "./FieldGuideCard";
-import { Kicker } from "./Folio";
 import { OutlineProposalCard } from "./OutlineProposalCard";
-import { PlanStatus, PlanStrip } from "./PlanMap";
 import { ProblemCard } from "./ProblemCard";
 import { QuestionCard } from "./QuestionCard";
 import { SequenceStage } from "./SequenceStage";
@@ -128,16 +126,15 @@ export function LearningTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
 }
 
 // The map rail shows the steps; the row keeps the path's status line where it changed.
+/** History records that the path was drawn; the map rail is the one place that tracks progress. */
 function PlanRow(props: { readonly state: LearningThreadState }) {
-  const { plan, currentNodeId, questions, problems } = props.state;
-  if (plan === null) return null;
-  const mastery = planNodeMastery(questions, problems);
+  const steps = props.state.plan?.nodes.length ?? 0;
+  if (steps === 0) return null;
   return (
-    <section className="flex min-w-0 flex-col gap-2 px-1 py-2 text-sm" aria-label="Your path">
-      <Kicker>Your path</Kicker>
-      <PlanStrip plan={plan} currentNodeId={currentNodeId} mastery={mastery} />
-      <PlanStatus plan={plan} currentNodeId={currentNodeId} mastery={mastery} />
-    </section>
+    <p className="px-1 py-2 text-muted-foreground text-sm">
+      Your tutor mapped {steps} {steps === 1 ? "step" : "steps"} to your goal. Follow them on the
+      map.
+    </p>
   );
 }
 
