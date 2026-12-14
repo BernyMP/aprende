@@ -1,10 +1,14 @@
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { resolveSpawnCommand } from "@aprende/shared/shell";
 import { tokenizeCliArgs } from "@aprende/shared/cliArgs";
+import * as HostProcess from "@aprende/shared/HostProcess";
+import { expandHomePath } from "@aprende/provider-core/server/pathExpansion";
 
 const APRENDE_CODEX_LAUNCH_ARGS_ENV = "APRENDE_CODEX_LAUNCH_ARGS";
 
@@ -39,6 +43,47 @@ export const codexExternalToolsOffArgs = (names: ReadonlyArray<string>) => [
       ]),
 ];
 
+// A server's key in config.toml: bare, "basic" or 'literal'.
+const CONFIG_MCP_SERVER =
+  /^[ \t]*(?:\[[ \t]*)?mcp_servers[ \t]*\.[ \t]*("(?:[^"\\\n]|\\.)*"|'[^'\n]*'|[A-Za-z0-9_-]+)/gm;
+
+/** The MCP servers a Codex config.toml declares, as tables or dotted keys. */
+export function codexConfiguredMcpServerNames(configToml: string): ReadonlyArray<string> {
+  const names = new Set<string>();
+  for (const [, key] of configToml.matchAll(CONFIG_MCP_SERVER)) {
+    if (key === undefined) continue;
+    if (key.startsWith("'")) names.add(key.slice(1, -1));
+    else if (key.startsWith('"')) {
+      try {
+        names.add(JSON.parse(key) as string);
+      } catch {
+        names.add(key.slice(1, -1));
+      }
+    } else names.add(key);
+  }
+  return [...names];
+}
+
+/** When `codex mcp list` fails, every server config.toml names is turned off, enabled or not. */
+const configuredMcpServers = Effect.fn("Codex.configuredMcpServers")(function* (
+  env: NodeJS.ProcessEnv,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = yield* HostProcess.HomeDirectory;
+  const codexHome = env.CODEX_HOME?.trim()
+    ? path.resolve(expandHomePath(env.CODEX_HOME.trim(), home))
+    : path.join(home, ".codex");
+  const names = yield* fileSystem.readFileString(path.join(codexHome, "config.toml")).pipe(
+    Effect.map(codexConfiguredMcpServerNames),
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+  );
+  yield* Effect.logWarning("codex mcp list failed; turning off the MCP servers config.toml names", {
+    count: names.length,
+  });
+  return names;
+});
+
 export const listEnabledCodexMcpServers = Effect.fn("Codex.listEnabledMcpServers")(
   function* (input: {
     readonly binary: string;
@@ -70,34 +115,25 @@ export const listEnabledCodexMcpServers = Effect.fn("Codex.listEnabledMcpServers
       ],
       { concurrency: "unbounded" },
     );
-    if (exitCode !== 0) {
-      yield* Effect.logWarning("codex mcp list failed; configured MCP servers may remain enabled", {
-        reason: "exit",
-        exitCode,
-      });
-      return [];
-    }
-    const servers = yield* decodeCodexMcpServers(stdout).pipe(
-      Effect.tapError(() =>
-        Effect.logWarning("codex mcp list failed; configured MCP servers may remain enabled", {
-          reason: "decode",
-        }),
-      ),
+    if (exitCode !== 0) return Option.none();
+    const servers = yield* decodeCodexMcpServers(stdout).pipe(Effect.option);
+    return Option.map(servers, (list) =>
+      list.filter((server) => server.enabled).map((server) => server.name),
     );
-    return servers.filter((server) => server.enabled).map((server) => server.name);
   },
   Effect.scoped,
   Effect.timeoutOption(CODEX_MCP_LIST_TIMEOUT_MS),
-  Effect.flatMap(
-    Option.match({
-      onNone: () =>
-        Effect.logWarning("codex mcp list failed; configured MCP servers may remain enabled", {
-          reason: "timeout",
-        }).pipe(Effect.as<ReadonlyArray<string>>([])),
-      onSome: (names) => Effect.succeed(names),
-    }),
-  ),
-  Effect.orElseSucceed((): ReadonlyArray<string> => []),
+  (listing, input) =>
+    listing.pipe(
+      Effect.map((listed): Option.Option<ReadonlyArray<string>> => Option.flatten(listed)),
+      Effect.orElseSucceed(() => Option.none<ReadonlyArray<string>>()),
+      Effect.flatMap(
+        Option.match({
+          onSome: (names) => Effect.succeed(names),
+          onNone: () => configuredMcpServers(input.env),
+        }),
+      ),
+    ),
 );
 
 export const codexAppServerArgs = (

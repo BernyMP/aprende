@@ -184,7 +184,11 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         cwd,
         env,
         launchArgs: execLaunchArgs,
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, commandSpawner));
+      }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, commandSpawner),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
       const spawnCommand = yield* resolveSpawnCommand(
         binary,
         [

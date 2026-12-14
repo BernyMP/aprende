@@ -77,8 +77,11 @@ supports async questions.
 ## Lesson materials
 
 Codex tutors skip project instructions and turn off connected apps, plugins and
-external MCP servers that Codex reports at startup. Point the tutor to any
-local files you want it to read.
+your MCP servers. Point the tutor to any local files you want it to read.
+
+Codex has no way to skip your personal instructions, so a tutor still reads
+`AGENTS.md` in your Codex home (`~/.codex` by default). Keep coding-only rules
+out of it, or give aprende's Codex instance its own Codex home.
 
 ## Codex says I hit a usage limit
 
