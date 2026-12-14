@@ -369,20 +369,20 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   pose_problem: tool(["Pose", "Posing", "Posed", "a problem"], "learning"),
   conclude_problem: tool(["Judge", "Judging", "Judged", "their work"], "learning"),
   run_sequence: tool(["Run", "Preparing", "Prepared", "an interactive sequence"], "learning"),
-  publish_field_guide: tool(["Publish", "Publishing", "Published", "a field guide"], "learning"),
+  publish_field_guide: tool(["Write", "Writing", "Wrote", "your takeaways"], "learning"),
   finish_measuring: tool(["Record", "Recording", "Recorded", "where they stand"], "learning"),
-  set_plan: tool(["Plan", "Planning", "Planned", "the path"], "learning"),
-  set_map: tool(["Set", "Setting", "Set", "the map"], "learning"),
+  set_plan: tool(["Plan", "Planning", "Planned", "the steps"], "learning"),
+  set_map: tool(["Lay out", "Laying out", "Laid out", "your path"], "learning"),
   graph_search: tool(["Search", "Searching", "Searched", "what they know"], "learning"),
   graph_record: tool(["Record", "Recording", "Recorded", "what they learned"], "learning"),
   review_due: tool(["Check", "Checking", "Checked", "what is due for review"], "learning"),
   set_profile: tool(["Save", "Saving", "Saved", "their preferences"], "learning"),
-  get_outline: tool(["Read", "Reading", "Read", "the map"], "learning"),
+  get_outline: tool(["Read", "Reading", "Read", "your path"], "learning"),
   // Retired tools, kept so sessions that used them still read well.
-  propose_outline: tool(["Suggest", "Suggesting", "Suggested", "an outline change"], "learning"),
+  propose_outline: tool(["Suggest", "Suggesting", "Suggested", "a path change"], "learning"),
   mark_topic_learned: tool(["Mark", "Marking", "Marked", "the topic learned"], "learning"),
-  name_notebook: tool(["Name", "Naming", "Named", "the notebook"], "learning"),
-  set_notebook_goal: tool(["Save", "Saving", "Saved", "the notebook's goal"], "learning"),
+  name_notebook: tool(["Name", "Naming", "Named", "the goal"], "learning"),
+  set_notebook_goal: tool(["Save", "Saving", "Saved", "the goal"], "learning"),
 };
 
 export const T3_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(T3_MCP_TOOLS));

@@ -125,7 +125,8 @@ export type LearningCardTool =
   | "publish_field_guide"
   | "propose_outline"
   | "finish_measuring"
-  | "set_plan";
+  | "set_plan"
+  | "set_map";
 
 function learningCardFor(learning: {
   readonly tool: LearningToolName;
@@ -143,6 +144,7 @@ function learningCardFor(learning: {
         : { tool: learning.tool, recordId: learning.recordId };
     case "finish_measuring":
     case "set_plan":
+    case "set_map":
       return { tool: learning.tool, recordId: null };
     default:
       return undefined;
@@ -845,7 +847,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     }
   }
 
-  for (const tool of ["set_plan", "finish_measuring"] as const) {
+  for (const tool of ["set_plan", "finish_measuring", "set_map"] as const) {
     const index = entries.findLastIndex(
       (entry) => entry.kind === "learning" && entry.tool === tool,
     );

@@ -1372,18 +1372,19 @@ describe("HTML renders in the timeline", () => {
     [
       "pose_problem",
       { content: [{ type: "text", text: "Give 1 to 3 hints" }], isError: true },
-      null,
+      undefined,
     ],
-    ["conclude_problem", { structuredContent: { message: "Shown." }, content: [] }, null],
+    ["conclude_problem", { structuredContent: { message: "Shown." }, content: [] }, undefined],
     ["propose_outline", { structuredContent: { proposalId: "op-1" }, content: [] }, "op-1"],
-    ["get_outline", { structuredContent: { topics: [] }, content: [] }, null],
-  ] as const)("shows %s as a card only when it stored one", (tool, output, recordId) => {
+    ["get_outline", { structuredContent: { topics: [] }, content: [] }, undefined],
+    ["set_map", { structuredContent: { message: "Path set." }, content: [] }, null],
+  ] as const)("shows %s as a card only when it has one to show", (tool, output, recordId) => {
     const call = renderCall("completed", output);
     const entries = turn(
       call.type === "dynamic_tool" ? { ...call, toolName: `mcp__aprende__${tool}` } : call,
     );
     const card = entries.find((entry) => entry.kind === "learning");
-    if (recordId === null) expect(card).toBeUndefined();
+    if (recordId === undefined) expect(card).toBeUndefined();
     else expect(card).toMatchObject({ tool, recordId });
   });
 });

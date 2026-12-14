@@ -119,6 +119,16 @@ export function LearningTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     ) : null;
   }
 
+  if (row.tool === "set_map") {
+    // Your path shows the topics and offers Undo; history only marks where the path changed.
+    const change = row.latest ? (state.mapChange ?? null) : null;
+    return change === null ? null : (
+      <p className="px-1 py-2 text-muted-foreground text-sm">
+        {change.first ? "Your path is ready." : "Path updated."} {change.reason}
+      </p>
+    );
+  }
+
   if (!row.latest || state.plan === null) {
     return <p className="px-1 text-muted-foreground text-sm">The plan changed.</p>;
   }
