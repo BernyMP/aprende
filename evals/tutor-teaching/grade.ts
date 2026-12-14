@@ -23,6 +23,7 @@ import {
   type ProblemDraft,
   type StoredQuestion,
 } from "../../apps/server/src/learning/learningLogic.ts";
+import { withOpeningContext } from "../../apps/server/src/learning/openingContext.ts";
 import { summarizeCanvasScene } from "@aprende/shared/canvasScene";
 import type { Check, Persona, TutorCase } from "./cases.ts";
 import { sceneWithNote } from "./drawing.ts";
@@ -404,6 +405,12 @@ function answerSequence(persona: Persona, card: Call, turns: ReadonlyArray<Turn>
 }
 
 export function learnerReply(persona: Persona, turns: ReadonlyArray<Turn>, mocks?: Mocks): string {
+  const reply = scriptedReply(persona, turns, mocks);
+  // As the server does: the opening taps ride on the learner's first message after the opening.
+  return turns.length === 1 ? withOpeningContext(reply, persona.taps) : reply;
+}
+
+function scriptedReply(persona: Persona, turns: ReadonlyArray<Turn>, mocks?: Mocks): string {
   const scripted = persona.chat?.[turns.length];
   if (scripted !== undefined) return scripted;
   const last = turns.at(-1);

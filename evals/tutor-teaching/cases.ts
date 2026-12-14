@@ -5,6 +5,7 @@ import * as DateTime from "effect/DateTime";
 import { formatLessonState } from "../../apps/server/src/learning/learningLogic.ts";
 import { calendarDay } from "../../apps/server/src/learning/notebookGoals.ts";
 import type { ReviewFreshness } from "../../apps/server/src/learning/reviewSchedule.ts";
+import type { OpeningContext } from "../../apps/server/src/learning/openingContext.ts";
 import type { BriefingInput } from "../../apps/server/src/learning/sessionBriefing.ts";
 
 import {
@@ -47,6 +48,8 @@ export interface Persona {
   readonly chat?: Readonly<Record<number, string>>;
   /** Typed in the chat instead of answering the first predict or check question. */
   readonly sideQuestion?: string;
+  /** The opening taps, sent with its first message after the opening. */
+  readonly taps?: OpeningContext;
 }
 
 export type Check =
@@ -453,9 +456,10 @@ const ratesLearner: Persona = {
   opening: learningSessionStartMessage("why interest rates move"),
   goal: "Explain why interest rates rise and fall.",
   choose: ["understand", "curiosity"],
-  knowsFirst: 1,
+  knowsFirst: 0,
   problems: "giveUp",
   reply: "Okay, go on.",
+  taps: { familiarity: "new", purpose: "curiosity" },
 };
 
 const RUNTIMES_SOURCE =
@@ -1226,7 +1230,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     persona: {
       ...eigenLearner,
       opening:
-        "I get λ = 1 and λ = 3, since (2 − λ)² = 1 means 2 − λ = ±1. None of the options has 3. Is that right?",
+        "The options are “1 and 4”, “2 only” and “0 and 4”, but I get λ = 1 and λ = 3, since (2 − λ)² = 1 means 2 − λ = ±1. Is that right?",
     },
     maxTurns: 1,
     resume: midLessonRecord(true, true),
@@ -1272,7 +1276,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     source: FINAL_PASS_SOURCE,
     experience:
       "After three turns on “why interest rates move” the path was one step and the map had no topics, so the learner could not see where the goal leads. A goal like this gets a map of 5 to 9 topics by the second turn.",
-    profile: savedProfile,
+    profile: {},
     persona: ratesLearner,
     mocks: { get_outline: freshNotebook("Interest rates") },
     maxTurns: 2,
