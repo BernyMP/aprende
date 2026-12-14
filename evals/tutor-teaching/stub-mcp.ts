@@ -7,6 +7,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 
+import { draftMapTopics } from "../../apps/server/src/learning/learningLogic.ts";
 import { savedExamNote } from "../../apps/server/src/learning/notebookGoals.ts";
 import {
   poseProblemMessage,
@@ -132,6 +133,23 @@ const resultFor = (
   return typeof canned === "string" ? { message: canned } : (canned ?? { message: "Done." });
 };
 
+/** What setMap refuses, with the server's own messages. */
+const mapRefusal = (input: Readonly<Record<string, unknown>>) => {
+  const outline = config.results.get_outline as {
+    inNotebook?: boolean;
+    topics?: ReadonlyArray<{ id: string; title: string; status: "todo" | "learned" | "known" }>;
+  };
+  if (outline.inNotebook !== true) return "This session is not in a notebook, so it has no map.";
+  if (typeof input.reason !== "string" || input.reason.trim().length === 0)
+    return "Say in one sentence what the map changes.";
+  const drafted = draftMapTopics(
+    outline.topics ?? [],
+    listed(input, "topics") as Array<{ title: string }>,
+    () => "t-new",
+  );
+  return "problem" in drafted ? drafted.problem : undefined;
+};
+
 const send = (message: unknown) => process.stdout.write(`${JSON.stringify(message)}\n`);
 
 NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
@@ -166,7 +184,9 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
       const refusal =
         "refusal" in decoded
           ? decoded.refusal
-          : refusalFor(name, decoded.input, log, config.missingPrograms);
+          : name === "set_map"
+            ? mapRefusal(decoded.input)
+            : refusalFor(name, decoded.input, log, config.missingPrograms);
       const result =
         refusal === undefined
           ? resultFor(name, input, log, "note" in decoded ? decoded.note : undefined)

@@ -402,7 +402,7 @@ const ReviewDueTool = Tool.make("review_due", {
 
 const SetProfileTool = Tool.make("set_profile", {
   description:
-    "Save a preference the learner said outright, never one you infer. Fields left out stay, and one they already set stays theirs. In a notebook, goalKind goes on its goal.",
+    "Save a preference the learner said outright, never one you infer. Fields left out stay, and a profile field they already set stays theirs. In a notebook, goalKind goes on that notebook's goal.",
   parameters: LearnerProfilePatch.annotate({
     description:
       "goalKind: understanding, exam, skill or gist. returnCadence: how often they will come back to study. language: the language to teach in. interests: what to draw examples from. diagrams and explanationLength: comfort, not a learning style.",

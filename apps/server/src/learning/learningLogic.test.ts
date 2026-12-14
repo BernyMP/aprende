@@ -10,6 +10,7 @@ import {
 
 import {
   applyOutlineOps,
+  draftMapTopics,
   answerProblem,
   checkProgram,
   conclusionProblem,
@@ -1693,5 +1694,39 @@ describe("sequencePaceLine", () => {
   it("counts only the last ten first tries", () => {
     const line = sequencePaceLine([...Array(5).fill(missed), ...Array(10).fill(clean)]);
     expect(line).toContain("10 of the last 10 beats right on the first try");
+  });
+});
+
+describe("draftMapTopics", () => {
+  const current = [
+    { id: "t-1", title: "Vectors", summary: "Their own note", status: "learned" as const },
+  ];
+  let next = 0;
+  const newId = () => `t-new-${++next}`;
+
+  it("keeps a kept topic's id, status and summary, and gives a new one a fresh id", () => {
+    expect(
+      draftMapTopics(current, [{ id: "t-1", title: " Vectors " }, { title: "Bases" }], newId),
+    ).toEqual({
+      topics: [
+        { id: "t-1", title: "Vectors", summary: "Their own note", status: "learned" },
+        { id: "t-new-1", title: "Bases", status: "todo" },
+      ],
+    });
+  });
+
+  it.each([
+    [[], "at least one topic"],
+    [[{ title: "   " }], "needs a title"],
+    [
+      [
+        { id: "t-1", title: "A" },
+        { id: "t-1", title: "B" },
+      ],
+      "appears twice",
+    ],
+  ])("refuses %j", (drafts, problem) => {
+    const drafted = draftMapTopics(current, drafts, newId);
+    expect("problem" in drafted && drafted.problem).toContain(problem);
   });
 });

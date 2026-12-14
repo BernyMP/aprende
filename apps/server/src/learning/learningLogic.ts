@@ -1319,7 +1319,10 @@ export function draftMapTopics(
     const existing = id === undefined ? undefined : byId.get(id);
     if (existing !== undefined && kept.has(existing.id))
       return { problem: `Topic id "${existing.id}" appears twice. Give each topic once.` };
-    const summary = draft.summary?.trim();
+    const title = draft.title.trim();
+    if (title.length === 0) return { problem: "Every topic needs a title." };
+    // A kept topic keeps its summary, which may be the learner's, unless the draft gives one.
+    const summary = draft.summary?.trim() || existing?.summary;
     const status =
       draft.held === true && (existing === undefined || existing.status === "todo")
         ? "learned"
@@ -1327,7 +1330,7 @@ export function draftMapTopics(
     if (existing !== undefined) kept.add(existing.id);
     topics.push({
       id: existing?.id ?? newTopicId(),
-      title: draft.title.trim(),
+      title,
       ...(summary ? { summary } : {}),
       status,
     });
