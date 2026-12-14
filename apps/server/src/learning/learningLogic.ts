@@ -1766,6 +1766,31 @@ export function sequenceSubmissionProblem(
   return undefined;
 }
 
+const PACE_WINDOW = 10;
+
+/**
+ * How the learner's recent beats went on the first try, oldest first, with what the pace rules
+ * ask of the tutor; undefined until there are a few to go on. Skipped beats do not count.
+ */
+export function sequencePaceLine(
+  results: ReadonlyArray<LearningSequenceBeatResult>,
+): string | undefined {
+  const tried = results.filter((result) => result.skipped !== true);
+  if (tried.length < 3) return undefined;
+  const clean = (result: LearningSequenceBeatResult) => result.passed && result.attempts <= 1;
+  const recent = tried.slice(-PACE_WINDOW);
+  const right = recent.filter(clean).length;
+  const lastClean = clean(tried.at(-1)!);
+  let streak = 0;
+  for (let index = tried.length - 1; index >= 0 && clean(tried[index]!) === lastClean; index--)
+    streak++;
+  const rate = `Pace: ${right} of the last ${recent.length} beats right on the first try (aim for 80 to 90%).`;
+  if (!lastClean && streak >= 2)
+    return `${rate} ${streak} missed in a row: take smaller steps, with worked examples.`;
+  if (lastClean && streak >= 3) return `${rate} ${streak} clean in a row: take a bigger step.`;
+  return right / recent.length < 0.8 ? `${rate} Below the aim: take smaller steps.` : rate;
+}
+
 /** Diagnostic trace handed back to the tutor after a 0ms sequence finishes or pauses. */
 export function formatSequenceMessage(input: {
   readonly id: string;
@@ -1775,6 +1800,8 @@ export function formatSequenceMessage(input: {
   readonly results: ReadonlyArray<LearningSequenceBeatResult>;
   readonly pausedAtBeat: number | null;
   readonly note?: string | undefined;
+  /** sequencePaceLine over this session's beats, this sequence's included. */
+  readonly pace?: string | undefined;
 }): string {
   const passed = input.results.filter((r) => r.passed).length;
   const lines = [
@@ -1801,6 +1828,7 @@ export function formatSequenceMessage(input: {
     );
   }
   if (input.note?.trim()) lines.push(`Learner asked while pausing: ${input.note.trim()}`);
+  if (input.pace !== undefined) lines.push(input.pace);
   lines.push(
     input.pausedAtBeat !== null
       ? "The learner paused to clear up a stick point. Repair the exact confusion briefly, then continue."

@@ -27,6 +27,7 @@ import {
   problemDraftProblem,
   questionDraftProblem,
   LESSON_STATE_MAX_BYTES,
+  sequencePaceLine,
   sessionModeRefusedTools,
   sessionToolProblem,
   shuffleMatch,
@@ -1659,5 +1660,38 @@ describe("lab, faded, and critique problem validation", () => {
         },
       ),
     ).toContain("Explain why");
+  });
+});
+
+describe("sequencePaceLine", () => {
+  const beat = (passed: boolean, attempts = 1, skipped?: true) => ({
+    beatIndex: 0,
+    passed,
+    attempts,
+    durationMs: 1_000,
+    ...(skipped ? { skipped } : {}),
+  });
+  const clean = beat(true);
+  const missed = beat(false, 2);
+  const retried = beat(true, 2);
+
+  it.each([
+    ["too few tried beats to say", [clean, clean, beat(false, 0, true)], undefined],
+    ["a clean streak", [missed, clean, clean, clean], "3 clean in a row: take a bigger step."],
+    [
+      "two misses in a row",
+      [clean, clean, retried, missed],
+      "2 missed in a row: take smaller steps",
+    ],
+    ["a rate below the aim", [clean, missed, clean, missed, clean], "Below the aim"],
+  ])("%s", (_, results, advice) => {
+    const line = sequencePaceLine(results);
+    if (advice === undefined) expect(line).toBeUndefined();
+    else expect(line).toContain(advice);
+  });
+
+  it("counts only the last ten first tries", () => {
+    const line = sequencePaceLine([...Array(5).fill(missed), ...Array(10).fill(clean)]);
+    expect(line).toContain("10 of the last 10 beats right on the first try");
   });
 });

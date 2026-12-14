@@ -58,6 +58,7 @@ import {
   type LearningSequenceResult,
   type LearningSetTutorPromptInput,
   type LearningSnoozeReviewInput,
+  type LearningSequenceBeatResult,
   type LearningSubmitSequenceInput,
   type LearningEditPropositionInput,
   type LearningPropositionIdsInput,
@@ -120,6 +121,7 @@ import {
   draftMapTopics,
   formatAnswerMessage,
   formatSequenceMessage,
+  sequencePaceLine,
   formatSolutionMessage,
   gradeAnswer,
   gradeCritique,
@@ -608,6 +610,7 @@ const encodeFaded = Schema.encodeSync(FadedJson);
 const encodeCritique = Schema.encodeSync(CritiqueJson);
 const encodeSequenceBeats = Schema.encodeSync(SequenceBeatsJson);
 const encodeSequenceResults = Schema.encodeSync(SequenceResultsJson);
+const decodeSequenceResults = Schema.decodeUnknownOption(SequenceResultsJson);
 
 const fail = (message: string, cause?: unknown) =>
   new LearningError(cause === undefined ? { message } : { message, cause });
@@ -2667,6 +2670,22 @@ export const layer = Layer.effect(
         return yield* fail("That sequence was already finished or replaced.");
 
       yield* ideasChanged([...settled.propositionIds, ...settled.boostedIds], [input.threadId]);
+      const byBeat = (results: ReadonlyArray<LearningSequenceBeatResult>) =>
+        results.toSorted((a, b) => a.beatIndex - b.beatIndex);
+      // Earlier sequences of this session, for the pace line; it is advice, so a failed read skips it.
+      const earlier = yield* sql<{ readonly results_json: string }>`
+        SELECT results_json FROM learning_sequences
+        WHERE thread_id = ${input.threadId} AND sequence_id != ${input.sequenceId}
+          AND results_json IS NOT NULL
+        ORDER BY completed_at, created_at
+      `.pipe(
+        Effect.map((rows) =>
+          rows.flatMap((row) =>
+            byBeat(Option.getOrElse(decodeSequenceResults(row.results_json), () => [])),
+          ),
+        ),
+        Effect.orElseSucceed(() => []),
+      );
       const [currentSeq] = yield* withCurrentTargets([sequenceView(settled.nextRow)]).pipe(
         Effect.mapError(dbError("Could not read updated sequence targets.")),
       );
@@ -2681,6 +2700,7 @@ export const layer = Layer.effect(
           results: input.results,
           pausedAtBeat,
           note: input.note,
+          pace: sequencePaceLine([...earlier, ...byBeat(input.results)]),
         }),
       ).pipe(Effect.ignore({ log: true, message: "Could not send sequence trace to the tutor." }));
       return { sequence: currentSeq! };
