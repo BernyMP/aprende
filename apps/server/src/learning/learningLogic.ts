@@ -179,17 +179,32 @@ function contentWords(text: string): ReadonlySet<string> {
 }
 
 /**
+ * The words only this option uses. Short words are left out: in a language the filler list
+ * does not cover they are mostly articles, which say nothing.
+ */
+function ownWords(option: string, others: ReadonlyArray<string>): ReadonlyArray<string> {
+  const shared = new Set(others.flatMap((other) => [...contentWords(other)]));
+  return [...contentWords(option)].filter(
+    (word) => !shared.has(word) && (word.length > 3 || /\p{N}/u.test(word)),
+  );
+}
+
+/**
  * Whether a text says the right option: most of the words only the right option uses, at least
- * two of them. Words the wrong options share prove nothing, so a question that restates the
- * options' common ground passes.
+ * two of them, and more of them than of any wrong option's own words. Words the options share
+ * prove nothing, and a question that names the options, such as "A or B?", settles nothing.
  */
 function givesAwayOption(text: string, right: string, wrong: ReadonlyArray<string>): boolean {
-  const others = new Set(wrong.flatMap((option) => [...contentWords(option)]));
-  const telling = [...contentWords(right)].filter((word) => !others.has(word));
-  if (telling.length < 2) return false;
   const said = contentWords(text);
+  const coverage = (words: ReadonlyArray<string>) =>
+    words.filter((word) => said.has(word)).length / words.length;
+  const telling = ownWords(right, wrong);
   const hits = telling.filter((word) => said.has(word)).length;
-  return hits >= 2 && hits / telling.length >= 0.6;
+  if (hits < 2 || coverage(telling) < 0.6) return false;
+  return !wrong.some((option, index) => {
+    const own = ownWords(option, [right, ...wrong.filter((_, other) => other !== index)]);
+    return own.length > 0 && coverage(own) >= coverage(telling);
+  });
 }
 
 // Conspicuously longest: by this factor and by this many characters over the longest wrong option.
