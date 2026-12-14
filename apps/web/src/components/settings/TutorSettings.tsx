@@ -322,6 +322,11 @@ const BINARY_PATH_DRIVERS: ReadonlySet<ProviderDriverKind> = new Set([
   ProviderDriverKind.make("codex"),
 ]);
 
+const tutorAppName = (provider: Pick<ServerProvider, "driver" | "displayName">) =>
+  provider.driver === "claudeAgent"
+    ? "Claude Code"
+    : provider.displayName?.trim() || formatProviderDriverKindLabel(provider.driver);
+
 /** Whether each tutor CLI starts, with the one fix a learner may need: where its binary is. */
 function TutorAppSection(props: { readonly environmentId: EnvironmentId }) {
   const { environmentId } = props;
@@ -374,7 +379,7 @@ function TutorAppSection(props: { readonly environmentId: EnvironmentId }) {
       instance: { ...instance, config: binaryPath === "" ? rest : { ...rest, binaryPath } },
     });
     if (result._tag === "Failure") {
-      toastManager.add({ type: "error", title: "Could not save the binary path" });
+      toastManager.add({ type: "error", title: "Could not save the app path" });
     }
   };
   const turnOn = async (provider: ServerProvider) => {
@@ -398,11 +403,7 @@ function TutorAppSection(props: { readonly environmentId: EnvironmentId }) {
           <Select value={selected ?? "automatic"} onValueChange={choose} disabled={!canWrite}>
             <SelectTrigger size="sm" className="w-full sm:w-56" aria-label="Tutor for new sessions">
               <SelectValue>
-                {current
-                  ? formatProviderDriverKindLabel(current.driver)
-                  : selected
-                    ? "Unavailable"
-                    : "Automatic"}
+                {current ? tutorAppName(current) : selected ? "Unavailable" : "Automatic"}
               </SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -416,7 +417,7 @@ function TutorAppSection(props: { readonly environmentId: EnvironmentId }) {
                     !isManagedDriverAllowed(managedPolicy, provider.driver)
                   }
                 >
-                  {formatProviderDriverKindLabel(provider.driver)}
+                  {tutorAppName(provider)}
                 </SelectItem>
               ))}
             </SelectPopup>
@@ -424,7 +425,7 @@ function TutorAppSection(props: { readonly environmentId: EnvironmentId }) {
         }
       />
       {tutors.map((provider) => {
-        const name = provider.displayName?.trim() || formatProviderDriverKindLabel(provider.driver);
+        const name = tutorAppName(provider);
         const config = settings.providerInstances?.[provider.instanceId]?.config;
         const binaryPath =
           typeof config === "object" &&
@@ -491,7 +492,7 @@ function TutorAppSection(props: { readonly environmentId: EnvironmentId }) {
                   placeholder={provider.driver === "codex" ? "codex" : "claude"}
                   spellCheck={false}
                   disabled={!canWrite}
-                  aria-label={`${name} binary path`}
+                  aria-label={`${name} app path`}
                 />
               )
             }

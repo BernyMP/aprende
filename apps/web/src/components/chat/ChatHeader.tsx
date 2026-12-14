@@ -301,7 +301,8 @@ export const ChatHeader = memo(function ChatHeader({
       ref={breadcrumbContainerRef}
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : "pr-24",
+        // The corner holds the maximize toggle beside an open panel, or developer mode's toggle.
+        rightPanelOpen ? "pr-10" : developerMode && "pr-24",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
@@ -311,7 +312,7 @@ export const ChatHeader = memo(function ChatHeader({
       >
         {activeProject ? (
           <>
-            <WorkspaceBreadcrumbItem className="shrink">
+            <WorkspaceBreadcrumbItem className="min-w-3.5 shrink-100">
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -400,7 +401,7 @@ export const ChatHeader = memo(function ChatHeader({
             </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
-        <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+        <WorkspaceBreadcrumbItem current className="min-w-10 flex-auto">
           {renamingTitle !== null ? (
             <input
               autoFocus

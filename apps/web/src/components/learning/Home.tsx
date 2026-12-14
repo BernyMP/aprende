@@ -512,7 +512,7 @@ function ContinueCard(
         aria-hidden
         className="pointer-events-none absolute -top-8 right-48 size-72 text-white/10 max-sm:hidden"
       />
-      <div className="relative flex min-w-0 flex-1 flex-col gap-2">
+      <div className="relative flex min-w-0 grow basis-64 flex-col gap-2">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Kicker as="span" className="text-white/72">
             {headline.kicker}
@@ -576,13 +576,15 @@ function GoalCard(props: GoalProps & StartGuard) {
       <TopicStrip topics={state.topics} next={state.next} />
       <div className={CARD_FOOT_CLASS}>
         <span className="min-w-0 truncate">{facts.join(" · ")}</span>
-        <GoalAction
-          project={project}
-          next={state.next}
-          loaded
-          tutorReady={props.tutorReady}
-          onHeldBack={props.onHeldBack}
-        />
+        <span className="ml-auto flex">
+          <GoalAction
+            project={project}
+            next={state.next}
+            loaded
+            tutorReady={props.tutorReady}
+            onHeldBack={props.onHeldBack}
+          />
+        </span>
       </div>
     </li>
   );

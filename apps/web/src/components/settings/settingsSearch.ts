@@ -154,9 +154,9 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "chat-width",
-    title: "Chat width",
+    title: "Session width",
     to: "/settings/appearance",
-    searchTerms: ["wide full width column layout messages composer monitor"],
+    searchTerms: ["chat wide full width column layout messages composer monitor"],
   },
   {
     id: "math-rendering",

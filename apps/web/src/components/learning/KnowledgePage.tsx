@@ -49,6 +49,7 @@ import { toastManager } from "../ui/toast";
 import { goalTitle } from "@aprende/client-runtime/state/projects";
 import { sessionTitle } from "@aprende/client-runtime/state/models";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { HomeHeaderActions } from "./HomeChrome";
 import {
   defaultKeepId,
   defaultPracticeProjectId,
@@ -113,6 +114,7 @@ export function KnowledgePage(props: KnowledgeSearch) {
             <span aria-hidden> / </span>
             {props.view === "due" ? "Quick review" : "Ideas"}
           </span>
+          <HomeHeaderActions />
         </WorkspacePageHeader>
         {environmentId === null || !canRead ? (
           <p className="px-6 py-4 text-sm text-muted-foreground">
@@ -384,7 +386,7 @@ export function KnowledgeList(props: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 sm:px-6">
+      <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2 px-4 pt-5 pb-1 sm:px-6">
         <Input
           aria-label="Search ideas"
           className="max-w-sm flex-1 basis-48"
@@ -493,8 +495,10 @@ export function KnowledgeList(props: {
             <ul className="mx-auto flex max-w-3xl flex-col divide-y divide-border px-4 sm:px-6">
               {deletedMatching.map((idea) => (
                 <li key={idea.id} className="flex flex-col gap-1 py-4 text-sm">
-                  <span className="font-medium text-foreground">{idea.name}</span>
-                  <p className="text-foreground/90">{idea.statement}</p>
+                  <span className="font-semibold font-ui text-base text-foreground">
+                    {idea.name}
+                  </span>
+                  <p className="font-reading text-foreground/90 text-reading">{idea.statement}</p>
                   <p className="flex flex-wrap items-center gap-x-2 text-muted-foreground text-xs">
                     <span>Deleted {shortDate(idea.deletedAt)}</span>
                     {ideas.can.restore ? (
@@ -630,9 +634,13 @@ export function PropositionRow(props: {
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-medium break-words text-foreground">{proposition.name}</span>
+              <span className="font-semibold font-ui text-base break-words text-foreground">
+                {proposition.name}
+              </span>
             </div>
-            <p className="break-words text-foreground/90">{proposition.statement}</p>
+            <p className="font-reading break-words text-foreground/90 text-reading">
+              {proposition.statement}
+            </p>
           </>
         )}
         {props.chains.map((chain) => (

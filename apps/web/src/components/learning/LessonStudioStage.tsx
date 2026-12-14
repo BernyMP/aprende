@@ -340,7 +340,7 @@ function StepHeading(props: { readonly state: LearningThreadState }) {
           </span>
         </p>
       ) : null}
-      <Kicker className="text-logo">
+      <Kicker className="text-info">
         Step {here + 1} · {steps[here]!.title}
       </Kicker>
     </div>

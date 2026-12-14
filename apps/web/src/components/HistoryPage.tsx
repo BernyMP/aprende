@@ -13,6 +13,7 @@ import { foldSearchQuery } from "@aprende/shared/paletteSearch";
 import { Link } from "@tanstack/react-router";
 import { useDeferredValue, useState } from "react";
 import { isElectron } from "~/env";
+import { useNowMinute } from "~/hooks/useNowMinute";
 import { useThreadActions } from "~/hooks/useThreadActions";
 import { useArchivedThreadSnapshots } from "~/lib/archivedThreadsState";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
@@ -22,6 +23,7 @@ import { useEnvironmentsWithScope } from "~/state/session";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "~/state/olderSettledShelf";
 import { useThreadSearch } from "~/state/queries";
 import { HomeHeaderActions, TutorStateLabel } from "./learning/HomeChrome";
+import { lastStudiedLabel } from "./learning/today.logic";
 import { isSidebarHiddenThread } from "./Sidebar.logic";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Button } from "./ui/button";
@@ -104,10 +106,10 @@ export function HistoryPage({ archivedOnly }: { archivedOnly: boolean }) {
     }
   };
   const loading = archive.isLoading || older.loading || search.isPending;
+  const today = new Date(`${useNowMinute()}:00Z`);
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
       <WorkspacePageHeader electron={isElectron}>
-        <span className="text-sm font-medium">History</span>
         <HomeHeaderActions />
       </WorkspacePageHeader>
       <div
@@ -116,7 +118,7 @@ export function HistoryPage({ archivedOnly }: { archivedOnly: boolean }) {
       >
         <div className="mx-auto flex max-w-3xl flex-col gap-6 px-5 py-8">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-2xl font-semibold">
+            <h1 className="type-display text-display-md text-foreground">
               {archivedOnly ? "Archived sessions" : "History"}
             </h1>
             <Link
@@ -142,13 +144,13 @@ export function HistoryPage({ archivedOnly }: { archivedOnly: boolean }) {
             const env = environments.find((e) => e.environmentId === sessions[0]?.environmentId);
             return (
               <section key={key}>
-                <h2 className="mb-2 font-medium">
+                <h2 className="mb-2 font-semibold font-ui text-foreground">
                   {goals.get(key) ?? "Other sessions"}
                   {environments.length > 1 && env ? (
                     <span className="text-sm text-muted-foreground"> · {env.label}</span>
                   ) : null}
                 </h2>
-                <ul className="divide-y divide-border rounded-xl border border-border bg-card">
+                <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
                   {sessions.map((thread) => (
                     <li
                       key={threadKey(thread)}
@@ -189,7 +191,7 @@ export function HistoryPage({ archivedOnly }: { archivedOnly: boolean }) {
                         className="shrink-0 text-xs text-muted-foreground"
                         dateTime={thread.updatedAt}
                       >
-                        {new Date(thread.updatedAt).toLocaleDateString()}
+                        {lastStudiedLabel(thread.updatedAt, today)}
                       </time>
                     </li>
                   ))}

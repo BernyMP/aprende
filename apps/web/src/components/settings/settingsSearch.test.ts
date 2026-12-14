@@ -59,9 +59,9 @@ describe("searchSettings", () => {
     expect(searchSettings("schè\u{1ab0}me")[0]?.id).toBe("color-scheme");
     const localeLowerCase = vi
       .spyOn(String.prototype, "toLocaleLowerCase")
-      .mockReturnValue("chat wıdth");
+      .mockReturnValue("sessıon wıdth");
     try {
-      expect(searchSettings("CHAT WIDTH")[0]?.id).toBe("chat-width");
+      expect(searchSettings("SESSION WIDTH")[0]?.id).toBe("chat-width");
       expect(localeLowerCase).not.toHaveBeenCalled();
     } finally {
       localeLowerCase.mockRestore();
