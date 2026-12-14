@@ -77,20 +77,10 @@ export function nextTopic(
   return todo.find((topic) => startedTopicIds.has(topic.id)) ?? todo[0];
 }
 
-const isListedLesson = (
+export const isListedLesson = (
   thread: Pick<EnvironmentThreadShell, "archivedAt" | "deletedAt" | "lineage">,
 ) =>
   thread.archivedAt === null && thread.deletedAt === null && isListedThreadLineage(thread.lineage);
-
-/** The notebook to pick up from: the first, of notebooks given most recent first, with a lesson still listed. */
-export function notebookToResume<Notebook>(
-  notebooks: ReadonlyArray<Notebook>,
-  threadsOf: (
-    notebook: Notebook,
-  ) => ReadonlyArray<Pick<EnvironmentThreadShell, "archivedAt" | "deletedAt" | "lineage">>,
-): Notebook | undefined {
-  return notebooks.find((notebook) => threadsOf(notebook).some(isListedLesson));
-}
 
 /**
  * The quick questions the learner is still using, latest first. A settled one is done: the
@@ -145,43 +135,6 @@ export function notebookNextStep(notebook: {
   return lesson === undefined ? { kind: "start", topic } : { kind: "resume", lesson, topic };
 }
 
-/** What a notebook card says about its next step. */
-export function notebookStepLine(step: NotebookNextStep, unnamed: boolean): string {
-  switch (step.kind) {
-    case "review":
-      return "The tutor suggested topics to study.";
-    case "firstLesson":
-      return "Start your first lesson.";
-    case "done":
-      return "Every topic is done.";
-    case "start":
-    case "resume":
-      if (step.topic !== null) return `Next: ${step.topic.title}`;
-      return unnamed ? "Still being set up." : "No topics yet.";
-  }
-}
-
-export type HomePathState = "done" | "now" | "todo";
-
-/** A notebook's topics as Home's path: what is behind the learner, where they are, what is ahead. */
-export function homeTopicPath(
-  topics: ReadonlyArray<LearningOutlineTopic>,
-  currentTopicId: string | null,
-): ReadonlyArray<{ readonly id: string; readonly title: string; readonly state: HomePathState }> {
-  return topics.map((topic) => ({
-    id: topic.id,
-    title: topic.title,
-    state: topic.status !== "todo" ? "done" : topic.id === currentTopicId ? "now" : "todo",
-  }));
-}
-
-/** The greeting for an hour of the learner's local day. */
-export function greeting(hour: number): string {
-  if (hour < 12) return "Good morning";
-  if (hour < 18) return "Good afternoon";
-  return "Good evening";
-}
-
 export function buildLessonMessage(topic: LearningOutlineTopic, notebook: string): string {
   const lines = [`I want to learn “${topic.title}” next, in my ${notebook} notebook.`];
   if (topic.summary) lines.push("", topic.summary);
@@ -190,10 +143,6 @@ export function buildLessonMessage(topic: LearningOutlineTopic, notebook: string
 
 /** What starting a new notebook asks the tutor for; the tutor takes it from there. */
 export const NEW_NOTEBOOK_MESSAGE = "I want to start a new notebook.";
-
-/** A new notebook's opening: what the learner typed, word for word, or the plain ask without it. */
-export const newNotebookOpening = (topic: string | undefined): string =>
-  topic === undefined || topic.trim() === "" ? NEW_NOTEBOOK_MESSAGE : topic;
 
 /** Where `topicId` lands when it moves one place up or down, as a `move` op's `after`. */
 export function neighborPlacement(

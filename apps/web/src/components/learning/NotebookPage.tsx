@@ -76,7 +76,7 @@ import { NotebookGoalStrip } from "./NotebookGoal";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { OutlineProposalCard } from "./OutlineProposalCard";
 import { reviewIdeasLabel } from "./knowledge.logic";
-import { ReviewButton } from "./TodaysStudy";
+import { ReviewButton } from "./ReviewButton";
 import { reportNotebookResult, useNotebook } from "./useNotebook";
 import { useStartLesson } from "./useStartLesson";
 import { useStartSession } from "./useStartSession";

@@ -6,13 +6,7 @@ import {
 } from "@aprende/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
-import {
-  ChartNoAxesColumnIcon,
-  LibraryIcon,
-  MessageSquareDashedIcon,
-  SearchIcon,
-  SettingsIcon,
-} from "lucide-react";
+import { LibraryIcon, MessageSquareDashedIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
@@ -87,9 +81,6 @@ export function HomeHeaderActions() {
         render={<Link to="/knowledge" />}
       >
         <LibraryIcon />
-      </HeaderAction>
-      <HeaderAction label="Usage" render={<Link to="/usage" />}>
-        <ChartNoAxesColumnIcon />
       </HeaderAction>
       <HeaderAction label="Settings" render={<Link to="/settings" />}>
         <SettingsIcon />

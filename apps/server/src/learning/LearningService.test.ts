@@ -301,6 +301,34 @@ it.effect("reopens the question when the answer cannot reach the tutor", () =>
   }),
 );
 
+it.effect("sends the learner's opening taps with their next answer, once", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      yield* learning.setOpeningContext({ threadId, familiarity: "new", purpose: null });
+      yield* learning.setOpeningContext({ threadId, familiarity: "basics", purpose: "exam" });
+      yield* learning.setOpeningContext({
+        threadId: otherThreadId,
+        familiarity: "fluent",
+        purpose: null,
+      });
+      const answerNext = Effect.gen(function* () {
+        const { questionId } = yield* learning.askQuestion(threadId, measureQuestion);
+        yield* learning.answer({ threadId, questionId, selectedOptions: [0], dontKnow: false });
+        return (yield* Ref.get(sent)).at(-1)!;
+      });
+
+      const first = yield* answerNext;
+      assert.include(first, "I know some basics");
+      assert.include(first, "an exam");
+      assert.notInclude(first, "new to me");
+      assert.notInclude(first, "I use it often");
+      assert.notInclude(yield* answerNext, "About me");
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
+
 it.effect("replaces an unanswered question and derives the phase and current node", () =>
   Effect.gen(function* () {
     const sent = yield* Ref.make<ReadonlyArray<string>>([]);

@@ -39,6 +39,7 @@ import {
   type LearningOutlineProposal,
   type LearningResolveProposalInput,
   type LearningSetLessonTopicInput,
+  type LearningSetOpeningContextInput,
   type LearningSetSessionModeInput,
   type LearningKnowledge,
   type LearningKnowledgeView,
@@ -171,7 +172,8 @@ import {
   type ReviewRow,
 } from "./reviewSchedule.ts";
 import { recordedMisconceptions, sessionBriefing } from "./sessionBriefing.ts";
-import { assignDueToNotebooks, secondsPerIdea, studiedDays } from "./studyToday.ts";
+import { type OpeningContext, withOpeningContext } from "./openingContext.ts";
+import { assignDueToNotebooks, secondsPerIdea, studiedWeek } from "./studyToday.ts";
 import {
   CritiqueJson,
   decodeAssessment,
@@ -415,6 +417,11 @@ export class LearningService extends Context.Service<
     readonly setSessionMode: (
       input: LearningSetSessionModeInput,
     ) => Effect.Effect<void, LearningError>;
+    /**
+     * Keeps what the learner tapped while the session's first turn ran, to ride on the next
+     * message the session sends the tutor for them. Latest call wins; both null clears it.
+     */
+    readonly setOpeningContext: (input: LearningSetOpeningContextInput) => Effect.Effect<void>;
     /** Refuses a learn tool the session's mode does not use; every learn tool asks first. */
     readonly allowTool: (threadId: ThreadId, tool: string) => Effect.Effect<void, LearningError>;
     readonly setLessonTopic: (
@@ -662,6 +669,8 @@ export const layer = Layer.effect(
     const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
     const dbError = (message: string) => (cause: unknown) => fail(message, cause);
     const changed = (threadId: ThreadId) => PubSub.publish(changes, threadId);
+    // Taps live seconds, from a session's first wait to its first answer, so memory is enough.
+    const openingContexts = new Map<ThreadId, OpeningContext>();
     const profileLock = yield* Semaphore.make(1);
     let cachedProfile: LearnerProfile | null = null;
     const readProfileCached = Effect.fn("LearningService.readProfileCached")(function* () {
@@ -1029,13 +1038,14 @@ export const layer = Layer.effect(
         return yield* fail("Could not find the session.");
       }
       const sendId = yield* newId(idPrefix);
+      const context = openingContexts.get(threadId);
       yield* threads
         .sendToThread({
           projectId: shell.projectId,
           commandId: CommandId.make(sendId),
           threadId,
           messageId: MessageId.make(sendId),
-          text,
+          text: withOpeningContext(text, context),
           attachments: claimed.attachments,
           mode: "queue",
           createdBy: "user",
@@ -1047,7 +1057,20 @@ export const layer = Layer.effect(
           ),
           Effect.mapError(dbError("Could not send it to the tutor.")),
         );
+      // Dropped only once sent, so a failed hand-in carries the taps again on its retry.
+      if (openingContexts.get(threadId) === context) openingContexts.delete(threadId);
     });
+
+    const setOpeningContext: LearningService["Service"]["setOpeningContext"] = (input) =>
+      Effect.sync(() => {
+        if (input.familiarity === null && input.purpose === null)
+          openingContexts.delete(input.threadId);
+        else
+          openingContexts.set(input.threadId, {
+            familiarity: input.familiarity,
+            purpose: input.purpose,
+          });
+      });
 
     const askQuestion: LearningService["Service"]["askQuestion"] = Effect.fn(
       "LearningService.askQuestion",
@@ -3365,6 +3388,11 @@ export const layer = Layer.effect(
           SELECT json_extract(attempt_json, '$.submittedAt') AS at FROM learning_problems
           WHERE attempt_json IS NOT NULL AND json_extract(attempt_json, '$.submittedAt') >= ${since}
         `;
+        const week = studiedWeek(
+          studied.map((row) => row.at),
+          nowMs,
+          zone,
+        );
         return {
           notebooks: assigned.notebooks.map((notebook) => {
             const nbDue = dueByNotebook.get(notebook.projectId) ?? [];
@@ -3412,11 +3440,8 @@ export const layer = Layer.effect(
               ).size,
             })),
           ),
-          studiedDays: studiedDays(
-            studied.map((row) => row.at),
-            nowMs,
-            zone,
-          ),
+          studiedDays: week.filter(Boolean).length,
+          studiedWeek: week,
         };
       },
       Effect.mapError(dbError("Could not read today's study.")),
@@ -4000,6 +4025,7 @@ export const layer = Layer.effect(
       editOutline,
       resolveProposal,
       setSessionMode,
+      setOpeningContext,
       allowTool,
       setLessonTopic,
       tutorOutline,

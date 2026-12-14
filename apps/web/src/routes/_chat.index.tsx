@@ -2,11 +2,8 @@ import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/model
 import { createFileRoute } from "@tanstack/react-router";
 
 import { HostedEmptyState } from "../components/HostedEmptyState";
-import { HomeHeaderActions, HomeStatusBar } from "../components/learning/HomeChrome";
+import { Home } from "../components/learning/Home";
 import { listedQuickQuestions } from "../components/learning/notebook.logic";
-import { NotebooksHome } from "../components/learning/NotebooksHome";
-import { NoProjectsHero } from "../components/NoProjectsHero";
-import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import {
   useAllEnvironmentShellsBootstrapped,
   useProjects,
@@ -27,45 +24,38 @@ function ChatIndexRouteView() {
   return <IndexLanding />;
 }
 
-/** aprende opens on the learner's notebooks; with none yet, on how to start. */
+/** aprende opens on Home: one input to start, and Today once something is started. */
 function IndexLanding() {
   const projects = useProjects();
   const visibleThreads = useVisibleThreadShells();
   const threads = useThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
 
-  const notebooks = sortScopedProjectsForSidebar(
-    projects.filter((project) => project.archivedAt == null && project.isScratch !== true),
-    visibleThreads,
-    "updated_at",
+  const goals = projects.filter(
+    (project) => project.archivedAt == null && project.isScratch !== true,
   );
-  const quickQuestionProjects = new Set(
+  const questionProjects = new Set(
     projects
       .filter((project) => project.isScratch === true)
       .map((project) => `${project.environmentId}:${project.id}`),
   );
-  const quickQuestions = listedQuickQuestions(visibleThreads, (thread) =>
-    quickQuestionProjects.has(`${thread.environmentId}:${thread.projectId}`),
+  const questions = listedQuickQuestions(visibleThreads, (thread) =>
+    questionProjects.has(`${thread.environmentId}:${thread.projectId}`),
   );
-  if (notebooks.length === 0 && quickQuestions.length === 0) {
-    // A pending environment cannot prove the learner has no notebooks.
-    return bootstrapped ? (
-      <NoProjectsHero chrome={{ actions: <HomeHeaderActions />, footer: <HomeStatusBar /> }} />
-    ) : null;
-  }
-  // Each card scans only its own notebook's threads.
-  const threadsByNotebook = new Map<string, Array<EnvironmentThreadShell>>();
+  // Each goal scans only its own sessions.
+  const sessionsByGoal = new Map<string, Array<EnvironmentThreadShell>>();
   for (const thread of threads) {
     const key = `${thread.environmentId}:${thread.projectId}`;
-    const group = threadsByNotebook.get(key);
-    if (group === undefined) threadsByNotebook.set(key, [thread]);
+    const group = sessionsByGoal.get(key);
+    if (group === undefined) sessionsByGoal.set(key, [thread]);
     else group.push(thread);
   }
   return (
-    <NotebooksHome
-      notebooks={notebooks}
-      threadsByNotebook={threadsByNotebook}
-      quickQuestions={quickQuestions}
+    <Home
+      goals={goals}
+      sessionsByGoal={sessionsByGoal}
+      questions={questions}
+      bootstrapped={bootstrapped}
     />
   );
 }

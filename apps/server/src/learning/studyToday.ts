@@ -31,25 +31,29 @@ export function secondsPerIdea(
   return Math.min(MAX_SECONDS, Math.max(MIN_SECONDS, Math.round(medianMs / 1000)));
 }
 
-/** How many of the last 7 calendar days in `zone`, today included, hold any of `times`. */
-export function studiedDays(
+/** The last 7 calendar days in `zone`, oldest first and today last: whether each holds any of `times`. */
+export function studiedWeek(
   times: ReadonlyArray<string | null>,
   nowMs: number,
   zone: DateTime.TimeZone,
-): number {
+): ReadonlyArray<boolean> {
   const today = calendarDay(nowMs, zone);
-  const days = new Set(
-    times
-      .map((time) => (time === null ? Number.NaN : Date.parse(time)))
-      .filter((ms) => Number.isFinite(ms))
-      .map((ms) => calendarDay(ms, zone))
-      .filter((day) => {
-        const ago = calendarDaysBetween(day, today);
-        return ago >= 0 && ago < 7;
-      }),
-  );
-  return days.size;
+  const week = Array.from({ length: 7 }, () => false);
+  for (const time of times) {
+    const ms = time === null ? Number.NaN : Date.parse(time);
+    if (!Number.isFinite(ms)) continue;
+    const ago = calendarDaysBetween(calendarDay(ms, zone), today);
+    if (ago >= 0 && ago < 7) week[6 - ago] = true;
+  }
+  return week;
 }
+
+/** How many of the last 7 calendar days in `zone`, today included, hold any of `times`. */
+export const studiedDays = (
+  times: ReadonlyArray<string | null>,
+  nowMs: number,
+  zone: DateTime.TimeZone,
+): number => studiedWeek(times, nowMs, zone).filter(Boolean).length;
 
 /**
  * Due ideas grouped by notebook: an idea is in every listed notebook whose lessons taught it, and

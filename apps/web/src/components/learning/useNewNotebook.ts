@@ -3,88 +3,121 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@aprende/client-runtime/state/runtime";
-import { type EnvironmentId, NEW_NOTEBOOK_TITLE } from "@aprende/contracts";
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@aprende/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
 
+import { newThreadId } from "~/lib/utils";
 import { waitForProject } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { projectEnvironment } from "~/state/projects";
+import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { toastManager } from "../ui/toast";
-import { newNotebookOpening } from "./notebook.logic";
+import { goalOpening, goalTitle } from "./goalStart.logic";
+import { useOpeningSessionStore } from "./openingSession";
 import { useStartSession } from "./useStartSession";
 
 const errorMessage = (error: unknown) =>
   error instanceof Error && error.message.trim().length > 0 ? error.message : "An error occurred.";
 
 /**
- * Creates a notebook and opens the session where the tutor helps the learner set it up, starting
- * from what they want to learn when they have said it.
+ * Where a new goal is created: this computer when aprende runs here, else the first connected
+ * computer that can hold one. Null while none is known.
  */
-export function useNewNotebook() {
-  const navigate = useNavigate();
+export function useStartEnvironmentId(): EnvironmentId | null {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
+  const holdsGoals = environments.filter(
+    (environment) => environment.serverConfig?.newProjectsRoot != null,
+  );
+  const target =
+    primaryEnvironmentId === null
+      ? holdsGoals[0]
+      : holdsGoals.find((environment) => environment.environmentId === primaryEnvironmentId);
+  return target?.environmentId ?? null;
+}
+
+export interface GoalStart {
+  /** What the learner typed, word for word. */
+  readonly words: string;
+  /** Paths or links to the learner's own material. */
+  readonly sources?: ReadonlyArray<string>;
+}
+
+/**
+ * Starts learning from one line: makes the goal, titled from the learner's words, and opens its
+ * first session. The opening shows at once under the session's id, before the server has it.
+ */
+export function useStartGoal() {
+  const navigate = useNavigate();
+  const environmentId = useStartEnvironmentId();
   const createNew = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
   const startSession = useStartSession();
-  const [creating, setCreating] = useState(false);
+  // Subscribing loads the connection's grants, which the session start reads synchronously.
+  useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
 
-  const create = async (environmentId: EnvironmentId, topic: string | undefined) => {
-    const result = await createNew({ environmentId, input: { name: NEW_NOTEBOOK_TITLE } });
+  return async (goal: GoalStart): Promise<boolean> => {
+    const words = goal.words.trim();
+    const { begin, end } = useOpeningSessionStore.getState();
+    if (words === "") return false;
+    if (environmentId === null) {
+      toastManager.add({
+        type: "error",
+        title: "Could not start",
+        description: "aprende is still connecting. Try again in a moment.",
+      });
+      return false;
+    }
+    const title = goalTitle(words);
+    const threadId = newThreadId();
+    begin({ environmentId, threadId, title, words });
+    const failed = (description: string) => {
+      end(threadId);
+      toastManager.add({ type: "error", title: "Could not start", description });
+      return false;
+    };
+
+    const result = await createNew({ environmentId, input: { name: title } });
     if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) {
-        toastManager.add({
-          type: "error",
-          title: "Could not create the notebook",
-          description: errorMessage(squashAtomCommandFailure(result)),
-        });
+      if (isAtomCommandInterrupted(result)) {
+        end(threadId);
+        return false;
       }
-      return;
+      return failed(errorMessage(squashAtomCommandFailure(result)));
     }
     const project = await waitForProject(
       scopeProjectRef(environmentId, result.value.projectId),
     ).catch(() => null);
-    if (project === null) {
-      toastManager.add({
-        type: "error",
-        title: "Could not open the notebook",
-        description: "It was created; find it under Notebooks.",
-      });
-      return;
-    }
+    if (project === null) return failed("It was created, but did not open. Find it on Home.");
     const started = await startSession(project, {
-      title: "Getting started",
-      text: newNotebookOpening(topic),
-      failureTitle: "Could not start the notebook",
+      threadId,
+      title,
+      text: goalOpening(words, goal.sources ?? []),
+      failureTitle: "Could not start",
     });
     if (!started) {
+      end(threadId);
       await navigate({
         to: "/notebook/$environmentId/$projectId",
         params: { environmentId, projectId: project.id },
       });
     }
+    return started;
   };
+}
 
-  return async (topic?: string) => {
-    if (creating) return;
-    // Notebooks live on this device; a remote environment would put the folder on another machine.
-    const environmentId =
-      environments.find(
-        (environment) =>
-          environment.environmentId === primaryEnvironmentId &&
-          environment.serverConfig?.newProjectsRoot != null,
-      )?.environmentId ?? null;
-    if (environmentId === null) {
-      toastManager.add({
-        type: "error",
-        title: "Could not create the notebook",
-        description: "aprende is still connecting. Try again in a moment.",
-      });
-      return;
-    }
-    setCreating(true);
-    await create(environmentId, topic).finally(() => setCreating(false));
+/** Announces that the learner asked to start something new, so Home can focus its input. */
+export const START_SOMETHING_NEW_EVENT = "aprende:start-something-new";
+
+/**
+ * The older "new notebook" actions (search, sidebar, a draft's headline) open Home, where the
+ * one input is.
+ */
+export function useNewNotebook() {
+  const navigate = useNavigate();
+  return async (): Promise<void> => {
+    await navigate({ to: "/" });
+    window.dispatchEvent(new Event(START_SOMETHING_NEW_EVENT));
   };
 }

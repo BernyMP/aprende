@@ -215,6 +215,7 @@ import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { LessonPanelAutoOpen } from "./learning/LessonCompanion";
 import { LessonStudioStage } from "./learning/LessonStudioStage";
+import { OpeningTaps } from "./learning/OpeningTaps";
 import { SessionWrapUp } from "./learning/SessionWrapUp";
 import { StarterQuestions } from "./learning/StarterQuestions";
 import { useLessonPanelAvailable, useWrapUpShown } from "./learning/useLearningThread";
@@ -2725,6 +2726,13 @@ export default function ChatView(props: ChatViewProps) {
                 threadRef={activeThreadRef}
                 markdownCwd={gitCwd ?? undefined}
                 onImageExpand={onExpandTimelineImageStable}
+              />
+            ) : null}
+            {isServerThread ? (
+              <OpeningTaps
+                environmentId={environmentId}
+                threadId={threadId}
+                className="mx-auto w-full max-w-3xl shrink-0 px-6 pt-8"
               />
             ) : null}
             <div

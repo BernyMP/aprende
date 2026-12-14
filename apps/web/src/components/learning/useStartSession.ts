@@ -34,6 +34,8 @@ export interface SessionStart {
   readonly failureTitle: string;
   /** Runs before the session exists; returning false stops the start. */
   readonly beforeStart?: (threadId: ThreadId) => Promise<boolean>;
+  /** The session's id when the caller already showed something under it. */
+  readonly threadId?: ThreadId;
 }
 
 /** Starts a session in the project with its default model and opens it. */
@@ -68,7 +70,7 @@ export function useStartSession() {
       return false;
     }
 
-    const threadId = newThreadId();
+    const threadId = start.threadId ?? newThreadId();
     if (start.beforeStart !== undefined && !(await start.beforeStart(threadId))) return false;
     const createdAt = new Date().toISOString();
     const title = truncate(start.title);

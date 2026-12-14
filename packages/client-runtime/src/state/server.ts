@@ -1505,6 +1505,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:learning:set-lesson-topic",
       tag: WS_METHODS.learningSetLessonTopic,
     }),
+    setOpeningContext: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:learning:set-opening-context",
+      tag: WS_METHODS.learningSetOpeningContext,
+    }),
     setNotebookGoal: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:learning:set-notebook-goal",
       tag: WS_METHODS.learningSetNotebookGoal,
