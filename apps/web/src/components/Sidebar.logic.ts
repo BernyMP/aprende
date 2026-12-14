@@ -42,7 +42,8 @@ export function isEmptyStartupSession(thread: SidebarThreadSummary) {
   return (
     source.createdBy === "system" &&
     source.creationSource === "server" &&
-    source.title === "New session" &&
+    // The stored title, as serverRuntimeStartup writes it; the learner sees it as "New session".
+    source.title === "New thread" &&
     source.archivedAt === null &&
     source.latestRunId === null &&
     source.activeRunId === null &&
