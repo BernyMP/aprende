@@ -1,13 +1,15 @@
 import type { EnvironmentId, LearningNotebook } from "@aprende/contracts";
+import * as Schema from "effect/Schema";
 import { useState } from "react";
 
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { describeOutlineOp } from "./notebook.logic";
 import { reportNotebookResult } from "./useNotebook";
 
-/** One line about the tutor's latest map change, and the one thing the learner can do about it. */
+/** One line about the tutor's latest path change, and the one thing the learner can do about it. */
 export interface MapNoticeView {
   readonly key: string;
   readonly title: string;
@@ -16,30 +18,63 @@ export interface MapNoticeView {
   readonly dismiss: { readonly label: string; readonly run: () => Promise<boolean> };
 }
 
+const KEPT_CHANGES_KEY = "aprende:kept-map-changes";
+const KeptChanges = Schema.Record(Schema.String, Schema.String);
+
 /**
- * The adapter between the notebook's map-change data and the notice. Today the server still
- * holds a tutor's change as a pending proposal; once map changes auto-apply, this reads the
- * applied change and offers Undo instead, and the notice itself stays the same.
+ * The tutor's latest path change as a notice. The server keeps a change undoable until the path
+ * changes again, so keeping one is remembered here, per goal, or the notice would never leave.
+ * A goal's first path gets no notice: undoing it would only empty the goal.
  */
 export function useMapNotice(
   environmentId: EnvironmentId,
   notebook: LearningNotebook | null,
 ): MapNoticeView | null {
   const resolve = useAtomCommand(serverEnvironment.resolveOutlineProposal, {
-    label: "change your map",
+    label: "change your path",
     reportFailure: false,
   });
-  const proposal = notebook?.proposal ?? null;
-  if (notebook === null || proposal === null || proposal.status !== "pending") return null;
+  const undo = useAtomCommand(serverEnvironment.undoMapChange, {
+    label: "undo the path change",
+    reportFailure: false,
+  });
+  const [kept, setKept] = useLocalStorage(KEPT_CHANGES_KEY, {}, KeptChanges);
+  if (notebook === null) return null;
+  const change = notebook.mapChange ?? null;
+  if (change !== null && !change.first && kept[change.projectId] !== change.changedAt) {
+    const { projectId, changedAt } = change;
+    return {
+      key: changedAt,
+      title: "Path updated",
+      detail: change.reason.trim() || "Your tutor changed your path.",
+      action: {
+        label: "Undo",
+        run: async () =>
+          reportNotebookResult(
+            await undo({ environmentId, input: { projectId, changedAt } }),
+            "Could not undo the change",
+          ),
+      },
+      dismiss: {
+        label: "Keep it",
+        run: () => {
+          setKept((current) => ({ ...current, [projectId]: changedAt }));
+          return Promise.resolve(true);
+        },
+      },
+    };
+  }
+  const proposal = notebook.proposal;
+  if (proposal === null || proposal.status !== "pending") return null;
   const titles = new Map(notebook.outline.topics.map((topic) => [topic.id, topic.title]));
   const decide = async (accept: boolean) =>
     reportNotebookResult(
       await resolve({ environmentId, input: { proposalId: proposal.id, accept } }),
-      "Could not change your map",
+      "Could not change your path",
     );
   return {
     key: proposal.id,
-    title: "Map change suggested",
+    title: "Path change suggested",
     detail:
       proposal.reason.trim() || proposal.ops.map((op) => describeOutlineOp(op, titles)).join(" · "),
     action: { label: "Apply", run: () => decide(true) },

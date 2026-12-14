@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   createNew: vi.fn(),
   setOpeningContext: vi.fn(),
   refreshProviders: vi.fn(),
+  undoMapChange: vi.fn(),
   startSession: vi.fn(),
   startLesson: vi.fn(),
   waitForProject: vi.fn(),
@@ -38,6 +39,7 @@ vi.mock(import("../../state/server"), async (original) => {
       configValueAtom: (() => state.config) as never,
       refreshProviders: "refreshProviders" as never,
       setOpeningContext: "setOpeningContext" as never,
+      undoMapChange: "undoMapChange" as never,
     },
   };
 });
@@ -50,8 +52,9 @@ vi.mock(import("../../state/projects"), async (original) => {
 });
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: ((command: "createNew" | "setOpeningContext" | "refreshProviders") =>
-    state[command]) as never,
+  useAtomCommand: ((
+    command: "createNew" | "setOpeningContext" | "refreshProviders" | "undoMapChange",
+  ) => state[command]) as never,
 }));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
@@ -63,7 +66,8 @@ vi.mock(import("../../state/entities"), async (original) => ({
 }));
 vi.mock(import("./useStartSession"), () => ({ useStartSession: () => state.startSession }));
 vi.mock(import("./useStartLesson"), () => ({ useStartLesson: () => state.startLesson }));
-vi.mock(import("./useNotebook"), () => ({
+vi.mock(import("./useNotebook"), async (original) => ({
+  ...(await original()),
   useNotebook: ((_environmentId: string, projectId: string) =>
     state.notebooks[projectId] ?? null) as never,
 }));
@@ -131,6 +135,8 @@ function setup({ providers = READY }: { providers?: ReadonlyArray<unknown> } = {
   state.createNew.mockReset();
   state.setOpeningContext.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.refreshProviders.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.undoMapChange.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  localStorage.removeItem("aprende:kept-map-changes");
   state.startSession.mockReset().mockResolvedValue(true);
   state.startLesson.mockReset().mockResolvedValue(true);
   state.waitForProject.mockReset();
@@ -305,6 +311,51 @@ it("puts the next thing on the goal studied last under Continue and Enter", asyn
   await expect
     .element(screen.getByRole("link", { name: "Continue Transformers" }))
     .toHaveAttribute("href", "/environment/transformers-2");
+});
+
+it("offers Undo where the tutor changed a path, and never on a goal's first path", async () => {
+  setup();
+  const change = {
+    projectId: "goal-music",
+    threadId: "music-1",
+    reason: "Added Rests before Rhythm.",
+    first: false,
+    changedAt: "2026-12-12T09:00:00.000Z",
+  };
+  const notebook = (mapChange: object) => ({
+    outline: { topics: [topic("t1", "First"), topic("t2", "Second")] },
+    lessons: [],
+    topicReviews: [],
+    proposal: null,
+    mapChange,
+  });
+  state.notebooks = {
+    "goal-music": notebook(change),
+    "goal-transformers": notebook({
+      ...change,
+      projectId: "goal-transformers",
+      reason: "Laid out two topics.",
+      first: true,
+    }),
+  };
+  await using screen = await mount({
+    goals: [goal("goal-music", "Reading sheet music"), goal("goal-transformers", "Transformers")],
+    sessions: [
+      session("music-1", "goal-music", "2026-12-12T09:00:00.000Z"),
+      session("transformers-1", "goal-transformers", "2026-12-10T09:00:00.000Z"),
+    ],
+  });
+
+  const notice = screen.getByRole("status", { name: "Path updated" });
+  await expect.element(notice).toMatchTextContent("Added Rests before Rhythm.");
+  expect(screen.getByText("Laid out two topics.").query()).toBeNull();
+  await notice.getByRole("button", { name: "Undo" }).click();
+  expect(state.undoMapChange).toHaveBeenCalledExactlyOnceWith({
+    environmentId: "environment",
+    input: { projectId: "goal-music", changedAt: change.changedAt },
+  });
+  await notice.getByRole("button", { name: "Keep it" }).click();
+  await expect.element(notice).not.toBeInTheDocument();
 });
 
 it("holds Continue back with the fix in view when no tutor can run", async () => {

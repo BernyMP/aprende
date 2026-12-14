@@ -47,6 +47,7 @@ import {
 } from "./today.logic";
 import { TutorReadiness, useTutorReadiness } from "./TutorReadiness";
 import { type GoalStart, useStartEnvironmentId, useStartGoal } from "./useNewNotebook";
+import { MapNotice, useMapNotice } from "./MapNotice";
 import { useNotebook } from "./useNotebook";
 import { useStartLesson } from "./useStartLesson";
 import { useStudyToday } from "./useStudyToday";
@@ -408,6 +409,7 @@ function useGoalState({ project, sessions }: GoalProps) {
       (study?.notebooks.some((entry) => entry.projectId === project.id && entry.due > 0) ?? false),
     studied: studiedAt === undefined ? null : lastStudiedLabel(studiedAt, today),
     listed,
+    notice: useMapNotice(project.environmentId, notebook),
   };
 }
 
@@ -456,6 +458,7 @@ function LeadGoal(
         tutorReady={props.tutorReady}
         onHeldBack={props.onHeldBack}
       />
+      {state.notice === null ? null : <MapNotice key={state.notice.key} notice={state.notice} />}
       {props.children}
       {rest.length === 0 ? null : (
         <section
@@ -574,6 +577,7 @@ function GoalCard(props: GoalProps & StartGuard) {
         <TutorStateLabel threads={state.listed} />
       </div>
       <TopicStrip topics={state.topics} next={state.next} />
+      {state.notice === null ? null : <MapNotice key={state.notice.key} notice={state.notice} />}
       <div className={CARD_FOOT_CLASS}>
         <span className="min-w-0 truncate">{facts.join(" · ")}</span>
         <span className="ml-auto flex">
