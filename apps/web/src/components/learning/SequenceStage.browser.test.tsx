@@ -257,6 +257,28 @@ it("pauses with an optional question without letting digits trigger choice short
   });
 });
 
+it("sends a beat the learner did not know as skipped, after showing how it goes", async () => {
+  const { command } = setup();
+  await using screen = await render(
+    <SequenceStage sequence={allKindsSequence} threadRef={threadRef} markdownCwd={undefined} />,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "I don't know yet" }));
+  await expect
+    .element(screen.getByText("Microtasks always drain completely before the next macrotask."))
+    .toBeVisible();
+  await expect.element(screen.getByText("Not quite.")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Next beat" }));
+  await userEvent.click(screen.getByRole("button", { name: "Pause & ask tutor" }));
+  await userEvent.click(screen.getByRole("button", { name: "Send to tutor" }));
+
+  await vi.waitFor(() => expect(command).toHaveBeenCalledOnce());
+  expect(command.mock.calls[0]?.[0].input).toMatchObject({
+    pausedAtBeat: 1,
+    results: [{ beatIndex: 0, passed: false, skipped: true, attempts: 0 }],
+  });
+});
+
 it("renders compact completed and paused summaries with a collapsible beat review", async () => {
   setup();
   const completed: LearningSequenceView = {

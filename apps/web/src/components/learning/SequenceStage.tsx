@@ -44,7 +44,10 @@ const initialOrderFor = (beat: LearningSequenceBeatView | undefined): ReadonlyAr
 
 const OPTION_ROW = "flex w-full items-start gap-3 rounded-2xl border px-3.5 py-3 text-left text-sm";
 
-type SegmentStatus = "passed" | "missed" | "current" | "ahead";
+type SegmentStatus = "passed" | "missed" | "skipped" | "current" | "ahead";
+
+const beatOutcome = (entry: LearningSequenceBeatResult) =>
+  entry.skipped === true ? "skipped" : entry.passed ? "passed" : "missed";
 
 function SequenceProgressBar(props: {
   readonly segments: ReadonlyArray<SegmentStatus>;
@@ -63,9 +66,11 @@ function SequenceProgressBar(props: {
               ? "bg-correct"
               : status === "missed"
                 ? "bg-wrong-pick"
-                : status === "current"
-                  ? "bg-info"
-                  : "bg-border",
+                : status === "skipped"
+                  ? "bg-border-strong"
+                  : status === "current"
+                    ? "bg-info"
+                    : "bg-border",
           )}
         />
       ))}
@@ -73,7 +78,13 @@ function SequenceProgressBar(props: {
   );
 }
 
-function BeatVerdict(props: { readonly passed: boolean }) {
+function BeatVerdict(props: { readonly passed: boolean; readonly skipped: boolean }) {
+  if (props.skipped)
+    return (
+      <p className="type-display text-display-sm text-foreground">
+        No guess yet. Here is how it goes.
+      </p>
+    );
   return (
     <div className="flex items-center gap-2">
       {props.passed ? (
@@ -190,6 +201,23 @@ function OpenSequence(props: {
       results: [...results, entry],
       consecutiveMisses: passed ? 0 : consecutiveMisses + 1,
       picked,
+      selfCheckPending: false,
+    });
+  };
+
+  const handleSkip = () => {
+    if (currentResult !== null || submitting) return;
+    const durationMs = Math.max(
+      0,
+      Math.round(draft.elapsedMs + performance.now() - beatStartedAt.current),
+    );
+    setDraft({
+      ...draft,
+      results: [
+        ...results,
+        { beatIndex: currentIndex, passed: false, skipped: true, attempts: 0, durationMs },
+      ],
+      picked: null,
       selfCheckPending: false,
     });
   };
@@ -327,7 +355,7 @@ function OpenSequence(props: {
 
   const segments: Array<SegmentStatus> = sequence.beats.map((_, index) => {
     const entry = results[index];
-    if (entry !== undefined) return entry.passed ? "passed" : "missed";
+    if (entry !== undefined) return beatOutcome(entry);
     return index === currentIndex ? "current" : "ahead";
   });
 
@@ -699,7 +727,7 @@ function OpenSequence(props: {
 
         {currentResult !== null ? (
           <div className="flex flex-col gap-3">
-            <BeatVerdict passed={currentResult.passed} />
+            <BeatVerdict passed={currentResult.passed} skipped={currentResult.skipped === true} />
             {(beat.kind === "faded_blank" || beat.kind === "predict") &&
             beat.modelAnswer.trim().length > 0 ? (
               <div className="rounded-2xl bg-muted px-4 py-3">
@@ -790,6 +818,17 @@ function OpenSequence(props: {
           Pause &amp; ask tutor
         </Button>
 
+        {currentResult === null && !selfCheckPending ? (
+          <Button
+            type="button"
+            variant="ghost-muted"
+            size="sm"
+            disabled={submitting}
+            onClick={handleSkip}
+          >
+            I don't know yet
+          </Button>
+        ) : null}
         {currentResult !== null && !twoMissBreak ? (
           isLastBeat ? (
             <Button
@@ -831,7 +870,7 @@ function SettledSequence(props: {
 
   const segments: Array<SegmentStatus> = sequence.beats.map((_, index) => {
     const entry = resultByIndex.get(index);
-    if (entry !== undefined) return entry.passed ? "passed" : "missed";
+    if (entry !== undefined) return beatOutcome(entry);
     if (sequence.status === "paused" && sequence.pausedAtBeat === index) return "current";
     return "ahead";
   });
@@ -878,6 +917,7 @@ function SettledSequence(props: {
           <ol className="flex flex-col gap-2.5 pt-3">
             {sequence.beats.map((beat, index) => {
               const entry = resultByIndex.get(index);
+              const outcome = entry === undefined ? null : beatOutcome(entry);
               return (
                 <li
                   // oxlint-disable-next-line react/no-array-index-key -- sequence beats have fixed order
@@ -888,16 +928,16 @@ function SettledSequence(props: {
                     aria-hidden
                     className={cn(
                       "mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border font-semibold font-ui text-xs tabular-nums",
-                      entry?.passed === true
+                      outcome === "passed"
                         ? "border-correct/45 bg-correct-surface text-correct"
-                        : entry?.passed === false
+                        : outcome === "missed"
                           ? "border-wrong-pick/45 bg-wrong-pick-surface text-wrong-pick"
                           : "border-border bg-card text-muted-foreground",
                     )}
                   >
-                    {entry?.passed === true ? (
+                    {outcome === "passed" ? (
                       <Tick className="size-3.5" />
-                    ) : entry?.passed === false ? (
+                    ) : outcome === "missed" ? (
                       <MissMark className="size-3.5" />
                     ) : (
                       index + 1
@@ -909,6 +949,10 @@ function SettledSequence(props: {
                     </div>
                     {entry?.response !== undefined ? (
                       <p className="text-muted-foreground text-xs">Your answer: {entry.response}</p>
+                    ) : outcome === "skipped" ? (
+                      <p className="text-muted-foreground text-xs">
+                        You did not know this one yet.
+                      </p>
                     ) : null}
                     <div className="text-muted-foreground">
                       <ChatMarkdown text={beat.explanation} cwd={props.markdownCwd} />
