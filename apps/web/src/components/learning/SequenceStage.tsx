@@ -19,6 +19,7 @@ import { Textarea } from "../ui/textarea";
 import { Kicker, MissMark, SHEET_CLASS, Tick } from "./Folio";
 import { lessonDrafts } from "./lessonDraft";
 import { LabelMarkdown } from "./QuestionCard";
+import { SendFailure, useSendFailure } from "./SendFailure";
 import { claimFirstFocusOnLayout, exerciseTakesPickKey } from "./waitingCardFocus";
 
 const emptySequence = {
@@ -173,6 +174,7 @@ function OpenSequence(props: {
   const submitCommand = useAtomCommand(serverEnvironment.submitLearningSequence, {
     label: "submit sequence",
   });
+  const send = useSendFailure<{ readonly pausedAtBeat: number | null; readonly note?: string }>();
 
   const beat = sequence.beats[currentIndex];
   const orderIndices = draft.order ?? initialOrderFor(beat);
@@ -290,16 +292,19 @@ function OpenSequence(props: {
     if (submitting) return;
     setSubmitting(true);
     const trimmedNote = noteText?.trim();
-    const response = await submitCommand({
-      environmentId: props.threadRef.environmentId,
-      input: {
-        threadId: props.threadRef.threadId,
-        sequenceId: sequence.id,
-        results: [...results],
-        pausedAtBeat,
-        ...(trimmedNote !== undefined && trimmedNote.length > 0 ? { note: trimmedNote } : {}),
-      },
-    });
+    const sent = { pausedAtBeat, ...(noteText === undefined ? {} : { note: noteText }) };
+    const response = await send.attempt(sent, () =>
+      submitCommand({
+        environmentId: props.threadRef.environmentId,
+        input: {
+          threadId: props.threadRef.threadId,
+          sequenceId: sequence.id,
+          results: [...results],
+          pausedAtBeat,
+          ...(trimmedNote !== undefined && trimmedNote.length > 0 ? { note: trimmedNote } : {}),
+        },
+      }),
+    );
     if (response._tag === "Failure") setSubmitting(false);
     else setDraft(emptySequence);
   };
@@ -378,7 +383,8 @@ function OpenSequence(props: {
           <Kicker>
             Question {currentIndex + 1} of {totalBeats}
           </Kicker>
-          {beat.target !== undefined ? (
+          {/* The idea a beat aims at is its answer in a line, so it shows once the beat is answered. */}
+          {beat.target !== undefined && currentResult !== null ? (
             <span className="text-muted-foreground text-xs">{beat.target}</span>
           ) : null}
         </div>
@@ -806,6 +812,12 @@ function OpenSequence(props: {
         </div>
       ) : null}
 
+      <SendFailure
+        failed={submitting ? null : send.failed}
+        message="That did not reach your tutor. Your answers are still here."
+        onRetry={(sent) => void submitTrace(sent.pausedAtBeat, sent.note)}
+      />
+
       <footer className="flex flex-wrap items-center justify-between gap-2 border-border border-t pt-3">
         <Button
           type="button"
@@ -838,7 +850,7 @@ function OpenSequence(props: {
               disabled={submitting}
               onClick={() => void submitTrace(null)}
             >
-              {submitting ? "Finishing…" : "Finish sequence"}
+              {submitting ? "Sending…" : "Finish"}
             </Button>
           ) : (
             <Button
@@ -848,7 +860,7 @@ function OpenSequence(props: {
               disabled={submitting}
               onClick={() => advanceToBeat(currentIndex + 1)}
             >
-              Next beat
+              Next question
             </Button>
           )
         ) : null}
@@ -911,7 +923,7 @@ function SettledSequence(props: {
               reviewOpen && "rotate-90",
             )}
           />
-          Review beats ({totalBeats})
+          Review questions ({totalBeats})
         </CollapsibleTrigger>
         <CollapsiblePanel>
           <ol className="flex flex-col gap-2.5 pt-3">

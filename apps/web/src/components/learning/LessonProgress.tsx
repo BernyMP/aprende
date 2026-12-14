@@ -1,45 +1,52 @@
-import { planNodeMastery, type ScopedThreadRef } from "@aprende/contracts";
+import type { ProjectId, ScopedThreadRef } from "@aprende/contracts";
 
 import { Button } from "../ui/button";
 import { MasteryTile } from "../ui/mastery-tile";
-import { mapSteps } from "./lessonMap.logic";
-import { useLearningThread } from "./useLearningThread";
+import { PATH_TILE, pathPlaceLabel } from "./lessonMap.logic";
+import { useSessionPath } from "./useSessionPath";
 
-/** The lesson's place on its path, one tile per step, and the honest way out of it. */
+// A long path's tiles would crowd the title out of the header.
+const MAX_TILES = 12;
+
+/** The session's place on its path, in the words Home and the path beside it use, and the way out. */
 export function LessonProgress(props: {
   readonly threadRef: ScopedThreadRef;
+  readonly projectId: ProjectId | null;
   readonly onWrapUp: (() => void) | undefined;
 }) {
-  const state = useLearningThread(props.threadRef);
+  const { state, path } = useSessionPath(props.threadRef, props.projectId);
   if (state === null) return null;
-  const steps =
-    state.plan === null
-      ? []
-      : mapSteps(
-          state.plan,
-          planNodeMastery(state.questions, state.problems, state.plan.since),
-          state.currentNodeId,
-        );
   const started = state.questions.length > 0 || state.problems.length > 0;
-  if (steps.length === 0 && !started) return null;
-  const here = steps.findIndex((step) => step.current);
+  const tiles =
+    path.place?.kind === "topic"
+      ? path.topics.map((topic) => ({
+          id: topic.id,
+          level: topic.current ? ("now" as const) : PATH_TILE[topic.state],
+        }))
+      : path.steps.map((step) => ({
+          id: step.id,
+          level: step.current ? ("now" as const) : step.state,
+        }));
+  if (path.place === null && !started) return null;
   return (
     <div
       data-lesson-progress
       className="flex shrink-0 items-center gap-3 text-muted-foreground text-xs"
     >
-      {steps.length > 0 ? (
+      {path.place === null ? null : (
         <>
-          <span aria-hidden className="hidden items-center gap-1 md:flex">
-            {steps.map((step) => (
-              <MasteryTile key={step.id} level={step.current ? "now" : step.state} />
-            ))}
-          </span>
+          {tiles.length > MAX_TILES ? null : (
+            <span aria-hidden className="hidden items-center gap-1 md:flex">
+              {tiles.map((tile) => (
+                <MasteryTile key={tile.id} level={tile.level} />
+              ))}
+            </span>
+          )}
           <span className="font-medium tabular-nums whitespace-nowrap">
-            {here >= 0 ? `Step ${here + 1} of ${steps.length}` : `${steps.length} steps`}
+            {pathPlaceLabel(path.place)}
           </span>
         </>
-      ) : null}
+      )}
       {started && props.onWrapUp ? (
         <Button size="xs" variant="outline" onClick={props.onWrapUp}>
           Wrap up

@@ -1631,8 +1631,24 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const sendAppMessageStable = useStableCallback(sendAppMessage);
+  // The learner's own wrap-up stays open until they keep going, say something, or leave the session.
+  const [wrapUpAsked, setWrapUpAsked] = useState<{
+    readonly threadKey: string;
+    readonly saidAt: string | null;
+  } | null>(null);
+  const lastSaidAt = activeThreadShell?.latestUserMessageAt ?? null;
+  const wrapUpOpen =
+    wrapUpAsked !== null &&
+    wrapUpAsked.threadKey === activeThreadKey &&
+    wrapUpAsked.saidAt === lastSaidAt;
   const wrapUpLesson = useStableCallback(() => {
-    void sendAppMessage("Let's wrap up here.").catch(() => undefined);
+    if (activeThreadKey !== null)
+      setWrapUpAsked({ threadKey: activeThreadKey, saidAt: lastSaidAt });
+  });
+  const keepGoing = useStableCallback(() => {
+    // The card comes back with the stage; it takes focus as it does when a session opens.
+    if (activeThread) offerFirstFocus(activeThread.id);
+    setWrapUpAsked(null);
   });
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
 
@@ -2236,6 +2252,7 @@ export default function ChatView(props: ChatViewProps) {
               : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());
   const wrapUpShown = useWrapUpShown(isServerThread ? activeThreadRef : null);
+  const lessonProject = activeProject && !activeProject.isScratch ? activeProject : null;
   const sendSideChatStable = useStableCallback((prompt: string) => sideChat.open(prompt));
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
     useTimelineRewind({
@@ -2484,10 +2501,7 @@ export default function ChatView(props: ChatViewProps) {
       <>
         {wrapUpShown && activeThreadRef ? (
           <div className="chat-content-lane">
-            <SessionWrapUp
-              threadRef={activeThreadRef}
-              project={activeProject && !activeProject.isScratch ? activeProject : null}
-            />
+            <SessionWrapUp threadRef={activeThreadRef} project={lessonProject} />
           </div>
         ) : null}
         {pendingHandoff === null ? null : (
@@ -2677,7 +2691,7 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
-              onWrapUp={isServerThread && !isWorking && !wrapUpShown ? wrapUpLesson : undefined}
+              onWrapUp={isServerThread && !wrapUpShown && !wrapUpOpen ? wrapUpLesson : undefined}
             />
           </header>
         )}
@@ -2731,6 +2745,16 @@ export default function ChatView(props: ChatViewProps) {
                 <ThreadTimeline
                   attachPageScroll={attachPageScroll}
                   lessonThreadRef={isServerThread && !isDraftHeroState ? activeThreadRef : null}
+                  lessonProjectId={lessonProject?.id ?? null}
+                  wrapUp={
+                    wrapUpOpen && activeThreadRef ? (
+                      <SessionWrapUp
+                        threadRef={activeThreadRef}
+                        project={lessonProject}
+                        onKeepGoing={keepGoing}
+                      />
+                    ) : null
+                  }
                   findOpen={isThreadFindActive}
                   scrollToEndButton={
                     showScrollToBottom &&
@@ -3109,10 +3133,7 @@ export default function ChatView(props: ChatViewProps) {
             )}
           </ThreadFindCanvas>
           {isServerThread && activeThreadRef && !embedded && !isDraftHeroState ? (
-            <LessonMapRail
-              threadRef={activeThreadRef}
-              projectId={activeProject && !activeProject.isScratch ? activeProject.id : null}
-            />
+            <LessonMapRail threadRef={activeThreadRef} projectId={lessonProject?.id ?? null} />
           ) : null}
         </div>
       </div>

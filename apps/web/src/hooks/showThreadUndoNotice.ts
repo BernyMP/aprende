@@ -31,7 +31,7 @@ export const useThreadUndoNotice = create<{ notice: UndoNotice | null }>(() => (
 
 function threadUndoNoticeSummary(notice: Pick<UndoNotice, "action" | "count">): string {
   const noun =
-    notice.action === "Discarded" ? "draft" : notice.action === "Done" ? "question" : "thread";
+    notice.action === "Discarded" ? "draft" : notice.action === "Done" ? "question" : "session";
   return `${notice.action} ${notice.count} ${noun}${notice.count === 1 ? "" : "s"}`;
 }
 

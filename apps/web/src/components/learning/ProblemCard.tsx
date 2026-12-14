@@ -34,6 +34,7 @@ import { LabProblem, LabSubmitted } from "./LabProblem";
 import { MatchGraded, MatchOpen } from "./MatchProblem";
 import { DRAWING_WORDING } from "./practiceCanvas.logic";
 import { practiceCanvasTarget } from "./practiceCanvasSketch";
+import { SendFailure, useSendFailure } from "./SendFailure";
 import { handInSketch } from "./sketchHandIn";
 import { fadedBlankCount, toggleCritiqueStep, type MatchPick } from "./ProblemCard.logic";
 import { LabelMarkdown } from "./QuestionCard";
@@ -305,6 +306,7 @@ function Workspace(props: {
     serverEnvironment.runLearningCheck.permissionAtom(threadRef.environmentId),
   );
   const runCheck = useAtomCommand(serverEnvironment.runLearningCheck, { label: "run the check" });
+  const check = useSendFailure<null>();
   const canOpenTerminal = useAtomValue(
     serverEnvironment.openPracticeTerminal.permissionAtom(threadRef.environmentId),
   );
@@ -317,10 +319,12 @@ function Workspace(props: {
       setRunning(false);
       return;
     }
-    const result = await runCheck({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, problemId: problem.id },
-    });
+    const result = await check.attempt(null, () =>
+      runCheck({
+        environmentId: threadRef.environmentId,
+        input: { threadId: threadRef.threadId, problemId: problem.id },
+      }),
+    );
     setRunning(false);
     if (result._tag !== "Success") return;
     setRun(result.value);
@@ -377,6 +381,11 @@ function Workspace(props: {
           terminal would.
         </p>
       ) : null}
+      <SendFailure
+        failed={running ? null : check.failed}
+        message="The check did not run. Your files are as you left them."
+        onRetry={() => void runIt()}
+      />
       {run !== null ? <CheckOutput run={run} /> : null}
     </div>
   );
@@ -448,6 +457,8 @@ function OpenProblem(props: {
     label: "submit your drawing",
     reportFailure: false,
   });
+  const send = useSendFailure<{ readonly gaveUp: boolean }>();
+  const hint = useSendFailure<null>();
   const canDraw = useAtomValue(
     projectEnvironment.writeFile.permissionAtom(props.threadRef.environmentId),
   );
@@ -463,7 +474,9 @@ function OpenProblem(props: {
   const showHint = async () => {
     if (revealing) return;
     setRevealing(true);
-    await revealHint({ environmentId: props.threadRef.environmentId, input: target });
+    await hint.attempt(null, () =>
+      revealHint({ environmentId: props.threadRef.environmentId, input: target }),
+    );
     setRevealing(false);
   };
 
@@ -543,36 +556,36 @@ function OpenProblem(props: {
       setPending(false);
       return;
     }
-    const result = await submitSolution({
-      environmentId: props.threadRef.environmentId,
-      input: {
-        ...target,
-        gaveUp,
-        ...(match !== null
-          ? gaveUp
-            ? {}
-            : { picks: picks.map((pick) => (pick === "dontKnow" ? null : (pick ?? null))) }
-          : lab !== null
-            ? {
-                ...(draft.lab !== null ? { lab: draft.lab } : {}),
-                ...(draft.text.trim() ? { text: draft.text } : {}),
-              }
-            : faded !== null
-              ? { fadedAnswers }
-              : critique !== null
-                ? gaveUp
-                  ? {
-                      ...(critiqueSteps.length > 0 ? { critiqueSteps } : {}),
-                      ...(draft.text.trim() ? { text: draft.text } : {}),
-                    }
-                  : { critiqueSteps, text: draft.text }
-                : hasParts
-                  ? { answers }
-                  : draft.text.trim()
-                    ? { text: draft.text }
-                    : {}),
-      },
-    });
+    const input = {
+      ...target,
+      gaveUp,
+      ...(match !== null
+        ? gaveUp
+          ? {}
+          : { picks: picks.map((pick) => (pick === "dontKnow" ? null : (pick ?? null))) }
+        : lab !== null
+          ? {
+              ...(draft.lab !== null ? { lab: draft.lab } : {}),
+              ...(draft.text.trim() ? { text: draft.text } : {}),
+            }
+          : faded !== null
+            ? { fadedAnswers }
+            : critique !== null
+              ? gaveUp
+                ? {
+                    ...(critiqueSteps.length > 0 ? { critiqueSteps } : {}),
+                    ...(draft.text.trim() ? { text: draft.text } : {}),
+                  }
+                : { critiqueSteps, text: draft.text }
+              : hasParts
+                ? { answers }
+                : draft.text.trim()
+                  ? { text: draft.text }
+                  : {}),
+    };
+    const result = await send.attempt({ gaveUp }, () =>
+      submitSolution({ environmentId: props.threadRef.environmentId, input }),
+    );
     if (result._tag === "Failure") {
       props.holdOutcomeFocus(false);
       setPending(false);
@@ -707,6 +720,16 @@ function OpenProblem(props: {
         </Button>
         {!coding && !canvas && !match ? <SubmitKeys /> : null}
       </div>
+      <SendFailure
+        failed={pending ? null : send.failed}
+        message="That did not reach your tutor. Your work is still here."
+        onRetry={(sent) => void submit(sent.gaveUp)}
+      />
+      <SendFailure
+        failed={revealing ? null : hint.failed}
+        message="The hint did not load."
+        onRetry={() => void showHint()}
+      />
       {canvasError !== null ? (
         <p role="alert" className="text-destructive text-sm">
           {canvasError}

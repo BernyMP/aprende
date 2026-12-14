@@ -291,3 +291,68 @@ it("a plan arriving in a lesson shows its steps on the map rail", async () => {
   await expect.element(map.getByRole("listitem").filter({ hasText: "Edges" })).toBeVisible();
   expect(useRightPanelStore.getState().byThreadKey).toEqual({});
 });
+
+it("a lesson shows one path with one place, and wraps up at once with no turn spent", async () => {
+  await using _viewport = await desktopViewport();
+  const lesson = lessonThread("open", "path");
+  const topic = (id: string, status: "todo" | "learned" = "todo") => ({ id, title: id, status });
+  const topics = [topic("Nodes", "learned"), topic("Edges"), topic("Cycles"), topic("Trees")];
+  const thread = {
+    ...lesson,
+    learning: {
+      ...lesson.learning!,
+      topic: topics[1]!,
+      // The tutor often names a step after a topic; it must not show as a second row.
+      plan: {
+        ...PLAN,
+        nodes: [
+          { id: "nodes", title: "Nodes" },
+          { id: "direction", title: "Direction" },
+        ],
+      },
+      currentNodeId: "direction",
+    },
+  };
+  using _environment = installFakeEnvironment([thread], {
+    outline: { projectId: PROJECT_ID, topics, updatedAt: null },
+    lessons: [{ threadId: thread.id, topicId: "Edges" }],
+    proposal: null,
+    goal: { goalText: "Read a graph", goalKind: null, examDate: null },
+    topicReviews: [],
+  } as never);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const answer = page.getByRole("radio", { name: /A must come before B/ });
+  await expect.element(answer).toHaveFocus();
+
+  // The header and the path beside the session say the same place in the same words.
+  const map = page.getByRole("navigation", { name: "Your path" });
+  await expect.element(map.getByText("Topic 2 of 4")).toBeVisible();
+  await vi.waitFor(() => expect(page.getByText("Topic 2 of 4").elements()).toHaveLength(2));
+  expect(map.getByRole("listitem").filter({ hasText: "Nodes" }).elements()).toHaveLength(1);
+  await expect
+    .element(map.getByRole("list", { name: "Steps" }).getByRole("listitem"))
+    .toMatchTextContent("DirectionYou are here");
+
+  await userEvent.click(page.getByRole("button", { name: "Wrap up" }));
+  const wrapUp = page.getByRole("region", { name: "Wrap-up" });
+  await expect.element(wrapUp).toMatchTextContent("Path1 of 4 topics solid");
+  await expect.element(wrapUp).toMatchTextContent("NextPick up at Direction");
+  await expect.element(wrapUp.getByRole("link", { name: "Back to Today" })).toHaveFocus();
+  await expect.element(answer).not.toBeInTheDocument();
+  // Nothing was said for the learner, so no tutor turn was spent.
+  expect(document.body.textContent).not.toContain("wrap up here");
+
+  await userEvent.click(wrapUp.getByRole("button", { name: "Keep going" }));
+  await expect.element(answer).toHaveFocus();
+});

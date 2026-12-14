@@ -77,15 +77,28 @@ export function offerFirstFocus(threadId: string) {
   window.addEventListener("scroll", retake, true);
 }
 
+const focusIsFree = () => {
+  const active = document.activeElement;
+  return active === null || active === document.body || isEmptyComposerFocused(active);
+};
+
 /** Moves first focus from the untouched composer to the thread's waiting card, once. */
 export function takeOfferedFocus(threadId: string) {
-  if (offeredThreadId !== threadId) return;
-  const active = document.activeElement;
-  if (active !== null && active !== document.body && !isEmptyComposerFocused(active)) return;
+  if (offeredThreadId !== threadId || !focusIsFree()) return;
   const control = waitingCardControl(threadId);
   if (control === null) return;
   withdrawFirstFocus();
   control.focus({ preventScroll: true });
+}
+
+/**
+ * For a session opened on a card that was already waiting: brings the card up when what led to it
+ * has pushed it off screen, then gives it first focus. The learner came back to answer it.
+ */
+export function landOnWaitingCard(threadId: string, card: HTMLElement) {
+  if (offeredThreadId !== threadId || !focusIsFree()) return;
+  if (waitingCardControl(threadId) === null) card.scrollIntoView({ block: "start" });
+  takeOfferedFocus(threadId);
 }
 
 /** Marks a card's answer form while it waits, and lets it claim first focus once laid out. */

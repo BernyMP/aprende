@@ -149,6 +149,7 @@ function setup({ providers = READY }: { providers?: ReadonlyArray<unknown> } = {
 interface HomeProps {
   goals?: ReadonlyArray<EnvironmentProject>;
   sessions?: ReadonlyArray<EnvironmentThreadShell>;
+  bootstrapped?: boolean;
 }
 
 const home = (props: HomeProps) => (
@@ -157,7 +158,7 @@ const home = (props: HomeProps) => (
       goals={props.goals ?? []}
       sessionsByGoal={sessionsByGoal(props.sessions ?? [])}
       questions={[]}
-      bootstrapped
+      bootstrapped={props.bootstrapped ?? true}
     />
   </RegistryContext.Provider>
 );
@@ -356,6 +357,36 @@ it("puts the next thing on the goal studied last under Continue and Enter", asyn
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/environment/music-2"),
+  );
+});
+
+it("continues on Enter after a cold launch, whether or not anything holds focus", async () => {
+  setup();
+  state.notebooks = {
+    "goal-music": {
+      outline: { topics: [topic("m1", "Pitch")] },
+      lessons: [{ threadId: "music-1", topicId: "m1" }],
+      topicReviews: [],
+      proposal: null,
+    },
+  };
+  const launch = {
+    goals: [goal("goal-music", "Reading sheet music")],
+    sessions: [session("music-1", "goal-music", "2026-12-12T09:00:00.000Z")],
+  };
+  await using screen = await mount({ ...launch, bootstrapped: false });
+  const loseFocus = () => (document.activeElement as HTMLElement).blur();
+
+  // The splash can leave focus on the page; once the sessions have loaded the input has it.
+  loseFocus();
+  await screen.rerender(home({ ...launch, bootstrapped: true }));
+  await expect.element(startInput()).toHaveFocus();
+
+  // Even with focus on nothing, Enter is Continue.
+  loseFocus();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/environment/music-1"),
   );
 });
 
