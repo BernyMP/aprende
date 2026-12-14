@@ -43,6 +43,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.learningUnmergeProposition,
       WS_METHODS.learningEditOutline,
       WS_METHODS.learningResolveProposal,
+      WS_METHODS.learningUndoMapChange,
       WS_METHODS.learningSetLessonTopic,
       WS_METHODS.learningSetSessionMode,
       WS_METHODS.learningSetOpeningContext,

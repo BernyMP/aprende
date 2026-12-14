@@ -1,9 +1,7 @@
 import { OrchestratorMcpFailure, type LearningError } from "@aprende/contracts";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 
 import * as LearningService from "../../../learning/LearningService.ts";
-import { savedExamNote } from "../../../learning/notebookGoals.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { LearnToolkit } from "./tools.ts";
@@ -17,51 +15,59 @@ export const LEARN_TOOL_MESSAGES = {
   conclude_problem:
     "The learner sees your verdict and the model solution now. After a miss, repair before the next problem.",
   run_sequence:
-    "The learner runs this sequence locally at zero latency and sees every beat below your words. Wait for their trace or pause question next turn without restating the beats.",
-  publish_field_guide:
-    "Published. The Field Guide now lives in this lesson and on the notebook outline.",
+    "The learner reads everything you write in this turn, then runs these beats below it. Write your words for them now, after this call: what they need before the beats, in two short sentences at most, with nothing about the beats or how to answer. Their trace arrives as their next message.",
   finish_measuring: "Recorded and shown to the learner. Plan next with set_plan.",
   finish_measuring_new:
     "Recorded and shown to the learner. Plan next with set_plan: mark worked the nodes they have nothing to attempt with yet, and problem the ones they can attempt from what they hold.",
-  finish_measuring_needs_outline:
-    "Recorded and shown to the learner. Their notebook outline is still empty, so do not plan here: call propose_outline now with 4 to 12 topics for the whole subject.",
   set_plan: "The learner sees this plan now.",
   set_plan_worked:
     "The learner sees this plan now. A worked node's check or problem waits until the learner answers its predict.",
+  set_map:
+    "The learner sees the change now, with an Undo. Do not describe the map; go on teaching.",
+  set_map_done:
+    "The learner sees the map now. Every topic on it is learned: check the goal itself with a new case.",
+  set_map_kept: "Saved. The map is unchanged.",
   set_profile:
     "Saved. It applies from the next session; follow it from now on, and do not ask for these again.",
-  propose_outline:
-    "The learner sees your suggestion as a card and decides. Keep teaching without asking them about it; get_outline shows what they chose.",
-  propose_outline_first:
-    "The learner sees the outline as a card. When they accept it, the app opens their notebook, where each topic starts its own lesson. Say so in a sentence or two and end your turn: no plan, no further question and no teaching in this session, unless they ask to keep learning here.",
-  mark_topic_learned: "The learner sees the topic marked learned in their notebook.",
-  name_notebook: "The learner sees the new name now. Go on: measure where they stand.",
-  get_outline_needs_name:
-    "The learner just created this notebook. Before measuring, find out what is still missing: what they want to learn, then what it is for, skipping what goal already holds. One short goal question per card, about one thing: ask which exam, then when, never both at once. Then name it with name_notebook.",
-  get_outline_needs_outline:
-    "The outline is empty, so this session sets the notebook up. Find the goal and measure as usual. After finish_measuring, suggest an outline for the whole subject with propose_outline instead of planning.",
-  set_notebook_goal: "Saved; the learner sees it on their notebook page.",
+  set_profile_on_notebook:
+    "Their goal kind is saved on this notebook's goal, not their profile, so other subjects keep theirs.",
 } as const;
 
-/** What set_notebook_goal answers: an exam date comes back placed against the learner's day. */
-export const notebookGoalSavedMessage = (examDate: string | null | undefined, today: string) =>
-  typeof examDate === "string"
-    ? `${LEARN_TOOL_MESSAGES.set_notebook_goal} ${savedExamNote(examDate, today)}`
-    : LEARN_TOOL_MESSAGES.set_notebook_goal;
+/** What set_map answers: the topic this session now teaches, and on a first map, how to go on. */
+export const setMapMessage = (result: {
+  readonly first: boolean;
+  readonly lessonTopic?: { readonly id: string; readonly title: string } | null;
+  readonly dateNote?: string;
+}) => {
+  const date = result.dateNote === undefined ? "" : ` ${result.dateNote}`;
+  if (result.lessonTopic === undefined) return `${LEARN_TOOL_MESSAGES.set_map_kept}${date}`;
+  if (result.lessonTopic === null) return `${LEARN_TOOL_MESSAGES.set_map_done}${date}`;
+  const topic = `This session teaches “${result.lessonTopic.title}” [${result.lessonTopic.id}].`;
+  return result.first
+    ? `The learner sees the map now, with an Undo.${date} ${topic} In this same turn, without describing the map: set_plan for this topic, resolve your opening prediction, and start its first step with a card.`
+    : `${LEARN_TOOL_MESSAGES.set_map}${date} ${topic}`;
+};
+
+/** What set_profile answers: where each part went, and what stayed as the learner set it. */
+export const setProfileMessage = (saved: {
+  readonly kept: ReadonlyArray<string>;
+  readonly onNotebook: boolean;
+}) =>
+  [
+    LEARN_TOOL_MESSAGES.set_profile,
+    ...(saved.onNotebook ? [LEARN_TOOL_MESSAGES.set_profile_on_notebook] : []),
+    ...(saved.kept.length === 0
+      ? []
+      : [
+          `Kept ${saved.kept.join(", ")} as they set it in Settings; follow theirs, and they can change it there.`,
+        ]),
+  ].join(" ");
 
 /** What pose_problem answers, led by what the server dropped from the draft, if anything. */
 export const poseProblemMessage = (note: string | undefined) =>
   note === undefined
     ? LEARN_TOOL_MESSAGES.pose_problem
     : `${note} ${LEARN_TOOL_MESSAGES.pose_problem}`;
-
-/** What get_outline answers, with the nudge for a session that sets its notebook up. */
-export const outlineToolResult = (outline: LearningService.TutorOutline) => {
-  if (outline.needsName) return { ...outline, message: LEARN_TOOL_MESSAGES.get_outline_needs_name };
-  return outline.needsOutline
-    ? { ...outline, message: LEARN_TOOL_MESSAGES.get_outline_needs_outline }
-    : outline;
-};
 
 const toFailure = (error: LearningError) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
@@ -106,9 +112,14 @@ const handlers = {
     Effect.gen(function* () {
       const threadId = yield* callerThread("conclude_problem");
       const learning = yield* LearningService.LearningService;
-      yield* learning.concludeProblem(threadId, input).pipe(Effect.mapError(toFailure));
+      const { note } = yield* learning
+        .concludeProblem(threadId, input)
+        .pipe(Effect.mapError(toFailure));
       return {
-        message: LEARN_TOOL_MESSAGES.conclude_problem,
+        message:
+          note === undefined
+            ? LEARN_TOOL_MESSAGES.conclude_problem
+            : `${LEARN_TOOL_MESSAGES.conclude_problem} ${note}`,
       };
     }),
   ),
@@ -125,28 +136,11 @@ const handlers = {
       };
     }),
   ),
-  publish_field_guide: McpToolAccess.actsAsCaller((input) =>
-    Effect.gen(function* () {
-      const threadId = yield* callerThread("publish_field_guide");
-      const learning = yield* LearningService.LearningService;
-      const { guideId } = yield* learning
-        .publishFieldGuide(threadId, input)
-        .pipe(Effect.mapError(toFailure));
-      return {
-        guideId,
-        message: LEARN_TOOL_MESSAGES.publish_field_guide,
-      };
-    }),
-  ),
   finish_measuring: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const threadId = yield* callerThread("finish_measuring");
       const learning = yield* LearningService.LearningService;
       yield* learning.finishMeasuring(threadId, input).pipe(Effect.mapError(toFailure));
-      // Reminds the tutor at the moment it can act; the outline read at the start is turns behind.
-      const outline = yield* learning.tutorOutline(threadId).pipe(Effect.option);
-      if (Option.isSome(outline) && outline.value.needsOutline)
-        return { message: LEARN_TOOL_MESSAGES.finish_measuring_needs_outline };
       return {
         message: input.strands.some((strand) => strand.level === "new")
           ? LEARN_TOOL_MESSAGES.finish_measuring_new
@@ -192,64 +186,29 @@ const handlers = {
   ),
   set_profile: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
-      yield* callerThread("set_profile");
+      const threadId = yield* callerThread("set_profile");
       const learning = yield* LearningService.LearningService;
-      const profile = yield* learning.updateProfile(input).pipe(Effect.mapError(toFailure));
-      return {
-        profile,
-        message: LEARN_TOOL_MESSAGES.set_profile,
-      };
+      const saved = yield* learning
+        .saveTutorProfile(threadId, input)
+        .pipe(Effect.mapError(toFailure));
+      return { profile: saved.profile, message: setProfileMessage(saved) };
     }),
   ),
   get_outline: McpToolAccess.readsAsCaller(() =>
     Effect.gen(function* () {
       const threadId = yield* callerThread("get_outline");
       const learning = yield* LearningService.LearningService;
-      const outline = yield* learning
+      return yield* learning
         .tutorOutline(threadId, { deliverBriefing: true })
         .pipe(Effect.mapError(toFailure));
-      return outlineToolResult(outline);
     }),
   ),
-  propose_outline: McpToolAccess.actsAsCaller((input) =>
+  set_map: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
-      const threadId = yield* callerThread("propose_outline");
+      const threadId = yield* callerThread("set_map");
       const learning = yield* LearningService.LearningService;
-      const { proposalId, firstOutline } = yield* learning
-        .proposeOutline(threadId, input)
-        .pipe(Effect.mapError(toFailure));
-      return {
-        proposalId,
-        message: firstOutline
-          ? LEARN_TOOL_MESSAGES.propose_outline_first
-          : LEARN_TOOL_MESSAGES.propose_outline,
-      };
-    }),
-  ),
-  mark_topic_learned: McpToolAccess.actsAsCaller(() =>
-    Effect.gen(function* () {
-      const threadId = yield* callerThread("mark_topic_learned");
-      const learning = yield* LearningService.LearningService;
-      yield* learning.markTopicLearned(threadId).pipe(Effect.mapError(toFailure));
-      return { message: LEARN_TOOL_MESSAGES.mark_topic_learned };
-    }),
-  ),
-  name_notebook: McpToolAccess.actsAsCaller((input) =>
-    Effect.gen(function* () {
-      const threadId = yield* callerThread("name_notebook");
-      const learning = yield* LearningService.LearningService;
-      yield* learning.nameNotebook(threadId, input.name).pipe(Effect.mapError(toFailure));
-      return { message: LEARN_TOOL_MESSAGES.name_notebook };
-    }),
-  ),
-  set_notebook_goal: McpToolAccess.actsAsCaller((input) =>
-    Effect.gen(function* () {
-      const threadId = yield* callerThread("set_notebook_goal");
-      const learning = yield* LearningService.LearningService;
-      const { goal, today } = yield* learning
-        .setNotebookGoal({ threadId }, input)
-        .pipe(Effect.mapError(toFailure));
-      return { goal, message: notebookGoalSavedMessage(input.examDate, today) };
+      const result = yield* learning.setMap(threadId, input).pipe(Effect.mapError(toFailure));
+      return { message: setMapMessage(result) };
     }),
   ),
 } satisfies McpToolAccess.Handlers<typeof LearnToolkit.tools>;

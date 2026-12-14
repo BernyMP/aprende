@@ -83,6 +83,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.learningSubscribeNotebook]: "learning",
   [WS_METHODS.learningEditOutline]: "learning",
   [WS_METHODS.learningResolveProposal]: "learning",
+  [WS_METHODS.learningUndoMapChange]: "learning",
   [WS_METHODS.learningSetLessonTopic]: "learning",
   [WS_METHODS.learningSetSessionMode]: "learning",
   [WS_METHODS.learningSetOpeningContext]: "learning",

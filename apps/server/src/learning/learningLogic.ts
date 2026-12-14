@@ -11,8 +11,6 @@ import {
   LEARNING_MAX_FADED_GIVEN,
   LEARNING_MAX_FADED_LABEL_CHARS,
   LEARNING_MAX_FADED_STEPS,
-  LEARNING_MAX_GUIDE_INVARIANTS,
-  LEARNING_MAX_GUIDE_TRAPS,
   LEARNING_MAX_LAB_GOAL_CHARS,
   LEARNING_MAX_LAB_HTML_CHARS,
   LEARNING_MAX_LAB_TITLE_CHARS,
@@ -36,7 +34,6 @@ import {
   type LearningAnswer,
   type LearningCheckRun,
   type LearningFadedStep,
-  type LearningFieldGuideTrap,
   type LearningLabSubmission,
   type LearningMissType,
   type LearningOutlineOp,
@@ -56,6 +53,7 @@ import {
   type LearningSequenceBeatView,
   type LearningAssessment,
   type LearningPhase,
+  type LearningPlan,
   type LearningPlanApproach,
   type LearningPlanEdge,
   type LearningPlanNode,
@@ -165,13 +163,7 @@ export const MODE_NAME: Record<LearningSessionMode, string> = {
 };
 
 /** What only a lesson does: measure, plan, and change the notebook. */
-const LESSON_ONLY_TOOLS = [
-  "finish_measuring",
-  "set_plan",
-  "propose_outline",
-  "mark_topic_learned",
-  "name_notebook",
-] as const;
+const LESSON_ONLY_TOOLS = ["finish_measuring", "set_plan", "set_map"] as const;
 
 /** The learn tools a session in this mode refuses. */
 export const sessionModeRefusedTools = (mode: LearningSessionMode): ReadonlyArray<string> =>
@@ -1298,6 +1290,70 @@ export function formatSolutionMessage(
   return lines.join("\n");
 }
 
+export interface MapTopicDraft {
+  /** A topic's id from the map keeps it, with its lessons and status; any other id is ignored. */
+  readonly id?: string | undefined;
+  readonly title: string;
+  readonly summary?: string | undefined;
+  /** This session's evidence shows the learner already holds it. */
+  readonly held?: boolean | undefined;
+}
+
+/**
+ * The map set_map asks for, in its order. A topic kept by id keeps its status, which only a
+ * `held` claim raises to learned; a new topic starts todo, or learned when held.
+ */
+export function draftMapTopics(
+  current: ReadonlyArray<LearningOutlineTopic>,
+  drafts: ReadonlyArray<MapTopicDraft>,
+  newTopicId: () => string,
+): { readonly topics: ReadonlyArray<LearningOutlineTopic> } | { readonly problem: string } {
+  if (drafts.length === 0) return { problem: "A map needs at least one topic." };
+  if (drafts.length > LEARNING_MAX_OUTLINE_TOPICS)
+    return { problem: `A map holds at most ${LEARNING_MAX_OUTLINE_TOPICS} topics.` };
+  const byId = new Map(current.map((topic) => [topic.id, topic]));
+  const kept = new Set<string>();
+  const topics: Array<LearningOutlineTopic> = [];
+  for (const draft of drafts) {
+    const id = draft.id?.trim();
+    const existing = id === undefined ? undefined : byId.get(id);
+    if (existing !== undefined && kept.has(existing.id))
+      return { problem: `Topic id "${existing.id}" appears twice. Give each topic once.` };
+    const title = draft.title.trim();
+    if (title.length === 0) return { problem: "Every topic needs a title." };
+    // A kept topic keeps its summary, which may be the learner's, unless the draft gives one.
+    const summary = draft.summary?.trim() || existing?.summary;
+    const status =
+      draft.held === true && (existing === undefined || existing.status === "todo")
+        ? "learned"
+        : (existing?.status ?? "todo");
+    if (existing !== undefined) kept.add(existing.id);
+    topics.push({
+      id: existing?.id ?? newTopicId(),
+      title,
+      ...(summary ? { summary } : {}),
+      status,
+    });
+  }
+  return { topics };
+}
+
+/**
+ * Whether a lesson's plan is done: every step checked or answered, and at least one checked by a
+ * graded pass. Reading, predicting or a missed check never completes it.
+ */
+export function lessonPlanChecked(
+  plan: LearningPlan | null,
+  mastery: ReadonlyMap<string, LearningPlanNodeMastery>,
+): boolean {
+  if (plan === null || plan.nodes.length === 0) return false;
+  const states = plan.nodes.map((node) => mastery.get(node.id) ?? "ahead");
+  return (
+    states.every((state) => state === "verified" || state === "answered") &&
+    states.includes("verified")
+  );
+}
+
 /**
  * Applies outline changes in order. An op whose topic is gone is skipped with a reason, so a
  * proposal accepted after the learner edited the outline still applies what it can.
@@ -1713,6 +1769,31 @@ export function sequenceSubmissionProblem(
   return undefined;
 }
 
+const PACE_WINDOW = 10;
+
+/**
+ * How the learner's recent beats went on the first try, oldest first, with what the pace rules
+ * ask of the tutor; undefined until there are a few to go on. Skipped beats do not count.
+ */
+export function sequencePaceLine(
+  results: ReadonlyArray<LearningSequenceBeatResult>,
+): string | undefined {
+  const tried = results.filter((result) => result.skipped !== true);
+  if (tried.length < 3) return undefined;
+  const clean = (result: LearningSequenceBeatResult) => result.passed && result.attempts <= 1;
+  const recent = tried.slice(-PACE_WINDOW);
+  const right = recent.filter(clean).length;
+  const lastClean = clean(tried.at(-1)!);
+  let streak = 0;
+  for (let index = tried.length - 1; index >= 0 && clean(tried[index]!) === lastClean; index--)
+    streak++;
+  const rate = `Pace: ${right} of the last ${recent.length} beats right on the first try (aim for 80 to 90%).`;
+  if (!lastClean && streak >= 2)
+    return `${rate} ${streak} missed in a row: take smaller steps, with worked examples.`;
+  if (lastClean && streak >= 3) return `${rate} ${streak} clean in a row: take a bigger step.`;
+  return right / recent.length < 0.8 ? `${rate} Below the aim: take smaller steps.` : rate;
+}
+
 /** Diagnostic trace handed back to the tutor after a 0ms sequence finishes or pauses. */
 export function formatSequenceMessage(input: {
   readonly id: string;
@@ -1722,6 +1803,8 @@ export function formatSequenceMessage(input: {
   readonly results: ReadonlyArray<LearningSequenceBeatResult>;
   readonly pausedAtBeat: number | null;
   readonly note?: string | undefined;
+  /** sequencePaceLine over this session's beats, this sequence's included. */
+  readonly pace?: string | undefined;
 }): string {
   const passed = input.results.filter((r) => r.passed).length;
   const lines = [
@@ -1748,6 +1831,7 @@ export function formatSequenceMessage(input: {
     );
   }
   if (input.note?.trim()) lines.push(`Learner asked while pausing: ${input.note.trim()}`);
+  if (input.pace !== undefined) lines.push(input.pace);
   lines.push(
     input.pausedAtBeat !== null
       ? "The learner paused to clear up a stick point. Repair the exact confusion briefly, then continue."
@@ -1756,31 +1840,6 @@ export function formatSequenceMessage(input: {
         : "Repair the missed beats briefly before moving on.",
   );
   return lines.join("\n");
-}
-
-export interface FieldGuideDraft {
-  readonly title: string;
-  readonly summary: string;
-  readonly invariants: ReadonlyArray<string>;
-  readonly traps?: ReadonlyArray<LearningFieldGuideTrap> | undefined;
-  /** Optional problemId of an interactive lab in this lesson to pin inside the Field Guide. */
-  readonly labProblemId?: string | undefined;
-}
-
-export function fieldGuideDraftProblem(draft: FieldGuideDraft): string | undefined {
-  if (draft.title.trim().length === 0) return "Give the field guide a title.";
-  if (draft.summary.trim().length === 0) return "Give the field guide a short summary.";
-  if (draft.invariants.length === 0 || draft.invariants.length > LEARNING_MAX_GUIDE_INVARIANTS)
-    return `Include 1 to ${LEARNING_MAX_GUIDE_INVARIANTS} core invariants.`;
-  if (draft.invariants.some((inv) => inv.trim().length === 0)) return "An invariant is empty.";
-  const traps = draft.traps ?? [];
-  if (traps.length > LEARNING_MAX_GUIDE_TRAPS)
-    return `Include at most ${LEARNING_MAX_GUIDE_TRAPS} traps.`;
-  for (const trap of traps) {
-    if (trap.mistake.trim().length === 0 || trap.fix.trim().length === 0)
-      return "Each trap needs both a mistake and a fix.";
-  }
-  return undefined;
 }
 
 /** The text cut to `max` UTF-8 bytes on a character boundary, ending in an ellipsis when cut. */

@@ -3,8 +3,6 @@ import {
   LEARNING_CHECK_TIMEOUT_SECONDS,
   LEARNING_MAX_CRITIQUE_STEPS,
   LEARNING_MAX_FADED_STEPS,
-  LEARNING_MAX_GUIDE_INVARIANTS,
-  LEARNING_MAX_GUIDE_TRAPS,
   LEARNING_MAX_MATCH_ITEMS,
   LEARNING_MAX_MATCH_OPTIONS,
   LEARNING_MAX_OPTIONS,
@@ -16,12 +14,10 @@ import {
   LearnerProfilePatch,
   LearningDueReviews,
   LearningFadedStep,
-  LearningFieldGuideTrap,
   LearningKnowledge,
   LearningMissType,
+  LearningCalendarDate,
   LearningNotebookGoal,
-  LearningNotebookGoalPatch,
-  LearningOutlineOp,
   LearningOutlineTopic,
   NotebookName,
   LearningPlanApproach,
@@ -54,11 +50,11 @@ const dependencies = [
 ];
 
 const AskQuestionTool = Tool.make("ask_question", {
-  description: `Show the learner one question as a card, placed below everything you write in this turn. Commit the answer before they see it. Their answer arrives as their next message. Asking a new question replaces an unanswered one.`,
+  description: `Show one question as a card below everything you write this turn, replacing an unanswered one. Commit the answer first. Their answer arrives next turn.`,
   parameters: Schema.Struct({
     purpose: LearningQuestionPurpose.annotate({
       description:
-        "goal: ungraded (what they want, how they like to learn). measure: probe a prerequisite. predict: a guess before a step is taught. check: apply a step after teaching it. predict and check need a plan from set_plan.",
+        "measure: probe what they hold. predict: a guess before a step is taught. check: apply a step after teaching it. predict and check need a plan node. goal: ungraded, rarely needed.",
     }),
     format: LearningQuestionFormat.annotate({
       description: "choice: options the app grades. recall: free text you grade next turn.",
@@ -103,11 +99,11 @@ const AskQuestionTool = Tool.make("ask_question", {
   .annotate(Tool.OpenWorld, false);
 
 const PoseProblemTool = Tool.make("pose_problem", {
-  description: `Show the learner one practice problem as a card, below everything you write this turn. Commit a complete model solution and graded hints first. Choose one format: plain text box, parts, match, canvas, workspace, lab (an interactive HTML simulation whose state they submit via window.aprendeLab.report), faded (worked steps followed by blanks they complete), or critique (numbered steps where they flag the flaw and explain why). Their work and hints used arrive next turn. Posing replaces an unanswered question or problem.`,
+  description: `Pose one problem last in this turn, replacing any unanswered card. Commit a model solution and hints. Choose one format (text, parts, match, canvas, workspace, lab, faded or critique). Work and hints used arrive next turn.`,
   parameters: Schema.Struct({
     mode: LearningProblemMode.annotate({
       description:
-        "recall: produce a fact, definition or derivation from memory. discriminate: tell apart cases that look alike, or spot which idea applies. compose: combine several ideas to solve something new.",
+        "recall from memory, discriminate between similar cases, or compose ideas in a new situation.",
     }),
     statement: Text.annotate({
       description:
@@ -136,8 +132,7 @@ const PoseProblemTool = Tool.make("pose_problem", {
       }),
     ),
     targets: Schema.Array(Text).annotate({
-      description:
-        "What it practices: proposition ids from graph_search, or short names for ideas not in the graph.",
+      description: "Proposition ids, or short names for ideas outside the graph.",
     }),
     modelSolution: Text.annotate({
       description:
@@ -214,7 +209,7 @@ const PoseProblemTool = Tool.make("pose_problem", {
 
 const ConcludeProblemTool = Tool.make("conclude_problem", {
   description:
-    "Judge the learner's submitted work on a problem against your model solution. They then see your verdict, the model solution and every hint. The app counts the hints they used.",
+    "Judge submitted work against the model solution. Both are revealed with your verdict.",
   parameters: Schema.Struct({
     problemId: Schema.String,
     outcome: LearningProblemOutcome.annotate({
@@ -223,7 +218,7 @@ const ConcludeProblemTool = Tool.make("conclude_problem", {
     }),
     verdict: Text.annotate({
       description:
-        "Feedback the learner reads on the card, in Markdown. Open with one sentence on the outcome. For a problem with parts, follow with a numbered list: one short line per part, in order, saying right or not and why in a clause. Otherwise short paragraphs: what held, then where the work went wrong. The model solution shows right below, so do not restate it.",
+        "State the outcome and why, citing their work. With parts, add a short numbered judgment per answer in order. Use Markdown. The model solution follows automatically.",
     }),
     missType: Schema.optional(
       LearningMissType.annotate({
@@ -254,7 +249,7 @@ const ConcludeProblemTool = Tool.make("conclude_problem", {
 
 const FinishMeasuringTool = Tool.make("finish_measuring", {
   description:
-    "Record where the learner's understanding ends, once measuring is done. They read it at a glance as their starting point. Write each phrase as the idea itself in ten words or fewer, never as a report on the learner: `Narrowing a union with typeof`, not `Doesn't know how to narrow` or `Not yet tested`. Then plan with set_plan, unless the result asks for an outline instead.",
+    "Record where the learner's understanding ends, as their starting point. Write each phrase as the idea itself in ten words or fewer, never as a report on the learner: `Narrowing a union with typeof`, not `Doesn't know how to narrow`.",
   parameters: Schema.Struct({
     goal: Text.annotate({ description: "The concrete goal, in a sentence." }),
     strands: Schema.Array(
@@ -306,7 +301,7 @@ const FinishMeasuringTool = Tool.make("finish_measuring", {
 
 const SetPlanTool = Tool.make("set_plan", {
   description:
-    "Set or replace the learning plan: a dependency map from what the learner holds to the goal. An edge from A to B means A must be understood before B. Must be acyclic. Keep node ids stable when you revise it. The learner sees it live.",
+    "Set or replace this session's steps for its topic: a dependency map from what the learner holds. An edge from A to B means A comes before B; acyclic. Keep node ids stable when you revise it.",
   parameters: Schema.Struct({
     nodes: Schema.Array(
       Schema.Struct({
@@ -336,7 +331,7 @@ const AllNotebooks = Schema.optional(
 
 const GraphSearchTool = Tool.make("graph_search", {
   description:
-    "Search the learner's knowledge graph in this notebook: propositions taught in earlier sessions, and the chains that link them. Best matches first; omit the query to list the most recent.",
+    "Find ideas recorded in this notebook and the chains linking them. Best matches first, newest if no query.",
   parameters: Schema.Struct({
     query: Schema.optional(Schema.String),
     limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
@@ -355,7 +350,7 @@ const GraphSearchTool = Tool.make("graph_search", {
 
 const GraphRecordTool = Tool.make("graph_record", {
   description:
-    "Add what this session taught to the knowledge graph. Propositions are short claims that make sense on their own. When one is the same idea as an existing proposition (find it with graph_search), set sameAs to its id instead of duplicating it. Chains say which propositions together imply another; refer to propositions by their key here or an existing id.",
+    "Record the few ideas this session taught that they should use again, as short claims that stand alone. For an idea already recorded, set sameAs to its id. Chains say which propositions imply another, by key or id.",
   parameters: Schema.Struct({
     propositions: Schema.Array(
       Schema.Struct({
@@ -389,7 +384,7 @@ const GraphRecordTool = Tool.make("graph_record", {
 
 const ReviewDueTool = Tool.make("review_due", {
   description:
-    "List the propositions due for spaced review in this notebook, least retained first. Review them with pose_problem, naming their ids in targets: each problem's outcome schedules the next review.",
+    "List ideas due for review in this notebook, least retained first. Review them with cards naming their ids in targets; outcomes schedule the next review.",
   parameters: Schema.Struct({
     limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),
     allNotebooks: AllNotebooks,
@@ -407,7 +402,7 @@ const ReviewDueTool = Tool.make("review_due", {
 
 const SetProfileTool = Tool.make("set_profile", {
   description:
-    "Save the learner's preferences. Save only what they chose on a card or asked for in their own words. Fields you leave out stay as they are; null clears one.",
+    "Save a preference the learner said outright, never one you infer. Fields left out stay, and a profile field they already set stays theirs. In a notebook, goalKind goes on that notebook's goal.",
   parameters: LearnerProfilePatch.annotate({
     description:
       "goalKind: understanding, exam, skill or gist. returnCadence: how often they will come back to study. language: the language to teach in. interests: what to draw examples from. diagrams and explanationLength: comfort, not a learning style.",
@@ -425,7 +420,7 @@ const SetProfileTool = Tool.make("set_profile", {
 
 const GetOutlineTool = Tool.make("get_outline", {
   description:
-    "Read the outline of the notebook this session is in: the learner's ordered topics for the subject, each todo, learned (a lesson checked it) or known (the learner says so, unchecked), with how many lessons each has had. Also names this lesson's topic and whether a suggestion of yours still waits for the learner.",
+    "Re-read the map mid-session: the topics in order, each todo, learned or known (the learner's unchecked claim), with lessons so far, and this session's topic. The session's opening message already carries it.",
   parameters: Tool.EmptyParams,
   success: Schema.Struct({
     inNotebook: Schema.Boolean.annotate({
@@ -437,14 +432,6 @@ const GetOutlineTool = Tool.make("get_outline", {
       description: "The topic this lesson teaches; null for a lesson on no topic.",
     }),
     pendingProposal: Schema.Boolean,
-    needsName: Schema.Boolean.annotate({
-      description:
-        "true for a notebook the learner just created: find out what they want, then name it with name_notebook.",
-    }),
-    needsOutline: Schema.Boolean.annotate({
-      description:
-        "true when this session sets the notebook up: its outline is empty and you have not planned here. After finish_measuring, suggest the outline with propose_outline and end the session there.",
-    }),
     goal: Schema.optional(LearningNotebookGoal),
     briefing: Schema.optional(Schema.String).annotate({
       description:
@@ -456,88 +443,62 @@ const GetOutlineTool = Tool.make("get_outline", {
   failureMode: "return",
   dependencies,
 })
-  .annotate(Tool.Title, "Read the notebook outline")
+  .annotate(Tool.Title, "Read the map")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
-const ProposeOutlineTool = Tool.make("propose_outline", {
+const SetMapTool = Tool.make("set_map", {
   description:
-    "Suggest a change to the notebook outline. The learner owns it: they see your suggestion as a card and accept or dismiss it, so nothing changes until they do. A new suggestion replaces one still waiting. Name topics by id from get_outline; `after` places a topic after another, null puts it first, and leaving it out of add puts it last. Adds with the same `after` keep their order. The result says how to go on.",
+    "Set or revise the map from where the learner stands to their goal: topics in teaching order, foundations first. It applies at once and the learner can undo it. Send the whole map each time; a topic's id keeps it. Leave out topics to save only the title, goal or date.",
   parameters: Schema.Struct({
-    ops: Schema.Array(LearningOutlineOp).annotate({
-      description:
-        "Applied in order. add a topic, rename one, move one, remove one, or setStatus (todo, learned, known).",
-    }),
-    reason: Text.annotate({ description: "One sentence the learner reads: why this change." }),
-  }),
-  success: Schema.Struct({ proposalId: Schema.String, message: Schema.String }),
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-  dependencies,
-})
-  .annotate(Tool.Title, "Suggest an outline change")
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, false)
-  .annotate(Tool.OpenWorld, false);
-
-const MarkTopicLearnedTool = Tool.make("mark_topic_learned", {
-  description:
-    "Mark this lesson's outline topic learned, once its checks pass and the idea feels obvious to the learner. Only this lesson's own topic; suggest changes to others with propose_outline.",
-  parameters: Tool.EmptyParams,
-  success: Schema.Struct({ message: Schema.String }),
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-  dependencies,
-})
-  .annotate(Tool.Title, "Mark the topic learned")
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, false);
-
-const NameNotebookTool = Tool.make("name_notebook", {
-  description:
-    "Name the notebook this session is in, once you know what the learner wants to learn and what for. Use it when get_outline shows needsName. The learner sees the new name at once.",
-  parameters: Schema.Struct({
-    name: NotebookName.annotate({
-      description:
-        'Two or three plain words for the subject, like "Azure AZ-900" or "Linear algebra". Leave out the learner\'s reason and level.',
-    }),
+    title: Schema.optional(
+      NotebookName.annotate({
+        description: 'Two or three plain words for the subject, like "Linear algebra".',
+      }),
+    ),
+    goal: Schema.optional(
+      Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)).annotate({
+        description: "What they want to be able to do, as one testable sentence.",
+      }),
+    ),
+    date: Schema.optional(
+      Schema.NullOr(LearningCalendarDate).annotate({
+        description: "A date they named for the goal, YYYY-MM-DD; null clears it.",
+      }),
+    ),
+    topics: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          id: Schema.optional(
+            Schema.String.annotate({ description: "Its id from the map, to keep it." }),
+          ),
+          title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+          summary: Schema.optional(Schema.String.check(Schema.isMaxLength(1_000))),
+          held: Schema.optional(
+            Schema.Boolean.annotate({
+              description: "true when their answers in this session show they already hold it.",
+            }),
+          ),
+        }),
+      ).annotate({ description: "5 to 9 topics; fewer for a small goal." }),
+    ),
+    reason: Text.annotate({ description: "One sentence the learner reads: what changed and why." }),
   }),
   success: Schema.Struct({ message: Schema.String }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies,
 })
-  .annotate(Tool.Title, "Name the notebook")
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, false);
-
-const SetNotebookGoalTool = Tool.make("set_notebook_goal", {
-  description:
-    "Save this notebook's goal and exam date. Record only what they said. Fields you leave out stay as they are; null clears one. In a notebook, a goalKind goes here, not to set_profile.",
-  parameters: LearningNotebookGoalPatch.annotate({
-    description:
-      "goalText: what the whole notebook is for, a few of their words like “Pass the bar exam”, without this lesson's topic. examDate: YYYY-MM-DD.",
-  }),
-  success: Schema.Struct({ goal: LearningNotebookGoal, message: Schema.String }),
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-  dependencies,
-})
-  .annotate(Tool.Title, "Save the notebook's goal")
+  .annotate(Tool.Title, "Set the map")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
 const RunSequenceTool = Tool.make("run_sequence", {
-  description: `Compile a ${LEARNING_MIN_SEQUENCE_BEATS} to ${LEARNING_MAX_SEQUENCE_BEATS} beat interactive sequence the learner runs locally at 0ms latency (no waiting between beats). Mix beat kinds: choice, order (Parsons/causal steps given in correct order), spot_flaw, faded_blank, or predict. The app tracks accuracy, retries and timing, pauses automatically if they miss twice or ask for help, and returns the full trace next turn.`,
+  description: `Run ${LEARNING_MIN_SEQUENCE_BEATS} to ${LEARNING_MAX_SEQUENCE_BEATS} local beats (choice, order in correct sequence, spot_flaw, faded_blank, predict), shown below your words. Two misses or a help request pause it. Results, retries and timing arrive next turn.`,
   parameters: Schema.Struct({
     title: Text.annotate({ description: "Short sequence title, like 'Narrowing quick check'." }),
     planNodeId: Schema.optional(Schema.String.annotate({ description: "Optional plan node id." })),
@@ -559,53 +520,17 @@ const RunSequenceTool = Tool.make("run_sequence", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false);
 
-const PublishFieldGuideTool = Tool.make("publish_field_guide", {
-  description:
-    "Publish or update this lesson's permanent Living Field Guide: the compact mental model (core invariants, traps repaired, and optional pinned interactive lab) that stays on the notebook so the learner can reload the whole idea in seconds later.",
-  parameters: Schema.Struct({
-    title: Text.annotate({ description: "Topic or mental model title." }),
-    summary: Text.annotate({ description: "One or two crisp sentences capturing the big idea." }),
-    invariants: Schema.Array(Text).annotate({
-      description: `1 to ${LEARNING_MAX_GUIDE_INVARIANTS} load-bearing principles from which the rest can be re-derived.`,
-    }),
-    traps: Schema.optional(
-      Schema.Array(LearningFieldGuideTrap).annotate({
-        description: `Up to ${LEARNING_MAX_GUIDE_TRAPS} misconceptions repaired in this lesson (mistake + fix).`,
-      }),
-    ),
-    labProblemId: Schema.optional(
-      Schema.String.annotate({
-        description:
-          "Optional problemId of an interactive lab from this lesson to pin; defaults to the latest lab if any.",
-      }),
-    ),
-  }),
-  success: Schema.Struct({ guideId: Schema.String, message: Schema.String }),
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-  dependencies,
-})
-  .annotate(Tool.Title, "Publish a field guide")
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, false);
-
 export const LearnToolkit = Toolkit.make(
   AskQuestionTool,
   PoseProblemTool,
   ConcludeProblemTool,
   RunSequenceTool,
-  PublishFieldGuideTool,
   FinishMeasuringTool,
   SetPlanTool,
+  SetMapTool,
   GraphSearchTool,
   GraphRecordTool,
   ReviewDueTool,
   SetProfileTool,
   GetOutlineTool,
-  ProposeOutlineTool,
-  MarkTopicLearnedTool,
-  NameNotebookTool,
-  SetNotebookGoalTool,
 );

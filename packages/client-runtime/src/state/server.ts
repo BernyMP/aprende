@@ -1501,6 +1501,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:learning:resolve-proposal",
       tag: WS_METHODS.learningResolveProposal,
     }),
+    undoMapChange: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:learning:undo-map-change",
+      tag: WS_METHODS.learningUndoMapChange,
+    }),
     setLessonTopic: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:learning:set-lesson-topic",
       tag: WS_METHODS.learningSetLessonTopic,

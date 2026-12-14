@@ -37,6 +37,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.learningUnmergeProposition]: AuthOrchestrationOperateScope,
   [WS_METHODS.learningEditOutline]: AuthOrchestrationOperateScope,
   [WS_METHODS.learningResolveProposal]: AuthOrchestrationOperateScope,
+  [WS_METHODS.learningUndoMapChange]: AuthOrchestrationOperateScope,
   [WS_METHODS.learningSetLessonTopic]: AuthOrchestrationOperateScope,
   [WS_METHODS.learningSetSessionMode]: AuthOrchestrationOperateScope,
   [WS_METHODS.learningSetOpeningContext]: AuthOrchestrationOperateScope,

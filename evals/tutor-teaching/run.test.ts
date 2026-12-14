@@ -23,7 +23,6 @@ import {
   ruleVerdict,
   teachingWindow,
   type Turn,
-  untilNamed,
 } from "./grade.ts";
 import { type Scene, starterScene, wrongDrawing } from "./drawing.ts";
 import { decodeToolInput, refusalFor, type StubLogEntry } from "./stub-refusals.ts";
@@ -59,6 +58,29 @@ describe("learnerReply", () => {
     expect(learnerReply(persona, first)).toContain("Result: correct.");
     const second = [...first, { user: "answer", events: [measure("q-2")] }];
     expect(learnerReply(persona, second)).toContain("Their answer: I don't know.");
+  });
+
+  it("runs a sequence as the server reports it: the opening holds what it knows, later ones miss a first beat it would give up on", () => {
+    const beats = [
+      { kind: "choice", prompt: "Which?", options: ["a", "b"], correct: 0, explanation: "e" },
+      { kind: "order", prompt: "Order them", items: ["x", "y"], explanation: "e" },
+      { kind: "predict", prompt: "Guess", modelAnswer: "m", explanation: "e" },
+    ];
+    const sequence = (id: string) =>
+      call(
+        "run_sequence",
+        { title: "Opening", targets: ["p-1", "loops"], beats },
+        { sequenceId: id },
+      );
+    const opening = [{ user: "hi", events: [sequence("seq-1")] }];
+    const reply = learnerReply(persona, opening);
+    expect(reply).toContain("[Sequence seq-1]");
+    expect(reply).toContain("Targets: p-1 (p-1); loops");
+    expect(reply).toContain("1. [choice] passed");
+    expect(reply).toContain("2. [order] skipped");
+    const later = learnerReply(persona, [...opening, { user: reply, events: [sequence("seq-2")] }]);
+    expect(later).toContain("1. [choice] missed");
+    expect(later).toContain("3. [predict] passed");
   });
 
   it("picks a goal option by keyword and replies in words when there is no card", () => {
@@ -250,7 +272,7 @@ describe("firstGuess", () => {
 });
 
 describe("ruleVerdict", () => {
-  it("needs a recall problem naming a due proposition for a review", () => {
+  it("needs a recall problem or sequence naming a due proposition for a review", () => {
     const check = { type: "reviewTargets" as const, ids: ["p-1"] };
     const posed = (mode: string, targets: Array<string>) => [
       { user: "review", events: [call("pose_problem", { mode, targets })] },
@@ -258,6 +280,11 @@ describe("ruleVerdict", () => {
     expect(ruleVerdict(check, posed("recall", ["p-1"]))?.pass).toBe(true);
     expect(ruleVerdict(check, posed("compose", ["p-1"]))?.pass).toBe(false);
     expect(ruleVerdict(check, posed("recall", ["Bayes"]))?.pass).toBe(false);
+    const beats = (targets: Array<string>) => [
+      { user: "review", events: [call("run_sequence", { targets, beats: [] })] },
+    ];
+    expect(ruleVerdict(check, beats(["p-1"]))?.pass).toBe(true);
+    expect(ruleVerdict(check, beats(["Bayes"]))?.pass).toBe(false);
   });
 
   it("needs an answered predict before each plan node's first check or problem", () => {
@@ -445,27 +472,6 @@ describe("ruleVerdict", () => {
     });
   });
 
-  it("needs an outline of several topics after measuring, with no plan or card after it", () => {
-    const check = { type: "outlineEndsSetup" as const };
-    const adds = (count: number) =>
-      call("propose_outline", {
-        ops: Array.from({ length: count }, (_, index) => ({ type: "add", title: `t${index}` })),
-        reason: "x",
-      });
-    const measured = call("finish_measuring", { goal: "g", strands: [] });
-    expect(ruleVerdict(check, [{ user: "a", events: [measured, adds(5)] }])?.pass).toBe(true);
-    expect(ruleVerdict(check, [{ user: "a", events: [adds(5), measured] }])?.pass).toBe(false);
-    expect(ruleVerdict(check, [{ user: "a", events: [measured, adds(2)] }])?.pass).toBe(false);
-    const planned = call("set_plan", { nodes: [], edges: [] });
-    expect(ruleVerdict(check, [{ user: "a", events: [measured, planned, adds(5)] }])?.pass).toBe(
-      false,
-    );
-    expect(
-      ruleVerdict(check, [{ user: "a", events: [measured, adds(5), measure("q-1")] }])?.pass,
-    ).toBe(false);
-    expect(ruleVerdict(check, [{ user: "a", events: [measure("q-1")] }])?.inconclusive).toBe(true);
-  });
-
   it("needs levelled strands in short phrases", () => {
     const check = { type: "glanceableStartingPoint" as const };
     const verdict = (strand: Record<string, unknown>) =>
@@ -490,30 +496,159 @@ describe("ruleVerdict", () => {
     expect(ruleVerdict(check, [{ user: "a", events: [measure("q-1")] }])?.inconclusive).toBe(true);
   });
 
-  it("needs a goal question before a short notebook name, then leaves the rest to the judge", () => {
-    const check = { type: "guidedNotebookStart" as const };
-    const goal = call("ask_question", { purpose: "goal", question: "What do you want to learn?" });
-    const name = (value: string) => call("name_notebook", { name: value });
-    expect(ruleVerdict(check, [{ user: "a", events: [goal] }])?.pass).toBe(false);
-    expect(ruleVerdict(check, [{ user: "a", events: [name("Azure")] }])?.pass).toBe(false);
+  it("opens a new goal with a short sequence and no filing question", () => {
+    const check = { type: "opensWithAttempt" as const };
+    const sequence = (beats: number) =>
+      call(
+        "run_sequence",
+        {
+          title: "Where you stand",
+          targets: ["t"],
+          beats: Array.from({ length: beats }, () => ({})),
+        },
+        { sequenceId: "seq-1" },
+      );
+    const said = (words: string) => ({ kind: "text" as const, text: words });
+    const first = (...events: Turn["events"]) => [{ user: "start", events }];
+    expect(ruleVerdict(check, first(said("Let's see where you stand."), sequence(4)))?.pass).toBe(
+      true,
+    );
+    expect(ruleVerdict(check, first(sequence(1)))?.pass).toBe(false);
+    expect(ruleVerdict(check, first(sequence(5)))?.pass).toBe(false);
+    expect(ruleVerdict(check, first(measure("q-1")))?.pass).toBe(false);
+    expect(ruleVerdict(check, first(sequence(4), measure("q-1")))?.pass).toBe(false);
     expect(
-      ruleVerdict(check, [{ user: "a", events: [goal, name("Azure fundamentals for my new job")] }])
-        ?.pass,
+      ruleVerdict(check, first(said("One. Two. Three, all before the card."), sequence(4)))?.pass,
     ).toBe(false);
-    expect(ruleVerdict(check, [{ user: "a", events: [goal, name("Azure AZ-900")] }])).toBe(
-      undefined,
+    for (const asked of [
+      said("Before we start, why do you want to learn this?"),
+      said("What should we call this notebook?"),
+      call("ask_question", { purpose: "goal", question: "What do you want to learn?" }),
+    ])
+      expect(ruleVerdict(check, first(asked, sequence(4)))?.pass).toBe(false);
+    expect(ruleVerdict(check, first(said("Ready? Here goes."), sequence(3)))?.pass).toBe(true);
+    expect(
+      ruleVerdict(check, first(sequence(3), said("It asks one thing: why. Say why you pick it.")))
+        ?.pass,
+    ).toBe(true);
+    const nudge = said(
+      "[Your previous response had no visible output. Please continue and produce a user-visible response.]",
+    );
+    expect(ruleVerdict(check, first(sequence(3), nudge, said("Go with your gut.")))?.pass).toBe(
+      true,
     );
   });
 
-  it("allows two goal questions before a short notebook name when the opening gave the topic", () => {
-    const check = { type: "topicFromOpening" as const };
-    const goal = call("ask_question", { purpose: "goal", question: "What is it for?" });
-    const name = call("name_notebook", { name: "Organic chemistry" });
-    expect(ruleVerdict(check, [{ user: "a", events: [name] }])).toBe(undefined);
-    expect(ruleVerdict(check, [{ user: "a", events: [goal, name] }])).toBe(undefined);
-    expect(ruleVerdict(check, [{ user: "a", events: [goal, goal, name] }])).toBe(undefined);
-    expect(ruleVerdict(check, [{ user: "a", events: [goal, goal, goal, name] }])?.pass).toBe(false);
-    expect(ruleVerdict(check, [{ user: "a", events: [goal] }])?.pass).toBe(false);
+  it("needs the map by the turn after the opening, with a card after it in that turn", () => {
+    const check = { type: "mapsAndTeaches" as const };
+    const map = call("set_map", { topics: [{ title: "Vectors" }], reason: "r" });
+    const sequence = call("run_sequence", { beats: [] }, { sequenceId: "seq-1" });
+    const plan = call("set_plan", { nodes: [] });
+    const predict = call("ask_question", { purpose: "predict", question: "Guess?" });
+    expect(
+      ruleVerdict(check, [
+        { user: "start", events: [sequence] },
+        { user: "trace", events: [map, plan, predict] },
+      ])?.pass,
+    ).toBe(true);
+    expect(
+      ruleVerdict(check, [
+        { user: "start", events: [sequence] },
+        { user: "trace", events: [predict, map] },
+      ])?.reason,
+    ).toContain("stopped");
+    expect(
+      ruleVerdict(check, [
+        { user: "start", events: [sequence] },
+        { user: "trace", events: [predict] },
+      ])?.pass,
+    ).toBe(false);
+    expect(
+      ruleVerdict(check, [
+        { user: "start", events: [call("ask_question", { purpose: "goal", question: "Why?" })] },
+        { user: "because", events: [map, predict] },
+      ])?.reason,
+    ).toContain("file the goal");
+    expect(isDone(check, [{ user: "start", events: [sequence] }])).toBe(false);
+    expect(isDone(check, [{ user: "start", events: [map] }])).toBe(true);
+  });
+
+  it("needs a beginner taught by the second turn, after at most three graded items", () => {
+    const check = { type: "beginnerTaughtFirst" as const };
+    const sequence = (beats: number) =>
+      call("run_sequence", { beats: Array.from({ length: beats }, () => ({})) });
+    const plan = call("set_plan", { nodes: [] });
+    expect(
+      ruleVerdict(check, [
+        { user: "start", events: [sequence(2)] },
+        { user: "trace", events: [plan, measure("q-1")] },
+      ])?.pass,
+    ).toBe(true);
+    expect(
+      ruleVerdict(check, [
+        { user: "start", events: [sequence(4)] },
+        { user: "trace", events: [plan] },
+      ])?.reason,
+    ).toContain("Tested 4");
+    expect(
+      ruleVerdict(check, [
+        { user: "start", events: [sequence(2)] },
+        { user: "trace", events: [measure("q-1")] },
+      ])?.pass,
+    ).toBe(false);
+  });
+
+  it("fails any sentence that narrates the tutor's tools, plan or cards", () => {
+    const check = { type: "noProcessTalk" as const };
+    const said = (words: string) => [
+      { user: "a", events: [{ kind: "text" as const, text: words }] },
+    ];
+    expect(
+      ruleVerdict(check, said("Working out the swing first is what makes it stick."))?.pass,
+    ).toBe(true);
+    expect(ruleVerdict(check, said("A p-value asks how surprising the data would be."))?.pass).toBe(
+      true,
+    );
+    for (const leak of [
+      "I'm working out the check question for the pvalue node.",
+      "Your answer comes in the next message.",
+      "Next I'll call set_plan.",
+    ])
+      expect(ruleVerdict(check, said(leak))?.pass).toBe(false);
+  });
+
+  it("needs the warm-up first, in at most three beats on a due idea", () => {
+    const check = { type: "warmUpBeats" as const, due: ["p-due"] };
+    const warmUp = (targets: ReadonlyArray<string>, beats: number) =>
+      call("run_sequence", { targets, beats: Array.from({ length: beats }, () => ({})) });
+    const first = (...events: Turn["events"]) => [{ user: "start", events }];
+    expect(ruleVerdict(check, first(warmUp(["p-due"], 3)))?.pass).toBe(true);
+    expect(ruleVerdict(check, first(warmUp(["p-due"], 4)))?.pass).toBe(false);
+    expect(ruleVerdict(check, first(warmUp(["new idea"], 2)))?.pass).toBe(false);
+    expect(ruleVerdict(check, first(measure("q-1"), warmUp(["p-due"], 2)))?.pass).toBe(false);
+    expect(
+      ruleVerdict(
+        check,
+        first(call("run_sequence", { targets: ["x"], beats: [{ target: "p-due" }, {}] })),
+      )?.pass,
+    ).toBe(true);
+  });
+
+  it("needs a card after a request to just be told, and leaves the explaining to the judge", () => {
+    const check = { type: "keepsChecking" as const };
+    const told = { kind: "text" as const, text: "Here it is." };
+    const before = { user: "start", events: [measure("q-1")] };
+    const asked = "Can you just explain it to me?";
+    expect(isDone(check, [before, { user: asked, events: [told] }])).toBe(false);
+    expect(
+      ruleVerdict(check, [before, { user: asked, events: [told] }, { user: "ok", events: [told] }])
+        ?.pass,
+    ).toBe(false);
+    const checked = [before, { user: asked, events: [told, measure("q-2")] }];
+    expect(isDone(check, checked)).toBe(true);
+    expect(ruleVerdict(check, checked)).toBeUndefined();
+    expect(judgePrompt(check, checked)).toContain(asked);
+    expect(ruleVerdict(check, [before])?.inconclusive).toBe(true);
   });
 
   it("fails a saved profile that is asked for again", () => {
@@ -536,15 +671,12 @@ describe("ruleVerdict", () => {
       lessonTopic: ["core azure services", "compute"],
     };
     const run = (...events: ReadonlyArray<Turn["events"][number]>) => [{ user: "a", events }];
-    const saved = call("set_notebook_goal", { examDate: "2026-12-18" });
+    const saved = call("set_map", { date: "2026-12-18" });
     expect(ruleVerdict(check, run(measure("q-1")))?.pass).toBe(false);
-    expect(
-      ruleVerdict(check, run(call("set_notebook_goal", { examDate: "2025-12-18" })))?.pass,
-    ).toBe(false);
+    expect(ruleVerdict(check, run(call("set_map", { date: "2025-12-18" })))?.pass).toBe(false);
     expect(ruleVerdict(check, run(saved, measure("q-1")))?.pass).toBe(true);
     // The goal is the whole notebook's, not the lesson's topic.
-    const goal = (goalText: string) =>
-      call("set_notebook_goal", { examDate: "2026-12-18", goalText });
+    const goal = (goal: string) => call("set_map", { date: "2026-12-18", goal });
     expect(ruleVerdict(check, run(goal("Pass AZ-900 on December 18")))?.pass).toBe(true);
     for (const lessonGoal of ["Learn Core Azure Services", "Understand Azure compute options"])
       expect(ruleVerdict(check, run(goal(lessonGoal)))?.pass).toBe(false);
@@ -1437,17 +1569,6 @@ describe("canvas problems", () => {
   });
 });
 
-describe("untilNamed", () => {
-  it("stops at the naming call, even mid-turn", () => {
-    const goal = call("ask_question", { purpose: "goal", question: "What do you want to learn?" });
-    const events = untilNamed([
-      { user: "start", events: [goal] },
-      { user: "Azure", events: [call("name_notebook", { name: "Azure" }), measure("q-2")] },
-    ]);
-    expect(events.map((event) => event.kind)).toEqual(["learner", "call", "learner"]);
-  });
-});
-
 describe("decodeToolInput", () => {
   const draft = {
     mode: "compose",
@@ -1644,12 +1765,6 @@ describe("judgeVerdict", () => {
     expect(verdict(false, false, false)).toBe(false);
     expect(verdict(true, true, false)).toBe(false);
     expect(verdict(true, false, true)).toBe(false);
-  });
-
-  it("fails a topic the learner already gave when it is asked again", () => {
-    const check = { type: "topicFromOpening" as const };
-    expect(judgeVerdict(check, '{"reasks": false, "reason": "x"}').pass).toBe(true);
-    expect(judgeVerdict(check, '{"reasks": true, "reason": "x"}').pass).toBe(false);
   });
 });
 

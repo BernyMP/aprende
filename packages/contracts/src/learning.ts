@@ -11,20 +11,27 @@ export const LEARNING_TOOL_NAMES = [
   "pose_problem",
   "conclude_problem",
   "run_sequence",
-  "publish_field_guide",
   "finish_measuring",
   "set_plan",
+  "set_map",
   "graph_search",
   "graph_record",
   "review_due",
   "set_profile",
   "get_outline",
+] as const;
+
+/** Tools earlier tutors called. Sessions that called them still render their cards. */
+export const RETIRED_LEARNING_TOOL_NAMES = [
+  "publish_field_guide",
   "propose_outline",
   "mark_topic_learned",
   "name_notebook",
   "set_notebook_goal",
 ] as const;
-export type LearningToolName = (typeof LEARNING_TOOL_NAMES)[number];
+export type LearningToolName =
+  | (typeof LEARNING_TOOL_NAMES)[number]
+  | (typeof RETIRED_LEARNING_TOOL_NAMES)[number];
 
 /** The MCP tools a tutor session can see; the CLI and outside agents see the rest too. */
 export const TUTOR_MCP_TOOL_NAMES: ReadonlyArray<string> = [
@@ -533,14 +540,16 @@ export function predictedPlanNodes(questions: ReadonlyArray<MasteryQuestion>): R
 }
 
 /**
- * Each plan node's mastery from its checks and problems, in the order they were answered. Only
- * a graded pass clears a graded failure; nodes with nothing answered are absent, so `ahead`.
+ * Each plan node's mastery from its checks and problems, in the order they were answered. One
+ * right choice right after the teaching could be recognition, so a node is verified by a solved
+ * problem or a second graded pass with no failure between; a graded failure starts the count
+ * over. Nodes with nothing answered are absent, so `ahead`.
  */
 export function planNodeMastery(
   questions: ReadonlyArray<MasteryQuestion>,
   problems: ReadonlyArray<MasteryProblem>,
 ): ReadonlyMap<string, LearningPlanNodeMastery> {
-  type Result = "pass" | "fail" | "recall" | "recallUnknown";
+  type Result = "solved" | "pass" | "fail" | "recall" | "recallUnknown";
   const results = new Map<string, Array<{ readonly at: string; readonly result: Result }>>();
   const add = (nodeId: string, at: string, result: Result) =>
     results.set(nodeId, [...(results.get(nodeId) ?? []), { at, result }]);
@@ -560,7 +569,7 @@ export function planNodeMastery(
   for (const problem of problems) {
     const { conclusion, planNodeId } = problem;
     if (planNodeId === null || problem.status !== "concluded" || conclusion === null) continue;
-    add(planNodeId, conclusion.concludedAt, conclusion.outcome === "solved" ? "pass" : "fail");
+    add(planNodeId, conclusion.concludedAt, conclusion.outcome === "solved" ? "solved" : "fail");
   }
 
   const mastery = new Map<string, LearningPlanNodeMastery>();
@@ -568,14 +577,17 @@ export function planNodeMastery(
   for (const [nodeId, events] of results) {
     let state: LearningPlanNodeMastery = "ahead";
     let gradedFailed = false;
+    let passes = 0;
     // A stable sort, so results answered at the same moment keep their order.
     for (const { result } of events.toSorted((a, b) => a.at.localeCompare(b.at))) {
-      if (result === "pass") {
-        state = "verified";
+      if (result === "solved" || result === "pass") {
+        passes = result === "solved" ? 2 : passes + 1;
+        state = passes >= 2 ? "verified" : "answered";
         gradedFailed = false;
       } else if (result === "fail") {
         state = "shaky";
         gradedFailed = true;
+        passes = 0;
       } else if (result === "recallUnknown") state = "shaky";
       else if (!gradedFailed && state !== "verified") state = "answered";
     }
@@ -670,6 +682,29 @@ export const LearningOutlineProposal = Schema.Struct({
   createdAt: IsoDateTime,
 });
 export type LearningOutlineProposal = typeof LearningOutlineProposal.Type;
+
+/**
+ * The tutor's latest change to a notebook's map. It applied at once; until anything else changes
+ * the outline, the learner can undo it, which restores the outline from before it.
+ */
+export const LearningMapChange = Schema.Struct({
+  projectId: ProjectId,
+  /** The session that made it. */
+  threadId: Schema.NullOr(ThreadId),
+  /** One sentence the learner reads: what changed and why. */
+  reason: Schema.String,
+  /** The notebook had no topics before it. */
+  first: Schema.Boolean,
+  changedAt: IsoDateTime,
+});
+export type LearningMapChange = typeof LearningMapChange.Type;
+
+/** `changedAt` names the change the learner saw, so a newer one is never undone in its place. */
+export const LearningUndoMapChangeInput = Schema.Struct({
+  projectId: ProjectId,
+  changedAt: IsoDateTime,
+});
+export type LearningUndoMapChangeInput = typeof LearningUndoMapChangeInput.Type;
 
 /** A lesson's link to the outline topic it teaches. */
 export const LearningLessonTopic = Schema.Struct({
@@ -914,10 +949,6 @@ export type LearningSubmitSequenceInput = typeof LearningSubmitSequenceInput.Typ
 export const LearningSequenceResult = Schema.Struct({ sequence: LearningSequenceView });
 export type LearningSequenceResult = typeof LearningSequenceResult.Type;
 
-/** Caps on a topic's Living Field Guide. */
-export const LEARNING_MAX_GUIDE_INVARIANTS = 5;
-export const LEARNING_MAX_GUIDE_TRAPS = 5;
-
 export const LearningFieldGuideTrap = Schema.Struct({
   mistake: BoundedText,
   fix: BoundedText,
@@ -953,6 +984,8 @@ export const LearningNotebook = Schema.Struct({
   topicReviews: Schema.Array(LearningTopicReview),
   /** Distilled Living Field Guides published for this notebook's topics. */
   fieldGuides: Schema.optional(Schema.Array(LearningFieldGuide)),
+  /** The tutor's latest map change while it can still be undone. */
+  mapChange: Schema.optional(Schema.NullOr(LearningMapChange)),
 });
 export type LearningNotebook = typeof LearningNotebook.Type;
 
@@ -1044,6 +1077,8 @@ export const LearningThreadState = Schema.Struct({
   sequences: Schema.optional(Schema.Array(LearningSequenceView)),
   /** The distilled Field Guide published for this lesson, when any. */
   fieldGuide: Schema.optional(Schema.NullOr(LearningFieldGuide)),
+  /** The notebook's undoable map change, when this session made it. */
+  mapChange: Schema.optional(Schema.NullOr(LearningMapChange)),
 });
 export type LearningThreadState = typeof LearningThreadState.Type;
 
@@ -1476,6 +1511,10 @@ const SESSION_START_HEADER = "[Session start]";
 
 /** The app's opening message for a session, sent for the learner when they start a lesson. */
 export const learningSessionStartMessage = (text: string) => `${SESSION_START_HEADER}\n${text}`;
+
+/** Whether a message is a session's opening, which the server adds its briefing to. */
+export const isLearningSessionStartMessage = (text: string): boolean =>
+  text.startsWith(`${SESSION_START_HEADER}\n`);
 
 /** Whether a user message exists only for the tutor: an opening, an answer, work or a sequence trace. */
 export const isTutorOnlyLearningMessage = (text: string): boolean =>

@@ -49,6 +49,7 @@ import {
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as SessionOpening from "../learning/SessionOpening.ts";
 import { forgetRemovedThreadWorktree } from "../workspace/threadWorktree.ts";
 import {
   isRestartNoteContinuation,
@@ -123,6 +124,7 @@ export const layer: Layer.Layer<
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const fileSystem = yield* FileSystem.FileSystem;
+    const sessionOpening = yield* Effect.serviceOption(SessionOpening.SessionOpening);
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -642,10 +644,13 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const userText = projectComposerContextForProvider({
+      const composedText = projectComposerContextForProvider({
         text: message.text,
         records: message.context?.records ?? [],
       });
+      const userText = Option.isSome(sessionOpening)
+        ? yield* sessionOpening.value.prepare(projection.thread.id, composedText)
+        : composedText;
       // Codex and Claude parse /goal from the prompt, so it goes verbatim and history waits a turn.
       const goalDriver = session.driver === "codex" || session.driver === "claudeAgent";
       const goalCommand = goalDriver && parseGoalCommand(message) !== null;

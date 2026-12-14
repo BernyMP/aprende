@@ -10,6 +10,7 @@ import {
 
 import {
   applyOutlineOps,
+  draftMapTopics,
   answerProblem,
   checkProgram,
   conclusionProblem,
@@ -27,6 +28,7 @@ import {
   problemDraftProblem,
   questionDraftProblem,
   LESSON_STATE_MAX_BYTES,
+  sequencePaceLine,
   sessionModeRefusedTools,
   sessionToolProblem,
   shuffleMatch,
@@ -1191,18 +1193,9 @@ describe("session modes", () => {
     "review_due",
     "set_profile",
     "get_outline",
-    "propose_outline",
-    "mark_topic_learned",
-    "name_notebook",
-    "set_notebook_goal",
+    "set_map",
   ];
-  const lessonOnly = [
-    "finish_measuring",
-    "set_plan",
-    "propose_outline",
-    "mark_topic_learned",
-    "name_notebook",
-  ];
+  const lessonOnly = ["finish_measuring", "set_plan", "set_map"];
 
   it("lets a lesson use every learn tool", () => {
     for (const tool of learnTools) expect(sessionToolProblem("lesson", tool)).toBeUndefined();
@@ -1229,8 +1222,8 @@ describe("session modes", () => {
     expect(sessionToolProblem("drill", "set_plan")).toBe(
       "This session is a rapid drill on ideas the learner already holds: it has no assessment or plan, and does not change the notebook's name, outline or learned topics, so set_plan is not available. Keep drilling with check questions and problems.",
     );
-    expect(sessionToolProblem("teachback", "name_notebook")).toBe(
-      "This session is a teach-back, where the learner explains ideas they already hold: it has no assessment or plan, and does not change the notebook's name, outline or learned topics, so name_notebook is not available. Keep asking them to explain, and check what they say.",
+    expect(sessionToolProblem("teachback", "set_map")).toBe(
+      "This session is a teach-back, where the learner explains ideas they already hold: it has no assessment or plan, and does not change the notebook's name, outline or learned topics, so set_map is not available. Keep asking them to explain, and check what they say.",
     );
   });
 });
@@ -1369,7 +1362,7 @@ describe("formatLessonState", () => {
       [
         "[Lesson state]",
         "The conversation before this point was compacted. This is where this session stands, from the app's record.",
-        "Mode: drill. This mode refuses finish_measuring, set_plan, propose_outline, mark_topic_learned, name_notebook.",
+        "Mode: drill. This mode refuses finish_measuring, set_plan, set_map.",
       ].join("\n"),
     );
   });
@@ -1668,5 +1661,72 @@ describe("lab, faded, and critique problem validation", () => {
         },
       ),
     ).toContain("Explain why");
+  });
+});
+
+describe("sequencePaceLine", () => {
+  const beat = (passed: boolean, attempts = 1, skipped?: true) => ({
+    beatIndex: 0,
+    passed,
+    attempts,
+    durationMs: 1_000,
+    ...(skipped ? { skipped } : {}),
+  });
+  const clean = beat(true);
+  const missed = beat(false, 2);
+  const retried = beat(true, 2);
+
+  it.each([
+    ["too few tried beats to say", [clean, clean, beat(false, 0, true)], undefined],
+    ["a clean streak", [missed, clean, clean, clean], "3 clean in a row: take a bigger step."],
+    [
+      "two misses in a row",
+      [clean, clean, retried, missed],
+      "2 missed in a row: take smaller steps",
+    ],
+    ["a rate below the aim", [clean, missed, clean, missed, clean], "Below the aim"],
+  ])("%s", (_, results, advice) => {
+    const line = sequencePaceLine(results);
+    if (advice === undefined) expect(line).toBeUndefined();
+    else expect(line).toContain(advice);
+  });
+
+  it("counts only the last ten first tries", () => {
+    const line = sequencePaceLine([...Array(5).fill(missed), ...Array(10).fill(clean)]);
+    expect(line).toContain("10 of the last 10 beats right on the first try");
+  });
+});
+
+describe("draftMapTopics", () => {
+  const current = [
+    { id: "t-1", title: "Vectors", summary: "Their own note", status: "learned" as const },
+  ];
+  let next = 0;
+  const newId = () => `t-new-${++next}`;
+
+  it("keeps a kept topic's id, status and summary, and gives a new one a fresh id", () => {
+    expect(
+      draftMapTopics(current, [{ id: "t-1", title: " Vectors " }, { title: "Bases" }], newId),
+    ).toEqual({
+      topics: [
+        { id: "t-1", title: "Vectors", summary: "Their own note", status: "learned" },
+        { id: "t-new-1", title: "Bases", status: "todo" },
+      ],
+    });
+  });
+
+  it.each([
+    [[], "at least one topic"],
+    [[{ title: "   " }], "needs a title"],
+    [
+      [
+        { id: "t-1", title: "A" },
+        { id: "t-1", title: "B" },
+      ],
+      "appears twice",
+    ],
+  ])("refuses %j", (drafts, problem) => {
+    const drafted = draftMapTopics(current, drafts, newId);
+    expect("problem" in drafted && drafted.problem).toContain(problem);
   });
 });

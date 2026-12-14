@@ -139,8 +139,79 @@ together its main ideas and the mistakes you worked through.
 
 ## Ideas
 
-Search for an idea by name or by a phrase you remember. Open the result to see its explanation,
-the ideas it builds on and the sessions where you learned it. Press `mod+alt+k` to browse ideas. Select a goal to see only the ideas taught there.
+**Ask a quick question** starts a session outside any notebook. Its empty page lists five
+questions to try, each a different way to use the tutor: finding where your understanding breaks,
+planning a path to a goal, studying from your own notes, being quizzed, and reviewing. Picking one
+puts a fuller request in the message box for you to edit and send. The questions you are still
+using are listed under **Quick questions** on the Notebooks page. A question leaves the list a day
+after you last used it, or when you choose **Done**; search still finds it, and sending it a
+message brings it back. A question you bring back yourself, with undo or **Show on the home page**
+in its menu, stays until you use it again. A question also stays listed while the tutor waits
+for your answer.
+
+A new notebook opens a session right away, with what you typed as its goal. The tutor does not
+interview you about it: it opens with a few quick questions that find where you stand, answering
+"I don't know" is fine, then draws the notebook's map of topics and starts teaching the first one in
+the same session. You can rename the notebook in its settings. To bring in a session from outside any notebook, use
+**Move to notebook** in its menu.
+
+Open one notebook by clicking its name, the notebook name above a session, **Open notebook** in the
+command palette, or `mod+alt+o` (customize `notebook.open`).
+
+- Click a topic to study it: a topic you have not started begins a lesson, one you are learning
+  returns to its lesson, and a learned one reopens its lesson. **Start** or **Continue** at the
+  top picks the next topic: the one you are learning, or else the first one not started. To begin
+  a topic again, choose **Start a new lesson** in its **…** menu.
+- The outline is yours. Add, rename, reorder or remove topics as you go. Removing a topic keeps its
+  lessons.
+- **All lessons**, below the outline, lists every lesson in the notebook. To file a lesson under
+  another topic, or under none, use the topic button next to it there.
+- **I already know this** marks a topic known. The tutor still checks it when a lesson builds on
+  it, so marking it does not skip what you need.
+- Under the topic, a word says how its ideas stand for review: **Review due**, **Fading**, **Not
+  reviewed yet** or **Fresh**. The bar at the top counts the topics with a review due.
+- **Set a goal or exam date** gives the notebook its own goal; tell the tutor your exam date and it
+  saves it here too. A goal set here replaces the one in your profile for this notebook. From three
+  weeks before the exam through exam day, reviews of this notebook's ideas come sooner, to keep
+  them sharp for it. After the exam, review returns to its usual pace, and the bar offers to clear
+  or update the date.
+- At the start of each lesson the tutor reads a short summary of what earlier lessons in the
+  notebook recorded, such as ideas that are fading, so it can warm them up first. It still checks
+  what you know before teaching.
+- A topic is marked learned once every step on its lesson's path is checked, and the lesson moves
+  on to the next topic.
+- When the tutor changes the map, such as adding a missing topic, the change applies at once.
+  **Undo** puts back the map from before its latest change, until you or the tutor edit it again.
+
+Sessions started outside a notebook have no outline.
+
+## Knowledge
+
+**Knowledge** shows everything your sessions have recorded, in either **List** or **Atlas** view.
+Open it from the Notebooks page or the command palette, or press `mod+alt+k` (customize
+`knowledge.open` in [**Settings → Keybindings**](#developer-options)). Each idea shows what it
+follows from and the sessions that taught it; open a session to reread how it was taught. Search, or
+pick a subject, to narrow the view.
+
+In **Atlas** view, your ideas appear as a pan-and-zoomable dependency map colored by memory health.
+Click any idea to illuminate the foundations it builds on and the ideas that depend on it, inspect
+its review state, or start practice on that idea alone or together with its foundations.
+
+To practice, select the ideas you want and choose **Practice**. aprende starts a session in the
+subject that taught them most recently, or another subject you pick, and the tutor starts posing
+problems on exactly those ideas.
+
+### Fixing your ideas
+
+Open an idea's **…** menu to **Edit** its name and wording or **Delete** it. Sessions often record
+the same idea twice: select both and choose **Merge**, then pick the one to keep. The others become
+part of it, with their sessions and reviews, and it shows what it **Includes**; **Unmerge** splits
+one back out. A merge never pushes back a review: the kept idea comes due no later than the
+earliest of those you have reviewed, and a copy you never reviewed changes nothing.
+
+**Undo** in the message that follows an edit, delete or merge reverses it. Deleted ideas leave the tutor's
+view and your reviews, and wait under **Deleted**, where **Restore** brings one back with its
+review schedule.
 
 ## Review
 
@@ -152,8 +223,20 @@ A missed idea comes back sooner.
 
 ## About you
 
-With [developer options](#developer-options) on, **Settings → Tutor → About you** lets you
-adjust preferences including language, examples and how often you study.
+**Settings → Tutor → About you** holds a few choices the tutor follows:
+
+- **What you're after:** deep understanding, preparing for an exam, a skill to use, or the gist.
+- **How often you study:** sets how soon ideas come back for review.
+- **Teach in** and **Examples from:** the language to teach in, and things you care about for
+  examples.
+- **Diagrams** and **Explanations:** how often you want a diagram, and how long explanations run.
+
+While either of the first two is not set, the tutor asks for it on a card after your first checked
+step and saves your answer. In a notebook, what you're after is saved on that notebook's goal, so
+other subjects keep theirs. The tutor only fills choices you left unset; it never changes one you
+made here. These change how the tutor teaches, never
+whether you do the work: it still asks you to predict and check, and it gives hints, not answers,
+on problems you are working.
 
 ## Choosing your tutor
 
