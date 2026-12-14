@@ -89,6 +89,17 @@ it("runs all five beat types at 0ms locally and submits the full trace", async (
 
   // Beat 1: choice via keyboard shortcut "2" (index 1 = Microtasks)
   await expect.element(screen.getByText("Question 1 of 5")).toBeVisible();
+  // A side question typed into the empty composer never picks, since a pick here is final.
+  const composer = document.createElement("div");
+  composer.dataset.testid = "composer-editor";
+  composer.contentEditable = "true";
+  document.body.append(composer);
+  using _composer = { [Symbol.dispose]: () => composer.remove() };
+  composer.focus();
+  await userEvent.keyboard("2x");
+  expect(composer.textContent).toBe("2x");
+  expect(screen.container.textContent).not.toContain("Microtasks always drain completely");
+  composer.blur();
   await userEvent.keyboard("2");
   await expect
     .element(screen.getByText("Microtasks always drain completely before the next macrotask."))

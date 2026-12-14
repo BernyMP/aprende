@@ -287,10 +287,10 @@ it("answers with a sketch alone, with words, or with words alone when nothing is
   );
   setSketchSubmitting(canvasFile, false);
 
-  // "I don't know" goes alone, whatever is drawn.
+  // "I don't know yet" goes alone, whatever is drawn.
   await using dunno = await render(card({ ...question, id: "q-dunno" }));
   noteSketchDrawn(sketchOf("q-dunno"), true);
-  await userEvent.click(dunno.getByRole("button", { name: "I don't know" }));
+  await userEvent.click(dunno.getByRole("button", { name: "I don't know yet" }));
   await vi.waitFor(() =>
     expect(command).toHaveBeenLastCalledWith({
       environmentId,
@@ -434,7 +434,7 @@ it("picks a choice with its letter or number and answers with Enter", async () =
   };
   await using screen = await render(card(choice));
   const options = screen.getByRole("radio");
-  // From the empty composer a digit picks; a letter starts a side question.
+  // The empty composer keeps every key: a side question may start with a letter or a number.
   const composer = document.createElement("div");
   composer.dataset.testid = "composer-editor";
   composer.contentEditable = "true";
@@ -443,8 +443,12 @@ it("picks a choice with its letter or number and answers with Enter", async () =
   composer.focus();
   await userEvent.keyboard("a");
   expect(composer.textContent).toBe("a");
-  await expect.element(options.nth(0)).toHaveAttribute("aria-checked", "false");
   composer.textContent = "";
+  await userEvent.keyboard("3");
+  expect(composer.textContent).toBe("3");
+  await expect.element(options.nth(2)).toHaveAttribute("aria-checked", "false");
+  composer.textContent = "";
+  composer.blur();
   await userEvent.keyboard("3");
   await expect.element(options.nth(2)).toHaveAttribute("aria-checked", "true");
   await expect.element(options.nth(2)).toHaveFocus();
