@@ -91,7 +91,7 @@ export function Home(props: {
 
   const sessionsOf = (project: EnvironmentProject) =>
     props.sessionsByGoal.get(goalKey(project)) ?? NO_SESSIONS;
-  const goals = goalsByRecency(props.goals, sessionsOf);
+  const goals = goalsByRecency(props.goals, sessionsOf, (project) => project.createdAt);
   const hasGoals = goals.length > 0;
 
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- remembers in browser storage which screen to paint first on the next launch

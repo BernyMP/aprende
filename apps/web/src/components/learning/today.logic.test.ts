@@ -43,17 +43,29 @@ describe("goalsByRecency", () => {
       ],
       // A folder the app made by itself: a session nobody has typed in.
       untouched: [session("u", null)],
+      // Made on purpose with nothing to list yet: they count from when they were made.
       sideChatOnly: [
         session("s", "2026-12-11T09:00:00.000Z", {
           lineage: { relationshipToParent: null, sideChat: true },
         }),
       ],
-      empty: [],
+      opened: [],
+      allArchived: [
+        session("a", "2026-12-12T09:00:00.000Z", { archivedAt: "2026-12-12T10:00:00.000Z" }),
+      ],
     };
-    expect(goalsByRecency(Object.keys(sessions), (goal) => sessions[goal] ?? [])).toEqual([
-      "recent",
-      "older",
-    ]);
+    const madeAt: Record<string, string> = {
+      sideChatOnly: "2026-12-01T09:00:00.000Z",
+      opened: "2026-12-04T09:00:00.000Z",
+      allArchived: "2026-11-01T09:00:00.000Z",
+    };
+    expect(
+      goalsByRecency(
+        Object.keys(sessions),
+        (goal) => sessions[goal] ?? [],
+        (goal) => madeAt[goal] ?? "2026-01-01T00:00:00.000Z",
+      ),
+    ).toEqual(["recent", "opened", "older", "sideChatOnly", "allArchived"]);
   });
 });
 
@@ -155,7 +167,13 @@ describe("goalOnToday", () => {
     ],
     ["a start whose tutor could not run", false, [failed("provider_unavailable")], false],
     ["a start waiting on usage to come back", false, [failed("usage_limit")], true],
-    ["a folder with no session", false, [], false],
+    ["a goal opened as a folder, nothing begun", false, [], true],
+    [
+      "a goal whose sessions were all archived",
+      false,
+      [session("a", "2026-06-01T09:00:00.000Z", { archivedAt: "2026-06-02T09:00:00.000Z" })],
+      true,
+    ],
   ] as const)("%s", (_name, hasMap, sessions, expected) => {
     expect(goalOnToday({ hasMap, sessions }, now)).toBe(expected);
   });

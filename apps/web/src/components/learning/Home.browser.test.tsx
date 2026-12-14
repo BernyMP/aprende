@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
   startSession: vi.fn(),
   startLesson: vi.fn(),
   waitForProject: vi.fn(),
+  projects: [] as ReadonlyArray<unknown>,
 }));
 
 vi.mock(import("../../state/environments"), async (original) => ({
@@ -63,6 +64,8 @@ vi.mock(import("../../state/session"), async (original) => ({
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   waitForProject: state.waitForProject as never,
+  readProjects: (() => state.projects) as never,
+  readThreadShells: (() => []) as never,
 }));
 vi.mock(import("./useStartSession"), () => ({ useStartSession: () => state.startSession }));
 vi.mock(import("./useStartLesson"), () => ({ useStartLesson: () => state.startLesson }));
@@ -140,6 +143,7 @@ function setup({ providers = READY }: { providers?: ReadonlyArray<unknown> } = {
   state.startSession.mockReset().mockResolvedValue(true);
   state.startLesson.mockReset().mockResolvedValue(true);
   state.waitForProject.mockReset();
+  state.projects = [];
 }
 
 interface HomeProps {
@@ -256,6 +260,14 @@ it("starts a goal from one line and Enter, showing its session before the server
       text: "I want to learn how transformers pay attention",
     }),
   );
+
+  // A start that failed left its goal with no session: the same words pick it up, not a new one.
+  state.projects = [project];
+  await userEvent.fill(startInput(), "I want to learn how transformers pay attention");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(state.startSession).toHaveBeenCalledTimes(2));
+  expect(state.startSession).toHaveBeenLastCalledWith(project, expect.anything());
+  expect(state.createNew).toHaveBeenCalledOnce();
 });
 
 it("puts the next thing on the goal studied last under Continue and Enter", async () => {
