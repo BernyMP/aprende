@@ -342,12 +342,12 @@ function OpenSequence(props: {
       ref={attachRoot}
       data-waiting-card={props.threadRef.threadId}
       className={cn(SHEET_CLASS, "flex flex-col gap-4 px-5 py-4 text-sm sm:px-6 sm:py-5")}
-      aria-label={`Sequence: ${sequence.title}`}
+      aria-label={`Practice: ${sequence.title}`}
     >
       <header className="flex flex-col gap-2.5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <Kicker>
-            Sequence · Beat {currentIndex + 1} of {totalBeats}
+            Question {currentIndex + 1} of {totalBeats}
           </Kicker>
           {beat.target !== undefined ? (
             <span className="text-muted-foreground text-xs">{beat.target}</span>
@@ -358,7 +358,7 @@ function OpenSequence(props: {
         </h3>
         <SequenceProgressBar
           segments={segments}
-          label={`Progress: beat ${currentIndex + 1} of ${totalBeats}`}
+          label={`Progress: question ${currentIndex + 1} of ${totalBeats}`}
         />
       </header>
 
@@ -879,7 +879,7 @@ function SettledSequence(props: {
     sequence.status === "completed"
       ? `${passedCount} of ${totalBeats} right`
       : sequence.status === "paused"
-        ? `Paused at beat ${(sequence.pausedAtBeat ?? 0) + 1} of ${totalBeats}`
+        ? `Paused at question ${(sequence.pausedAtBeat ?? 0) + 1} of ${totalBeats}`
         : "Replaced before you finished it.";
 
   return (
@@ -889,11 +889,11 @@ function SettledSequence(props: {
         "flex flex-col gap-3.5 px-5 py-4 text-sm sm:px-6 sm:py-5",
         sequence.status === "skipped" && "opacity-60",
       )}
-      aria-label={`Sequence: ${sequence.title}`}
+      aria-label={`Practice: ${sequence.title}`}
     >
       <header className="flex flex-col gap-2">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <Kicker>Sequence</Kicker>
+          <Kicker>Practice</Kicker>
           <span className="font-medium text-foreground text-xs tabular-nums">{summaryLine}</span>
         </div>
         <h3 className="type-display text-balance text-display-sm text-foreground">

@@ -548,7 +548,7 @@ it("gives sequence shortcuts only to the visible step and keeps its place across
   await userEvent.click(history);
   await userEvent.keyboard("1");
   await userEvent.click(screen.getByRole("button", { name: "Current step" }));
-  expect(screen.container.querySelectorAll("[aria-label^='Sequence:']")).toHaveLength(1);
+  expect(screen.container.querySelectorAll("[aria-label^='Practice:']")).toHaveLength(1);
   // A dialog over the step keeps its keys.
   const dialog = document.createElement("div");
   dialog.setAttribute("role", "dialog");
@@ -573,7 +573,7 @@ it("gives sequence shortcuts only to the visible step and keeps its place across
     .toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Current step" }));
   await expect.element(screen.getByText("Can two parallel vectors span a plane?")).toBeVisible();
-  await expect.element(screen.getByText(/Beat 2 of 2/)).toBeVisible();
+  await expect.element(screen.getByText(/Question 2 of 2/)).toBeVisible();
 });
 
 it("VoiceThinkButton hides when unsupported, streams interim caption, and aborts on unmount", async () => {

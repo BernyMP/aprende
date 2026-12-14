@@ -2105,7 +2105,9 @@ export function deriveMessagesTimelineRows(input: {
   if (input.isWorking && !hasWorkingRow && activeTurnHeaderIndex === timelineEntries.length) {
     appendWorkingRow();
   }
+  // The learner's view keeps the working row alone; Thinking is part of the work log.
   if (
+    showWorkLog &&
     input.isWorking &&
     input.latestRun?.turnEnded !== true &&
     !hasActiveCompaction &&
