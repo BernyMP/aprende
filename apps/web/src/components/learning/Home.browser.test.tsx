@@ -70,9 +70,9 @@ vi.mock(import("./useNotebook"), () => ({
 vi.mock(import("./useStudyToday"), () => ({ useStudyToday: (() => state.study) as never }));
 vi.mock(import("./HomeChrome"), () => ({
   HomeHeaderActions: (() => null) as never,
-  HomeStatusBar: () => null,
-  HomeQuickQuestions: () => null,
-  TutorStateLabel: () => null,
+  HomeStatusBar: (() => null) as never,
+  HomeQuickQuestions: (() => null) as never,
+  TutorStateLabel: (() => null) as never,
 }));
 vi.mock(import("./InstantSprintDialog"), () => ({
   InstantSprintDialog: (() => null) as never,
