@@ -3471,13 +3471,17 @@ export const layer = Layer.effect(
         );
         const fragileById = fragilePremisesByProposition(chains, freshnessById);
 
+        // A subject, when given, bounds the sprint whether or not ideas were asked for by id.
+        const inSubject = (id: string) =>
+          input.projectId === undefined ||
+          entryById.get(id)?.notebookIds.includes(input.projectId) === true;
         let candidateIds: Array<string>;
         if (input.propositionIds !== undefined && input.propositionIds.length > 0) {
           const requested = [
             ...new Set(
               input.propositionIds
                 .map(lifecycle.canonical)
-                .filter((id) => entryById.has(id) && reviewById.has(id)),
+                .filter((id) => entryById.has(id) && reviewById.has(id) && inSubject(id)),
             ),
           ];
           candidateIds = requested.toSorted((left, right) =>
@@ -3486,13 +3490,10 @@ export const layer = Layer.effect(
         } else {
           candidateIds = reviewEntries
             .map(({ view }) => view)
-            .filter((view) => {
-              if (!view.due) return false;
-              const entry = entryById.get(view.propositionId);
-              if (entry === undefined) return false;
-              if (input.projectId !== undefined) return entry.notebookIds.includes(input.projectId);
-              return true;
-            })
+            .filter(
+              (view) =>
+                view.due && entryById.has(view.propositionId) && inSubject(view.propositionId),
+            )
             .toSorted(byLeastRetained)
             .map((view) => view.propositionId);
         }

@@ -63,13 +63,11 @@ function isEditableTarget(target: EventTarget | null): boolean {
  * self-grading and 1-click tutor handoff for any missed ideas.
  */
 export function InstantSprintDialog(props: InstantSprintDialogProps) {
-  const sessionKey = `${props.environmentId}:${props.projectId ?? ""}:${(props.propositionIds ?? []).join(",")}`;
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogPopup>
         {props.open ? (
           <InstantSprintBody
-            key={sessionKey}
             environmentId={props.environmentId}
             title={props.title}
             project={props.project}
@@ -99,6 +97,17 @@ function InstantSprintBody(props: {
   });
   const startPractice = usePracticeSession();
 
+  // What to review is fixed when the dialog opens. Grading makes ideas leave the caller's due
+  // list, and following that list would rebuild the queue and lose the learner's place.
+  const [request] = useState(() => ({
+    environmentId: props.environmentId,
+    input: {
+      ...(props.projectId !== undefined ? { projectId: props.projectId } : {}),
+      ...(props.propositionIds !== undefined && props.propositionIds.length > 0
+        ? { propositionIds: [...props.propositionIds] }
+        : {}),
+    },
+  }));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sprint, setSprint] = useState<LearningSprint | null>(null);
@@ -109,18 +118,10 @@ function InstantSprintBody(props: {
   const [lastBoostNote, setLastBoostNote] = useState<string | null>(null);
   const [repairing, setRepairing] = useState(false);
 
-  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- loads the latest FIRe sprint on dialog mount
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- asks the server for the review queue once, when the dialog opens
   useEffect(() => {
     let active = true;
-    void buildSprint({
-      environmentId: props.environmentId,
-      input: {
-        ...(props.projectId !== undefined ? { projectId: props.projectId } : {}),
-        ...(props.propositionIds !== undefined && props.propositionIds.length > 0
-          ? { propositionIds: [...props.propositionIds] }
-          : {}),
-      },
-    }).then((result) => {
+    void buildSprint(request).then((result) => {
       if (!active) return;
       setLoading(false);
       if (result._tag === "Success") {
@@ -132,7 +133,8 @@ function InstantSprintBody(props: {
     return () => {
       active = false;
     };
-  }, [buildSprint, props.environmentId, props.projectId, props.propositionIds]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the command can be a new function each render, and the queue is built once per open
+  }, [request]);
 
   const cards = sprint?.cards ?? [];
   const totalCards = cards.length;

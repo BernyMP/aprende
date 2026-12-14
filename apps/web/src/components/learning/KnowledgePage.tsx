@@ -999,7 +999,11 @@ function PracticeBar(props: {
             onOpenChange={setSprintOpen}
             environmentId={props.environmentId}
             project={project}
-            propositionIds={props.selection.map((item) => item.id)}
+            projectId={project?.id}
+            // A sprint named for a subject reviews that subject, not the mixed list behind it.
+            {...(project === undefined
+              ? { propositionIds: props.selection.map((item) => item.id) }
+              : {})}
             title={project !== undefined ? `${project.title} sprint` : "Frontier sprint"}
           />
         </>
