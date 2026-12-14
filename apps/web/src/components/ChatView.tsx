@@ -2591,7 +2591,7 @@ export default function ChatView(props: ChatViewProps) {
   const panelToggleControls = (
     <PanelLayoutControls
       {...panelToggleControlProps}
-      showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+      showThreadPanelControl={settings.developerMode && !inlineRightPanelOwnsTitleBar}
       showRightPanelControl={false}
     />
   );
@@ -2653,7 +2653,9 @@ export default function ChatView(props: ChatViewProps) {
               />
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
-            {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
+            {inlineRightPanelOwnsTitleBar && settings.developerMode
+              ? threadPanelHeaderControl
+              : null}
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
@@ -2784,12 +2786,17 @@ export default function ChatView(props: ChatViewProps) {
                   routeThreadKey={displayedTimelineKey}
                   displayThreadKey={displayedTimelineKey}
                   announceTurnStatus={!isProviderSubagent}
-                  // A fork would promote the side chat.
-                  {...(embedded ? {} : { onForkFromRun: onForkFromRunStable })}
+                  // Rewind and fork are developer tools: a rewind would not rewind the learning
+                  // record, and a fork would promote the side chat.
+                  {...(embedded || !settings.developerMode
+                    ? {}
+                    : { onForkFromRun: onForkFromRunStable })}
                   onOpenThread={onOpenRelatedThreadStable}
                   parentThreadLink={parentThreadLink}
                   workflowOpening={workflowOpening}
-                  supportsConversationRollback={supportsConversationRollback}
+                  supportsConversationRollback={
+                    settings.developerMode && supportsConversationRollback
+                  }
                   threadStartCheckpointReady={threadStartCheckpointReady}
                   availableRevertTurnCounts={availableRevertTurnCounts}
                   onRevertToTurnCount={onRevertTimelineTurnStable}
@@ -3067,7 +3074,7 @@ export default function ChatView(props: ChatViewProps) {
               </div>
             </div>
 
-            {embedded ? null : (
+            {embedded || !settings.developerMode ? null : (
               <>
                 <ThreadDetailsPanel
                   anchor={threadPanelPopoverAnchorRef}

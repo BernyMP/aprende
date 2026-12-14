@@ -68,6 +68,8 @@ import { useStableCallback } from "../../hooks/useStableCallback";
  * and the stash shortcut. Its state lives here so the composer body only wires it up.
  */
 export function useComposerStash(input: {
+  /** Off, Mod+S saves nothing aside; entries already stashed stay reachable. */
+  readonly canStash: boolean;
   readonly environmentId: EnvironmentId;
   readonly composerDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly promptRef: ChatComposerProps["promptRef"];
@@ -673,7 +675,7 @@ export function useComposerStash(input: {
     // even when the composer is in a state that can't stash.
     event.preventDefault();
     event.stopPropagation();
-    if (isCommandPaletteOpen() || isRevertingCheckpoint()) return;
+    if (!input.canStash || isCommandPaletteOpen() || isRevertingCheckpoint()) return;
     if (pendingUserInputs.length > 0) {
       setIsStashMenuOpen((open) => !open);
       return;

@@ -13,7 +13,7 @@ import "~/components/ChatView";
 import "~/index.css";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -150,9 +150,7 @@ it.each(["open", "answered"] as const)(
     await expect.element(page.getByText("What does an edge mean?")).toBeVisible();
     if (status === "answered") {
       await expect.element(composer).toHaveFocus();
-      await expect
-        .element(composer)
-        .toHaveAttribute("aria-placeholder", "What do you want to understand?");
+      await expect.element(composer).toHaveAttribute("aria-placeholder", "Ask anything");
       return;
     }
     await expect.element(page.getByRole("radio", { name: /A must come before B/ })).toHaveFocus();
@@ -266,16 +264,9 @@ const PLAN = {
   updatedAt: "2026-03-17T19:12:28.000Z",
 };
 
-it.each([
-  { opensWith: "no plan", panel: "opens the Lesson panel", opened: "lesson" },
-  { opensWith: "a plan", panel: "leaves the panel shut", opened: undefined },
-])("a plan arriving in a lesson opened with $opensWith $panel", async ({ opensWith, opened }) => {
+it("a plan arriving in a lesson shows its steps on the map rail", async () => {
   await using _viewport = await desktopViewport();
-  const fixture = lessonThread("open", opensWith.replace(" ", "-"));
-  const thread =
-    opensWith === "a plan"
-      ? { ...fixture, learning: { ...fixture.learning!, plan: PLAN } }
-      : fixture;
+  const thread = lessonThread("open", "no-plan");
   using _environment = installFakeEnvironment([thread]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -291,21 +282,10 @@ it.each([
   });
   // The card comes from the learning record, so the record has loaded.
   await expect.element(page.getByText("What does an edge mean?")).toBeVisible();
+  const map = page.getByRole("navigation", { name: "Map" });
+  await expect.element(map).not.toBeInTheDocument();
 
-  const learning = thread.learning!;
-  await pushLearning({
-    ...learning,
-    plan: { ...PLAN, version: 2 },
-    questions: learning.questions.map((question) => ({ ...question, prompt: "And a path?" })),
-  });
-  await expect.element(page.getByText("And a path?")).toBeVisible();
-  await expect
-    .poll(
-      () =>
-        selectActiveRightPanelSurface(
-          useRightPanelStore.getState().byThreadKey,
-          scopeThreadRef(ENVIRONMENT_ID, thread.id),
-        )?.id,
-    )
-    .toBe(opened);
+  await pushLearning({ ...thread.learning!, plan: PLAN, currentNodeId: "edges" });
+  await expect.element(map.getByRole("listitem").filter({ hasText: "Edges" })).toBeVisible();
+  expect(useRightPanelStore.getState().byThreadKey).toEqual({});
 });
