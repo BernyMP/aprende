@@ -915,7 +915,7 @@ it.effect("leaves the topic to do when the answer that checks it cannot reach th
         yield* learning.answer({
           threadId,
           questionId: open.id,
-          selectedOptions: [0],
+          selectedOptions: [open.options.indexOf("A must come before B")],
           dontKnow: false,
         });
         assert.deepEqual((yield* statuses)[0], ["learned", "todo"]);
