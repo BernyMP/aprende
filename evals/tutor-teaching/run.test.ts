@@ -272,7 +272,7 @@ describe("firstGuess", () => {
 });
 
 describe("ruleVerdict", () => {
-  it("needs a recall problem naming a due proposition for a review", () => {
+  it("needs a recall problem or sequence naming a due proposition for a review", () => {
     const check = { type: "reviewTargets" as const, ids: ["p-1"] };
     const posed = (mode: string, targets: Array<string>) => [
       { user: "review", events: [call("pose_problem", { mode, targets })] },
@@ -280,6 +280,11 @@ describe("ruleVerdict", () => {
     expect(ruleVerdict(check, posed("recall", ["p-1"]))?.pass).toBe(true);
     expect(ruleVerdict(check, posed("compose", ["p-1"]))?.pass).toBe(false);
     expect(ruleVerdict(check, posed("recall", ["Bayes"]))?.pass).toBe(false);
+    const beats = (targets: Array<string>) => [
+      { user: "review", events: [call("run_sequence", { targets, beats: [] })] },
+    ];
+    expect(ruleVerdict(check, beats(["p-1"]))?.pass).toBe(true);
+    expect(ruleVerdict(check, beats(["Bayes"]))?.pass).toBe(false);
   });
 
   it("needs an answered predict before each plan node's first check or problem", () => {
@@ -508,8 +513,8 @@ describe("ruleVerdict", () => {
     expect(ruleVerdict(check, first(said("Let's see where you stand."), sequence(4)))?.pass).toBe(
       true,
     );
-    expect(ruleVerdict(check, first(sequence(2)))?.pass).toBe(false);
-    expect(ruleVerdict(check, first(sequence(6)))?.pass).toBe(false);
+    expect(ruleVerdict(check, first(sequence(1)))?.pass).toBe(false);
+    expect(ruleVerdict(check, first(sequence(5)))?.pass).toBe(false);
     expect(ruleVerdict(check, first(measure("q-1")))?.pass).toBe(false);
     expect(ruleVerdict(check, first(sequence(4), measure("q-1")))?.pass).toBe(false);
     expect(
@@ -522,6 +527,12 @@ describe("ruleVerdict", () => {
     ])
       expect(ruleVerdict(check, first(asked, sequence(4)))?.pass).toBe(false);
     expect(ruleVerdict(check, first(said("Ready? Here goes."), sequence(3)))?.pass).toBe(true);
+    const nudge = said(
+      "[Your previous response had no visible output. Please continue and produce a user-visible response.]",
+    );
+    expect(ruleVerdict(check, first(sequence(3), nudge, said("Go with your gut.")))?.pass).toBe(
+      true,
+    );
   });
 
   it("needs the map by the turn after the opening, with a card after it in that turn", () => {
@@ -556,6 +567,50 @@ describe("ruleVerdict", () => {
     ).toContain("file the goal");
     expect(isDone(check, [{ user: "start", events: [sequence] }])).toBe(false);
     expect(isDone(check, [{ user: "start", events: [map] }])).toBe(true);
+  });
+
+  it("needs a beginner taught by the second turn, after at most three graded items", () => {
+    const check = { type: "beginnerTaughtFirst" as const };
+    const sequence = (beats: number) =>
+      call("run_sequence", { beats: Array.from({ length: beats }, () => ({})) });
+    const plan = call("set_plan", { nodes: [] });
+    expect(
+      ruleVerdict(check, [
+        { user: "start", events: [sequence(2)] },
+        { user: "trace", events: [plan, measure("q-1")] },
+      ])?.pass,
+    ).toBe(true);
+    expect(
+      ruleVerdict(check, [
+        { user: "start", events: [sequence(4)] },
+        { user: "trace", events: [plan] },
+      ])?.reason,
+    ).toContain("Tested 4");
+    expect(
+      ruleVerdict(check, [
+        { user: "start", events: [sequence(2)] },
+        { user: "trace", events: [measure("q-1")] },
+      ])?.pass,
+    ).toBe(false);
+  });
+
+  it("fails any sentence that narrates the tutor's tools, plan or cards", () => {
+    const check = { type: "noProcessTalk" as const };
+    const said = (words: string) => [
+      { user: "a", events: [{ kind: "text" as const, text: words }] },
+    ];
+    expect(
+      ruleVerdict(check, said("Working out the swing first is what makes it stick."))?.pass,
+    ).toBe(true);
+    expect(ruleVerdict(check, said("A p-value asks how surprising the data would be."))?.pass).toBe(
+      true,
+    );
+    for (const leak of [
+      "I'm working out the check question for the pvalue node.",
+      "Your answer comes in the next message.",
+      "Next I'll call set_plan.",
+    ])
+      expect(ruleVerdict(check, said(leak))?.pass).toBe(false);
   });
 
   it("needs the warm-up first, in at most three beats on a due idea", () => {

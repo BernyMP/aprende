@@ -15,7 +15,7 @@ export const LEARN_TOOL_MESSAGES = {
   conclude_problem:
     "The learner sees your verdict and the model solution now. After a miss, repair before the next problem.",
   run_sequence:
-    "The learner reads everything you write in this turn, then runs these beats below it. If your words are still unwritten, write them now. If they are written, add one short sentence at most, with nothing about the beats or how to answer. Their trace arrives as their next message.",
+    "The learner reads everything you write in this turn, then runs these beats below it. Write your words for them now, after this call: what they need before the beats, in two short sentences at most, with nothing about the beats or how to answer. Their trace arrives as their next message.",
   finish_measuring: "Recorded and shown to the learner. Plan next with set_plan.",
   finish_measuring_new:
     "Recorded and shown to the learner. Plan next with set_plan: mark worked the nodes they have nothing to attempt with yet, and problem the ones they can attempt from what they hold.",

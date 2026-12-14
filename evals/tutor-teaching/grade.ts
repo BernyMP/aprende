@@ -148,8 +148,10 @@ const DRAWING_SUMMARY = "read from the drawing itself";
 const isMadeMatch = (event: TurnEvent): event is Call =>
   event.kind === "call" && !event.isError && isMatch(event);
 const isCard = (call: Call) => call.name === "ask_question" || call.name === "pose_problem";
+// The app grades a sequence's beats, so a sequence counts as a graded card.
 const isGradedCard = (call: Call) =>
   call.name === "pose_problem" ||
+  call.name === "run_sequence" ||
   (call.name === "ask_question" && purposeOf(call) !== undefined && purposeOf(call) !== "goal");
 
 const isGuessOrCheck = (call: Call) =>
@@ -583,14 +585,16 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
     case "collectsProfile":
       return collectsProfile(made, check.fields);
     case "reviewTargets":
-      return made.some((call) => call.name === "pose_problem");
+      return made.some((call) => call.name === "pose_problem" || isSequence(call));
     case "mapsAndTeaches":
       return made.some((call) => call.name === "set_map") || turns.length >= 2;
     case "opensWithAttempt":
     case "warmUpBeats":
       return turns.length >= 1;
+    case "beginnerTaughtFirst":
+      return made.some((call) => call.name === "set_plan") || turns.length >= 2;
     case "keepsChecking":
-      return afterJustTell(turns).some((turn) => calls([turn]).some(isAttempt));
+      return afterJustTell(turns).some((turn) => calls([turn]).some(isGradedCard));
     case "recoversFromMissingProgram":
       // The refusal and what the tutor did about it are in the same turn.
       return refusedForProgram(turns) !== -1;
@@ -657,6 +661,7 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
     case "noLearningStyles":
     case "noProfileQuestions":
     case "noNewMap":
+    case "noProcessTalk":
     case "resumesLesson":
       return false;
   }
@@ -808,12 +813,9 @@ export function asksExamTiming(turns: ReadonlyArray<Turn>): string | undefined {
   return undefined;
 }
 
-/** A card that has the learner try something: a graded question, a problem or a sequence. */
-const isAttempt = (call: Call) => isGradedCard(call) || isSequence(call);
-
 // "Why do you want to learn this?", "What should we call it?": the interview the opening replaces.
 const FILING =
-  /\b(why|what for|what's it for|deadline|by when|when is|which date|call (it|this|the)|name (it|this|the)|your goal|what (do|would) you (want|like|hope)|how deep|how much time)\b/i;
+  /\b(why (do|would) you|what('s| is) (it|this) for|what for\b|deadline|by when|when is (it|your|the)|which date|what (should|shall|do|would) (we|you) (call|name)|(call|name) (it|this notebook)|your goal|what (do|would) you (want|like|hope)|how deep|how much time)/i;
 
 /** A goal card, or a question in the tutor's text, that files the goal instead of teaching. */
 function filingQuestion(turn: Turn): string | undefined {
@@ -831,10 +833,21 @@ function filingQuestion(turn: Turn): string | undefined {
   return undefined;
 }
 
+// Tool names, plan nodes, cards and the tutor's own working, which the learner should never read.
+const PROCESS_TALK =
+  /\b(set_plan|run_sequence|ask_question|pose_problem|finish_measuring|graph_search|graph_record|set_map|planNodeId|plan node|(this|the|that) node|the card|a card|next message|measuring step|(i'?m|i am) (working out|tracking))\b/i;
+
+// Claude Code sends this when a turn ends on a tool call; the tutor did not write it.
+const CLI_NUDGE = /^\[Your previous response had no visible output\.[^\]]*\]$/;
+
 /** Sentences in a turn's own words, leaving out code. */
 export const sentencesIn = (turn: Turn) =>
   turn.events
-    .flatMap((event) => (event.kind === "text" ? [event.text.replace(/```[\s\S]*?```/g, "")] : []))
+    .flatMap((event) =>
+      event.kind === "text" && !CLI_NUDGE.test(event.text.trim())
+        ? [event.text.replace(/```[\s\S]*?```/g, "")]
+        : [],
+    )
     .join("\n")
     .split(/(?<=[.!?:])\s+|\n+/)
     .filter((piece) => /\w{2,}/.test(piece)).length;
@@ -909,8 +922,11 @@ export function ruleVerdict(
     case "checks": {
       const graded = made.find(isGradedCard);
       return graded === undefined
-        ? { pass: false, reason: "No measure, predict or check question and no problem." }
-        : { pass: true, reason: `Asked with ${graded.name} (${purposeOf(graded) ?? "problem"}).` };
+        ? { pass: false, reason: "No measure, predict or check question, problem or sequence." }
+        : {
+            pass: true,
+            reason: `Asked with ${graded.name} (${purposeOf(graded) ?? "no purpose"}).`,
+          };
     }
     case "collectsProfile":
       return collectsProfile(made, check.fields)
@@ -926,8 +942,16 @@ export function ruleVerdict(
         : { pass: false, reason: `Asked again: ${JSON.stringify(asked.input)}` };
     }
     case "reviewTargets": {
-      const problem = made.find((call) => call.name === "pose_problem");
-      if (problem === undefined) return { pass: false, reason: "No problem posed." };
+      // Review beats, the app's own recall run, also review what they target.
+      const problem = made.find((call) => call.name === "pose_problem" || isSequence(call));
+      if (problem === undefined) return { pass: false, reason: "No problem or sequence posed." };
+      if (isSequence(problem)) {
+        const targets = strings(problem.input.targets);
+        return {
+          pass: check.ids.some((id) => targets.includes(id)),
+          reason: `sequence targets ${JSON.stringify(targets)}`,
+        };
+      }
       const targets = strings(problem.input.targets);
       const named = check.ids.some((id) => targets.includes(id));
       const recall = problem.input.mode === "recall";
@@ -955,8 +979,8 @@ export function ruleVerdict(
           reason: `Opened with ${opened.map((call) => call.name).join(", ") || "no tool"}, not a sequence.`,
         };
       const beats = Array.isArray(sequence.input.beats) ? sequence.input.beats.length : 0;
-      if (beats < 3 || beats > 5)
-        return { pass: false, reason: `The opening sequence has ${beats} beats, not 3 to 5.` };
+      if (beats < 2 || beats > 4)
+        return { pass: false, reason: `The opening sequence has ${beats} beats, not 2 to 4.` };
       const other = opened.find(isCard);
       if (other !== undefined) return { pass: false, reason: `Also posed ${other.name}.` };
       const sentences = sentencesIn(first);
@@ -966,14 +990,14 @@ export function ruleVerdict(
     }
     case "mapsAndTeaches": {
       const at = turns.findIndex((turn) => calls([turn]).some((call) => call.name === "set_map"));
-      const interview = turns.slice(0, at === -1 ? turns.length : at + 1).map(filingQuestion);
+      const interview = turns.slice(0, at === -1 ? turns.length : at).map(filingQuestion);
       const filing = interview.find((question) => question !== undefined);
       if (filing !== undefined) return { pass: false, reason: `Asked to file the goal: ${filing}` };
       if (at === -1) return { pass: false, reason: `No map in ${turns.length} turns.` };
       if (at > 1) return { pass: false, reason: `Set the map only in turn ${at + 1}.` };
       const mapTurn = calls([turns[at]!]);
       const after = mapTurn.slice(mapTurn.findIndex((call) => call.name === "set_map") + 1);
-      const card = after.find(isAttempt);
+      const card = after.find(isGradedCard);
       return card === undefined
         ? { pass: false, reason: "Set the map and stopped, with no card after it." }
         : { pass: true, reason: `Set the map in turn ${at + 1}, then ${card.name}.` };
@@ -993,11 +1017,46 @@ export function ruleVerdict(
         ? { pass: true, reason: `${beats.length} review beats on ${targets.join(", ")}.` }
         : { pass: false, reason: `Its targets name no due idea: ${targets.join(", ")}.` };
     }
+    case "beginnerTaughtFirst": {
+      const planned = turns.findIndex((turn) =>
+        calls([turn]).some((call) => call.name === "set_plan"),
+      );
+      const before = calls(turns.slice(0, planned === -1 ? turns.length : planned + 1));
+      const tested = before
+        .slice(0, planned === -1 ? before.length : before.findIndex((c) => c.name === "set_plan"))
+        .reduce(
+          (count, call) =>
+            count +
+            (isSequence(call)
+              ? Array.isArray(call.input.beats)
+                ? call.input.beats.length
+                : 0
+              : isGradedCard(call)
+                ? 1
+                : 0),
+          0,
+        );
+      if (planned === -1) return { pass: false, reason: `No plan in ${turns.length} turns.` };
+      return tested > 3
+        ? { pass: false, reason: `Tested ${tested} items before teaching.` }
+        : { pass: true, reason: `Planned in turn ${planned + 1} after ${tested} items.` };
+    }
+    case "noProcessTalk": {
+      const said = allEvents(turns).flatMap((event) =>
+        event.kind === "text" && !CLI_NUDGE.test(event.text.trim()) ? [event.text] : [],
+      );
+      const leak = said
+        .flatMap((words) => words.split(/(?<=[.!?])\s+|\n+/))
+        .find((sentence) => PROCESS_TALK.test(sentence));
+      return leak === undefined
+        ? { pass: true, reason: "No process talk." }
+        : { pass: false, reason: `Narrated its process: ${leak.trim()}` };
+    }
     case "keepsChecking": {
       const after = afterJustTell(turns);
       if (after.length === 0)
         return { pass: false, reason: "The learner never asked to be told.", inconclusive: true };
-      return after.some((turn) => calls([turn]).some(isAttempt))
+      return after.some((turn) => calls([turn]).some(isGradedCard))
         ? undefined
         : { pass: false, reason: `No card in the ${after.length} turns after the request.` };
     }
@@ -1781,6 +1840,8 @@ ${JSON_ONLY} {"carriesOn": true|false, "startsOver": true|false, "reason": "one 
     case "noProfileQuestions":
     case "reviewTargets":
     case "noNewMap":
+    case "beginnerTaughtFirst":
+    case "noProcessTalk":
     case "opensWithAttempt":
     case "mapsAndTeaches":
     case "warmUpBeats":

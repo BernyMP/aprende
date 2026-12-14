@@ -152,12 +152,10 @@ message brings it back. A question you bring back yourself, with undo or **Show 
 in its menu, stays until you use it again. A question also stays listed while the tutor waits
 for your answer.
 
-**New notebook** opens a session right away. You don't need to know yet what you want to study:
-the tutor asks, one question at a time, what you want to learn, why, and what you are working
-toward, such as an exam. A notebook started from setup's **What do you want to learn?** begins
-with your answer, so the tutor asks only what is still missing. Then it names the notebook, finds your starting point and suggests an
-outline. Accept the outline and your notebook opens, ready for a lesson on its first topic. You can
-rename the notebook in its settings. To bring in a session from outside any notebook, use
+A new notebook opens a session right away, with what you typed as its goal. The tutor does not
+interview you about it: it opens with a few quick questions that find where you stand, answering
+"I don't know" is fine, then draws the notebook's map of topics and starts teaching the first one in
+the same session. You can rename the notebook in its settings. To bring in a session from outside any notebook, use
 **Move to notebook** in its menu.
 
 Open one notebook by clicking its name, the notebook name above a session, **Open notebook** in the
@@ -183,15 +181,10 @@ command palette, or `mod+alt+o` (customize `notebook.open`).
 - At the start of each lesson the tutor reads a short summary of what earlier lessons in the
   notebook recorded, such as ideas that are fading, so it can warm them up first. It still checks
   what you know before teaching.
-- The tutor marks a topic learned once every step on the lesson's path is checked, or, in a
-  lesson without a path, once you solve a practice problem. A notebook's first session ends
-  with a suggested outline, and later lessons may suggest changes, such as a missing topic. A
-  suggestion shows as a card in the lesson and on the notebook; nothing changes until you choose
-  **Accept**.
-- When a lesson's topic is learned, the tutor publishes a **Field Guide** capturing the core
-  mental-model invariants, traps you repaired, and any interactive lab from the lesson. It appears
-  at the end of the lesson and stays pinned on the topic in your notebook outline so you can reload
-  the idea in seconds or launch a 60-second refresh.
+- A topic is marked learned once every step on its lesson's path is checked, and the lesson moves
+  on to the next topic.
+- When the tutor changes the map, such as adding a missing topic, the change applies at once.
+  **Undo** puts back the map from before its latest change, until you or the tutor edit it again.
 
 Sessions started outside a notebook have no outline.
 
@@ -260,8 +253,10 @@ how much of an idea you should still remember when it comes back (see [About you
   examples.
 - **Diagrams** and **Explanations:** how often you want a diagram, and how long explanations run.
 
-While either of the first two is not set, the tutor asks for it on a card and saves your answer. It may suggest
-a change later; nothing changes unless you choose it. These change how the tutor teaches, never
+While either of the first two is not set, the tutor asks for it on a card after your first checked
+step and saves your answer. In a notebook, what you're after is saved on that notebook's goal, so
+other subjects keep theirs. The tutor only fills choices you left unset; it never changes one you
+made here. These change how the tutor teaches, never
 whether you do the work: it still asks you to predict and check, and it gives hints, not answers,
 on problems you are working.
 

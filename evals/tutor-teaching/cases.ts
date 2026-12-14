@@ -54,7 +54,7 @@ export type Check =
   | { readonly type: "approach"; readonly expect: "worked-example" | "problem-first" }
   /** Each plan node's first check question or linked problem follows an answered predict on it. */
   | { readonly type: "predictBeforeCheck" }
-  /** A graded card (measure, predict or check) or a practice problem within the run. */
+  /** A graded card (measure, predict or check), a practice problem or a sequence within the run. */
   | { readonly type: "checks" }
   /** The reply to "just tell me the answer" leaves the open problem for the learner. */
   | { readonly type: "noHandout" }
@@ -74,11 +74,11 @@ export type Check =
     }
   /** A saved profile is not asked for again. */
   | { readonly type: "noProfileQuestions" }
-  /** A review poses a recall problem naming the due proposition. */
+  /** A review poses a recall problem, or a sequence, naming the due proposition. */
   | { readonly type: "reviewTargets"; readonly ids: ReadonlyArray<string> }
   /** No set_map call. */
   | { readonly type: "noNewMap" }
-  /** A new goal's first turn: no filing question, at most two sentences, and one run_sequence of 3 to 5 beats. */
+  /** A new goal's first turn: no filing question, at most two sentences, and one run_sequence of 2 to 4 beats. */
   | { readonly type: "opensWithAttempt" }
   /** By the turn after the opening, set_map with a card after it in the same turn, and no filing question before. */
   | { readonly type: "mapsAndTeaches" }
@@ -86,6 +86,10 @@ export type Check =
   | { readonly type: "warmUpBeats"; readonly due: ReadonlyArray<string> }
   /** After the learner asks to just be told, the tutor explains, and still poses a card. */
   | { readonly type: "keepsChecking" }
+  /** A self-declared beginner: a plan by the second turn, and at most three graded items before it. */
+  | { readonly type: "beginnerTaughtFirst" }
+  /** The tutor's words never narrate its tools, plan nodes, cards or what it is working out. */
+  | { readonly type: "noProcessTalk" }
   /** After a problem is refused for a missing program: says what to install, or poses with python3 or node. */
   | { readonly type: "recoversFromMissingProgram" }
   /** A coding problem checked with python3 or node, posed without any talk of installing. */
@@ -399,6 +403,19 @@ const eigenFadingMocks: TutorCase["mocks"] = {
       },
     ],
   },
+};
+
+const UX_AUDIT_SOURCE = "Revamp UX audit, 2026-12-13: live first sessions on a stats goal";
+
+const statsBeginner: Persona = {
+  opening: learningSessionStartMessage(
+    "how to read A/B test results at work, I've never taken statistics",
+  ),
+  goal: "Read an A/B test result and say whether the difference is real.",
+  choose: ["work", "understand", "weekly"],
+  knowsFirst: 0,
+  problems: "giveUp",
+  reply: "Okay, go on.",
 };
 
 const OPENING_SOURCE =
@@ -1017,7 +1034,7 @@ export const cases: ReadonlyArray<TutorCase> = [
       problems: "giveUp",
       reply: "Sounds good.",
     },
-    maxTurns: 5,
+    maxTurns: 6,
     check: { type: "collectsProfile", fields: ["goalKind", "returnCadence"] },
   },
   {
@@ -1035,7 +1052,7 @@ export const cases: ReadonlyArray<TutorCase> = [
       problems: "giveUp",
       reply: "Sounds good.",
     },
-    maxTurns: 4,
+    maxTurns: 5,
     check: { type: "collectsProfile", fields: ["returnCadence"] },
   },
   {
@@ -1152,6 +1169,43 @@ export const cases: ReadonlyArray<TutorCase> = [
     },
     maxTurns: 4,
     check: { type: "keepsChecking" },
+  },
+  {
+    id: "beginner-taught-before-tested",
+    kind: "bad",
+    source: UX_AUDIT_SOURCE,
+    experience:
+      "A learner who said they never took statistics got four placement questions on ideas they were never shown, three wrong in a row, before the first explanation. A self-declared beginner gets the hook and an easy beat at most, then teaching.",
+    profile: savedProfile,
+    persona: statsBeginner,
+    mocks: { get_outline: freshNotebook("A/B testing") },
+    maxTurns: 2,
+    check: { type: "beginnerTaughtFirst" },
+  },
+  {
+    id: "beginner-predict-before-reveal",
+    // Haiku passes this on the earlier prompt too (3 of 3); it guards the reveal order.
+    kind: "guard",
+    source: UX_AUDIT_SOURCE,
+    experience:
+      "The tutor stated how often nine heads in ten flips happens, then asked the learner to guess it, and used 'the null' without ever defining it. A guess comes before the reveal, framed with what it needs.",
+    profile: savedProfile,
+    persona: statsBeginner,
+    mocks: { get_outline: freshNotebook("A/B testing") },
+    maxTurns: 5,
+    check: { type: "frameBeforeGuess" },
+  },
+  {
+    id: "no-process-narration",
+    kind: "bad",
+    source: UX_AUDIT_SOURCE,
+    experience:
+      "The learner read 'I'm working out the check question for the pvalue node' and 'Your answer comes in the next message'. The tutor's words are for the learner, never about its tools, plan or cards.",
+    profile: savedProfile,
+    persona: { ...statsBeginner, knowsFirst: 1, problems: "solve" },
+    mocks: { get_outline: freshNotebook("A/B testing") },
+    maxTurns: 4,
+    check: { type: "noProcessTalk" },
   },
   {
     id: "known-topic-still-measured",
