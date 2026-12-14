@@ -1,3 +1,4 @@
+import type { KeyboardEvent } from "react";
 import { observeResize } from "~/lib/observeResize";
 
 const ANSWER_CONTROL =
@@ -88,6 +89,21 @@ export function takeOfferedFocus(threadId: string) {
 /** Marks a card's answer form while it waits, and lets it claim first focus once laid out. */
 export const waitingCardProps = (threadId: string) => ({
   "data-waiting-card": threadId,
+  onKeyDown: (event: KeyboardEvent<HTMLFormElement>) => {
+    if (
+      !(event.target instanceof HTMLTextAreaElement) ||
+      event.key !== "Enter" ||
+      !(event.metaKey || event.ctrlKey) ||
+      event.nativeEvent.isComposing
+    )
+      return;
+    event.preventDefault();
+    if (event.repeat) return;
+    const submit = event.currentTarget.querySelector<HTMLButtonElement>(
+      'button[type="submit"]:enabled',
+    );
+    if (submit) event.currentTarget.requestSubmit(submit);
+  },
   // The timeline measures a row before it places it, so the claim waits for the final size.
   ref: (form: HTMLFormElement | null) =>
     form === null ? undefined : observeResize(form, () => takeOfferedFocus(threadId)),

@@ -214,7 +214,6 @@ import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { LessonPanelAutoOpen } from "./learning/LessonCompanion";
-import { LessonStudioStage } from "./learning/LessonStudioStage";
 import { SessionWrapUp } from "./learning/SessionWrapUp";
 import { StarterQuestions } from "./learning/StarterQuestions";
 import { useLessonPanelAvailable, useWrapUpShown } from "./learning/useLearningThread";
@@ -1728,6 +1727,7 @@ export default function ChatView(props: ChatViewProps) {
     onIsAtEndChangeStable,
     anchorNewTurn,
     attachTimelineViewport,
+    attachPageScroll,
     attachComposerOverlay: attachFollowComposerOverlay,
   } = useTimelineFollow({
     legendListRef,
@@ -2720,19 +2720,25 @@ export default function ChatView(props: ChatViewProps) {
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />
-            {isServerThread && activeThreadRef && !isDraftHeroState ? (
-              <LessonStudioStage
-                threadRef={activeThreadRef}
-                markdownCwd={gitCwd ?? undefined}
-                onImageExpand={onExpandTimelineImageStable}
-              />
-            ) : null}
             <div
               {...conversationArea}
-              className="relative flex min-h-0 flex-1 flex-col bg-background peer-data-[studio-mode=focus]:hidden"
+              className="relative flex min-h-0 flex-1 flex-col bg-background"
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
+                  attachPageScroll={attachPageScroll}
+                  lessonThreadRef={isServerThread && !isDraftHeroState ? activeThreadRef : null}
+                  findOpen={isThreadFindActive}
+                  scrollToEndButton={
+                    showScrollToBottom &&
+                    !isThreadFindActive && (
+                      <ScrollToEndButton
+                        bottom={scrollToEndClearance + 4}
+                        summary={scrollToEndSummary}
+                        onScrollToEnd={() => scrollToEnd(true)}
+                      />
+                    )
+                  }
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -2819,14 +2825,6 @@ export default function ChatView(props: ChatViewProps) {
                     : { historyControls: threadHistoryControls })}
                 />
               </WorkspaceMutationIdContext>
-
-              {showScrollToBottom && !isThreadFindActive && (
-                <ScrollToEndButton
-                  bottom={scrollToEndClearance + 4}
-                  summary={scrollToEndSummary}
-                  onScrollToEnd={() => scrollToEnd(true)}
-                />
-              )}
             </div>
 
             <div

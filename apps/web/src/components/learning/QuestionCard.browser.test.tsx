@@ -175,7 +175,7 @@ it("answers with a sketch alone, with words, or with words alone when nothing is
   const reads = vi.fn(async () => null);
   state.readSketch = reads;
   await userEvent.type(words.getByRole("textbox"), "Before the database.");
-  await userEvent.click(words.getByRole("button", { name: "Answer" }));
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
   await vi.waitFor(() =>
     expect(command).toHaveBeenLastCalledWith({
       environmentId,

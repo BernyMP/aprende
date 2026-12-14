@@ -17,7 +17,12 @@ const learningThreadAtom = (threadRef: ScopedThreadRef | null | undefined) =>
 export function useLearningThread(
   threadRef: ScopedThreadRef | null | undefined,
 ): LearningThreadState | null {
-  return useEnvironmentQuery(learningThreadAtom(threadRef)).data;
+  return useLearningThreadQuery(threadRef).data;
+}
+
+export function useLearningThreadQuery(threadRef: ScopedThreadRef | null | undefined) {
+  const { data, isPending, error, refresh } = useEnvironmentQuery(learningThreadAtom(threadRef));
+  return { data, isPending, error, refresh };
 }
 
 type ThreadResult = AsyncResult.AsyncResult<LearningThreadState, unknown>;

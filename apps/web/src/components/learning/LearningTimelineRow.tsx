@@ -3,7 +3,7 @@ import {
   type LearningThreadState,
   type ScopedThreadRef,
 } from "@aprende/contracts";
-import { use } from "react";
+import { createContext, use } from "react";
 
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { Button } from "../ui/button";
@@ -18,12 +18,27 @@ import { ProblemCard } from "./ProblemCard";
 import { QuestionCard } from "./QuestionCard";
 import { SequenceStage } from "./SequenceStage";
 import { StartingPoint } from "./StartingPoint";
+import { waitingCard } from "./lesson.logic";
 import { useLearningThread } from "./useLearningThread";
+
+export const CurrentStepContext = createContext<{
+  readonly tool: Extract<TimelineRow, { kind: "learning" }>["tool"];
+  readonly recordId: string;
+  readonly show: (() => void) | undefined;
+} | null>(null);
 
 export function LearningTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "learning" }> }) {
   const ctx = use(TimelineRowCtx);
   const state = useLearningThread(ctx.threadRef);
   if (state === null || ctx.threadRef === null) return null;
+  const step = use(CurrentStepContext);
+  if (step && row.tool === step.tool && row.recordId === step.recordId) {
+    return (
+      <Button size="sm" variant="outline" disabled={!step.show} onClick={step.show}>
+        Return to current step
+      </Button>
+    );
+  }
 
   if (row.tool === "pose_problem") {
     const problem = state.problems.find((entry) => entry.id === row.recordId);
@@ -33,7 +48,7 @@ export function LearningTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
       send !== undefined &&
       problem.status === "concluded" &&
       state.problems.at(-1)?.id === problem.id &&
-      !state.questions.some((question) => question.status === "open");
+      waitingCard(state) === null;
     return (
       <div className="min-w-0 px-1">
         <ProblemCard

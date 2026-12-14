@@ -2,14 +2,22 @@ import type { LearningThreadIdea, LearningThreadState } from "@aprende/contracts
 
 export type WaitingCard = "question" | "problem";
 
-/** The card waiting for the learner's answer, if any. The server keeps one open at a time. */
-export function waitingCard(
-  state: Pick<LearningThreadState, "questions" | "problems"> | null,
-): WaitingCard | null {
+type LessonCards = Pick<LearningThreadState, "questions" | "problems" | "sequences">;
+
+/** The server keeps one card open at a time. */
+export function openLessonCard(state: LessonCards | null) {
   if (state === null) return null;
-  if (state.questions.some((question) => question.status === "open")) return "question";
-  if (state.problems.some((problem) => problem.status === "open")) return "problem";
-  return null;
+  const question = state.questions.findLast((card) => card.status === "open");
+  if (question) return { tool: "ask_question", card: question } as const;
+  const problem = state.problems.findLast((card) => card.status === "open");
+  if (problem) return { tool: "pose_problem", card: problem } as const;
+  const sequence = state.sequences?.findLast((card) => card.status === "open");
+  return sequence ? ({ tool: "run_sequence", card: sequence } as const) : null;
+}
+
+export function waitingCard(state: LessonCards | null): WaitingCard | null {
+  const open = openLessonCard(state);
+  return open === null ? null : open.tool === "pose_problem" ? "problem" : "question";
 }
 
 /** The Lesson panel has something to show once the tutor measured or planned. */

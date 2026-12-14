@@ -1,5 +1,5 @@
-import type { ScopedThreadRef } from "@aprende/contracts";
-import { type ComponentProps, useLayoutEffect } from "react";
+import type { RunId, OrchestrationV2RunStatus, ScopedThreadRef } from "@aprende/contracts";
+import { type ComponentProps, type ReactNode, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
 import { useTimelineVisibleTurnItems } from "../../state/entities";
@@ -9,7 +9,9 @@ import {
   resolveThreadSwitchTimeline,
   timelineHasEphemeralPreviewUrls,
 } from "../ChatView.logic";
+import { LessonStudioStage } from "../learning/LessonStudioStage";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { answerCardsLastInTurn, deriveUnsettledRunId } from "./MessagesTimeline.logic";
 
 /**
@@ -20,15 +22,33 @@ import { answerCardsLastInTurn, deriveUnsettledRunId } from "./MessagesTimeline.
  */
 export function ThreadTimeline({
   threadDetailRef,
+  lessonThreadRef,
+  attachPageScroll,
+  scrollToEndButton,
   entriesInput,
   draftEntries,
   activeThreadKey,
   syncing,
   detailLoading,
+  awaitingRequestId,
+  announcedRun,
+  detailBehindShell,
+  announceTurnStatus,
   ...timelineProps
 }: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
+  /** Which request is waiting, so a second one of the same kind is announced too. */
+  awaitingRequestId?: string | null;
+  /** The run the screen reader announcer follows; see announcedRun. */
+  announcedRun?: { readonly runId: RunId; readonly status: OrchestrationV2RunStatus } | null;
+  /** See isDetailBehindShell. */
+  detailBehindShell?: boolean;
+  /** Off where another region already speaks the thread's status, like a subagent's bar. */
+  announceTurnStatus?: boolean;
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
   threadDetailRef: ScopedThreadRef | null;
+  lessonThreadRef: ScopedThreadRef | null;
+  attachPageScroll?: (node: HTMLElement) => () => void;
+  scrollToEndButton?: ReactNode;
   entriesInput: Omit<TimelineEntriesInput, "visibleTurnItems">;
   /** A local draft's optimistic rows; null for a server thread. */
   draftEntries: ReadonlyArray<TimelineEntry> | null;
@@ -55,9 +75,57 @@ export function ThreadTimeline({
     }
     rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
   }, [activeThreadKey, detailLoading, entries]);
-  const orderedEntries = answerCardsLastInTurn(
-    displayedEntries,
-    deriveUnsettledRunId(timelineProps.latestRun ?? null, timelineProps.runningRunId ?? null),
+  const unsettledRunId = deriveUnsettledRunId(
+    timelineProps.latestRun ?? null,
+    timelineProps.runningRunId ?? null,
   );
-  return <MessagesTimeline {...timelineProps} timelineEntries={orderedEntries} />;
+  const orderedEntries = answerCardsLastInTurn(displayedEntries, unsettledRunId);
+  const history = (
+    <>
+      <MessagesTimeline {...timelineProps} timelineEntries={orderedEntries} />
+      {scrollToEndButton}
+    </>
+  );
+
+  return (
+    <>
+      <ThreadActivityAnnouncer
+        threadKey={
+          announceTurnStatus === false
+            ? null
+            : (timelineProps.displayThreadKey ?? timelineProps.routeThreadKey)
+        }
+        status={timelineProps.awaitingUser ?? (timelineProps.isWorking ? "working" : "idle")}
+        requestId={awaitingRequestId ?? null}
+        runId={announcedRun?.runId ?? null}
+        runStatus={announcedRun?.status ?? null}
+        detailBehind={detailBehindShell ?? false}
+      />
+      {lessonThreadRef ? (
+        <LessonStudioStage
+          threadRef={lessonThreadRef}
+          attachPageScroll={attachPageScroll}
+          entries={orderedEntries}
+          busy={unsettledRunId !== null || timelineProps.isWorking || detailLoading}
+          footer={timelineProps.footer}
+          failed={timelineProps.latestRun?.status === "failed"}
+          findOpen={timelineProps.findOpen === true}
+          awaitingUser={
+            timelineProps.awaitingUser != null || !!timelineProps.pendingApprovals?.length
+          }
+          citationKey={timelineProps.citationRequest?.key ?? null}
+          inset={timelineProps.contentInsetEndAdjustment}
+          markdownCwd={timelineProps.markdownCwd}
+          onImageExpand={timelineProps.onImageExpand}
+          onSendAppMessage={timelineProps.onSendAppMessage}
+          onUseArtifactTemplate={timelineProps.onUseArtifactTemplate}
+          skills={timelineProps.skills}
+        >
+          {history}
+        </LessonStudioStage>
+      ) : (
+        history
+      )}
+    </>
+  );
 }

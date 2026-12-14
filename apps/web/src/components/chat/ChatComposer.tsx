@@ -3147,6 +3147,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           <div
             ref={composerSurfaceRef}
             data-chat-composer-surface="true"
+            data-lesson-help={
+              cardWaits && !isComposerCollapsedMobile && !showComposerTopDrawer ? "" : undefined
+            }
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
             className={cn(
               "rounded-2xl transition-[background-color,opacity] duration-200",
@@ -3476,7 +3479,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             )}
             {showInlineRestingControls ? (
-              <div className="h-8">
+              <div
+                className={cn(
+                  "h-8",
+                  cardWaits && "has-[[data-chat-composer-resting-controls]:empty]:h-0",
+                )}
+              >
                 <div
                   ref={setInlineRestingControlsHost}
                   className="absolute bottom-2 inset-x-4 min-w-0"
