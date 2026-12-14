@@ -1,6 +1,6 @@
 # Claude
 
-aprende uses Claude Code's own login and configuration: run `claude auth login`
+aprende uses Claude Code’s own login. Run `claude auth login`
 on the environment's machine, and aprende never asks for, stores or passes on an
 API key or account credential. Start with the default provider for one account;
 [provider setup](./install.md#providers) covers installation and shared provider
@@ -8,6 +8,11 @@ settings.
 
 **Settings > Providers**, used below, appears with
 [developer options](./learning.md#developer-options) on.
+
+Lessons skip personal and project instructions, hooks, plugins and unrelated MCP
+servers. Your tutor can still read materials you point to. If you use a custom
+router, Claude Code reads its connection settings in safe mode. Administrator
+policies still apply.
 
 ## Separate accounts or configurations
 
@@ -98,11 +103,9 @@ Claude skills come from the config directory's `skills` folder and the project's
 `.claude/skills` folder. If both define the same name, the config-directory copy
 wins. Skills disabled in Claude's settings do not appear in the composer.
 
-Use `$` in the composer to select a skill. Enabled installed Claude plugins also
-contribute skills under names such as `plugin:review`. Skills marked `disable-model-invocation`
-can still be started by you. Invoke those one per message: Claude directly runs
-only the last named skill and may try to start earlier ones through its Skill
-tool, which refuses skills reserved for manual invocation.
+Use `$` in the composer to select a skill, including one from an enabled plugin
+such as `plugin:review`. Your tutor gets a reference to each selected skill’s
+instructions. It can read those instructions without starting the plugin.
 
 ## Task lists
 

@@ -119,7 +119,12 @@ import {
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@aprende/provider-core/server/ProviderEventLoggers";
-import { codexAppServerArgs, resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
+import {
+  codexAppServerArgs,
+  codexExecLaunchArgs,
+  listEnabledCodexMcpServers,
+  resolveCodexLaunchArgs,
+} from "../../provider/codexLaunchArgs.ts";
 import { mergeProviderInstanceEnvironment } from "@aprende/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@aprende/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@aprende/provider-core/server/McpProviderSessions";
@@ -1323,8 +1328,7 @@ function codexThreadRuntimeParams(input: {
       ...(t3Server === undefined
         ? {}
         : {
-            // Override only aprende's server so launch-argument MCP servers survive. The CLI
-            // and outside agents use the whole toolset; a tutor session sees only the tutor tools.
+            // Keep the thread-scoped server and credentials off the process command line.
             "mcp_servers.aprende": { ...t3Server, enabled_tools: [...TUTOR_MCP_TOOL_NAMES] },
           }),
     },
@@ -1478,11 +1482,17 @@ export const layerAppServerClientFactory: Layer.Layer<
           ...codexAppServerEnvironment(input.environment),
           ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
         };
+        const binary = input.settings.binaryPath || "codex";
+        const launchArgs = resolveCodexLaunchArgs(input.settings.launchArgs, input.environment);
+        const enabledMcpServers = yield* listEnabledCodexMcpServers({
+          binary,
+          cwd: input.runtimePolicy.cwd,
+          env: environment,
+          launchArgs: codexExecLaunchArgs(launchArgs),
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
         const command = yield* makeCodexAppServerSpawnCommand({
-          command: input.settings.binaryPath || "codex",
-          args: codexAppServerArgs(
-            resolveCodexLaunchArgs(input.settings.launchArgs, input.environment),
-          ),
+          command: binary,
+          args: codexAppServerArgs(launchArgs, { enabledMcpServers }),
           env: environment,
           threadId: input.threadId,
         }).pipe(Effect.provideService(AgentScope, agentScope));
