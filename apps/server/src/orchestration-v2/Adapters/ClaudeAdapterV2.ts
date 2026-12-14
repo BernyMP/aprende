@@ -165,7 +165,7 @@ import {
 import {
   claudeLaunchArgDirectories,
   discoverClaudeSkills,
-  readClaudeSettingsEnv,
+  readClaudeLoginSettings,
 } from "../../provider/Drivers/ClaudeSkills.ts";
 import {
   compileClaudeModelSelection,
@@ -1735,7 +1735,8 @@ export function makeClaudeQueryOptions(input: {
   readonly environment?: NodeJS.ProcessEnv;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   readonly managedMcpConfig?: boolean;
-  readonly usesRouterSettings?: boolean;
+  /** From readClaudeLoginSettings; launch-argument settings override them. */
+  readonly loginSettings?: ClaudeSdkSettings;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -1785,11 +1786,21 @@ export function makeClaudeQueryOptions(input: {
     Object.keys(compiledSelection.settings).length === 0
       ? undefined
       : (compiledSelection.settings as ClaudeSdkSettings);
+  const launchSettings =
+    input.loginSettings === undefined || typeof input.sdkSettings === "string"
+      ? input.sdkSettings
+      : ({
+          ...input.loginSettings,
+          ...input.sdkSettings,
+          ...(input.loginSettings.env === undefined && input.sdkSettings?.env === undefined
+            ? {}
+            : { env: { ...input.loginSettings.env, ...input.sdkSettings?.env } }),
+        } as ClaudeSdkSettings);
   const querySettings =
     selectionSettings === undefined
-      ? input.sdkSettings
-      : typeof input.sdkSettings === "object" && input.sdkSettings !== null
-        ? ({ ...input.sdkSettings, ...selectionSettings } as ClaudeSdkSettings)
+      ? launchSettings
+      : typeof launchSettings === "object" && launchSettings !== null
+        ? ({ ...launchSettings, ...selectionSettings } as ClaudeSdkSettings)
         : selectionSettings;
   const compactQuerySettings =
     input.settings?.autoCompactWindow === undefined || input.settings.autoCompactWindow.length === 0
@@ -1811,8 +1822,8 @@ export function makeClaudeQueryOptions(input: {
     // T3 names threads; a supplied title skips Claude's redundant naming request.
     ...(input.title === undefined ? {} : { title: input.title }),
     tools: claudeAgentSdkQueryToolsForSdk(selectedTools),
-    // A configured router needs Claude to read its own login settings. Safe mode skips user customizations.
-    settingSources: input.usesRouterSettings ? ["user"] : [],
+    // No personal settings, CLAUDE.md, skills, plugins or hooks; the login comes in loginSettings.
+    settingSources: [],
     ...(input.managedMcpConfig ? {} : { strictMcpConfig: true }),
     permissionMode:
       (launchArgPermissionMode as PermissionMode | null | undefined) ??
@@ -1869,7 +1880,6 @@ export function makeClaudeQueryOptions(input: {
           env: {
             ...input.environment,
             ENABLE_CLAUDEAI_MCP_SERVERS: "false",
-            ...(input.usesRouterSettings ? { CLAUDE_CODE_SAFE_MODE: "1" } : {}),
           },
         }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
@@ -4873,17 +4883,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   ).pipe(Effect.provideService(Path.Path, path));
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
-  const managedMcpConfig = yield* hasClaudeManagedMcpConfig().pipe(
-    Effect.provideService(FileSystem.FileSystem, fileSystem),
-  );
-  const routerSettings = yield* readClaudeSettingsEnv(
-    adapterOptions.settings,
-    undefined,
-    adapterOptions.environment,
-  ).pipe(
-    Effect.provideService(FileSystem.FileSystem, fileSystem),
-    Effect.provideService(Path.Path, path),
-  );
   const customHome =
     adapterOptions.settings.homePath.trim().length > 0 ||
     adapterOptions.environment.CLAUDE_CONFIG_DIR !== hostEnvironment.CLAUDE_CONFIG_DIR;
@@ -10807,13 +10806,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
+          // Read per turn: a login or managed-mcp.json changed while aprende runs applies next turn.
+          const managedMcpConfig = yield* hasClaudeManagedMcpConfig().pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+          );
+          const loginSettings = (yield* readClaudeLoginSettings(homePath).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          )) as ClaudeSdkSettings;
           const toolSearchOverride = claudeToolSearchOverride(
             launchArgSettings?.env?.ENABLE_TOOL_SEARCH ??
+              loginSettings.env?.ENABLE_TOOL_SEARCH ??
               adapterOptions.environment.ENABLE_TOOL_SEARCH,
           );
           const queryOptions = makeClaudeQueryOptions({
             managedMcpConfig,
-            usesRouterSettings: Boolean(routerSettings.ANTHROPIC_BASE_URL),
+            loginSettings,
             modelSelection: turnInput.modelSelection,
             nativeThreadId,
             title: turnInput.appThread.title,

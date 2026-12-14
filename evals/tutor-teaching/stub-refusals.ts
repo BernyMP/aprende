@@ -142,7 +142,8 @@ export function stubLesson(
         own.topicId,
       );
       if ("problem" in placed) continue;
-      topicId = own.topicId;
+      // As the server: an unlinked session takes its first step's topic.
+      topicId = own.topicId ?? placed[0]?.topicId;
       steps = placed;
     }
     if (entry.name in CARD_IDS) {

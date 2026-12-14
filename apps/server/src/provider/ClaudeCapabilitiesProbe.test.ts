@@ -27,6 +27,7 @@ it("drops strict MCP mode, and only that, next to an administrator's managed-mcp
     environment: { HOME: "/home/user" },
     cwd: undefined,
     managedMcpConfig: true,
+    loginSettings: {},
   });
 
   // Claude exits before initializing when handed --strict-mcp-config here.
@@ -50,8 +51,10 @@ it.effect("reports a deleted worktree's scan as finished, not pending", () =>
 it.effect("keeps the probe subprocess alive while gateway model discovery can finish", () =>
   Effect.gen(function* () {
     let abortSignal: AbortSignal | undefined;
+    let probeOptions: ClaudeSdk.Options | undefined;
     const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(({ options }) => {
       abortSignal = options?.abortController?.signal;
+      probeOptions = options;
       return {
         initializationResult: async () => ({
           account: { email: "dev@example.com", subscriptionType: "pro", tokenSource: "oauth" },
@@ -69,6 +72,8 @@ it.effect("keeps the probe subprocess alive while gateway model discovery can fi
     yield* fileSystem.writeFileString(
       `${configDir}/settings.json`,
       JSON.stringify({
+        apiKeyHelper: "/bin/gateway-key",
+        hooks: { SessionStart: [] },
         env: {
           ANTHROPIC_BASE_URL: "https://gateway.example",
           CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
@@ -83,6 +88,16 @@ it.effect("keeps the probe subprocess alive while gateway model discovery can fi
       capabilities.models?.map((model) => model.value),
       ["gateway/claude-relay"],
     );
+    // The probe signs in as lessons do: only the login settings, no setting sources.
+    assert.deepEqual(probeOptions?.settingSources, []);
+    assert.deepEqual(probeOptions?.settings, {
+      apiKeyHelper: "/bin/gateway-key",
+      env: {
+        ANTHROPIC_BASE_URL: "https://gateway.example",
+        CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
+      },
+      disableAllHooks: true,
+    });
     assert.equal(abortSignal?.aborted, false);
     yield* TestClock.adjust("3 seconds");
     assert.equal(abortSignal?.aborted, true);

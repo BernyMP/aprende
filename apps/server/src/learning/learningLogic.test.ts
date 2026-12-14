@@ -169,6 +169,58 @@ describe("questionDraftProblem", () => {
       "The frame already says the right option",
     ],
     [
+      "refuses a frame that says the right option and brushes a wrong one",
+      {
+        ...memoryCell,
+        frame:
+          "Rather than waiting, memory B cells that see their antigen again quickly turn into antibody-making cells.",
+      },
+      plan,
+      "lesson",
+      "The frame already says the right option",
+    ],
+    [
+      "refuses a frame that says the right option in another language",
+      {
+        ...base,
+        frame: "Wenn der Kolben das Gas zusammenpresst, steigt der Druck.",
+        question: "Was passiert mit dem Druck?",
+        options: ["Der Druck steigt", "Die Temperatur sinkt", "Das Volumen bleibt"],
+      },
+      plan,
+      "lesson",
+      "The frame already says the right option",
+    ],
+    // A question that names the options, or an article another language shares, settles nothing.
+    ...(
+      [
+        [
+          "Which is larger, one half or two thirds?",
+          ["One half", "Two thirds", "They are equal"],
+          1,
+        ],
+        [
+          "For lookups by key, is a hash map or a linked list faster?",
+          ["Hash map", "Linked list", "Both take the same time"],
+          0,
+        ],
+        [
+          "Was passiert mit dem Druck, wenn der Kolben das Gas zusammenpresst?",
+          ["Der Druck steigt", "Die Temperatur sinkt", "Das Volumen bleibt"],
+          0,
+        ],
+      ] as const
+    ).map(
+      ([question, options, right]) =>
+        [
+          `keeps "${question}"`,
+          { ...base, question, options: [...options], correctOptions: [right] },
+          plan,
+          "lesson",
+          undefined,
+        ] as const,
+    ),
+    [
       "keeps a frame that sets up the case without its answer",
       {
         ...memoryCell,

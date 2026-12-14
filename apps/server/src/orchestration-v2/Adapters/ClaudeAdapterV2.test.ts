@@ -4576,7 +4576,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
     );
 
-    it.effect("keeps router configuration while isolating tutor settings", () =>
+    it.effect("keeps the learner's login settings while isolating tutor settings", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -4616,9 +4616,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         const toolSearch = ({ settings }: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions) =>
           typeof settings === "object" ? settings.env?.ENABLE_TOOL_SEARCH : undefined;
         const userAuto = '{"env":{"ENABLE_TOOL_SEARCH":"auto"}}';
-        const standard = yield* openTutor(userAuto, home, {});
-        assert.deepEqual(standard.settingSources, []);
-        assert.isUndefined(toolSearch(standard));
+        // The user's env reaches the session with the login, so its auto is overridden too.
+        assert.equal(toolSearch(yield* openTutor(userAuto, home, {})), "true");
         assert.equal(
           toolSearch(yield* openTutor("{}", home, {}, `--settings '${userAuto}'`)),
           "true",
@@ -4627,14 +4626,51 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           toolSearch(yield* openTutor("{}", home, { ENABLE_TOOL_SEARCH: "auto" })),
           "true",
         );
-        const router = yield* openTutor(
-          '{"env":{"ANTHROPIC_BASE_URL":"https://router.example"}}',
-          home,
-          {},
+        const loginOf = ({ settings }: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions) =>
+          typeof settings === "object"
+            ? { apiKeyHelper: settings.apiKeyHelper, env: settings.env, hooks: settings.hooks }
+            : undefined;
+        // Logins that live in Claude's user settings: a key helper, Bedrock env, a router.
+        for (const [settingsJson, login] of [
+          [
+            '{"apiKeyHelper":"/bin/key","hooks":{"Stop":[]}}',
+            { apiKeyHelper: "/bin/key", env: undefined, hooks: undefined },
+          ],
+          [
+            '{"env":{"CLAUDE_CODE_USE_BEDROCK":"1","AWS_PROFILE":"work","ENABLE_CLAUDEAI_MCP_SERVERS":"true"}}',
+            {
+              apiKeyHelper: undefined,
+              env: { CLAUDE_CODE_USE_BEDROCK: "1", AWS_PROFILE: "work" },
+              hooks: undefined,
+            },
+          ],
+          [
+            '{"env":{"ANTHROPIC_BASE_URL":"https://router.example"}}',
+            {
+              apiKeyHelper: undefined,
+              env: { ANTHROPIC_BASE_URL: "https://router.example" },
+              hooks: undefined,
+            },
+          ],
+        ] as const) {
+          const opened = yield* openTutor(settingsJson, home, {});
+          assert.deepEqual(opened.settingSources, []);
+          assert.isUndefined(opened.env?.CLAUDE_CODE_SAFE_MODE);
+          assert.equal(opened.strictMcpConfig, true);
+          assert.deepEqual(loginOf(opened), login);
+        }
+        // Launch-argument settings outrank the user's.
+        assert.deepEqual(
+          loginOf(
+            yield* openTutor(
+              '{"apiKeyHelper":"/bin/key","env":{"AWS_PROFILE":"work"}}',
+              home,
+              {},
+              `--settings '{"env":{"AWS_PROFILE":"school"}}'`,
+            ),
+          ),
+          { apiKeyHelper: "/bin/key", env: { AWS_PROFILE: "school" }, hooks: undefined },
         );
-        assert.deepEqual(router.settingSources, ["user"]);
-        assert.equal(router.env?.CLAUDE_CODE_SAFE_MODE, "1");
-        assert.equal(router.strictMcpConfig, true);
       }).pipe(
         Effect.provide(
           Layer.mergeAll(

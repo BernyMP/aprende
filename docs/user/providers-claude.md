@@ -10,9 +10,10 @@ settings.
 [developer options](./learning.md#developer-options) on.
 
 Lessons skip personal and project instructions, hooks, plugins and unrelated MCP
-servers. Your tutor can still read materials you point to. If you use a custom
-router, Claude Code reads its connection settings in safe mode. Administrator
-policies still apply.
+servers. Your tutor can still read materials you point to. From Claude's
+`settings.json`, lessons keep only what signs you in: `env` (Bedrock, Vertex,
+routers, proxies, API keys) and the credential helpers such as `apiKeyHelper`.
+Administrator policies still apply.
 
 ## Separate accounts or configurations
 
