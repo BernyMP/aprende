@@ -21,7 +21,6 @@ import { cardTitle } from "./lesson.logic";
 import { lessonDrafts } from "./lessonDraft";
 import { LabelMarkdown } from "./QuestionCard";
 import { SendFailure, useSendFailure } from "./SendFailure";
-import { PickKeysHint } from "./TaskPrompt";
 import {
   claimFirstFocusOnLayout,
   exerciseTakesPickKey,
@@ -440,7 +439,10 @@ function OpenSequence(props: {
             </div>
             {currentResult === null && !pauseComposerOpen ? (
               <p className="text-muted-foreground text-xs">
-                <PickKeysHint>Press 1 to {beat.options.length} to pick immediately.</PickKeysHint>
+                {/* The window takes these keys wherever focus is, but in a text field. */}
+                <span className="max-sm:hidden [@media(pointer:coarse)]:hidden">
+                  Press 1 to {beat.options.length} to pick immediately, except while typing.
+                </span>
               </p>
             ) : null}
           </div>
