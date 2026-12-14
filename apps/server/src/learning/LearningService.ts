@@ -1320,18 +1320,17 @@ export const layer = Layer.effect(
         );
         const named = input.topicId?.trim();
         const projectId = lesson?.projectId ?? (yield* threadProjectId(threadId));
+        // A session not linked to a topic still plans on its notebook's map.
         const topics =
           lesson?.outline.topics ??
-          (named === undefined
-            ? []
-            : (yield* readOutline(projectId).pipe(
-                Effect.mapError(dbError("Could not read the map.")),
-              )).topics);
+          (yield* readOutline(projectId).pipe(Effect.mapError(dbError("Could not read the map."))))
+            .topics;
         const own = planTopic(topics, named, lesson?.topic.id);
         if ("problem" in own) return yield* fail(own.problem);
         const nodes = placePlanSteps(input.nodes, topics, own.topicId);
         if ("problem" in nodes) return yield* fail(nodes.problem);
-        const topic = topics.find((entry) => entry.id === own.topicId);
+        // Unlinked, the session takes its first step's topic.
+        const topic = topics.find((entry) => entry.id === (own.topicId ?? nodes[0]?.topicId));
         const topicId = topic?.id;
         const updatedAt = yield* nowIso;
         // A revised plan that still covers its topic keeps what was checked; a plan for a new topic starts over.
@@ -3405,51 +3404,66 @@ export const layer = Layer.effect(
     });
 
     /**
-     * Whether the plan made for a lesson's topic is checked. When it is, returns the line for the
-     * tutor and the change that marks the topic learned and moves the session to the next topic
-     * left to do, to apply once that line has reached the tutor.
+     * The topics the plan finished, each by the steps that name it (an unplaced plan by its own
+     * topic), with the tutor's line and the change to apply once it arrives: mark them learned
+     * and, if the session's topic is one, move to the next topic left to do.
      */
     const topicSettlement = Effect.fn("LearningService.topicSettlement")(function* (
       threadId: ThreadId,
     ) {
       const lesson = yield* lessonOf(threadId);
-      if (lesson === null || lesson.topic.status !== "todo") return undefined;
+      if (lesson === null) return undefined;
       const { plan, questions, problems } = yield* readThreadRecord(threadId);
       if (plan === null) return undefined;
-      // Steps placed on topics settle their own topic; a plan saved before that is its topic's whole.
-      const placed = plan.nodes.some((node) => node.topicId !== undefined);
-      if (!placed && plan.topicId !== undefined && plan.topicId !== lesson.topic.id)
-        return undefined;
-      const steps = placed
-        ? plan.nodes.filter((node) => node.topicId === lesson.topic.id)
-        : plan.nodes;
+      const topics = lesson.outline.topics;
       const mastery = planNodeMastery(questions, problems, plan.since);
-      if (!lessonPlanChecked({ ...plan, nodes: steps }, mastery)) return undefined;
-      const next = nextTodoTopic(
-        lesson.outline.topics.filter((topic) => topic.id !== lesson.topic.id),
-        lesson.topic.id,
+      const placed = plan.nodes.some((node) => node.topicId !== undefined);
+      const stepsOf = (topicId: string) =>
+        placed ? plan.nodes.filter((node) => node.topicId === topicId) : plan.nodes;
+      const candidates = placed
+        ? topics.filter((topic) => plan.nodes.some((node) => node.topicId === topic.id))
+        : topics.filter((topic) => topic.id === (plan.topicId ?? lesson.topic.id));
+      const settled = candidates.filter(
+        (topic) =>
+          topic.status === "todo" &&
+          lessonPlanChecked({ ...plan, nodes: stepsOf(topic.id) }, mastery),
       );
+      if (settled.length === 0) return undefined;
+      const settledIds = new Set(settled.map((topic) => topic.id));
+      const after = topics.map((topic) =>
+        settledIds.has(topic.id) ? { ...topic, status: "learned" as const } : topic,
+      );
+      const moves = settledIds.has(lesson.topic.id);
+      // As followMap picks it: the first topic left to do after the session's, wrapping round.
+      const next = moves ? nextTodoTopic(after, lesson.topic.id) : undefined;
       const planned = next !== undefined && plan.nodes.some((node) => node.topicId === next.id);
+      // An unplaced plan keeps the topic it settled, so it cannot settle the next one too.
+      const stampedTopicId = !placed ? settled[0]!.id : planned ? next!.id : plan.topicId;
       const apply = Effect.gen(function* () {
-        const outline = yield* changeOutline(
+        yield* changeOutline(
           lesson.projectId,
-          [{ type: "setStatus", topicId: lesson.topic.id, status: "learned" }],
+          settled.map((topic) => ({
+            type: "setStatus" as const,
+            topicId: topic.id,
+            status: "learned" as const,
+          })),
           { strict: false },
         );
-        const moved = yield* followMap(threadId, lesson.projectId, outline.topics);
-        const topicId = moved?.id ?? lesson.topic.id;
-        if (plan.topicId !== topicId && (plan.topicId === undefined || planned))
+        if (next !== undefined) yield* linkLesson(threadId, lesson.projectId, next.id);
+        if (stampedTopicId !== plan.topicId)
           yield* sql`
-            UPDATE learning_plans SET plan_json = ${encodePlan({ ...plan, topicId })}
+            UPDATE learning_plans SET plan_json = ${encodePlan({ ...plan, topicId: stampedTopicId })}
             WHERE thread_id = ${threadId}
           `.pipe(Effect.mapError(dbError("Could not save the plan.")));
         yield* notebookChanged(lesson.projectId, [threadId]);
       });
-      const learned = `Every step of “${lesson.topic.title}” is checked, so it is marked learned.`;
+      const titles = settled.map((topic) => `“${topic.title}”`).join(" and ");
+      const learned = `Every step of ${titles} is checked, so ${settled.length === 1 ? "it is" : "they are"} marked learned.`;
       return {
         apply,
-        note:
-          next === undefined
+        note: !moves
+          ? `${learned} The session stays on “${lesson.topic.title}”.`
+          : next === undefined
             ? `${learned} Every topic on the map is done: check the goal itself with a new case.`
             : planned
               ? `${learned} This session now teaches “${next.title}”; go on with its steps.`
