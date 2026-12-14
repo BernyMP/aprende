@@ -11,8 +11,8 @@ A session starts with what you want to understand. Type your goal in the compose
 2. **Where you are.** Before teaching, the tutor asks questions that find where your understanding
    ends on each thing the goal depends on. It then shows a summary of what is solid and where to
    start.
-3. **Your path.** The tutor draws a map from what you already know to the goal. An arrow means one
-   idea has to come before the next. The map changes when teaching shows it was wrong, and it
+3. **Your path.** The tutor lays out the steps from what you already know to the goal, each after
+   the ones it depends on. The path changes when teaching shows it was wrong, and it
    highlights the step you are on. A step shows as checked once you pass a check question or
    solve a practice problem on it, and as needing repair when one goes wrong, until a later
    check passes.
@@ -22,11 +22,11 @@ A session starts with what you want to understand. Type your goal in the compose
    the explanation is a fully worked example, and each next example hands more to you. Where you
    already know the ground, steps start with a problem for you to try.
 
-**Lesson**, in the side panel, keeps your path in view while you talk: the map, the ideas this
-lesson recorded with when each comes back for review, where you started, and a link to the
-notebook's folder. Above the conversation, the **Stage** rail lets you pin the active card, path,
-or Field Guide into **Focus** mode so it stays front and center while you talk, and the mic button
-in the composer lets you speak your thinking out loud using your browser's speech recognition.
+A session shows one thing to do: the **Current step**, with the tutor's words for it above. Earlier
+turns are under **History**. On a wide window the **Map** runs down the left: your notebook's
+topics in order, the one you are on opened to its steps. Ask anything in the composer at the
+bottom; the step waits for you. The mic button there lets you speak your thinking out loud using
+your browser's speech recognition.
 
 ## Answering
 
