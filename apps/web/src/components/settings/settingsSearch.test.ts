@@ -2,8 +2,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   filterAvailableSettingsSearchItems,
-  getSettingsSearchTargetScope,
-  isSettingsSearchScopeAvailable,
   searchSettings,
   SETTINGS_SEARCH_ITEMS,
   type SettingsSearchItem,
@@ -105,33 +103,11 @@ describe("searchSettings", () => {
     const learnerIds = items(false).map((item) => item.id);
     expect(learnerIds).toContain("default-model");
     expect(learnerIds).toContain("developer-options");
-    expect(learnerIds).not.toContain("diagnostics");
     const developerIds = items(true).map((item) => item.id);
-    for (const id of ["diagnostics", "composer-rich-text", "archive", "providers"]) {
+    for (const id of ["composer-rich-text", "archive", "providers"]) {
       expect(developerIds).toContain(id);
       expect(learnerIds).not.toContain(id);
     }
-  });
-
-  it("finds keybinding commands by label, command id, and default key", () => {
-    expect(searchSettings("toggle sidebar")[0]?.id).toBe("keybinding-sidebar.toggle");
-    expect(searchSettings("sidebar.toggle")[0]?.id).toBe("keybinding-sidebar.toggle");
-    expect(searchSettings("mod+b")[0]?.id).toBe("keybinding-sidebar.toggle");
-    expect(searchSettings("copy link")[0]).toMatchObject({
-      id: "keybinding-thread.copyReference",
-      to: "/settings/keybindings",
-    });
-    expect(searchSettings("diff.toggle").map((item) => item.id)).not.toContain(
-      "keybinding-diff.toggle",
-    );
-  });
-
-  it("sends commands without a default binding to the section", () => {
-    expect(searchSettings("thread.stop")[0]).toMatchObject({
-      id: "keybinding-thread.stop",
-      targetId: "keybindings",
-    });
-    expect(searchSettings("sidebar.toggle")[0]?.targetId).toBeUndefined();
   });
 
   it("finds rows by the titles shown on their pages", () => {
@@ -147,17 +123,5 @@ describe("searchSettings", () => {
   it("keeps catalog result ids unique", () => {
     const ids = SETTINGS_SEARCH_ITEMS.map((item) => item.id);
     expect(new Set(ids).size).toBe(ids.length);
-  });
-});
-
-describe("settings search targets", () => {
-  it("requires an environment for the resolved telemetry export destination", () => {
-    const result = searchSettings("OpenTelemetry export").find(
-      (item) => item.id === "telemetry-export",
-    )!;
-    const target = getSettingsSearchTargetScope(result.targetId ?? result.id)!;
-    expect(isSettingsSearchScopeAvailable(target.scope, "all")).toBe(false);
-    expect(isSettingsSearchScopeAvailable(target.scope, "project")).toBe(false);
-    expect(isSettingsSearchScopeAvailable(target.scope, "environment")).toBe(true);
   });
 });

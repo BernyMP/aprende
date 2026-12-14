@@ -34,7 +34,7 @@ const toggleOverlay =
   };
 
 /**
- * Palette, theme and usage shortcuts. They read the route, panels and theme
+ * Palette and theme shortcuts. They read the route, panels and theme
  * when the key is pressed, and are live only while the palette is mounted.
  */
 export function installCommandPaletteCommands(
@@ -76,11 +76,6 @@ export function installCommandPaletteCommands(
           timeout: 1500,
         });
       },
-      "usage.open": (event) => {
-        consume(event);
-        dispatchCommandPalette({ _tag: "SetOpen", open: false });
-        void router.navigate({ to: "/usage" });
-      },
       "knowledge.open": (event) => {
         consume(event);
         dispatchCommandPalette({ _tag: "SetOpen", open: false });
@@ -117,7 +112,6 @@ export function installCommandPaletteCommands(
     {
       ...options,
       when: isCommandPaletteMounted,
-      context: () => ({ usagePageOpen: router.state.location.pathname === "/usage" }),
     },
   );
 

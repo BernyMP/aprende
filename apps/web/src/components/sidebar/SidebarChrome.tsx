@@ -1,7 +1,6 @@
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
-  ChartNoAxesColumnIcon,
   LibraryIcon,
   NotebookIcon,
   SettingsIcon,
@@ -234,13 +233,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/settings" });
   };
 
-  const handleUsageClick = () => {
-    if (isMobile) {
-      setOpenMobile(false);
-    }
-    void navigate({ to: "/usage" });
-  };
-
   const handleNotebooksClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/" });
@@ -281,11 +273,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             icon={<LibraryIcon />}
             label="Knowledge"
             onClick={handleKnowledgeClick}
-          />
-          <SidebarUtilityItem
-            icon={<ChartNoAxesColumnIcon />}
-            label="Usage"
-            onClick={handleUsageClick}
           />
         </>
       )}

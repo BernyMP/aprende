@@ -6,12 +6,10 @@ import {
   InfoIcon,
   MessagesSquareIcon,
   PanelsTopLeftIcon,
-  KeyboardIcon,
   PaletteIcon,
   SearchIcon,
   GraduationCapIcon,
   Settings2Icon,
-  WrenchIcon,
   XIcon,
 } from "lucide-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -58,10 +56,8 @@ const SETTINGS_SECTION_ICONS: Readonly<
 > = {
   "/settings/tutor": GraduationCapIcon,
   "/settings/general": Settings2Icon,
-  "/settings/diagnostics": WrenchIcon,
   "/settings/appearance": PaletteIcon,
   "/settings/projects": PanelsTopLeftIcon,
-  "/settings/keybindings": KeyboardIcon,
   "/settings/snap-shot": SnapShotIcon,
   "/settings/providers": BotIcon,
   "/settings/threads": MessagesSquareIcon,
@@ -71,7 +67,6 @@ const SETTINGS_SECTION_ICONS: Readonly<
 
 // Detail pages without a nav entry highlight the page that links to them.
 const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
-  "/settings/diagnostics": "/settings/about",
   "/settings/open-source-licenses": "/settings/about",
 };
 

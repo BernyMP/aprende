@@ -123,15 +123,11 @@ function readInitialThreadSidebarWidth(): number {
   }
 }
 
-function readUsagePageOpen(router: AnyRouter) {
-  return router.state.location.pathname === "/usage";
-}
-
 function isKeybindingCaptureTarget(event: KeyboardEvent) {
   return event.target instanceof HTMLElement && event.target.closest("[data-keybinding-capture]");
 }
 
-export function registerNavigationHistoryCommands(router: AnyRouter): () => void {
+function registerNavigationHistoryCommands(): () => void {
   return registerCommands(
     {
       "navigation.back": (event) => {
@@ -147,7 +143,6 @@ export function registerNavigationHistoryCommands(router: AnyRouter): () => void
     },
     {
       when: (event) => !isKeybindingCaptureTarget(event),
-      context: () => ({ usagePageOpen: readUsagePageOpen(router) }),
     },
   );
 }
@@ -181,7 +176,7 @@ const MODIFIER_KEYS = new Set(["Alt", "Control", "Meta", "Shift"]);
 // hold must survive whatever that re-renders.
 let heldUndoKey: string | null = null;
 
-// Undoes the thread actions in the sidebar's notice. Settings and Usage own
+// Undoes the thread actions in the sidebar's notice. Settings owns
 // mod+z while open. Captured so mod+z reaches it before the composer's own
 // undo handler consumes the key.
 function registerThreadUndoCommands(
@@ -257,7 +252,7 @@ function registerAppShellCommands(
       "expanded";
   const disposers = [
     registerThreadUndoCommands(router, readSidebarVisible),
-    registerNavigationHistoryCommands(router),
+    registerNavigationHistoryCommands(),
     registerWorkspaceFocusCommands(),
     registerMenuAction("open-settings", () => {
       if (!/^\/settings(\/|$)/.test(router.state.location.pathname))
@@ -271,15 +266,12 @@ function registerAppShellCommands(
 
 function SidebarControl() {
   const router = useRouter();
-  const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { toggleSidebar, isMobile, mobileSheetMounted } = useSidebar();
   const isSidebarVisible = useSidebarVisibility();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
-  const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
-    context: { usagePageOpen },
-  });
+  const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle");
 
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- window keydown listener that toggles the sidebar on its shortcut
   useEffect(() => {
@@ -300,11 +292,7 @@ function SidebarControl() {
         // the toggle stays available everywhere else.
         return;
       }
-      if (
-        resolveShortcutCommand(event, keybindings, { context: { usagePageOpen } }) !==
-        "sidebar.toggle"
-      )
-        return;
+      if (resolveShortcutCommand(event, keybindings) !== "sidebar.toggle") return;
 
       event.preventDefault();
       event.stopPropagation();
@@ -319,7 +307,7 @@ function SidebarControl() {
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
     };
-  }, [keybindings, toggleSidebar, usagePageOpen]);
+  }, [keybindings, toggleSidebar]);
 
   // The control lives as long as the shell, so it carries the shell's commands. Created
   // once so re-renders never re-register them.

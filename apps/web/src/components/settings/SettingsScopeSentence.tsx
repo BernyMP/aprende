@@ -48,7 +48,6 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/snap-shot",
   "/settings/about",
   // Diagnostics always shows the one environment the layout selects.
-  "/settings/diagnostics",
 ]);
 
 interface SettingsScopeMenuProps {

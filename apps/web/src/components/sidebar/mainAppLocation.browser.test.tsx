@@ -66,11 +66,11 @@ describe("main app return location", () => {
       return router.state.location.href;
     };
 
-    const closingUsage = await returnLocation("/usage", "Close modal");
+    const closingSettings = await returnLocation("/settings", "Close modal");
     const sidebarBack = await returnLocation("/knowledge", "Back to app");
 
-    expect({ closingUsage, sidebarBack }).toEqual({
-      closingUsage: THREAD_PATH,
+    expect({ closingSettings, sidebarBack }).toEqual({
+      closingSettings: THREAD_PATH,
       sidebarBack: THREAD_PATH,
     });
   });

@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { shortcutLabelForCommand } from "../../keybindings";
+import { primaryServerKeybindingsAtom } from "../../state/server";
 import { NotificationSettings } from "./NotificationSettings";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
@@ -1133,19 +1135,9 @@ export function AboutSettingsPanel() {
             />
           }
         />
-        {settings.developerMode ? (
-          <SettingsRow
-            {...searchableSetting("diagnostics")}
-            description="Inspect processes, resource use, and logs."
-            control={
-              <Button render={<Link to="/settings/diagnostics" />} size="sm" variant="outline">
-                View diagnostics
-              </Button>
-            }
-          />
-        ) : null}
       </SettingsSection>
 
+      <ShortcutReference />
       <SettingsSection id="legal" title="Legal">
         <SettingsRow
           {...searchableSetting("credits")}
@@ -1194,5 +1186,26 @@ export function AboutSettingsPanel() {
         />
       </SettingsSection>
     </SettingsPageContainer>
+  );
+}
+
+function ShortcutReference() {
+  const bindings = useAtomValue(primaryServerKeybindingsAtom);
+  return (
+    <SettingsSection id="shortcuts" title="Keyboard shortcuts">
+      {(
+        [
+          ["Search", "commandPalette.toggle"],
+          ["Today", "notebooks.open"],
+          ["Quick review", "knowledge.review"],
+          ["Change appearance", "appearance.cycle"],
+        ] as const
+      ).map(([title, command]) => {
+        const label = shortcutLabelForCommand(bindings, command);
+        return label ? (
+          <SettingsRow key={command} title={title} control={<kbd>{label}</kbd>} />
+        ) : null;
+      })}
+    </SettingsSection>
   );
 }
