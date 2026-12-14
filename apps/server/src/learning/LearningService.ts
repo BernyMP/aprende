@@ -2776,11 +2776,14 @@ export const layer = Layer.effect(
       yield* ideasChanged([...settled.propositionIds, ...settled.boostedIds], [input.threadId]);
       const byBeat = (results: ReadonlyArray<LearningSequenceBeatResult>) =>
         results.toSorted((a, b) => a.beatIndex - b.beatIndex);
-      // Earlier sequences of this session, for the pace line; it is advice, so a failed read skips it.
+      // Placement beats are built to be missed, so the pace counts sequences posed since the plan
+      // began. It is advice, so a failed read skips it.
+      const plan = yield* readPlan(input.threadId).pipe(Effect.orElseSucceed(() => null));
+      const paceSince = plan === null ? undefined : (plan.since ?? "");
       const earlier = yield* sql<{ readonly results_json: string }>`
         SELECT results_json FROM learning_sequences
         WHERE thread_id = ${input.threadId} AND sequence_id != ${input.sequenceId}
-          AND results_json IS NOT NULL
+          AND results_json IS NOT NULL AND created_at >= ${paceSince ?? ""}
         ORDER BY completed_at, created_at
       `.pipe(
         Effect.map((rows) =>
@@ -2804,7 +2807,10 @@ export const layer = Layer.effect(
           results: input.results,
           pausedAtBeat,
           note: input.note,
-          pace: sequencePaceLine([...earlier, ...byBeat(input.results)]),
+          pace:
+            paceSince === undefined || row.created_at < paceSince
+              ? undefined
+              : sequencePaceLine([...earlier, ...byBeat(input.results)]),
         }),
       ).pipe(Effect.ignore({ log: true, message: "Could not send sequence trace to the tutor." }));
       return { sequence: currentSeq! };

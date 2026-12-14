@@ -3885,7 +3885,13 @@ it.effect(
           (yield* Ref.get(sent)).at(-1)!,
           'Sequence "Widening rapid check": completed (2/2 passed).',
         );
-        // The next trace carries the pace over the session's beats so far.
+        // The next trace carries the pace over the beats since the plan began, not the
+        // placement before it.
+        yield* TestClock.adjust("1 second");
+        yield* learning.setPlan(threadId, {
+          nodes: [{ id: "widen", title: "Widening", approach: "problem" }],
+          edges: [],
+        });
         const next = yield* learning.poseSequence(threadId, {
           title: "Widening again",
           targets: [cId],
@@ -3904,6 +3910,13 @@ it.effect(
               correct: 0,
               explanation: "let widens again.",
             },
+            {
+              kind: "choice",
+              prompt: "And `const z = y`?",
+              options: ["string", "'hi'"],
+              correct: 0,
+              explanation: "y is already a string.",
+            },
           ],
         });
         yield* learning.submitSequence({
@@ -3912,11 +3925,12 @@ it.effect(
           results: [
             { beatIndex: 0, passed: true, attempts: 1, durationMs: 900 },
             { beatIndex: 1, passed: true, attempts: 1, durationMs: 1100 },
+            { beatIndex: 2, passed: true, attempts: 1, durationMs: 1000 },
           ],
         });
         assert.include(
           (yield* Ref.get(sent)).at(-1)!,
-          "Pace: 4 of the last 4 beats right on the first try (aim for 80 to 90%). 4 clean in a row",
+          "Pace: 3 of the last 3 beats right on the first try (aim for 80 to 90%). 3 clean in a row",
         );
 
         const afterKnowledge = yield* learning.getKnowledge();

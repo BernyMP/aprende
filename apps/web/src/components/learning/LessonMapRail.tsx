@@ -43,7 +43,11 @@ export function LessonMapRail(props: {
   const plan = state?.plan ?? null;
   const steps =
     state !== null && plan !== null
-      ? mapSteps(plan, planNodeMastery(state.questions, state.problems), state.currentNodeId)
+      ? mapSteps(
+          plan,
+          planNodeMastery(state.questions, state.problems, plan.since),
+          state.currentNodeId,
+        )
       : [];
   const topics =
     notebook === null

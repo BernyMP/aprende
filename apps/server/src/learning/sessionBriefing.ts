@@ -277,9 +277,7 @@ function propositionSections(input: BriefingInput) {
       fading.length === 0
         ? []
         : [
-            hasTopic
-              ? "Due for a warm-up, ideas this topic builds on. Open with a short review on them, one beat each, before anything new, and repair a miss first:"
-              : "Due for a warm-up. Open with a short review on them, one beat each, before anything new, and repair a miss first:",
+            `${hasTopic ? "Due for a warm-up, ideas this topic builds on." : "Due for a warm-up."} Open with a short review on ${fading.length === 1 ? "it, two beats" : "them, one beat each"}, before anything new, and repair a miss first:`,
             ...fading.map(
               (proposition) => `- ${quote(proposition.name, CLIP.name)} (${proposition.id})`,
             ),

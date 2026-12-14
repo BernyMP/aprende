@@ -73,7 +73,7 @@ export function wrapUpFacts(state: LearningThreadState | null): WrapUpFacts | nu
   const progress =
     plan === null
       ? null
-      : planProgress(plan.nodes, planNodeMastery(state.questions, state.problems));
+      : planProgress(plan.nodes, planNodeMastery(state.questions, state.problems, plan.since));
   const moments = [
     ...state.questions.flatMap((question) =>
       question.answer === null

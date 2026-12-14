@@ -18,6 +18,7 @@ import {
   gradeAnswer,
   shuffleMatch,
   problemDraftProblem,
+  sequencePaceLine,
   type MatchDraft,
   type ProblemDraft,
   type StoredQuestion,
@@ -365,16 +366,29 @@ function answerSequence(persona: Persona, card: Call, turns: ReadonlyArray<Turn>
   const beats = (
     Array.isArray(card.input.beats) ? card.input.beats : []
   ) as Array<LearningSequenceBeat>;
-  const opening = calls(turns).find(isSequence) === card;
-  const results = beats.map((_, beatIndex): LearningSequenceBeatResult => {
-    if (opening)
-      return beatIndex < persona.knowsFirst
-        ? { beatIndex, passed: true, attempts: 1, durationMs: 6_000 }
-        : { beatIndex, passed: false, skipped: true, attempts: 0, durationMs: 3_000 };
-    return beatIndex === 0 && persona.problems !== "solve"
-      ? { beatIndex, passed: false, attempts: 2, durationMs: 9_000 }
-      : { beatIndex, passed: true, attempts: 1, durationMs: 6_000 };
-  });
+  const made = calls(turns);
+  const resultsOf = (sequence: Call) =>
+    (Array.isArray(sequence.input.beats) ? sequence.input.beats : []).map(
+      (_, beatIndex): LearningSequenceBeatResult => {
+        if (made.find(isSequence) === sequence)
+          return beatIndex < persona.knowsFirst
+            ? { beatIndex, passed: true, attempts: 1, durationMs: 6_000 }
+            : { beatIndex, passed: false, skipped: true, attempts: 0, durationMs: 3_000 };
+        return beatIndex === 0 && persona.problems !== "solve"
+          ? { beatIndex, passed: false, attempts: 2, durationMs: 9_000 }
+          : { beatIndex, passed: true, attempts: 1, durationMs: 6_000 };
+      },
+    );
+  const results = resultsOf(card);
+  // As the server does: the pace counts the sequences posed since the plan began.
+  const planned = made.findIndex((call) => call.name === "set_plan");
+  const paced = made.filter(
+    (call, index) => isSequence(call) && planned !== -1 && index > planned && call !== card,
+  );
+  const pace =
+    planned === -1 || made.indexOf(card) < planned
+      ? undefined
+      : sequencePaceLine([...paced.flatMap(resultsOf), ...results]);
   return formatSequenceMessage({
     id: text(card.result.sequenceId),
     title: text(card.input.title),
@@ -385,6 +399,7 @@ function answerSequence(persona: Persona, card: Call, turns: ReadonlyArray<Turn>
     beats: beats.map(beatView),
     results,
     pausedAtBeat: null,
+    pace,
   });
 }
 

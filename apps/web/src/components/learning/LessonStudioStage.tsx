@@ -325,7 +325,7 @@ export function LessonStudioStage({
 function StepHeading(props: { readonly state: LearningThreadState }) {
   const { plan, questions, problems, currentNodeId } = props.state;
   if (plan === null) return null;
-  const steps = mapSteps(plan, planNodeMastery(questions, problems), currentNodeId);
+  const steps = mapSteps(plan, planNodeMastery(questions, problems, plan.since), currentNodeId);
   const here = steps.findIndex((step) => step.current);
   if (here < 0) return null;
   const before = steps[here - 1];
