@@ -831,6 +831,7 @@ it.effect("marks a lesson's topic learned once every step is checked, then moves
           { id: "sort", title: "Sorting", approach: "problem" },
         ],
         edges: [],
+        topicId: plans!.id,
       });
       const topic = Effect.map(learning.getThreadState(threadId), (state) => state.topic);
 
@@ -871,6 +872,7 @@ it.effect("marks a lesson's topic learned once every step is checked, then moves
       yield* learning.setPlan(threadId, {
         nodes: [{ id: "edges", title: "Edges again", approach: "problem" }],
         edges: [],
+        topicId: schedules!.id,
       });
       yield* answerOn(learning, "edges", "right");
       assert.deepEqual(yield* statuses, ["learned", "todo"]);
@@ -898,6 +900,7 @@ it.effect("leaves the topic to do when the answer that checks it cannot reach th
         yield* learning.setPlan(threadId, {
           nodes: [{ id: "edges", title: "Edges", approach: "problem" }],
           edges: [],
+          topicId: "Plans",
         });
         yield* answerOn(learning, "edges", "right");
         return (yield* learning.tutorOutline(threadId)).topics;
@@ -947,9 +950,17 @@ it.effect("moves the session to a later topic once work starts on its steps", ()
         .setPlan(threadId, { nodes: [step("edges", "Edges", "t-nope")], edges: [] })
         .pipe(Effect.flip);
       assert.include(offMap.message, "is not on the map");
-      // A step titled like a topic is that topic's; a step may name its topic by title.
+      // On a map every step says its topic: by id or title, by its own title, or through the plan's.
+      const unplaced = yield* learning
+        .setPlan(threadId, { nodes: [step("edges", "Edges")], edges: [] })
+        .pipe(Effect.flip);
+      assert.include(unplaced.message, "Give each step the map topic");
       yield* learning.setPlan(threadId, {
-        nodes: [step("edges", "Edges"), step("due", "schedules "), step("sort", "Ties", "Sorting")],
+        nodes: [
+          step("edges", "Edges", plans!.id),
+          step("due", "schedules "),
+          step("sort", "Ties", "Sorting"),
+        ],
         edges: [],
       });
       const placed = (yield* learning.getThreadState(threadId)).plan?.nodes;

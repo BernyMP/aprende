@@ -140,6 +140,7 @@ export function stubLesson(
         listed<LearningPlanNode>(entry.input.nodes),
         topics,
         own.topicId,
+        typeof entry.input.topicId === "string",
       );
       if ("problem" in placed) continue;
       topicId = own.topicId;
@@ -191,7 +192,10 @@ export function refusalFor(
       const measured = made.findLast((call) => call.name === "finish_measuring");
       const lesson = stubLesson(log, outline);
       const own = planTopic(lesson.topics, input.topicId as string | undefined, lesson.topicId);
-      const placed = "problem" in own ? own : placePlanSteps(nodes, lesson.topics, own.topicId);
+      const placed =
+        "problem" in own
+          ? own
+          : placePlanSteps(nodes, lesson.topics, own.topicId, typeof input.topicId === "string");
       return (
         planProblem(nodes, listed<LearningPlanEdge>(input.edges)) ??
         planApproachProblem(

@@ -316,7 +316,7 @@ const SetPlanTool = Tool.make("set_plan", {
         topicId: Schema.optional(
           Schema.String.annotate({
             description:
-              "The map topic this step belongs to, by id or title, when it is not the plan's own. The session moves to a later topic when you pose work on its steps.",
+              "The map topic this step teaches, by id or title. Required on a map unless set_plan names one topic for every step. Work posed on a later topic's step moves the session there.",
           }),
         ),
         approach: LearningPlanApproach.annotate({
@@ -329,7 +329,7 @@ const SetPlanTool = Tool.make("set_plan", {
     topicId: Schema.optional(
       Schema.String.annotate({
         description:
-          "The map topic these steps teach, by id or title; the session moves there. Defaults to the session's topic.",
+          "The map topic of every step without its own topicId, by id or title; the session moves there.",
       }),
     ),
   }),

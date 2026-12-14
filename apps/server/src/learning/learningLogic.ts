@@ -361,26 +361,34 @@ const offMap = (named: string, topics: ReadonlyArray<MapTopic>) =>
 
 /**
  * Each plan step's map topic, or why one cannot be placed: a step names its topic by id or title,
- * a step titled like a topic is that topic, and any other belongs to the plan's own topic.
+ * or is titled like one; otherwise it belongs to the plan's topic only when set_plan named one, so
+ * a plan on a map always says where each step sits.
  */
-export function placePlanSteps<N extends Pick<LearningPlanNode, "title" | "topicId">>(
+export function placePlanSteps<N extends Pick<LearningPlanNode, "id" | "title" | "topicId">>(
   nodes: ReadonlyArray<N>,
   topics: ReadonlyArray<MapTopic>,
   planTopicId: string | undefined,
+  planNamed: boolean,
 ): ReadonlyArray<N> | { readonly problem: string } {
   const placed: Array<N> = [];
+  const unplaced: Array<string> = [];
   for (const node of nodes) {
     const named = node.topicId?.trim();
     const topic =
       named === undefined || named.length === 0
-        ? (findTopic(topics, node.title)?.id ?? planTopicId)
+        ? (findTopic(topics, node.title)?.id ?? (planNamed ? planTopicId : undefined))
         : findTopic(topics, named)?.id;
     if (named !== undefined && named.length > 0 && topic === undefined)
       return { problem: offMap(named, topics) };
+    if (topic === undefined && topics.length > 0) unplaced.push(node.id);
     const { topicId: _named, ...rest } = node;
     placed.push((topic === undefined ? rest : { ...rest, topicId: topic }) as N);
   }
-  return placed;
+  return unplaced.length === 0
+    ? placed
+    : {
+        problem: `Give each step the map topic it teaches in its topicId (${unplaced.join(", ")} have none). The map: ${topics.map((topic) => `${topic.title} [${topic.id}]`).join(", ")}.`,
+      };
 }
 
 /** The plan's own topic as set_plan names it, or why it is off the map. */

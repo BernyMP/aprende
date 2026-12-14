@@ -1329,7 +1329,7 @@ export const layer = Layer.effect(
               )).topics);
         const own = planTopic(topics, named, lesson?.topic.id);
         if ("problem" in own) return yield* fail(own.problem);
-        const nodes = placePlanSteps(input.nodes, topics, own.topicId);
+        const nodes = placePlanSteps(input.nodes, topics, own.topicId, named !== undefined);
         if ("problem" in nodes) return yield* fail(nodes.problem);
         const topic = topics.find((entry) => entry.id === own.topicId);
         const topicId = topic?.id;
