@@ -1,7 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Development app icon: the same mark on a jade tile.
+       macOS tile: 824 body inset 100, the shape contract of assets/*/icon.svg, so
+       scripts/export-brand-icons.ts can re-round and crop it unchanged. -->
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#557A3A"/><stop offset="1" stop-color="#355224"/></linearGradient>
+    <linearGradient id="tile" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1E9463"/>
+      <stop offset="1" stop-color="#126B47"/>
+    </linearGradient>
+    <radialGradient id="pool" cx="440" cy="620" r="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4CC790" stop-opacity=".6"/>
+      <stop offset="1" stop-color="#4CC790" stop-opacity="0"/>
+    </radialGradient>
   </defs>
-  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)"/>
-  <path fill="#FFFFFF" d="M306 718V357.5A360.5 360.5 0 0 1 666.5 718Z M663.7 284A76.3 76.3 0 1 1 663.7 436.6A76.3 76.3 0 1 1 663.7 284Z"/>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)"/>
+  <circle cx="440" cy="620" r="300" fill="url(#pool)"/>
+  <path fill="#FFFFFF" d="M716 752V464A192 192 0 0 0 332 464H452A72 72 0 0 1 596 464V752Z"/>
+  <circle fill="#FFB01F" cx="440" cy="620" r="132"/>
 </svg>
