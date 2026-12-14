@@ -2,6 +2,7 @@ import * as NodeAssert from "node:assert/strict";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
+import * as HostProcess from "@aprende/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { describe, it } from "vite-plus/test";
@@ -88,7 +89,7 @@ describe("listEnabledCodexMcpServers", () => {
       const names = yield* listEnabledCodexMcpServers({
         binary: "sh",
         cwd: null,
-        env: { PATH: process.env.PATH, CODEX_HOME: codexHome },
+        env: { PATH: (yield* HostProcess.Environment).PATH, CODEX_HOME: codexHome },
         launchArgs: ["-c", "exit 3"],
       });
       NodeAssert.deepStrictEqual(names, ["docs"]);
