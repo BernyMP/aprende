@@ -176,25 +176,14 @@ export const reviewIdeasLabel = (due: number) => {
 export const reviewMinutes = (due: number, secondsPerIdea: number) =>
   Math.max(1, Math.ceil((Math.min(due, LEARNING_REVIEW_BATCH_SIZE) * secondsPerIdea) / 60));
 
-/** The subject the page keeps to: the one in the URL while it is still listed, else every one. */
-export function knowledgeSubject(
-  requested: string | undefined,
-  subjects: ReadonlyArray<{ readonly id: string }>,
-): string | null {
-  return requested !== undefined && subjects.some((subject) => subject.id === requested)
-    ? requested
-    : null;
-}
-
 export function taughtInSubject(
   proposition: Pick<LearningProposition, "sourceThreadIds">,
   subject: string | null,
   sessions: ReadonlyMap<LearningKnowledgeSession["threadId"], LearningKnowledgeSession>,
 ): boolean {
-  return (
-    subject === null ||
-    proposition.sourceThreadIds.some((threadId) => sessions.get(threadId)?.projectId === subject)
-  );
+  return subject === null
+    ? !proposition.sourceThreadIds.some((id) => sessions.has(id))
+    : proposition.sourceThreadIds.some((threadId) => sessions.get(threadId)?.projectId === subject);
 }
 
 /** The idea a merge keeps unless the learner picks another: the one recorded first, and of those recorded together the first listed. */

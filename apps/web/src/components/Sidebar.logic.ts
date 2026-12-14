@@ -37,8 +37,25 @@ type LogicalSidebarProject = SidebarProject & {
   }[];
 };
 
-export function isSidebarHiddenThread(thread: Pick<SidebarThreadSummary, "lineage">): boolean {
-  return !isListedThreadLineage(thread.lineage);
+export function isEmptyStartupSession(thread: SidebarThreadSummary) {
+  const { source } = thread;
+  return (
+    source.createdBy === "system" &&
+    source.creationSource === "server" &&
+    source.title === "New thread" &&
+    source.archivedAt === null &&
+    source.latestRunId === null &&
+    source.activeRunId === null &&
+    source.itemCount === 0 &&
+    source.latestUserMessageAt === null &&
+    source.pendingRuntimeRequest === null &&
+    thread.pendingSubagentRequest === null &&
+    thread.pendingBackgroundTasks.length === 0
+  );
+}
+
+export function isSidebarHiddenThread(thread: SidebarThreadSummary): boolean {
+  return !isListedThreadLineage(thread.lineage) || isEmptyStartupSession(thread);
 }
 
 type ThreadStatusInput = Pick<

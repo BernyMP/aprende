@@ -555,6 +555,7 @@ describe("v2 thread shell lists", () => {
     const runId = RunId.make("streaming-run");
     const running: OrchestrationV2ThreadShell = {
       ...v2ThreadShell,
+      title: "New thread",
       latestRunId: runId,
       activeRunId: runId,
       status: "running",
@@ -574,6 +575,8 @@ describe("v2 thread shell lists", () => {
     const dispose = harness.registry.mount(quietAtom);
     try {
       const first = harness.registry.get(quietAtom);
+      expect(first?.title).toBe("New session");
+      expect(first?.source.title).toBe("New thread");
       setThread({ ...running, updatedAt: at(1), itemCount: 4, visibleItemCount: 3 }, 2);
       expect(harness.registry.get(quietAtom)).toBe(first);
       expect(harness.registry.get(harness.threads.threadShellAtom(ref))?.itemCount).toBe(4);

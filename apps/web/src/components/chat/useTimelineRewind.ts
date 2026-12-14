@@ -109,7 +109,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     if (!supportsConversationRollback) {
       setThreadError(
         activeThread.id,
-        "This provider does not support reverting conversation history. Start a new thread instead.",
+        "This tutor cannot rewind the conversation. Start a new session instead.",
       );
       return;
     }

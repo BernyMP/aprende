@@ -1,3 +1,4 @@
+import { goalTitle } from "@aprende/client-runtime/state/projects";
 import { scopedThreadKey, scopeThreadRef } from "@aprende/client-runtime/environment";
 import {
   presentThreadShell,
@@ -55,11 +56,10 @@ export function HistoryPage({ archivedOnly }: { archivedOnly: boolean }) {
   useOlderSettledShelfGrowth(older, settled.filter(older.isListed));
   const goals = new Map(
     archive.snapshots.flatMap(({ environmentId, snapshot }) =>
-      snapshot.projects.map((p) => [environmentId + ":" + p.id, p.title] as const),
+      snapshot.projects.map((p) => [environmentId + ":" + p.id, goalTitle(p)] as const),
     ),
   );
-  for (const p of projects)
-    goals.set(p.environmentId + ":" + p.id, p.isScratch ? "Quick questions" : p.title);
+  for (const p of projects) goals.set(p.environmentId + ":" + p.id, goalTitle(p));
   const rows = new Map<string, EnvironmentThreadShell>();
   for (const { environmentId, snapshot } of archive.snapshots) {
     for (const thread of snapshot.threads) {

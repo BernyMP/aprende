@@ -1,3 +1,4 @@
+import { NEW_NOTEBOOK_TITLE } from "@aprende/contracts";
 import {
   isUncPath,
   isWindowsAbsolutePath,
@@ -104,9 +105,14 @@ export function findProjectByPath<T extends { workspaceRoot?: string; cwd?: stri
 /** What the learner sees for the scratch project; its stored title stays "No project". */
 export const SCRATCH_PROJECT_LABEL = "Quick questions";
 
+export function goalTitle(project: { readonly isScratch?: boolean; readonly title: string }) {
+  if (project.isScratch || project.title === "No project") return SCRATCH_PROJECT_LABEL;
+  return project.title === NEW_NOTEBOOK_TITLE ? "Untitled goal" : project.title;
+}
+
 /** Names starting a session in a project as the learner sees it; a quick question is not a lesson. */
 export function newSessionLabel(projectLabel: string, isScratch: boolean): string {
-  return isScratch ? "Ask another quick question" : `New lesson in ${projectLabel}`;
+  return isScratch ? "Ask another quick question" : `New session for ${projectLabel}`;
 }
 
 export function isScratchProject(

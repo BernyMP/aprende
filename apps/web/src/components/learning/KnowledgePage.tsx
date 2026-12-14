@@ -6,7 +6,6 @@ import {
   type LearningKnowledgeView,
   type LearningProposition,
   type LearningReview,
-  type ProjectId,
 } from "@aprende/contracts";
 import type { AtomCommandResult } from "@aprende/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
@@ -47,13 +46,14 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SidebarInset } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { goalTitle } from "@aprende/client-runtime/state/projects";
+import { sessionTitle } from "@aprende/client-runtime/state/models";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import {
   defaultKeepId,
   defaultPracticeProjectId,
   dueForReview,
   frontierDueForReview,
-  knowledgeSubject,
   propositionMatches,
   taughtInSubject,
   type PracticeKind,
@@ -63,13 +63,13 @@ import { reportNotebookResult } from "./useNotebook";
 import { usePracticeSession } from "./usePracticeSession";
 
 export type KnowledgeSearch = {
-  readonly idea?: string;
+  readonly idea?: string | undefined;
   readonly environment?: string;
   readonly view?: "due" | "deleted" | undefined;
   readonly subject?: string | undefined;
 };
 
-const ALL_SUBJECTS = "all";
+const OTHER_IDEAS = "other";
 const propositionElementId = (id: string) => `knowledge-${id}`;
 const DUE_TOGGLE_ID = "knowledge-due-toggle";
 const DELETED_TOGGLE_ID = "knowledge-deleted-toggle";
@@ -107,6 +107,10 @@ export function KnowledgePage(props: KnowledgeSearch) {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
         <WorkspacePageHeader electron={isElectron} className="border-b border-border">
           <span className="text-sm font-medium text-foreground">
+            <Link to="/" className="text-muted-foreground hover:underline">
+              Today
+            </Link>
+            <span aria-hidden> / </span>
             {props.view === "due" ? "Quick review" : "Ideas"}
           </span>
         </WorkspacePageHeader>
@@ -274,17 +278,31 @@ export function KnowledgeList(props: {
   const chainsByIdea = groupBy(chains, (chain) => chain.conclusion);
   const mergedByIdea = groupBy(merged, (entry) => entry.into);
   const propositionsById = new Map(propositions.map((entry) => [entry.id, entry]));
-  const taughtIn = new Set(
-    propositions.flatMap((idea) =>
-      idea.sourceThreadIds.map((threadId) => sessionsById.get(threadId)?.projectId),
-    ),
+  const sources = new Set(propositions.flatMap((idea) => idea.sourceThreadIds));
+  const projectsById = new Map(projects.map((project) => [project.id, project]));
+  const subjects = new Map<string, string>();
+  for (const session of sessions) {
+    if (!sources.has(session.threadId) || subjects.has(session.projectId)) continue;
+    const project = projectsById.get(session.projectId);
+    subjects.set(session.projectId, project ? goalTitle(project) : sessionTitle(session.title));
+  }
+  if (propositions.some((idea) => taughtInSubject(idea, null, sessionsById)))
+    subjects.set(OTHER_IDEAS, "Other ideas");
+  const requested = props.search.idea ? propositionsById.get(props.search.idea) : undefined;
+  const initial = requested
+    ? [requested]
+    : view === "due"
+      ? dueForReview(propositions, reviews)
+      : propositions;
+  const subject =
+    props.search.subject && subjects.has(props.search.subject)
+      ? props.search.subject
+      : (defaultPracticeProjectId(initial, sessions) ??
+        (initial.length ? OTHER_IDEAS : (subjects.keys().next().value ?? OTHER_IDEAS)));
+  const project = projects.find((item) => item.id === subject);
+  const subjectPropositions = propositions.filter((idea) =>
+    taughtInSubject(idea, subject === OTHER_IDEAS ? null : subject, sessionsById),
   );
-  const subjects = projects.filter((project) => taughtIn.has(project.id));
-  const subject = knowledgeSubject(props.search.subject, subjects);
-  const subjectPropositions =
-    subject === null
-      ? propositions
-      : propositions.filter((idea) => taughtInSubject(idea, subject, sessionsById));
   const due = dueForReview(subjectPropositions, reviews);
   const reviewBatch = frontierDueForReview(subjectPropositions, reviews).slice(
     0,
@@ -301,8 +319,11 @@ export function KnowledgeList(props: {
     void navigate({ to: "/knowledge", search: next, replace: true });
   };
   const setView = (view: KnowledgeSearch["view"]) => go({ ...props.search, view });
-  const setSubject = (subject: string) =>
-    go({ ...props.search, subject: subject === ALL_SUBJECTS ? undefined : subject });
+  const setSubject = (subject: string) => {
+    setSelected(new Set());
+    setSearch("");
+    go({ ...props.search, subject, idea: undefined });
+  };
 
   const toggle = (id: string, checked: boolean) =>
     setSelected((current) => {
@@ -324,10 +345,6 @@ export function KnowledgeList(props: {
 
   const selection = propositions.filter((proposition) => selected.has(proposition.id));
   const reviewBarLabel = due.length === 1 ? "1 idea due" : `${due.length} ideas due`;
-  const reviewProjectId =
-    projects.find((project) => project.id === subject)?.id ??
-    defaultPracticeProjectId(reviewBatch, sessions);
-
   const changeSnooze = (propositionId: string, days: number | null) =>
     void snooze({
       environmentId: props.environmentId,
@@ -380,29 +397,26 @@ export function KnowledgeList(props: {
             setRevealed(null);
           }}
         />
-        {(subjects.length > 1 || subject !== null) && view !== "deleted" ? (
+        {subjects.size > 1 && view !== "deleted" ? (
           <Select
-            value={subject ?? ALL_SUBJECTS}
+            value={subject}
             onValueChange={(value) => {
               if (value !== null) setSubject(value);
             }}
           >
             <SelectTrigger aria-label="Goal" className="w-44" size="sm">
-              <SelectValue>
-                {subject === null
-                  ? "All goals"
-                  : subjects.find((project) => project.id === subject)?.title}
-              </SelectValue>
+              <SelectValue>{subjects.get(subject)}</SelectValue>
             </SelectTrigger>
             <SelectPopup>
-              <SelectItem value={ALL_SUBJECTS}>All goals</SelectItem>
-              {subjects.map((project) => (
-                <SelectItem key={project.id} value={project.id}>
-                  {project.title}
+              {Array.from(subjects, ([id, title]) => (
+                <SelectItem key={id} value={id}>
+                  {title}
                 </SelectItem>
               ))}
             </SelectPopup>
           </Select>
+        ) : view !== "deleted" ? (
+          <span className="truncate text-sm">{subjects.get(subject)}</span>
         ) : null}
         <Button
           id={DUE_TOGGLE_ID}
@@ -434,8 +448,7 @@ export function KnowledgeList(props: {
           kind="practice"
           label={`${selection.length} selected`}
           selection={selection}
-          projects={projects}
-          defaultProjectId={defaultPracticeProjectId(selection, sessions)}
+          project={project}
           onDone={() => setSelected(new Set())}
         >
           {selection.length > 1 && ideas.can.merge ? (
@@ -455,9 +468,7 @@ export function KnowledgeList(props: {
           onReview={(project) => setReview({ ids: reviewBatch.map((idea) => idea.id), project })}
           label={reviewBarLabel}
           selection={reviewBatch}
-          projects={projects}
-          defaultProjectId={reviewProjectId}
-          onDone={() => setView(undefined)}
+          project={project}
         />
       ) : null}
       {review ? (
@@ -469,7 +480,7 @@ export function KnowledgeList(props: {
           environmentId={props.environmentId}
           project={review.project}
           propositionIds={review.ids}
-          title={review.project?.title ?? "Review your ideas"}
+          title={review.project ? goalTitle(review.project) : "Review your ideas"}
         />
       ) : null}
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
@@ -677,7 +688,7 @@ export function PropositionRow(props: {
                   to="/$environmentId/$threadId"
                   params={{ environmentId: props.environmentId, threadId: session.threadId }}
                 >
-                  {session.title}
+                  {sessionTitle(session.title)}
                 </Link>
               </span>
             ))}
@@ -873,63 +884,35 @@ function PracticeBar(props: {
   readonly onReview?: (project: EnvironmentProject | undefined) => void;
   readonly label: string;
   readonly selection: ReadonlyArray<LearningProposition>;
-  readonly projects: ReadonlyArray<EnvironmentProject>;
-  readonly defaultProjectId: ProjectId | null;
-  readonly onDone: () => void;
+  readonly project: EnvironmentProject | undefined;
+  readonly onDone?: () => void;
   readonly children?: ReactNode;
 }) {
-  const [chosenProjectId, setProjectId] = useState<ProjectId | null>(null);
   const [starting, setStarting] = useState(false);
-
   const startPractice = usePracticeSession();
-  const project =
-    props.projects.find((candidate) => candidate.id === chosenProjectId) ??
-    props.projects.find((candidate) => candidate.id === props.defaultProjectId);
-  const projectId = project?.id ?? null;
-
+  const { project } = props;
   const practice = async () => {
     if (project === undefined) return;
     setStarting(true);
     const started = await startPractice(project, props.selection, props.kind);
     setStarting(false);
-    if (started) props.onDone();
+    if (started) props.onDone?.();
   };
 
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/40 px-4 py-2 sm:px-6">
       <span className="text-sm">{props.label}</span>
-      {props.projects.length > 1 || (!project && props.projects.length === 1) ? (
-        <Select
-          value={projectId ?? ""}
-          onValueChange={(value) => {
-            if (value) setProjectId(value as ProjectId);
-          }}
-        >
-          <SelectTrigger aria-label="Practice for goal" className="w-44" size="sm">
-            <SelectValue>{project?.title ?? "Pick a goal"}</SelectValue>
-          </SelectTrigger>
-          <SelectPopup>
-            {props.projects.map((candidate) => (
-              <SelectItem key={candidate.id} value={candidate.id}>
-                {candidate.title}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-      ) : null}
       {props.onReview ? (
         <Button size="sm" disabled={starting} onClick={() => props.onReview?.(project)}>
           <ZapIcon aria-hidden />
           Quick review
         </Button>
       ) : null}
-      <Button
-        size="sm"
-        disabled={starting || project === undefined}
-        onClick={() => void practice()}
-      >
-        {starting ? "Starting…" : props.kind === "review" ? "Review with tutor" : "Practice"}
-      </Button>
+      {project ? (
+        <Button size="sm" disabled={starting} onClick={() => void practice()}>
+          {starting ? "Starting…" : props.kind === "review" ? "Review with tutor" : "Practice"}
+        </Button>
+      ) : null}
       {props.children}
       {props.kind === "practice" ? (
         <Button size="sm" variant="ghost" disabled={starting} onClick={props.onDone}>

@@ -1,3 +1,4 @@
+import { goalTitle } from "@aprende/client-runtime/state/projects";
 import { scopedThreadKey, scopeThreadRef } from "@aprende/client-runtime/environment";
 import { threadSearchSubject } from "@aprende/client-runtime/state/thread-search";
 import { AuthOrchestrationReadScope } from "@aprende/contracts";
@@ -32,7 +33,7 @@ import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import { CommandPaletteContent } from "./CommandPaletteContent";
 import { propositionMatches } from "./learning/knowledge.logic";
-import { isSidebarHiddenThread } from "./Sidebar.logic";
+import { isEmptyStartupSession, isSidebarHiddenThread } from "./Sidebar.logic";
 import { ThreadSearchMatchExcerpt } from "./ThreadSearchMatch";
 import {
   CommandDialog,
@@ -99,13 +100,19 @@ function Search({ initialQuery }: { initialQuery: string }) {
   const ideas = useAtomValue(ideasAtom);
   const labels = new Map(environments.map((e) => [e.environmentId, e.label]));
   const goals = new Map(projects.map((p) => [p.environmentId + ":" + p.id, p]));
+  const startupFolders = new Set(
+    threads
+      .filter(isEmptyStartupSession)
+      .map((thread) => thread.environmentId + ":" + thread.projectId),
+  );
   const sessions = threads
     .filter((t) => t.archivedAt === null && !isSidebarHiddenThread(t))
     .map((thread) => {
       const { environmentId, id: threadId, projectId } = thread;
+      startupFolders.delete(environmentId + ":" + projectId);
       const goal = goals.get(environmentId + ":" + projectId);
       const label = environments.length > 1 ? labels.get(environmentId) : undefined;
-      const title = goal?.isScratch ? undefined : goal?.title;
+      const title = goal ? goalTitle(goal) : undefined;
       return {
         value: scopedThreadKey(scopeThreadRef(environmentId, threadId)),
         title: thread.title,
@@ -134,13 +141,15 @@ function Search({ initialQuery }: { initialQuery: string }) {
     groups.push({
       label: "Goals",
       items: rankSearchItems(
-        projects.filter((p) => !p.archivedAt && !p.isScratch),
-        (p, options) => scoreSearchTerms(query, [p.title], options),
+        projects.filter(
+          (p) => !p.archivedAt && !p.isScratch && !startupFolders.has(p.environmentId + ":" + p.id),
+        ),
+        (p, options) => scoreSearchTerms(query, [goalTitle(p)], options),
       )
         .slice(0, 6)
         .map(({ item: p }) => ({
           value: "goal:" + p.environmentId + ":" + p.id,
-          title: p.title,
+          title: goalTitle(p),
           detail: environments.length > 1 ? labels.get(p.environmentId) : null,
           run: () =>
             router.navigate({

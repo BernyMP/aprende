@@ -3,13 +3,21 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import {
   getFallbackThreadIdAfterDelete,
+  isSidebarHiddenThread,
   hasUnseenCompletion,
   orderItemsByPreferredIds,
   resolveSidebarThreadStatus,
   sortScopedProjectsForSidebar,
   resolveSidebarFolderDot,
 } from "./Sidebar.logic";
-import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@aprende/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@aprende/contracts";
 
 import {
   DEFAULT_INTERACTION_MODE,
@@ -182,6 +190,38 @@ function makeThread(overrides: ThreadFixtureOverrides = {}): Thread {
     ...overrides,
   });
 }
+
+it("omits only empty startup sessions and keeps archived sessions and pending requests reachable", () => {
+  const source = {
+    ...makeThread().source,
+    createdBy: "system" as const,
+    creationSource: "server" as const,
+    title: "New thread",
+  };
+  expect(isSidebarHiddenThread(presentThreadShell(localEnvironmentId, source))).toBe(true);
+  expect(
+    isSidebarHiddenThread(
+      presentThreadShell(localEnvironmentId, { ...source, archivedAt: source.createdAt }),
+    ),
+  ).toBe(false);
+  expect(
+    isSidebarHiddenThread(
+      presentThreadShell(localEnvironmentId, {
+        ...source,
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("question"),
+          kind: "user_input",
+          createdAt: source.createdAt,
+        },
+      }),
+    ),
+  ).toBe(false);
+  expect(
+    isSidebarHiddenThread(
+      presentThreadShell(localEnvironmentId, { ...source, latestUserMessageAt: source.createdAt }),
+    ),
+  ).toBe(false);
+});
 
 describe("getFallbackThreadIdAfterDelete", () => {
   it("skips other threads being deleted in the same action", () => {

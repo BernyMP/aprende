@@ -138,12 +138,13 @@ together its main ideas and the mistakes you worked through.
 ## Ideas
 
 Search for an idea by name or by a phrase you remember. Open the result to see its explanation,
-the ideas it builds on and the sessions where you learned it. Press `mod+alt+k` to browse ideas.
+the ideas it builds on and the sessions where you learned it. Press `mod+alt+k` to browse ideas. Select a goal to see only the ideas taught there.
 
 ## Review
 
 Choose **Review** in Search or press `mod+alt+r` to see ideas due for review.
-Choose **Quick review** to work through a short set or **Review with tutor** to start a session.
+Choose a goal to review its ideas. Choose **Quick review** to work through a short set or
+**Review with tutor** to start a session in that goal.
 A correct answer can also refresh related ideas. Ideas you recall on your own come back later.
 A missed idea comes back sooner.
 

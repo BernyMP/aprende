@@ -176,9 +176,23 @@ it("keeps the current review and its summary when grading refreshes the due idea
   ];
 
   const knowledge: LearningKnowledgeView = {
-    propositions: [propSpan, propBasis, propDim],
+    propositions: [
+      propSpan,
+      propBasis,
+      propDim,
+      {
+        ...proposition("elsewhere", "Unrelated topic", "From another goal"),
+        sourceThreadIds: [ThreadId.make("elsewhere")],
+      },
+    ],
     chains,
     sessions: [
+      {
+        threadId: ThreadId.make("elsewhere"),
+        projectId: ProjectId.make("elsewhere"),
+        title: "Other session",
+        createdAt: "2026-12-01T00:00:00.000Z",
+      },
       {
         threadId: THREAD_ID,
         projectId: PROJECT_ID,
@@ -186,18 +200,27 @@ it("keeps the current review and its summary when grading refreshes the due idea
         createdAt: "2026-11-01T00:00:00.000Z",
       } as unknown as LearningKnowledgeView["sessions"][number],
     ],
-    reviews: frontierReviews,
+    reviews: [
+      ...frontierReviews,
+      { ...frontierReviews[2]!, propositionId: "elsewhere", retrievability: 0.01 },
+    ],
     merged: [],
     deleted: [],
   };
 
   await using screen = await render(
     <div className="flex h-[640px] w-[1080px] flex-col">
-      <KnowledgeList canReview environmentId={ENV_ID} knowledge={knowledge} search={{}} />
+      <KnowledgeList
+        canReview
+        environmentId={ENV_ID}
+        knowledge={knowledge}
+        search={{ subject: PROJECT_ID }}
+      />
     </div>,
     { router: "/knowledge" },
   );
 
+  expect(screen.getByText("Unrelated topic").query()).toBeNull();
   expect(screen.getByRole("checkbox").query()).toBeNull();
   expect(screen.getByRole("button", { name: /Snooze/ }).query()).toBeNull();
   await screen.getByRole("button", { name: "Quick review" }).click();
@@ -212,7 +235,7 @@ it("keeps the current review and its summary when grading refreshes the due idea
         canReview
         environmentId={ENV_ID}
         knowledge={{ ...knowledge, reviews: [] }}
-        search={{}}
+        search={{ subject: PROJECT_ID }}
       />
     </div>,
   );

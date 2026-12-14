@@ -1,3 +1,4 @@
+import { goalTitle } from "@aprende/client-runtime/state/projects";
 import { scopeProjectRef } from "@aprende/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/models";
 import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
@@ -102,13 +103,13 @@ export function NotebookPage(props: {
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
         <WorkspacePageHeader electron={isElectron} className="border-b border-border">
-          <WorkspaceBreadcrumb ariaLabel="Notebook breadcrumb" className="min-w-0 flex-1">
+          <WorkspaceBreadcrumb ariaLabel="Goal navigation" className="min-w-0 flex-1">
             <WorkspaceBreadcrumbItem className="shrink-0">
               <Link
                 to="/"
                 className="rounded-sm text-muted-foreground transition-colors hover:text-foreground"
               >
-                <WorkspaceBreadcrumbText>Notebooks</WorkspaceBreadcrumbText>
+                <WorkspaceBreadcrumbText>Today</WorkspaceBreadcrumbText>
               </Link>
             </WorkspaceBreadcrumbItem>
             <WorkspaceBreadcrumbSeparator>
@@ -119,20 +120,24 @@ export function NotebookPage(props: {
                 <ProjectFavicon project={project} className="size-4 shrink-0" />
               ) : null}
               <WorkspaceBreadcrumbText className="font-medium text-foreground">
-                {project?.title ?? "Notebook"}
+                {project ? goalTitle(project) : "Goal"}
               </WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
         </WorkspacePageHeader>
         {project?.isScratch ? (
           <p className="px-6 py-4 text-muted-foreground text-sm">
-            These lessons are not in a notebook, so they have no outline.
+            Find your quick questions in{" "}
+            <Link to="/history" className="underline">
+              History
+            </Link>
+            .
           </p>
         ) : project !== null && notebook !== null ? (
           <NotebookBody project={project} notebook={notebook} />
         ) : (
           <p className="px-6 py-4 text-muted-foreground text-sm">
-            {project === null ? "This notebook is not on this machine." : "Loading…"}
+            {project === null ? "This goal is unavailable on this machine." : "Loading…"}
           </p>
         )}
       </div>
@@ -213,7 +218,7 @@ function NotebookBody(props: {
   const removeTopic = async (topic: LearningOutlineTopic) => {
     const confirmed =
       (await requestConfirmDialog(
-        `Remove “${topic.title}” from the outline?\nIts lessons stay in this notebook.`,
+        `Remove “${topic.title}” from the outline?\nYou can still find its sessions in History.`,
       )) ?? true;
     if (confirmed) await edit([{ type: "remove", topicId: topic.id }]);
   };
@@ -246,7 +251,7 @@ function NotebookBody(props: {
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 sm:px-6">
         <span className="min-w-0 flex-1 text-muted-foreground text-sm">
           {topics.length === 0
-            ? "No outline yet"
+            ? "No map yet"
             : [
                 `${counts.learned} learned`,
                 ...(counts.known > 0 ? [`${counts.known} known`] : []),
@@ -285,7 +290,7 @@ function NotebookBody(props: {
             variant={step.kind === "firstLesson" ? "default" : "outline"}
             onClick={() => void handleNewThread(scopeProjectRef(environmentId, project.id))}
           >
-            {step.kind === "firstLesson" ? "Start your first lesson" : "New lesson"}
+            {step.kind === "firstLesson" ? "Start your first session" : "New session"}
           </Button>
         )}
       </div>
@@ -307,16 +312,14 @@ function NotebookBody(props: {
           {topics.length === 0 ? (
             <Empty size="compact">
               <EmptyHeader>
-                <EmptyTitle>No outline yet</EmptyTitle>
+                <EmptyTitle>No map yet</EmptyTitle>
                 <EmptyDescription>
-                  {lessons.length === 0
-                    ? "Start a lesson and the tutor suggests an outline for this subject once it knows where you are. Or add topics yourself."
-                    : "The tutor suggests an outline for this subject once it knows where you are. Or add topics yourself."}
+                  Start a session to build a map with your tutor, or add a topic below.
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
           ) : (
-            <ol className="flex flex-col divide-y divide-border" aria-label="Outline">
+            <ol className="flex flex-col divide-y divide-border" aria-label="Map">
               {topics.map((topic) => (
                 <TopicRow
                   key={topic.id}
@@ -436,7 +439,7 @@ export function TopicRow(props: {
         )}
         {topic.summary ? <span className="text-muted-foreground">{topic.summary}</span> : null}
         {topic.status === "known" ? (
-          <span className="text-muted-foreground text-xs">Known, not checked by a lesson yet</span>
+          <span className="text-muted-foreground text-xs">Waiting for a check</span>
         ) : null}
         {props.freshness !== null ? (
           <span className={`text-xs ${FRESHNESS_CLASS[props.freshness]}`}>
@@ -497,7 +500,7 @@ export function TopicRow(props: {
           {latestLesson === undefined ? null : (
             <>
               <MenuItem disabled={props.starting} onClick={props.onStart}>
-                Start a new lesson
+                Start a new session
               </MenuItem>
               <MenuSeparator />
             </>
@@ -517,7 +520,7 @@ export function TopicRow(props: {
           )}
           <MenuSeparator />
           <MenuItem variant="destructive" onClick={props.onRemove}>
-            Remove from outline
+            Remove from map
           </MenuItem>
         </MenuPopup>
       </Menu>

@@ -13,7 +13,6 @@ import {
   defaultPracticeProjectId,
   frontierDueForReview,
   frontierReviewLabel,
-  knowledgeSubject,
   propositionMatches,
   reviewDueLabel,
   reviewMinutes,
@@ -296,21 +295,11 @@ describe("review estimate", () => {
 });
 
 describe("the knowledge page's subject", () => {
-  const subjects = [{ id: "algebra" }, { id: "chemistry" }];
   const session = (threadId: string, projectId: string) => ({
     threadId: ThreadId.make(threadId),
     projectId: ProjectId.make(projectId),
     title: "Lesson",
     createdAt: "2026-01-01T00:00:00.000Z",
-  });
-
-  it.each([
-    ["algebra", "algebra"],
-    // Archived, deleted or never taught here: every subject instead.
-    ["history", null],
-    [undefined, null],
-  ])("%s in the URL keeps to %s", (requested, expected) => {
-    expect(knowledgeSubject(requested, subjects)).toBe(expected);
   });
 
   it("keeps the ideas a session in the subject taught", () => {
@@ -323,7 +312,10 @@ describe("the knowledge page's subject", () => {
     const idea = { sourceThreadIds: [ThreadId.make("t-algebra")] };
     expect(
       [null, "algebra", "chemistry"].map((subject) => taughtInSubject(idea, subject, sessions)),
-    ).toEqual([true, true, false]);
+    ).toEqual([false, true, false]);
+    expect(taughtInSubject({ sourceThreadIds: [ThreadId.make("missing")] }, null, sessions)).toBe(
+      true,
+    );
   });
 });
 

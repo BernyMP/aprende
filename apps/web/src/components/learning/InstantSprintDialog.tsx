@@ -327,7 +327,7 @@ function InstantSprintBody(props: {
                 {card.fragilePremiseNames.length > 0 ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-warning text-xs">
                     <AlertTriangleIcon className="size-3" aria-hidden />
-                    Shaky foundation: {card.fragilePremiseNames.slice(0, 2).join(", ")}
+                    Worth revisiting: {card.fragilePremiseNames.slice(0, 2).join(", ")}
                   </span>
                 ) : null}
               </div>

@@ -125,7 +125,7 @@ describe("InstantSprintDialog", () => {
     // Advances immediately to card 2 and shows FIRe boost confirmation.
     await expect.element(screen.getByText("Excess property check")).toBeInTheDocument();
     await expect
-      .element(screen.getByText("Shaky foundation: Structural assignability"))
+      .element(screen.getByText("Worth revisiting: Structural assignability"))
       .toBeInTheDocument();
     await expect.element(screen.getByText("Reviewed 2 related ideas")).toBeInTheDocument();
 
