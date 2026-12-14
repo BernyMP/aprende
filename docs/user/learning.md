@@ -183,8 +183,9 @@ command palette, or `mod+alt+o` (customize `notebook.open`).
 - At the start of each lesson the tutor reads a short summary of what earlier lessons in the
   notebook recorded, such as ideas that are fading, so it can warm them up first. It still checks
   what you know before teaching.
-- A topic is marked learned once every step on its lesson's path is checked, and the lesson moves
-  on to the next topic.
+- A topic is marked learned once every step of it on the lesson's path is checked, and the lesson
+  moves on to the next topic. When the tutor starts teaching a later topic, the lesson moves there
+  with it, so the map shows where you are.
 - When the tutor changes the map, such as adding a missing topic, the change applies at once.
   **Undo** puts back the map from before its latest change, until you or the tutor edit it again.
 
