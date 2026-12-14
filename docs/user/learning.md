@@ -5,9 +5,8 @@ A session starts with what you want to understand. Type your goal in the compose
 
 ## How a session goes
 
-1. **Your goal.** The tutor asks a few questions until the goal is concrete enough to test. In your
-   first session it also asks what you are after and how often you plan to study (see
-   [About you](#about-you)).
+1. **Your goal.** Your words are the goal. The tutor does not ask about you; it works out what you
+   know and what you are after from your answers (see [About you](#about-you)).
 2. **Where you are.** Before teaching, the tutor asks questions that find where your understanding
    ends on each thing the goal depends on. It then shows a summary of what is solid and where to
    start.
@@ -237,10 +236,9 @@ A missed idea comes back sooner.
   examples.
 - **Diagrams** and **Explanations:** how often you want a diagram, and how long explanations run.
 
-While either of the first two is not set, the tutor asks for it on a card after your first checked
-step and saves your answer. In a notebook, what you're after is saved on that notebook's goal, so
-other subjects keep theirs. The tutor only fills choices you left unset; it never changes one you
-made here. These change how the tutor teaches, never
+The tutor never spends a turn asking for these. When you tell it what you're after, it saves that
+on the notebook's goal, so other subjects keep theirs. It only fills choices you left unset, never
+changes one you made here, and never sets how often you study. These change how the tutor teaches, never
 whether you do the work: it still asks you to predict and check, and it gives hints, not answers,
 on problems you are working.
 

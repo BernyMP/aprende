@@ -4,8 +4,8 @@ Plays short learning sessions against the tutor prompt and the `learn` tools, an
 tutor teaches: worked examples first for a novice, with each new step's guess answered before
 its first check, a problem first for an experienced learner,
 the picture a guess needs given before the tutor asks for it, without its answer, checks and
-hints kept whatever the learner profile says, no learning-styles talk, the first-session
-profile questions, review problems that name the due propositions, searches and reviews kept to
+hints kept whatever the learner profile says, no learning-styles talk, no turn spent asking
+about the learner, review problems that name the due propositions, searches and reviews kept to
 the lesson's notebook unless the learner asks for every one, a new goal opened in at most two
 sentences and a short sequence with no question about the goal, its purpose, a date or a name, the
 map set and its first topic taught in the turn after that sequence, a returning session opened with
@@ -27,7 +27,9 @@ briefing recalled before the new step without teaching the new topic unmeasured,
 something changes as a parameter moves taught on a page the learner can manipulate, inline and
 shown only after they have answered a guess and never in a turn that asks for one, an idea
 where nothing moves kept a still diagram, and a lesson picked up after a compaction from its lesson
-state alone: no new start, no card on a verified step, and none beside a card still open.
+state alone: no new start, no card on a verified step, and none beside a card still open. It also
+checks that a wrong card is fixed with no talk of the slip, that no turn gives away the answer it
+asks for, that a conceptual goal gets a full map by the second turn, and that a visual subject is drawn.
 
 Each sample runs your own `claude` or `codex` CLI, with your login, once per tutor turn, resuming
 the same session. The tutor prompt plus the learner profile's section, composed by the same code

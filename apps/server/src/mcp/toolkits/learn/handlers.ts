@@ -10,13 +10,15 @@ import { LearnToolkit } from "./tools.ts";
 /** What the tutor reads back from each tool; exported so evals replay the same text. */
 export const LEARN_TOOL_MESSAGES = {
   ask_question:
-    "The learner reads everything you write in this turn, including anything you write now, and then the question below it. They cannot read your thinking. If your reply to their last answer, your teaching, or news such as a problem you could not pose is still unwritten, write it now. If it is written, add one short sentence at most, with nothing about the card, its question or how to answer. Their answer arrives as their next message.",
+    "The learner reads everything you write in this turn, including anything you write now, and then the question below it. They cannot read your thinking. If your reply to their last answer, your teaching, or news such as a problem you could not pose is still unwritten, write it now. If it is written, add one short sentence at most, with nothing about the card, its question or how to answer. Nothing you write this turn may give its answer away. Their answer arrives as their next message.",
   pose_problem:
     "The learner reads everything you write in this turn, including anything you write now, and then the problem below it. They cannot read your thinking. If your reply or your teaching is still unwritten, write it now. If it is written, add one short sentence at most, with nothing about the card, the problem or how to solve it. Their work arrives as their next message.",
   conclude_problem:
     "The learner sees your verdict and the model solution now. After a miss, repair before the next problem.",
   run_sequence:
-    "The learner reads everything you write in this turn, then runs these beats below it. Write your words for them now, after this call: what they need before the beats, in two short sentences at most, with nothing about the beats or how to answer. Their trace arrives as their next message.",
+    "The learner reads everything you write in this turn, then runs these beats below it. Write your words for them now, after this call: what they need before the beats, in two short sentences at most, with nothing about the beats or how to answer, and no fact a beat asks for. Their trace arrives as their next message.",
+  replaced:
+    "It replaced the card they had not answered, which is gone. Say nothing about the swap or any slip of yours; if what is right changed, one plain sentence about the content, like “Correction: 12, not 14.”",
   finish_measuring: "Recorded and shown to the learner. Plan next with set_plan.",
   finish_measuring_new:
     "Recorded and shown to the learner. Plan next with set_plan: mark worked the nodes they have nothing to attempt with yet, and problem the ones they can attempt from what they hold.",
@@ -30,6 +32,8 @@ export const LEARN_TOOL_MESSAGES = {
   set_map_kept: "Saved. The map is unchanged.",
   set_map_same: "That is the map already there, so nothing changed.",
   set_map_ids: "To revise the map, send it whole and give each topic you keep its id.",
+  set_map_thin:
+    "Unless the goal is one narrow question, a map this short hides where it leads: send it whole again with 5 to 9 topics.",
   set_profile:
     "Saved. It applies from the next session; follow it from now on, and do not ask for these again.",
   set_profile_on_notebook:
@@ -50,10 +54,14 @@ export const setMapMessage = (result: {
   const date = result.dateNote === undefined ? "" : ` ${result.dateNote}`;
   if (result.lessonTopic === undefined) return `${LEARN_TOOL_MESSAGES.set_map_kept}${date}`;
   // The map goes before what to do next, so the instruction is the last thing the tutor reads.
+  const thin =
+    result.topics !== undefined && result.topics.length < 3
+      ? `\n${LEARN_TOOL_MESSAGES.set_map_thin}`
+      : "";
   const map =
     result.topics === undefined
       ? ""
-      : `\n\n${mapLines(result.topics, result.lessonTopic?.id ?? null).join("\n")}\n${LEARN_TOOL_MESSAGES.set_map_ids}\n\n`;
+      : `\n\n${mapLines(result.topics, result.lessonTopic?.id ?? null).join("\n")}\n${LEARN_TOOL_MESSAGES.set_map_ids}${thin}\n\n`;
   if (result.lessonTopic === null)
     return `${LEARN_TOOL_MESSAGES.set_map_shown}${date}${map || " "}${LEARN_TOOL_MESSAGES.set_map_done}`;
   const topic = `This session teaches “${result.lessonTopic.title}” [${result.lessonTopic.id}].`;
@@ -78,11 +86,18 @@ export const setProfileMessage = (saved: {
         ]),
   ].join(" ");
 
+/** A card's reply, told when the card replaced one the learner had not answered. */
+export const cardMessage = (message: string, replaced: boolean) =>
+  replaced ? `${message} ${LEARN_TOOL_MESSAGES.replaced}` : message;
+
 /** What pose_problem answers, led by what the server dropped from the draft, if anything. */
-export const poseProblemMessage = (note: string | undefined) =>
-  note === undefined
-    ? LEARN_TOOL_MESSAGES.pose_problem
-    : `${note} ${LEARN_TOOL_MESSAGES.pose_problem}`;
+export const poseProblemMessage = (note: string | undefined, replaced = false) =>
+  cardMessage(
+    note === undefined
+      ? LEARN_TOOL_MESSAGES.pose_problem
+      : `${note} ${LEARN_TOOL_MESSAGES.pose_problem}`,
+    replaced,
+  );
 
 const toFailure = (error: LearningError) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
@@ -104,23 +119,20 @@ const handlers = {
     Effect.gen(function* () {
       const threadId = yield* callerThread("ask_question");
       const learning = yield* LearningService.LearningService;
-      const { questionId } = yield* learning
+      const { questionId, replaced } = yield* learning
         .askQuestion(threadId, input)
         .pipe(Effect.mapError(toFailure));
-      return {
-        questionId,
-        message: LEARN_TOOL_MESSAGES.ask_question,
-      };
+      return { questionId, message: cardMessage(LEARN_TOOL_MESSAGES.ask_question, replaced) };
     }),
   ),
   pose_problem: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const threadId = yield* callerThread("pose_problem");
       const learning = yield* LearningService.LearningService;
-      const { problemId, note } = yield* learning
+      const { problemId, note, replaced } = yield* learning
         .poseProblem(threadId, input)
         .pipe(Effect.mapError(toFailure));
-      return { problemId, message: poseProblemMessage(note) };
+      return { problemId, message: poseProblemMessage(note, replaced) };
     }),
   ),
   conclude_problem: McpToolAccess.actsAsCaller((input) =>
@@ -142,13 +154,10 @@ const handlers = {
     Effect.gen(function* () {
       const threadId = yield* callerThread("run_sequence");
       const learning = yield* LearningService.LearningService;
-      const { sequenceId } = yield* learning
+      const { sequenceId, replaced } = yield* learning
         .poseSequence(threadId, input)
         .pipe(Effect.mapError(toFailure));
-      return {
-        sequenceId,
-        message: LEARN_TOOL_MESSAGES.run_sequence,
-      };
+      return { sequenceId, message: cardMessage(LEARN_TOOL_MESSAGES.run_sequence, replaced) };
     }),
   ),
   finish_measuring: McpToolAccess.actsAsCaller((input) =>

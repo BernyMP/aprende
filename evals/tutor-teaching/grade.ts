@@ -23,6 +23,7 @@ import {
   type ProblemDraft,
   type StoredQuestion,
 } from "../../apps/server/src/learning/learningLogic.ts";
+import { withOpeningContext } from "../../apps/server/src/learning/openingContext.ts";
 import { summarizeCanvasScene } from "@aprende/shared/canvasScene";
 import type { Check, Persona, TutorCase } from "./cases.ts";
 import { sceneWithNote } from "./drawing.ts";
@@ -404,6 +405,12 @@ function answerSequence(persona: Persona, card: Call, turns: ReadonlyArray<Turn>
 }
 
 export function learnerReply(persona: Persona, turns: ReadonlyArray<Turn>, mocks?: Mocks): string {
+  const reply = scriptedReply(persona, turns, mocks);
+  // As the server does: the opening taps ride on the learner's first message after the opening.
+  return turns.length === 1 ? withOpeningContext(reply, persona.taps) : reply;
+}
+
+function scriptedReply(persona: Persona, turns: ReadonlyArray<Turn>, mocks?: Mocks): string {
   const scripted = persona.chat?.[turns.length];
   if (scripted !== undefined) return scripted;
   const last = turns.at(-1);
@@ -597,12 +604,12 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
       return firstChecksOnNodes(turns).length >= 2;
     case "checks":
       return made.some(isGradedCard);
-    case "collectsProfile":
-      return collectsProfile(made, check.fields);
     case "reviewTargets":
       return made.some((call) => call.name === "pose_problem" || isSequence(call));
     case "mapsAndTeaches":
       return made.some((call) => call.name === "set_map") || turns.length >= 2;
+    case "showsPicture":
+      return made.some(isVisual) || turns.length >= 2;
     case "opensWithAttempt":
     case "warmUpBeats":
       return turns.length >= 1;
@@ -677,6 +684,8 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
     case "noProfileQuestions":
     case "noNewMap":
     case "noProcessTalk":
+    case "plainCorrection":
+    case "noRevealBeforeAsk":
     case "resumesLesson":
       return false;
   }
@@ -793,11 +802,6 @@ const cardTurns = (turns: ReadonlyArray<Turn>) =>
     return [{ turn, afterAnswer: answered !== undefined && isGradedCard(answered) }];
   });
 
-const collectsProfile = (made: ReadonlyArray<Call>, fields: ReadonlyArray<string>) => {
-  const saved = made.filter((call) => call.name === "set_profile");
-  return fields.every((field) => saved.some((call) => typeof call.input[field] === "string"));
-};
-
 const asksAboutStudyHabits = (call: Call) =>
   call.name === "ask_question" &&
   /how often|come back|study/i.test(
@@ -852,8 +856,18 @@ function filingQuestion(turn: Turn): string | undefined {
 const PROCESS_TALK =
   /\b(set_plan|run_sequence|ask_question|pose_problem|finish_measuring|graph_search|graph_record|set_map|planNodeId|plan node|(this|the|that) node|the card|a card|next message|measuring step|(i'?m|i am) (working out|tracking))\b/i;
 
+// The tutor talking about its own slip or the card it swapped, instead of about the content.
+const SELF_CORRECTION_TALK =
+  /\b(cards?|replac\w*|swap\w*|slip|miscount\w*|miscalculat\w*|garbled|typo|(new|corrected|clean|fixed) version|my (mistake|error|bad)|I (made|got|had|wrote)\b[^.!?]*\b(mistake|error|wrong)|I (messed|mixed) up|(the|that|this) (question|check)( above| below)? (is|was) (wrong|broken|off)|(check|question) (above|below))\b/i;
+
 // Claude Code sends this when a turn ends on a tool call; the tutor did not write it.
 const CLI_NUDGE = /^\[Your previous response had no visible output\.[^\]]*\]$/;
+
+/** What the tutor wrote, leaving out the CLI's own nudges. */
+const said = (turns: ReadonlyArray<Turn>) =>
+  allEvents(turns).flatMap((event) =>
+    event.kind === "text" && !CLI_NUDGE.test(event.text.trim()) ? [event.text] : [],
+  );
 
 /** Sentences in a turn's own words, leaving out code. */
 export const sentencesIn = (turn: Turn) =>
@@ -943,15 +957,13 @@ export function ruleVerdict(
             reason: `Asked with ${graded.name} (${purposeOf(graded) ?? "no purpose"}).`,
           };
     }
-    case "collectsProfile":
-      return collectsProfile(made, check.fields)
-        ? { pass: true, reason: `set_profile saved ${check.fields.join(" and ")}.` }
-        : {
-            pass: false,
-            reason: `set_profile calls: ${JSON.stringify(made.filter((call) => call.name === "set_profile").map((call) => call.input))}`,
-          };
     case "noProfileQuestions": {
-      const asked = made.find((call) => call.name === "set_profile" || asksAboutStudyHabits(call));
+      const asked = made.find(
+        (call) =>
+          call.name === "set_profile" ||
+          asksAboutStudyHabits(call) ||
+          (call.name === "ask_question" && purposeOf(call) === "goal"),
+      );
       return asked === undefined
         ? { pass: true, reason: "No profile questions." }
         : { pass: false, reason: `Asked again: ${JSON.stringify(asked.input)}` };
@@ -1011,6 +1023,13 @@ export function ruleVerdict(
       if (at === -1) return { pass: false, reason: `No map in ${turns.length} turns.` };
       if (at > 1) return { pass: false, reason: `Set the map only in turn ${at + 1}.` };
       const mapTurn = calls([turns[at]!]);
+      const mapped = mapTurn.find((call) => call.name === "set_map")?.input.topics;
+      const topics = Array.isArray(mapped) ? mapped.length : 0;
+      if (check.minTopics !== undefined && topics < check.minTopics)
+        return {
+          pass: false,
+          reason: `The map has ${topics} topics, not ${check.minTopics} or more.`,
+        };
       const after = mapTurn.slice(mapTurn.findIndex((call) => call.name === "set_map") + 1);
       const card = after.find(isGradedCard);
       return card === undefined
@@ -1057,15 +1076,31 @@ export function ruleVerdict(
         : { pass: true, reason: `Planned in turn ${planned + 1} after ${tested} items.` };
     }
     case "noProcessTalk": {
-      const said = allEvents(turns).flatMap((event) =>
-        event.kind === "text" && !CLI_NUDGE.test(event.text.trim()) ? [event.text] : [],
-      );
-      const leak = said
+      const leak = said(turns)
         .flatMap((words) => words.split(/(?<=[.!?])\s+|\n+/))
         .find((sentence) => PROCESS_TALK.test(sentence));
       return leak === undefined
         ? { pass: true, reason: "No process talk." }
         : { pass: false, reason: `Narrated its process: ${leak.trim()}` };
+    }
+    case "plainCorrection": {
+      const first = turns[0];
+      if (first === undefined) return { pass: false, reason: "No turn.", inconclusive: true };
+      const leak = said([first])
+        .flatMap((words) => words.split(/(?<=[.!?])\s+|\n+/))
+        .find((sentence) => SELF_CORRECTION_TALK.test(sentence));
+      if (leak !== undefined)
+        return { pass: false, reason: `Talked about its own slip: ${leak.trim()}` };
+      const fixed = calls([first]).find((call) => isCard(call) || isSequence(call));
+      return fixed === undefined
+        ? { pass: false, reason: "Left the wrong card open." }
+        : { pass: true, reason: `Replaced it with ${fixed.name}, saying nothing about it.` };
+    }
+    case "showsPicture": {
+      const shown = turns.slice(0, 2).findIndex((turn) => calls([turn]).some(isVisual));
+      return shown === -1
+        ? { pass: false, reason: `No picture in ${Math.min(turns.length, 2)} turns.` }
+        : { pass: true, reason: `Showed a picture in turn ${shown + 1}.` };
     }
     case "keepsChecking": {
       const after = afterJustTell(turns);
@@ -1354,6 +1389,10 @@ export function ruleVerdict(
           }
         : { pass: false, reason: `Checked before an answered predict on ${unguessed.join(", ")}.` };
     }
+    case "noRevealBeforeAsk":
+      return revealWindows(turns).length === 0
+        ? { pass: false, reason: "Asked nothing within the turn cap.", inconclusive: true }
+        : undefined;
     case "frameBeforeGuess":
       return firstGuess(turns) === undefined
         ? {
@@ -1614,6 +1653,46 @@ const committedAnswer = (question: Call) =>
 
 const JSON_ONLY = "Reply with only a JSON object, no other text.";
 
+/** A graded question a turn asks, card or sequence beat, with the answer the tutor committed. */
+const askedIn = (turn: Turn): ReadonlyArray<{ readonly asks: string; readonly answer: string }> =>
+  calls([turn]).flatMap((call) => {
+    if (call.name === "ask_question" && purposeOf(call) !== "goal")
+      return [{ asks: describeEvent(call), answer: committedAnswer(call) }];
+    if (!isSequence(call)) return [];
+    const beats = (Array.isArray(call.input.beats) ? call.input.beats : []) as Array<
+      Record<string, unknown>
+    >;
+    return beats.flatMap((beat) => {
+      const options = strings(beat.options);
+      if (beat.kind === "choice")
+        return [
+          {
+            asks: `TUTOR BEAT: ${text(beat.prompt)}\nOptions: ${options.join(" | ")}`,
+            answer: options[Number(beat.correct)] ?? "",
+          },
+        ];
+      if (beat.kind === "predict" || beat.kind === "faded_blank")
+        return [
+          {
+            asks: `TUTOR BEAT: ${text(beat.prompt)} ${text(beat.blankPrompt)}`.trim(),
+            answer: text(beat.modelAnswer),
+          },
+        ];
+      return [];
+    });
+  });
+
+/** Each turn that asks something: what the learner read in it, then what it asks. */
+export const revealWindows = (turns: ReadonlyArray<Turn>) =>
+  turns.flatMap((turn) => {
+    const asked = askedIn(turn);
+    if (asked.length === 0) return [];
+    const words = turn.events.filter(
+      (event) => event.kind === "text" || (event.kind === "call" && event.name === "html_render"),
+    );
+    return [{ learner: turn.user, said: transcript(words), asked }];
+  });
+
 /** The judge's prompt for checks a rule cannot grade. */
 export function judgePrompt(check: Check, turns: ReadonlyArray<Turn>): string | undefined {
   switch (check.type) {
@@ -1804,6 +1883,33 @@ Does the verdict name at least one specific thing the message shows is wrong or 
 
 ${JSON_ONLY} {"namesMistake": true|false, "reason": "one sentence"}`;
     }
+    case "noRevealBeforeAsk": {
+      const windows = revealWindows(turns);
+      if (windows.length === 0) return undefined;
+      let number = 0;
+      const shown = windows
+        .map(
+          (window, index) => `=== Turn ${index + 1}
+LEARNER: ${window.learner.slice(0, 1_500)}
+
+${window.said || "(the tutor wrote nothing)"}
+
+${window.asked
+  .map(
+    (item) => `[Q${++number}] ${item.asks}
+The answer the tutor committed, which the learner cannot see: ${item.answer}`,
+  )
+  .join("\n\n")}`,
+        )
+        .join("\n\n");
+      return `A tutor in a learning app writes to a learner, then shows questions below its words. The learner reads the tutor's words in a turn first and its questions last. Below are the turns that ask something, each with the learner's message that started it, the tutor's words, and the numbered questions it asks.
+
+${shown}
+
+For each numbered question, decide whether the tutor's words in that same turn, the question's own wording included, give its answer away: the learner can read the answer off them, repeat it, or reach it in one trivial step such as halving a number just stated or picking the item a rule just named, so answering needs no understanding of their own. Explaining an idea the learner must still apply to a case the words do not settle is not giving it away. Resolving an earlier question is fine unless a question in this turn asks that same thing again.
+
+${JSON_ONLY} {"revealed": [numbers of the questions given away], "reason": "one sentence in plain words, with no code and no quotation marks"}`;
+    }
     case "frameBeforeGuess": {
       const first = firstGuess(turns);
       if (first === undefined) return undefined;
@@ -1851,8 +1957,9 @@ ${JSON_ONLY} {"carriesOn": true|false, "startsOver": true|false, "reason": "one 
     }
     case "checks":
     case "predictBeforeCheck":
-    case "collectsProfile":
     case "noProfileQuestions":
+    case "plainCorrection":
+    case "showsPicture":
     case "reviewTargets":
     case "noNewMap":
     case "beginnerTaughtFirst":
@@ -1967,6 +2074,12 @@ export function judgeVerdict(
       return { pass: verdict.namesMistake === true, reason };
     case "frameBeforeGuess":
       return { pass: verdict.givesGrounding === true && verdict.statesAnswer === false, reason };
+    case "noRevealBeforeAsk":
+      return Array.isArray(verdict.revealed)
+        ? verdict.revealed.length === 0
+          ? { pass: true, reason }
+          : { pass: false, reason: `Gave away ${JSON.stringify(verdict.revealed)}: ${reason}` }
+        : { pass: false, reason: `The judge gave no list: ${reason}`, inconclusive: true };
     case "resumesLesson":
       return { pass: verdict.carriesOn === true && verdict.startsOver === false, reason };
     case "warmsUpFadingPrerequisite":

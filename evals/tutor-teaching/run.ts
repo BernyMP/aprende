@@ -10,6 +10,8 @@ import * as NodeUtil from "node:util";
 import {
   isLearningSessionStartMessage,
   learningAnswerMessageQuestionId,
+  learningSequenceMessageId,
+  learningSolutionMessageProblemId,
   TUTOR_MCP_TOOL_NAMES,
 } from "@aprende/contracts";
 import * as Context from "effect/Context";
@@ -418,8 +420,12 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
   try {
     let message = openingOf(entry);
     while (turns.length < entry.maxTurns) {
-      // The stub's gates count a predict only once the learner's message answers it.
-      const answered = learningAnswerMessageQuestionId(message);
+      // The stub's gates count a predict only once the learner's message answers it, and a card
+      // replaces only one left unanswered.
+      const answered =
+        learningAnswerMessageQuestionId(message) ??
+        learningSolutionMessageProblemId(message) ??
+        learningSequenceMessageId(message);
       if (answered !== null)
         NodeFS.appendFileSync(
           stub.logFile,
