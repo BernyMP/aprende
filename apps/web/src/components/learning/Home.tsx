@@ -327,7 +327,7 @@ function DueCard(props: { readonly goals: ReadonlyArray<EnvironmentProject> }) {
         projectId={oneGoal?.id}
         project={oneGoal}
         propositionIds={ideas.map((idea) => idea.id)}
-        title="Quick review"
+        title={oneGoal ? goalTitle(oneGoal) : "Review your ideas"}
       />
     </section>
   );
