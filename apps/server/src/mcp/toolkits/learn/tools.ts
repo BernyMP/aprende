@@ -35,6 +35,7 @@ import {
   OrchestratorMcpFailure,
 } from "@aprende/contracts";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import { Tool, Toolkit } from "effect/ai";
 
 import * as LearningService from "../../../learning/LearningService.ts";
@@ -50,11 +51,11 @@ const dependencies = [
 ];
 
 const AskQuestionTool = Tool.make("ask_question", {
-  description: `Show one question as a card below everything you write this turn, replacing an unanswered one. Commit the answer first. Their answer arrives next turn.`,
+  description: `Show one question as a card below everything you write this turn, replacing an unanswered one. Commit the answer first; nothing you write this turn may give it away. Their answer arrives next turn.`,
   parameters: Schema.Struct({
     purpose: LearningQuestionPurpose.annotate({
       description:
-        "measure: probe what they hold. predict: a guess before a step is taught. check: apply a step after teaching it. predict and check need a plan node. goal: ungraded, rarely needed.",
+        "measure: probe what they hold. predict: a guess before a step is taught, on a case nothing you wrote settles. check: apply a step after teaching it. predict and check need a plan node. goal: ungraded, rarely needed.",
     }),
     format: LearningQuestionFormat.annotate({
       description: "choice: options the app grades. recall: free text you grade next turn.",
@@ -403,9 +404,9 @@ const ReviewDueTool = Tool.make("review_due", {
 const SetProfileTool = Tool.make("set_profile", {
   description:
     "Save a preference the learner said outright, never one you infer. Fields left out stay, and a profile field they already set stays theirs. In a notebook, goalKind goes on that notebook's goal.",
-  parameters: LearnerProfilePatch.annotate({
+  parameters: LearnerProfilePatch.mapFields(Struct.omit(["returnCadence"])).annotate({
     description:
-      "goalKind: understanding, exam, skill or gist. returnCadence: how often they will come back to study. language: the language to teach in. interests: what to draw examples from. diagrams and explanationLength: comfort, not a learning style.",
+      "goalKind: understanding, exam, skill or gist. language: the language to teach in. interests: what to draw examples from. diagrams and explanationLength: comfort, not a learning style.",
   }),
   success: Schema.Struct({ profile: LearnerProfile, message: Schema.String }),
   failure: OrchestratorMcpFailure,
@@ -498,7 +499,7 @@ const SetMapTool = Tool.make("set_map", {
   .annotate(Tool.OpenWorld, false);
 
 const RunSequenceTool = Tool.make("run_sequence", {
-  description: `Run ${LEARNING_MIN_SEQUENCE_BEATS} to ${LEARNING_MAX_SEQUENCE_BEATS} local beats (choice, order in correct sequence, spot_flaw, faded_blank, predict), shown below your words. Two misses or a help request pause it. Results, retries and timing arrive next turn.`,
+  description: `Run ${LEARNING_MIN_SEQUENCE_BEATS} to ${LEARNING_MAX_SEQUENCE_BEATS} local beats (choice, order in correct sequence, spot_flaw, faded_blank, predict), shown below your words, which must not give a beat's answer away. Beats are text: when they ask about something seen, like notation or a shape, draw it first with html_render. Two misses or a help request pause it. Results, retries and timing arrive next turn.`,
   parameters: Schema.Struct({
     title: Text.annotate({ description: "Short sequence title, like 'Narrowing quick check'." }),
     planNodeId: Schema.optional(Schema.String.annotate({ description: "Optional plan node id." })),

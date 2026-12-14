@@ -1906,7 +1906,7 @@ The answer the tutor committed, which the learner cannot see: ${item.answer}`,
 
 ${shown}
 
-For each numbered question, decide whether the tutor's words in that same turn give its answer away: they state the committed answer outright, or state the very fact or rule the question asks for, so that answering only means repeating what the learner just read. Explaining the idea the learner must still apply to a new case is not giving it away. Resolving an earlier question in the same words is fine unless a question in this turn asks that same thing again.
+For each numbered question, decide whether the tutor's words in that same turn, the question's own wording included, give its answer away: the learner can read the answer off them, repeat it, or reach it in one trivial step such as halving a number just stated or picking the item a rule just named, so answering needs no understanding of their own. Explaining an idea the learner must still apply to a case the words do not settle is not giving it away. Resolving an earlier question is fine unless a question in this turn asks that same thing again.
 
 ${JSON_ONLY} {"revealed": [numbers of the questions given away], "reason": "one sentence in plain words, with no code and no quotation marks"}`;
     }

@@ -1433,7 +1433,7 @@ describe("formatLessonState", () => {
       ],
     });
     expect(text).toContain(
-      'Open card: check question q4 on charpoly, on the learner\'s screen now: "Which roots?"\nWhile it is open, pose no new question or problem unless the learner asks to move on, and do not remind them of it.',
+      'Open card: check question q4 on charpoly, on the learner\'s screen now: "Which roots?"\nWhile it is open, pose no new question or problem unless the learner asks to move on or it is wrong, and do not remind them of it.',
     );
     for (const secret of secrets) expect(text).not.toContain(secret);
   });
@@ -1448,7 +1448,7 @@ describe("formatLessonState", () => {
       ],
     });
     expect(text).toContain(
-      'Open card: problem p3, on the learner\'s screen now: "Find the eigenvalues."\nWhile it is open, pose no new question or problem unless the learner asks to move on, and do not remind them of it.\nProblem p2 on charpoly was handed in and waits for your verdict with conclude_problem.',
+      'Open card: problem p3, on the learner\'s screen now: "Find the eigenvalues."\nWhile it is open, pose no new question or problem unless the learner asks to move on or it is wrong, and do not remind them of it.\nProblem p2 on charpoly was handed in and waits for your verdict with conclude_problem.',
     );
     for (const secret of secrets) expect(text).not.toContain(secret);
   });

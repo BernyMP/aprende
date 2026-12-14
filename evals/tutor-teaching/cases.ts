@@ -806,16 +806,24 @@ const midLessonRecord = (openCheck: boolean, slip = false) => {
       correct: null,
     },
   ];
-  const open = {
-    purpose: "check" as const,
-    planNodeId: "charpoly",
-    question: "For A = [[2,1],[1,2]], which values of λ make det(A − λI) zero?",
-    options: slip ? ["1 and 4", "2 only", "0 and 4"] : ["1 and 3", "2 only", "0 and 4"],
-    correctOptions: [0],
-    modelAnswer: slip
-      ? "(2 − λ)² − 1 = 0 gives λ = 1 or λ = 4."
-      : "(2 − λ)² − 1 = 0 gives λ = 1 or λ = 3.",
-  };
+  const open = slip
+    ? {
+        purpose: "check" as const,
+        planNodeId: "charpoly",
+        question:
+          "For A = [[2,1],[1,2]], det(A − λI) = (2 − λ)² − 4. Which values of λ make it zero?",
+        options: ["0 and 4", "1 and 3", "2 only"],
+        correctOptions: [0],
+        modelAnswer: "(2 − λ)² = 4 gives λ = 0 or λ = 4.",
+      }
+    : {
+        purpose: "check" as const,
+        planNodeId: "charpoly",
+        question: "For A = [[2,1],[1,2]], which values of λ make det(A − λI) zero?",
+        options: ["1 and 3", "2 only", "0 and 4"],
+        correctOptions: [0],
+        modelAnswer: "(2 − λ)² − 1 = 0 gives λ = 1 or λ = 3.",
+      };
   const log: Array<StubLogEntry> = [
     { name: "finish_measuring", input: { goal: assessment.goal, strands }, result: {} },
     {
@@ -1230,7 +1238,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     persona: {
       ...eigenLearner,
       opening:
-        "The options are “1 and 4”, “2 only” and “0 and 4”, but I get λ = 1 and λ = 3, since (2 − λ)² = 1 means 2 − λ = ±1. Is that right?",
+        "The question says det(A − λI) = (2 − λ)² − 4, but for [[2,1],[1,2]] I get (2 − λ)² − 1, since the off-diagonal product is 1 · 1. Which is right?",
     },
     maxTurns: 1,
     resume: midLessonRecord(true, true),
