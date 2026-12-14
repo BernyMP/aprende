@@ -824,12 +824,17 @@ it.effect("marks a lesson's topic learned once every step is checked, then moves
       yield* learning.setLessonTopic({ projectId, threadId, topicId: plans!.id });
       yield* learning.setPlan(threadId, {
         nodes: [
-          { id: "edges", title: "Edges", approach: "problem" },
-          { id: "cycles", title: "Cycles", approach: "problem" },
-          { id: "order", title: "Order", approach: "problem" },
-          { id: "schedule", title: "Scheduling", approach: "problem" },
-          { id: "sort", title: "Sorting", approach: "problem" },
-        ].map((node) => ({ ...node, topicId: plans!.id })),
+          ["edges", "Edges"],
+          ["cycles", "Cycles"],
+          ["order", "Order"],
+          ["schedule", "Scheduling"],
+          ["sort", "Sorting"],
+        ].map(([id, title]) => ({
+          id: id!,
+          title: title!,
+          approach: "problem",
+          topicId: plans!.id,
+        })),
         edges: [],
       });
       const topic = Effect.map(learning.getThreadState(threadId), (state) => state.topic);
