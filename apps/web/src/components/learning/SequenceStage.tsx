@@ -20,7 +20,12 @@ import { Kicker, MissMark, SHEET_CLASS, Tick } from "./Folio";
 import { lessonDrafts } from "./lessonDraft";
 import { LabelMarkdown } from "./QuestionCard";
 import { SendFailure, useSendFailure } from "./SendFailure";
-import { claimFirstFocusOnLayout, exerciseTakesPickKey } from "./waitingCardFocus";
+import { PickKeysHint } from "./TaskPrompt";
+import {
+  claimFirstFocusOnLayout,
+  exerciseTakesPickKey,
+  useArrivingCardFocus,
+} from "./waitingCardFocus";
 
 const emptySequence = {
   currentIndex: 0,
@@ -156,6 +161,7 @@ function OpenSequence(props: {
     rootRef.current = element;
     return claimFirstFocusOnLayout(threadId)(element);
   };
+  useArrivingCardFocus(threadId, `${sequence.id}:${currentIndex}`);
 
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- the tutor's duration excludes time in other lessons or hidden views
   useLayoutEffect(() => {
@@ -375,7 +381,10 @@ function OpenSequence(props: {
     <section
       ref={attachRoot}
       data-waiting-card={props.threadRef.threadId}
-      className={cn(SHEET_CLASS, "flex flex-col gap-4 px-5 py-4 text-sm sm:px-6 sm:py-5")}
+      className={cn(
+        SHEET_CLASS,
+        "group/answer flex flex-col gap-4 px-5 py-4 text-sm sm:px-6 sm:py-5",
+      )}
       aria-label={`Practice: ${sequence.title}`}
     >
       <header className="flex flex-col gap-2.5">
@@ -428,9 +437,9 @@ function OpenSequence(props: {
                 );
               })}
             </div>
-            {currentResult === null ? (
-              <p className="text-muted-foreground text-xs max-sm:hidden">
-                Press 1 to {beat.options.length} to pick immediately.
+            {currentResult === null && !pauseComposerOpen ? (
+              <p className="text-muted-foreground text-xs">
+                <PickKeysHint>Press 1 to {beat.options.length} to pick immediately.</PickKeysHint>
               </p>
             ) : null}
           </div>

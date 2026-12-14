@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from "react";
+import { type KeyboardEvent, useEffect } from "react";
 import { observeResize } from "~/lib/observeResize";
 
 const ANSWER_CONTROL =
@@ -38,10 +38,12 @@ function waitingCardControl(threadId: string): HTMLElement | null {
 
 const COMPOSER_EDITOR = '[data-testid="composer-editor"]';
 
+const composerHasDraft = () =>
+  (document.querySelector(COMPOSER_EDITOR)?.textContent ?? "").trim() !== "";
+
 /** Where focus goes when the learner returns to the window: the card, unless a draft is waiting. */
 export function waitingCardOnReturn(threadId: string): HTMLElement | null {
-  const draft = document.querySelector(COMPOSER_EDITOR)?.textContent ?? "";
-  return draft.trim() === "" ? waitingCardControl(threadId) : null;
+  return composerHasDraft() ? null : waitingCardControl(threadId);
 }
 
 export const isInWaitingCard = (element: Element | null) =>
@@ -52,10 +54,13 @@ const isEmptyComposerFocused = (element: Element | null) => {
   return editor != null && (editor.textContent ?? "").trim() === "";
 };
 
-// The thread just opened whose waiting card may still take first focus. The timeline renders
-// after the thread opens and scrolls to its end after measuring the card, so the card claims it
-// when it resizes or scrolls into view; the learner's first key, click or wheel withdraws it.
+// The thread whose waiting card may still take first focus: it just opened, or its card just
+// arrived. The timeline renders after the thread opens and scrolls to its end after measuring the
+// card, so the card claims focus when it resizes or scrolls into view; the learner's first key,
+// click or wheel withdraws the offer.
 let offeredThreadId: string | null = null;
+// Only an opening brings its card up; one that arrives mid-session is read from the top.
+let offerLands = false;
 
 const LEARNER_ACTIONS = ["keydown", "pointerdown", "wheel"] as const;
 
@@ -66,19 +71,25 @@ const retake = () => {
 /** Ends the offer: the learner acted, the card took focus, or the thread closed. */
 export const withdrawFirstFocus = () => {
   offeredThreadId = null;
+  offerLands = false;
   for (const type of LEARNER_ACTIONS) window.removeEventListener(type, withdrawFirstFocus, true);
   window.removeEventListener("scroll", retake, true);
 };
 
-export function offerFirstFocus(threadId: string) {
+const offerFocus = (threadId: string, lands: boolean) => {
   withdrawFirstFocus();
   offeredThreadId = threadId;
+  offerLands = lands;
   for (const type of LEARNER_ACTIONS) window.addEventListener(type, withdrawFirstFocus, true);
   window.addEventListener("scroll", retake, true);
-}
+};
+
+/** Offers first focus to the waiting card of a thread that just opened. */
+export const offerFirstFocus = (threadId: string) => offerFocus(threadId, true);
 
 const focusIsFree = () => {
   const active = document.activeElement;
+  if (composerHasDraft()) return false;
   return active === null || active === document.body || isEmptyComposerFocused(active);
 };
 
@@ -96,9 +107,23 @@ export function takeOfferedFocus(threadId: string) {
  * has pushed it off screen, then gives it first focus. The learner came back to answer it.
  */
 export function landOnWaitingCard(threadId: string, card: HTMLElement) {
-  if (offeredThreadId !== threadId || !focusIsFree()) return;
+  if (offeredThreadId !== threadId || !offerLands || !focusIsFree()) return;
   if (waitingCardControl(threadId) === null) card.scrollIntoView({ block: "start" });
   takeOfferedFocus(threadId);
+}
+
+/**
+ * A card that arrives mid-session takes focus as one a session opens on does, so its pick keys
+ * work. `cardKey` names what is asked: a new question, or the next one of a sequence.
+ */
+export function useArrivingCardFocus(threadId: string, cardKey: string | null) {
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- moves DOM focus to the card once it is in the document
+  useEffect(() => {
+    if (cardKey === null) return;
+    // An opening's offer stands: it also brings the card up.
+    if (offeredThreadId !== threadId) offerFocus(threadId, false);
+    takeOfferedFocus(threadId);
+  }, [threadId, cardKey]);
 }
 
 /** Marks a card's answer form while it waits, and lets it claim first focus once laid out. */

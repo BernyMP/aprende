@@ -44,3 +44,18 @@ export function SubmitKeys() {
     </kbd>
   );
 }
+
+/**
+ * The pick keys of a card, said only while they work: keys go where focus is. `group/answer` is
+ * on the card's answer form; anywhere else, a letter typed starts a question to the tutor.
+ */
+export function PickKeysHint(props: { readonly children: ReactNode }) {
+  return (
+    <span className="max-sm:hidden [@media(pointer:coarse)]:hidden">
+      <span className="hidden group-focus-within/answer:inline">{props.children}</span>
+      <span className="group-focus-within/answer:hidden">
+        Typing goes to your question below. Click an option to use its key.
+      </span>
+    </span>
+  );
+}

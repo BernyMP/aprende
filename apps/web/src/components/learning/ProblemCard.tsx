@@ -39,7 +39,7 @@ import { handInSketch } from "./sketchHandIn";
 import { fadedBlankCount, toggleCritiqueStep, type MatchPick } from "./ProblemCard.logic";
 import { LabelMarkdown } from "./QuestionCard";
 import { TaskPrompt, SubmitKeys } from "./TaskPrompt";
-import { waitingCardProps } from "./waitingCardFocus";
+import { useArrivingCardFocus, waitingCardProps } from "./waitingCardFocus";
 import { SHEET_CLASS } from "./Folio";
 
 const MODE_LABEL: Record<LearningProblemView["mode"], string> = {
@@ -481,6 +481,7 @@ function OpenProblem(props: {
   };
 
   const coding = problem.workspace !== null;
+  useArrivingCardFocus(props.threadRef.threadId, coding ? null : problem.id);
   const { match, canvas } = problem;
   const lab = problem.lab ?? null;
   const faded = problem.faded ?? null;
