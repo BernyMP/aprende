@@ -14,41 +14,27 @@ import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import {
   BookOpenIcon,
-  ChevronRightIcon,
   CircleCheckIcon,
   CircleDashedIcon,
   CircleDotIcon,
   CircleIcon,
   EllipsisIcon,
-  ListTreeIcon,
-  SquarePenIcon,
 } from "lucide-react";
 import { useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { isElectron } from "~/env";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
-import { cn } from "~/lib/utils";
 import { useProject, useThreadShells } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Dialog, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { Input } from "../ui/input";
-import {
-  Menu,
-  MenuGroupLabel,
-  MenuItem,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuSeparator,
-  MenuTrigger,
-} from "../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
@@ -72,11 +58,12 @@ import {
   type TopicProgress,
 } from "./notebook.logic";
 import { buildFieldGuideRefreshMessage, FieldGuideCard } from "./FieldGuideCard";
+import { ArchivedGoalNotice, GoalTitle, TitleInput } from "./goalActions";
 import { NotebookGoalStrip } from "./NotebookGoal";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { OutlineProposalCard } from "./OutlineProposalCard";
 import { reviewIdeasLabel } from "./knowledge.logic";
-import { ReviewButton } from "./TodaysStudy";
+import { ReviewButton } from "./ReviewButton";
 import { reportNotebookResult, useNotebook } from "./useNotebook";
 import { useStartLesson } from "./useStartLesson";
 import { useStartSession } from "./useStartSession";
@@ -105,11 +92,6 @@ const FRESHNESS_CLASS: Record<TopicFreshness, string> = {
   fresh: "text-muted-foreground",
 };
 
-const NO_TOPIC = "none";
-
-const shortDate = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-
 export function NotebookPage(props: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
@@ -121,13 +103,13 @@ export function NotebookPage(props: {
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
         <WorkspacePageHeader electron={isElectron} className="border-b border-border">
-          <WorkspaceBreadcrumb ariaLabel="Notebook breadcrumb" className="min-w-0 flex-1">
+          <WorkspaceBreadcrumb ariaLabel="Goal navigation" className="min-w-0 flex-1">
             <WorkspaceBreadcrumbItem className="shrink-0">
               <Link
                 to="/"
                 className="rounded-sm text-muted-foreground transition-colors hover:text-foreground"
               >
-                <WorkspaceBreadcrumbText>Notebooks</WorkspaceBreadcrumbText>
+                <WorkspaceBreadcrumbText>Today</WorkspaceBreadcrumbText>
               </Link>
             </WorkspaceBreadcrumbItem>
             <WorkspaceBreadcrumbSeparator>
@@ -137,21 +119,32 @@ export function NotebookPage(props: {
               {project !== null ? (
                 <ProjectFavicon project={project} className="size-4 shrink-0" />
               ) : null}
-              <WorkspaceBreadcrumbText className="font-medium text-foreground">
-                {project?.title ?? "Notebook"}
-              </WorkspaceBreadcrumbText>
+              {project === null ? (
+                <WorkspaceBreadcrumbText className="font-medium text-foreground">
+                  Goal
+                </WorkspaceBreadcrumbText>
+              ) : (
+                <GoalTitle project={project} />
+              )}
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
         </WorkspacePageHeader>
         {project?.isScratch ? (
           <p className="px-6 py-4 text-muted-foreground text-sm">
-            These lessons are not in a notebook, so they have no outline.
+            Find your quick questions in{" "}
+            <Link to="/history" className="underline">
+              History
+            </Link>
+            .
           </p>
         ) : project !== null && notebook !== null ? (
-          <NotebookBody project={project} notebook={notebook} />
+          <>
+            <ArchivedGoalNotice project={project} />
+            <NotebookBody project={project} notebook={notebook} />
+          </>
         ) : (
           <p className="px-6 py-4 text-muted-foreground text-sm">
-            {project === null ? "This notebook is not on this machine." : "Loading…"}
+            {project === null ? "This goal is unavailable on this machine." : "Loading…"}
           </p>
         )}
       </div>
@@ -170,15 +163,15 @@ function NotebookBody(props: {
   const startLessonOn = useStartLesson();
   const startSession = useStartSession();
   const editOutline = useAtomCommand(serverEnvironment.editOutline, {
-    label: "change your outline",
+    label: "change your path",
     reportFailure: false,
   });
   const setLessonTopic = useAtomCommand(serverEnvironment.setLessonTopic, {
-    label: "file the lesson under a topic",
+    label: "start a review on this topic",
     reportFailure: false,
   });
   const setNotebookGoal = useAtomCommand(serverEnvironment.setNotebookGoal, {
-    label: "save the notebook's goal",
+    label: "save your goal",
     reportFailure: false,
   });
   const canSetGoal = useAtomValue(serverEnvironment.setNotebookGoal.permissionAtom(environmentId));
@@ -198,7 +191,7 @@ function NotebookBody(props: {
 
   const edit = async (ops: ReadonlyArray<LearningOutlineOp>) => {
     const result = await editOutline({ environmentId, input: { projectId: project.id, ops } });
-    return reportNotebookResult(result, "Could not change your outline");
+    return reportNotebookResult(result, "Could not change your path");
   };
 
   const startLesson = async (topic: LearningOutlineTopic) => {
@@ -232,24 +225,9 @@ function NotebookBody(props: {
   const removeTopic = async (topic: LearningOutlineTopic) => {
     const confirmed =
       (await requestConfirmDialog(
-        `Remove “${topic.title}” from the outline?\nIts lessons stay in this notebook.`,
+        `Remove “${topic.title}” from your path?\nYou can still find its sessions in History.`,
       )) ?? true;
     if (confirmed) await edit([{ type: "remove", topicId: topic.id }]);
-  };
-
-  const relink = async (thread: EnvironmentThreadShell, topicId: string | null) =>
-    reportNotebookResult(
-      await setLessonTopic({
-        environmentId,
-        input: { projectId: project.id, threadId: thread.id, topicId },
-      }),
-      "Could not move the lesson",
-    );
-  const lessonProps = {
-    topics,
-    topicOfLesson,
-    onRelink: (thread: EnvironmentThreadShell, topicId: string | null) =>
-      void relink(thread, topicId),
   };
 
   const step = notebookNextStep({
@@ -280,7 +258,7 @@ function NotebookBody(props: {
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 sm:px-6">
         <span className="min-w-0 flex-1 text-muted-foreground text-sm">
           {topics.length === 0
-            ? "No outline yet"
+            ? "No map yet"
             : [
                 `${counts.learned} learned`,
                 ...(counts.known > 0 ? [`${counts.known} known`] : []),
@@ -319,7 +297,7 @@ function NotebookBody(props: {
             variant={step.kind === "firstLesson" ? "default" : "outline"}
             onClick={() => void handleNewThread(scopeProjectRef(environmentId, project.id))}
           >
-            {step.kind === "firstLesson" ? "Start your first lesson" : "New lesson"}
+            {step.kind === "firstLesson" ? "Start your first session" : "New session"}
           </Button>
         )}
       </div>
@@ -341,16 +319,14 @@ function NotebookBody(props: {
           {topics.length === 0 ? (
             <Empty size="compact">
               <EmptyHeader>
-                <EmptyTitle>No outline yet</EmptyTitle>
+                <EmptyTitle>No map yet</EmptyTitle>
                 <EmptyDescription>
-                  {lessons.length === 0
-                    ? "Start a lesson and the tutor suggests an outline for this subject once it knows where you are. Or add topics yourself."
-                    : "The tutor suggests an outline for this subject once it knows where you are. Or add topics yourself."}
+                  Start a session to build a map with your tutor, or add a topic below.
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
           ) : (
-            <ol className="flex flex-col divide-y divide-border" aria-label="Outline">
+            <ol className="flex flex-col divide-y divide-border" aria-label="Your path">
               {topics.map((topic) => (
                 <TopicRow
                   key={topic.id}
@@ -377,7 +353,6 @@ function NotebookBody(props: {
             </ol>
           )}
           <AddTopic onAdd={(title) => edit([{ type: "add", title }])} />
-          {lessons.length > 0 ? <AllLessons lessons={lessons} lessonProps={lessonProps} /> : null}
         </div>
       </div>
       <Dialog
@@ -455,7 +430,8 @@ export function TopicRow(props: {
       </Tooltip>
       <span className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
         {renaming ? (
-          <TopicTitleInput
+          <TitleInput
+            label="Topic title"
             initial={topic.title}
             onDone={async (title) => {
               if (title !== null && title !== topic.title)
@@ -471,7 +447,7 @@ export function TopicRow(props: {
         )}
         {topic.summary ? <span className="text-muted-foreground">{topic.summary}</span> : null}
         {topic.status === "known" ? (
-          <span className="text-muted-foreground text-xs">Known, not checked by a lesson yet</span>
+          <span className="text-muted-foreground text-xs">Waiting for a check</span>
         ) : null}
         {props.freshness !== null ? (
           <span className={`text-xs ${FRESHNESS_CLASS[props.freshness]}`}>
@@ -512,7 +488,7 @@ export function TopicRow(props: {
           onClick={props.onOpenFieldGuide}
         >
           <BookOpenIcon />
-          Field guide
+          Takeaways
         </Button>
       ) : null}
       <Menu>
@@ -532,7 +508,7 @@ export function TopicRow(props: {
           {latestLesson === undefined ? null : (
             <>
               <MenuItem disabled={props.starting} onClick={props.onStart}>
-                Start a new lesson
+                Start a new session
               </MenuItem>
               <MenuSeparator />
             </>
@@ -552,34 +528,11 @@ export function TopicRow(props: {
           )}
           <MenuSeparator />
           <MenuItem variant="destructive" onClick={props.onRemove}>
-            Remove from outline
+            Remove from map
           </MenuItem>
         </MenuPopup>
       </Menu>
     </li>
-  );
-}
-
-function TopicTitleInput(props: {
-  readonly initial: string;
-  readonly onDone: (title: string | null) => void;
-}) {
-  const [value, setValue] = useState(props.initial);
-  const finish = (save: boolean) => props.onDone(save && value.trim() ? value.trim() : null);
-  return (
-    <Input
-      autoFocus
-      aria-label="Topic title"
-      size="sm"
-      value={value}
-      onChange={(event) => setValue(event.target.value)}
-      onBlur={() => finish(true)}
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return;
-        if (event.key === "Enter") finish(true);
-        else if (event.key === "Escape") finish(false);
-      }}
-    />
   );
 }
 
@@ -609,97 +562,5 @@ function AddTopic(props: { readonly onAdd: (title: string) => Promise<boolean> }
         Add
       </Button>
     </form>
-  );
-}
-
-/** Every lesson in the notebook, folded away: topics are how a learner gets to one. */
-function AllLessons(props: {
-  readonly lessons: ReadonlyArray<EnvironmentThreadShell>;
-  readonly lessonProps: LessonTopicProps;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <Collapsible open={open} onOpenChange={setOpen} className="mt-2">
-      <CollapsibleTrigger className="flex items-center gap-1.5 rounded-sm font-medium text-muted-foreground text-xs uppercase tracking-wide outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
-        <ChevronRightIcon
-          aria-hidden
-          className={cn(
-            "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-            open && "rotate-90",
-          )}
-        />
-        All lessons ({props.lessons.length})
-      </CollapsibleTrigger>
-      <CollapsiblePanel>
-        <ul className="flex flex-col gap-1 pt-1.5 text-sm">
-          {props.lessons.map((thread) => (
-            <LessonLink key={thread.id} thread={thread} {...props.lessonProps} />
-          ))}
-        </ul>
-      </CollapsiblePanel>
-    </Collapsible>
-  );
-}
-
-interface LessonTopicProps {
-  readonly topics: ReadonlyArray<LearningOutlineTopic>;
-  readonly topicOfLesson: ReadonlyMap<string, string>;
-  readonly onRelink: (thread: EnvironmentThreadShell, topicId: string | null) => void;
-}
-
-function LessonLink(props: LessonTopicProps & { readonly thread: EnvironmentThreadShell }) {
-  const { thread } = props;
-  const linked = props.topicOfLesson.get(thread.id);
-  const value =
-    linked !== undefined && props.topics.some((topic) => topic.id === linked) ? linked : NO_TOPIC;
-  return (
-    <li className="group/lesson flex min-w-0 items-center gap-2 text-muted-foreground">
-      <SquarePenIcon aria-hidden className="size-3 shrink-0" />
-      <Link
-        className="min-w-0 truncate text-foreground underline-offset-2 hover:underline"
-        to="/$environmentId/$threadId"
-        params={{ environmentId: thread.environmentId, threadId: thread.id }}
-      >
-        {thread.title}
-      </Link>
-      <span className="shrink-0 tabular-nums">{shortDate(thread.createdAt)}</span>
-      {value === NO_TOPIC ? null : (
-        <span className="min-w-0 shrink truncate">
-          {props.topics.find((topic) => topic.id === value)?.title}
-        </span>
-      )}
-      {props.topics.length > 0 ? (
-        <Menu>
-          <MenuTrigger
-            render={
-              <Button
-                aria-label={`Topic for ${thread.title}`}
-                size="icon-xs"
-                variant="ghost-muted"
-              />
-            }
-          >
-            <ListTreeIcon />
-          </MenuTrigger>
-          <MenuPopup align="start">
-            <MenuRadioGroup
-              value={value}
-              onValueChange={(next) => {
-                if (typeof next === "string" && next !== value)
-                  props.onRelink(thread, next === NO_TOPIC ? null : next);
-              }}
-            >
-              <MenuGroupLabel>Lesson topic</MenuGroupLabel>
-              {props.topics.map((topic) => (
-                <MenuRadioItem key={topic.id} value={topic.id}>
-                  {topic.title}
-                </MenuRadioItem>
-              ))}
-              <MenuRadioItem value={NO_TOPIC}>No topic</MenuRadioItem>
-            </MenuRadioGroup>
-          </MenuPopup>
-        </Menu>
-      ) : null}
-    </li>
   );
 }

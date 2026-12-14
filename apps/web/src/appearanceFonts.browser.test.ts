@@ -52,4 +52,38 @@ describe("applyAppearanceFontVariables", () => {
       else root.setAttribute("style", style);
     }
   });
+
+  it("sets the tutor's prose in the learner's own interface font when they choose one", () => {
+    const root = document.documentElement;
+    const style = root.getAttribute("style");
+    const preferences = {
+      code: "",
+      composer: "",
+      sizeInterface: 16,
+      sizePrompt: 14,
+      sizeCode: 13,
+      smoothing: true,
+      separate: false,
+    };
+    const proseFont = () => {
+      const prose = document.createElement("div");
+      prose.className = "chat-markdown";
+      document.body.append(prose);
+      try {
+        return getComputedStyle(prose).fontFamily;
+      } finally {
+        prose.remove();
+      }
+    };
+    try {
+      applyAppearanceFontVariables(root, { ...preferences, sans: "" });
+      expect(proseFont()).toMatch(/^"?Literata Variable/);
+
+      applyAppearanceFontVariables(root, { ...preferences, sans: "OpenDyslexic" });
+      expect(proseFont()).toMatch(/^"?OpenDyslexic/);
+    } finally {
+      if (style === null) root.removeAttribute("style");
+      else root.setAttribute("style", style);
+    }
+  });
 });

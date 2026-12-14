@@ -2,7 +2,7 @@ import "~/index.css";
 
 import { EnvironmentId, ThreadId, type LearningQuestionView } from "@aprende/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 
@@ -175,7 +175,7 @@ it("answers with a sketch alone, with words, or with words alone when nothing is
   const reads = vi.fn(async () => null);
   state.readSketch = reads;
   await userEvent.type(words.getByRole("textbox"), "Before the database.");
-  await userEvent.click(words.getByRole("button", { name: "Answer" }));
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
   await vi.waitFor(() =>
     expect(command).toHaveBeenLastCalledWith({
       environmentId,
@@ -287,10 +287,10 @@ it("answers with a sketch alone, with words, or with words alone when nothing is
   );
   setSketchSubmitting(canvasFile, false);
 
-  // "I don't know" goes alone, whatever is drawn.
+  // "I don't know yet" goes alone, whatever is drawn.
   await using dunno = await render(card({ ...question, id: "q-dunno" }));
   noteSketchDrawn(sketchOf("q-dunno"), true);
-  await userEvent.click(dunno.getByRole("button", { name: "I don't know" }));
+  await userEvent.click(dunno.getByRole("button", { name: "I don't know yet" }));
   await vi.waitFor(() =>
     expect(command).toHaveBeenLastCalledWith({
       environmentId,
@@ -422,7 +422,7 @@ it("shows an answered sketch as a picture, beside the words", async () => {
   await expect.element(screen.getByRole("button", { name: "Sketch" })).not.toBeInTheDocument();
 });
 
-it("picks a choice with its letter or number and answers with Enter", async () => {
+it("takes the keys as it arrives, leaves them to a question being typed, and answers with Enter", async () => {
   const { command } = setup();
   const choice: LearningQuestionView = {
     ...question,
@@ -432,8 +432,37 @@ it("picks a choice with its letter or number and answers with Enter", async () =
     prompt: "Which line logs first?",
     options: ["The first", "The second", "The third"],
   };
+  const composer = document.createElement("div");
+  composer.dataset.testid = "composer-editor";
+  composer.contentEditable = "true";
+  composer.style.minHeight = "2rem";
+  document.body.append(composer);
+  using _composer = { [Symbol.dispose]: () => composer.remove() };
+  // The keys hint is for screens wide enough to have a keyboard.
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(1024, 768);
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
   await using screen = await render(card(choice));
   const options = screen.getByRole("radio");
+  const keysHint = screen.getByText("Press A–C to choose, Enter to answer.");
+  // Nothing is being typed as the card arrives, so it has the keyboard and says so.
+  await expect.element(options.nth(0)).toHaveFocus();
+  await expect.element(keysHint).toBeVisible();
+  await userEvent.keyboard("3");
+  await expect.element(options.nth(2)).toHaveAttribute("aria-checked", "true");
+  await expect.element(options.nth(2)).toHaveFocus();
+  // A side question started in the composer keeps every key: it may start with a letter or a number.
+  await userEvent.click(composer);
+  await userEvent.keyboard("2x");
+  expect(composer.textContent).toBe("2x");
+  await expect.element(options.nth(1)).toHaveAttribute("aria-checked", "false");
+  await expect.element(keysHint).not.toBeVisible();
+  // The next card arrives mid-question: focus and keys stay with the question.
+  await screen.rerender(card({ ...choice, id: "q-keys-next" }));
+  await userEvent.keyboard("a");
+  expect(composer.textContent).toBe("2xa");
+  await expect.element(options.nth(0)).toHaveAttribute("aria-checked", "false");
+  composer.textContent = "";
   await userEvent.click(options.nth(0));
   await userEvent.keyboard("c");
   await expect.element(options.nth(2)).toHaveAttribute("aria-checked", "true");
@@ -450,7 +479,7 @@ it("picks a choice with its letter or number and answers with Enter", async () =
   await vi.waitFor(() =>
     expect(command).toHaveBeenCalledWith(
       expect.objectContaining({
-        input: expect.objectContaining({ questionId: "q-keys", selectedOptions: [1] }),
+        input: expect.objectContaining({ questionId: "q-keys-next", selectedOptions: [1] }),
       }),
     ),
   );

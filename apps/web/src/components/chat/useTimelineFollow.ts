@@ -367,6 +367,20 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     if (releases) releaseFollowForNavigation();
   };
   const handleNavigationStable = useStableCallback(handleNavigation);
+  const attachPageScroll = useStableCallback(
+    (scrollNode: HTMLElement, onScrollStart?: (key: PageScrollKey) => void) => {
+      const controller = createPageScrollController({
+        getContainer: () => scrollNode,
+        getScrollPaddingBottomPx: followStore.readComposerOverlayHeight,
+        ...(onScrollStart && { onScrollStart }),
+      });
+      pageScrollControllerRef.current = controller;
+      return () => {
+        controller.dispose();
+        if (pageScrollControllerRef.current === controller) pageScrollControllerRef.current = null;
+      };
+    },
+  );
   /**
    * Attached by the timeline's list ref callback, so follow hears the
    * viewport's navigation exactly as long as the scroll node exists.
@@ -374,16 +388,10 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const attachTimelineViewport = (viewport: TimelineViewport) => {
     viewportRef.current = viewport;
     const unsubscribe = viewport.subscribe(handleNavigationStable);
-    const controller = createPageScrollController({
-      getContainer: () => viewport.scrollNode,
-      getScrollPaddingBottomPx: followStore.readComposerOverlayHeight,
-      onScrollStart: handlePageScrollStart,
-    });
-    pageScrollControllerRef.current = controller;
+    const detachPageScroll = attachPageScroll(viewport.scrollNode, handlePageScrollStart);
     return () => {
       unsubscribe();
-      controller.dispose();
-      if (pageScrollControllerRef.current === controller) pageScrollControllerRef.current = null;
+      detachPageScroll();
       if (viewportRef.current === viewport) viewportRef.current = null;
       const scroll = visitScrollRef.current;
       scroll?.releaseAnchorScrollHold?.();
@@ -563,6 +571,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     onIsAtEndChangeStable,
     anchorNewTurn,
     attachTimelineViewport,
+    attachPageScroll,
     attachComposerOverlay: followStore.attachComposerOverlay,
   };
 }

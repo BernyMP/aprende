@@ -95,10 +95,10 @@ export function ProjectDefaultsSettings() {
       title="Model"
       description={
         isProjectScope
-          ? "Model for new lessons in this notebook."
+          ? "Model for new sessions toward this goal."
           : !unavailable && modelSource !== "project" && automaticModel
-            ? "Default model for new lessons, selected automatically. Notebooks can override it."
-            : "Default model for new lessons. Notebooks can override it."
+            ? "Default model for new sessions, selected automatically. A goal can override it."
+            : "Default model for new sessions. A goal can override it."
       }
       status={
         mixedModel

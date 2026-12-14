@@ -74,15 +74,3 @@ export function resolveThreadActionProjectRef(
   }
   return context.defaultProjectRef;
 }
-
-export async function startNewThreadFromContext(
-  context: ChatThreadActionContext,
-): Promise<boolean> {
-  const projectRef = resolveThreadActionProjectRef(context);
-  if (!projectRef) {
-    return false;
-  }
-
-  await context.handleNewThread(projectRef);
-  return true;
-}

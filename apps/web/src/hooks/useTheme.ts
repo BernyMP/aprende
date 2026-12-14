@@ -153,7 +153,9 @@ export function useRenderedAppearance(): ThemeAppearance {
 export function setAppearanceMode(next: AppearanceMode): boolean {
   if (typeof window === "undefined") return false;
   try {
-    window.localStorage.setItem(THEME_APPEARANCE_MODE_STORAGE_KEY, next);
+    // System is the default, not a choice to keep: a profile that never chose stores nothing.
+    if (next === "system") window.localStorage.removeItem(THEME_APPEARANCE_MODE_STORAGE_KEY);
+    else window.localStorage.setItem(THEME_APPEARANCE_MODE_STORAGE_KEY, next);
   } catch (cause) {
     console.error("Failed to save the appearance preference.", {
       storageKey: THEME_APPEARANCE_MODE_STORAGE_KEY,

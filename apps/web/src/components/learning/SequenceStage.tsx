@@ -4,20 +4,42 @@ import type {
   LearningSequenceView,
   ScopedThreadRef,
 } from "@aprende/contracts";
+import { useAtom } from "@effect/atom-react";
 import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, PauseIcon } from "lucide-react";
-import { type KeyboardEvent, useEffect, useState } from "react";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
+import { AnswerOption } from "../ui/answer-option";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Textarea } from "../ui/textarea";
 import { Kicker, MissMark, SHEET_CLASS, Tick } from "./Folio";
+import { cardTitle } from "./lesson.logic";
+import { lessonDrafts } from "./lessonDraft";
 import { LabelMarkdown } from "./QuestionCard";
+import { SendFailure, useSendFailure } from "./SendFailure";
+import {
+  claimFirstFocusOnLayout,
+  exerciseTakesPickKey,
+  useArrivingCardFocus,
+} from "./waitingCardFocus";
 
-const currentTimeMs = () => Date.now();
+const emptySequence = {
+  currentIndex: 0,
+  results: [] as readonly LearningSequenceBeatResult[],
+  consecutiveMisses: 0,
+  pauseComposerOpen: false,
+  pauseNote: "",
+  picked: null as number | null,
+  order: null as readonly number[] | null,
+  textDraft: "",
+  selfCheckPending: false,
+  elapsedMs: 0,
+};
+const attempts = lessonDrafts(emptySequence);
 
 const optionLabel = (index: number) => String.fromCharCode(65 + index);
 
@@ -28,13 +50,10 @@ const initialOrderFor = (beat: LearningSequenceBeatView | undefined): ReadonlyAr
 
 const OPTION_ROW = "flex w-full items-start gap-3 rounded-2xl border px-3.5 py-3 text-left text-sm";
 
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  return target.closest("textarea, input, select, [contenteditable]") !== null;
-}
+type SegmentStatus = "passed" | "missed" | "skipped" | "current" | "ahead";
 
-type SegmentStatus = "passed" | "missed" | "current" | "ahead";
+const beatOutcome = (entry: LearningSequenceBeatResult) =>
+  entry.skipped === true ? "skipped" : entry.passed ? "passed" : "missed";
 
 function SequenceProgressBar(props: {
   readonly segments: ReadonlyArray<SegmentStatus>;
@@ -53,9 +72,11 @@ function SequenceProgressBar(props: {
               ? "bg-correct"
               : status === "missed"
                 ? "bg-wrong-pick"
-                : status === "current"
-                  ? "bg-info"
-                  : "bg-border",
+                : status === "skipped"
+                  ? "bg-border-strong"
+                  : status === "current"
+                    ? "bg-info"
+                    : "bg-border",
           )}
         />
       ))}
@@ -63,7 +84,13 @@ function SequenceProgressBar(props: {
   );
 }
 
-function BeatVerdict(props: { readonly passed: boolean }) {
+function BeatVerdict(props: { readonly passed: boolean; readonly skipped: boolean }) {
+  if (props.skipped)
+    return (
+      <p className="type-display text-display-sm text-foreground">
+        No guess yet. Here is how it goes.
+      </p>
+    );
   return (
     <div className="flex items-center gap-2">
       {props.passed ? (
@@ -77,9 +104,9 @@ function BeatVerdict(props: { readonly passed: boolean }) {
       )}
       <p className="type-display text-display-sm text-foreground">
         {props.passed ? (
-          <span className="text-correct italic">Right.</span>
+          <span className="text-correct">Right.</span>
         ) : (
-          <span className="text-wrong-pick italic">Not quite.</span>
+          <span className="text-wrong-pick">Not quite.</span>
         )}
       </p>
     </div>
@@ -114,35 +141,61 @@ function OpenSequence(props: {
 }) {
   const { sequence } = props;
   const totalBeats = sequence.beats.length;
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [results, setResults] = useState<ReadonlyArray<LearningSequenceBeatResult>>([]);
-  const [beatStartedAt, setBeatStartedAt] = useState(currentTimeMs);
-  const [consecutiveMisses, setConsecutiveMisses] = useState(0);
-  const [twoMissBreak, setTwoMissBreak] = useState(false);
-  const [pauseComposerOpen, setPauseComposerOpen] = useState(false);
-  const [pauseNote, setPauseNote] = useState("");
+  const [draft, setDraft] = useAtom(attempts(props.threadRef, sequence.id));
+  const {
+    currentIndex,
+    results,
+    consecutiveMisses,
+    pauseComposerOpen,
+    pauseNote,
+    textDraft,
+    selfCheckPending,
+  } = draft;
+  const currentResult = results[currentIndex] ?? null;
+  const twoMissBreak = consecutiveMisses >= 2;
   const [submitting, setSubmitting] = useState(false);
+  const beatStartedAt = useRef(0);
+  const rootRef = useRef<HTMLElement | null>(null);
+  const threadId = props.threadRef.threadId;
+  const attachRoot = (element: HTMLElement | null) => {
+    rootRef.current = element;
+    return claimFirstFocusOnLayout(threadId)(element);
+  };
+  useArrivingCardFocus(threadId, `${sequence.id}:${currentIndex}`);
 
-  // Per-beat local state, cleared whenever advancing to the next beat.
-  const [choicePicked, setChoicePicked] = useState<number | null>(null);
-  const [orderIndices, setOrderIndices] = useState<ReadonlyArray<number>>(() =>
-    initialOrderFor(sequence.beats[0]),
-  );
-  const [flawPicked, setFlawPicked] = useState<number | null>(null);
-  const [textDraft, setTextDraft] = useState("");
-  const [selfCheckPending, setSelfCheckPending] = useState(false);
-  const [currentResult, setCurrentResult] = useState<LearningSequenceBeatResult | null>(null);
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- the tutor's duration excludes time in other lessons or hidden views
+  useLayoutEffect(() => {
+    if (currentResult) return;
+    beatStartedAt.current = performance.now();
+    return () => {
+      const elapsed = performance.now() - beatStartedAt.current;
+      setDraft((value) =>
+        value.currentIndex === currentIndex && !value.results[currentIndex]
+          ? { ...value, elapsedMs: value.elapsedMs + elapsed }
+          : value,
+      );
+    };
+  }, [currentIndex, currentResult, setDraft]);
 
   const submitCommand = useAtomCommand(serverEnvironment.submitLearningSequence, {
     label: "submit sequence",
   });
+  const send = useSendFailure<{ readonly pausedAtBeat: number | null; readonly note?: string }>();
 
   const beat = sequence.beats[currentIndex];
+  const orderIndices = draft.order ?? initialOrderFor(beat);
   const isLastBeat = currentIndex === totalBeats - 1;
 
-  const recordBeatResult = (passed: boolean, response: string | undefined) => {
+  const recordBeatResult = (
+    passed: boolean,
+    response: string | undefined,
+    picked: number | null = null,
+  ) => {
     if (currentResult !== null) return;
-    const durationMs = Math.max(0, Math.round(currentTimeMs() - beatStartedAt));
+    const durationMs = Math.max(
+      0,
+      Math.round(draft.elapsedMs + performance.now() - beatStartedAt.current),
+    );
     const trimmed = response?.trim();
     const entry: LearningSequenceBeatResult = {
       beatIndex: currentIndex,
@@ -151,22 +204,35 @@ function OpenSequence(props: {
       durationMs,
       ...(trimmed !== undefined && trimmed.length > 0 ? { response: trimmed } : {}),
     };
-    setCurrentResult(entry);
-    setResults((previous) => [...previous, entry]);
-    if (passed) {
-      setConsecutiveMisses(0);
-      setTwoMissBreak(false);
-    } else {
-      const nextMisses = consecutiveMisses + 1;
-      setConsecutiveMisses(nextMisses);
-      if (nextMisses >= 2) setTwoMissBreak(true);
-    }
+    setDraft({
+      ...draft,
+      results: [...results, entry],
+      consecutiveMisses: passed ? 0 : consecutiveMisses + 1,
+      picked,
+      selfCheckPending: false,
+    });
+  };
+
+  const handleSkip = () => {
+    if (currentResult !== null || submitting) return;
+    const durationMs = Math.max(
+      0,
+      Math.round(draft.elapsedMs + performance.now() - beatStartedAt.current),
+    );
+    setDraft({
+      ...draft,
+      results: [
+        ...results,
+        { beatIndex: currentIndex, passed: false, skipped: true, attempts: 0, durationMs },
+      ],
+      picked: null,
+      selfCheckPending: false,
+    });
   };
 
   const handleChoicePick = (optionIndex: number) => {
     if (beat?.kind !== "choice" || currentResult !== null || submitting) return;
-    setChoicePicked(optionIndex);
-    recordBeatResult(optionIndex === beat.correct, beat.options[optionIndex]);
+    recordBeatResult(optionIndex === beat.correct, beat.options[optionIndex], optionIndex);
   };
 
   const handleMoveOrder = (from: number, to: number) => {
@@ -176,7 +242,7 @@ function OpenSequence(props: {
     const [moved] = next.splice(from, 1);
     if (moved === undefined) return;
     next.splice(to, 0, moved);
-    setOrderIndices(next);
+    setDraft({ ...draft, order: next });
   };
 
   const handleCheckOrder = () => {
@@ -190,8 +256,7 @@ function OpenSequence(props: {
 
   const handleFlawPick = (stepIndex: number) => {
     if (beat?.kind !== "spot_flaw" || currentResult !== null || submitting) return;
-    setFlawPicked(stepIndex);
-    recordBeatResult(stepIndex === beat.flawedStep, `Step ${stepIndex + 1}`);
+    recordBeatResult(stepIndex === beat.flawedStep, `Step ${stepIndex + 1}`, stepIndex);
   };
 
   const handleTextCheck = () => {
@@ -210,48 +275,49 @@ function OpenSequence(props: {
       const passed = beat.accepted.some((candidate) => normalizeAnswer(candidate) === normalized);
       recordBeatResult(passed, trimmed);
     } else {
-      setSelfCheckPending(true);
+      setDraft({ ...draft, selfCheckPending: true });
     }
   };
 
   const handleSelfCheck = (passed: boolean) => {
     if (!selfCheckPending || currentResult !== null || submitting) return;
-    setSelfCheckPending(false);
     recordBeatResult(passed, textDraft.trim());
   };
 
-  const advanceToBeat = (nextIndex: number) => {
-    setCurrentIndex(nextIndex);
-    setBeatStartedAt(currentTimeMs());
-    setChoicePicked(null);
-    setOrderIndices(initialOrderFor(sequence.beats[nextIndex]));
-    setFlawPicked(null);
-    setTextDraft("");
-    setSelfCheckPending(false);
-    setCurrentResult(null);
+  const advanceToBeat = (nextIndex: number, resetMisses = false) => {
+    setDraft({
+      ...emptySequence,
+      currentIndex: nextIndex,
+      consecutiveMisses: resetMisses ? 0 : consecutiveMisses,
+      results,
+      pauseNote,
+    });
   };
 
   const submitTrace = async (pausedAtBeat: number | null, noteText?: string) => {
     if (submitting) return;
     setSubmitting(true);
     const trimmedNote = noteText?.trim();
-    const response = await submitCommand({
-      environmentId: props.threadRef.environmentId,
-      input: {
-        threadId: props.threadRef.threadId,
-        sequenceId: sequence.id,
-        results: [...results],
-        pausedAtBeat,
-        ...(trimmedNote !== undefined && trimmedNote.length > 0 ? { note: trimmedNote } : {}),
-      },
-    });
+    const sent = { pausedAtBeat, ...(noteText === undefined ? {} : { note: noteText }) };
+    const response = await send.attempt(sent, () =>
+      submitCommand({
+        environmentId: props.threadRef.environmentId,
+        input: {
+          threadId: props.threadRef.threadId,
+          sequenceId: sequence.id,
+          results: [...results],
+          pausedAtBeat,
+          ...(trimmedNote !== undefined && trimmedNote.length > 0 ? { note: trimmedNote } : {}),
+        },
+      }),
+    );
     if (response._tag === "Failure") setSubmitting(false);
+    else setDraft(emptySequence);
   };
 
   const handleKeepGoing = () => {
-    setTwoMissBreak(false);
-    setConsecutiveMisses(0);
-    if (!isLastBeat) advanceToBeat(currentIndex + 1);
+    if (isLastBeat) setDraft({ ...draft, consecutiveMisses: 0 });
+    else advanceToBeat(currentIndex + 1, true);
   };
 
   const keyboardActive = !submitting && !pauseComposerOpen && beat !== undefined;
@@ -262,8 +328,7 @@ function OpenSequence(props: {
   useEffect(() => {
     if (!keyboardActive) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
-      if (isEditableElement(event.target) || isEditableElement(document.activeElement)) return;
+      if (!exerciseTakesPickKey(event, rootRef.current)) return;
       if (currentResult !== null) {
         if (event.key === "Enter" && !twoMissBreak) {
           event.preventDefault();
@@ -299,10 +364,9 @@ function OpenSequence(props: {
 
   if (beat === undefined) return null;
 
-  const resultByIndex = new Map(results.map((entry) => [entry.beatIndex, entry]));
   const segments: Array<SegmentStatus> = sequence.beats.map((_, index) => {
-    const entry = resultByIndex.get(index);
-    if (entry !== undefined) return entry.passed ? "passed" : "missed";
+    const entry = results[index];
+    if (entry !== undefined) return beatOutcome(entry);
     return index === currentIndex ? "current" : "ahead";
   });
 
@@ -315,101 +379,70 @@ function OpenSequence(props: {
 
   return (
     <section
-      className={cn(SHEET_CLASS, "flex flex-col gap-4 px-5 py-4 text-sm sm:px-6 sm:py-5")}
-      aria-label={`Sequence: ${sequence.title}`}
+      ref={attachRoot}
+      data-waiting-card={props.threadRef.threadId}
+      className={cn(
+        SHEET_CLASS,
+        "group/answer flex flex-col gap-4 px-5 py-4 text-sm sm:px-6 sm:py-5",
+      )}
+      aria-label={`Practice: ${cardTitle(sequence.title)}`}
     >
       <header className="flex flex-col gap-2.5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <Kicker>
-            Sequence · Beat {currentIndex + 1} of {totalBeats}
+            Question {currentIndex + 1} of {totalBeats}
           </Kicker>
-          {beat.target !== undefined ? (
+          {/* The idea a beat aims at is its answer in a line, so it shows once the beat is answered. */}
+          {beat.target !== undefined && currentResult !== null ? (
             <span className="text-muted-foreground text-xs">{beat.target}</span>
           ) : null}
         </div>
         <h3 className="type-display text-balance text-display-sm text-foreground">
-          {sequence.title}
+          {cardTitle(sequence.title)}
         </h3>
         <SequenceProgressBar
           segments={segments}
-          label={`Progress: beat ${currentIndex + 1} of ${totalBeats}`}
+          label={`Progress: question ${currentIndex + 1} of ${totalBeats}`}
         />
       </header>
 
       <div className="flex flex-col gap-3">
-        <ChatMarkdown text={beat.prompt} cwd={props.markdownCwd} />
+        <ChatMarkdown
+          text={beat.prompt}
+          cwd={props.markdownCwd}
+          className="text-foreground text-pretty text-prompt"
+        />
 
         {beat.kind === "choice" ? (
           <div className="flex flex-col gap-2">
             <div className="flex flex-col gap-2" role="radiogroup" aria-label="Answer choices">
               {beat.options.map((option, index) => {
                 const graded = currentResult !== null;
-                const picked = choicePicked === index;
+                const picked = draft.picked === index;
                 const isCorrect = index === beat.correct;
                 const missed = graded && picked && !isCorrect;
                 return (
-                  <button
+                  <AnswerOption
                     // oxlint-disable-next-line react/no-array-index-key -- choice options never reorder during a beat
                     key={index}
-                    type="button"
                     role="radio"
                     aria-checked={picked}
                     disabled={graded || submitting}
                     onClick={() => handleChoicePick(index)}
-                    className={cn(
-                      OPTION_ROW,
-                      "outline-none transition-[translate,box-shadow,background-color,border-color] duration-100 ease-folio focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                      !graded &&
-                        "cursor-pointer bg-card shadow-lip hover:bg-accent active:translate-y-0.5 active:shadow-lip-pressed motion-reduce:active:translate-y-0",
-                      graded && isCorrect && "border-correct/45 bg-correct-surface",
-                      missed && "border-wrong-pick/45 bg-wrong-pick-surface",
-                      graded && !isCorrect && !missed && "border-transparent text-muted-foreground",
-                    )}
+                    state={!graded ? "neutral" : isCorrect ? "right" : missed ? "miss" : "neutral"}
+                    keycap={optionLabel(index)}
                   >
-                    <span
-                      aria-hidden
-                      className={cn(
-                        "flex size-6 shrink-0 items-center justify-center rounded-lg border font-semibold font-ui text-xs tabular-nums",
-                        graded && isCorrect
-                          ? "border-correct/45 bg-card text-correct"
-                          : missed
-                            ? "border-wrong-pick/45 bg-card text-wrong-pick"
-                            : "bg-background text-muted-foreground",
-                      )}
-                    >
-                      {graded && isCorrect ? (
-                        <Tick className="size-3.5" draw />
-                      ) : missed ? (
-                        <MissMark className="size-3.5" />
-                      ) : (
-                        optionLabel(index)
-                      )}
-                    </span>
-                    <span className="min-w-0 flex-1 pt-0.5">
-                      <LabelMarkdown text={option} />
-                    </span>
-                    {graded && picked ? (
-                      <span
-                        className={cn(
-                          "mt-0.5 shrink-0 font-semibold font-ui text-xs",
-                          missed ? "text-wrong-pick" : "text-correct",
-                        )}
-                      >
-                        Your pick
-                      </span>
-                    ) : null}
-                    {graded && isCorrect && !picked ? (
-                      <span className="mt-0.5 shrink-0 font-semibold font-ui text-correct text-xs">
-                        Correct
-                      </span>
-                    ) : null}
-                  </button>
+                    <LabelMarkdown text={option} />
+                  </AnswerOption>
                 );
               })}
             </div>
-            {currentResult === null ? (
-              <p className="text-muted-foreground text-xs max-sm:hidden">
-                Press 1 to {beat.options.length} to pick immediately.
+            {currentResult === null && !pauseComposerOpen ? (
+              <p className="text-muted-foreground text-xs">
+                {/* The window takes these keys wherever focus is, but in a text field. */}
+                <span className="max-sm:hidden [@media(pointer:coarse)]:hidden">
+                  Press 1 to {beat.options.length} to pick immediately, except while typing.
+                </span>
               </p>
             ) : null}
           </div>
@@ -522,7 +555,7 @@ function OpenSequence(props: {
           <div className="flex flex-col gap-2" role="radiogroup" aria-label="Steps">
             {beat.steps.map((step, index) => {
               const graded = currentResult !== null;
-              const picked = flawPicked === index;
+              const picked = draft.picked === index;
               const isFlaw = index === beat.flawedStep;
               const wrongPick = graded && picked && !isFlaw;
               return (
@@ -571,7 +604,7 @@ function OpenSequence(props: {
                     </span>
                   ) : wrongPick ? (
                     <span className="mt-0.5 shrink-0 font-semibold font-ui text-wrong-pick text-xs">
-                      Your pick
+                      Your guess
                     </span>
                   ) : null}
                 </button>
@@ -618,7 +651,7 @@ function OpenSequence(props: {
                         aria-label="Your answer"
                         placeholder="Fill in this step"
                         value={textDraft}
-                        onChange={(event) => setTextDraft(event.target.value)}
+                        onChange={(event) => setDraft({ ...draft, textDraft: event.target.value })}
                         onKeyDown={onTextAreaKeyDown}
                       />
                       <div>
@@ -653,7 +686,7 @@ function OpenSequence(props: {
                   aria-label="Your prediction"
                   placeholder="Write your prediction"
                   value={textDraft}
-                  onChange={(event) => setTextDraft(event.target.value)}
+                  onChange={(event) => setDraft({ ...draft, textDraft: event.target.value })}
                   onKeyDown={onTextAreaKeyDown}
                 />
                 <div>
@@ -679,7 +712,7 @@ function OpenSequence(props: {
         {selfCheckPending && (beat.kind === "faded_blank" || beat.kind === "predict") ? (
           <div className="flex flex-col gap-3">
             <div className="rounded-2xl bg-muted px-4 py-3">
-              <Kicker className="mb-1">Model answer</Kicker>
+              <Kicker className="mb-1">A complete answer</Kicker>
               <ChatMarkdown text={beat.modelAnswer} cwd={props.markdownCwd} />
             </div>
             <div className="rounded-2xl bg-muted px-4 py-3">
@@ -712,11 +745,11 @@ function OpenSequence(props: {
 
         {currentResult !== null ? (
           <div className="flex flex-col gap-3">
-            <BeatVerdict passed={currentResult.passed} />
+            <BeatVerdict passed={currentResult.passed} skipped={currentResult.skipped === true} />
             {(beat.kind === "faded_blank" || beat.kind === "predict") &&
             beat.modelAnswer.trim().length > 0 ? (
               <div className="rounded-2xl bg-muted px-4 py-3">
-                <Kicker className="mb-1">Model answer</Kicker>
+                <Kicker className="mb-1">A complete answer</Kicker>
                 <ChatMarkdown text={beat.modelAnswer} cwd={props.markdownCwd} />
               </div>
             ) : null}
@@ -766,7 +799,7 @@ function OpenSequence(props: {
             aria-label="Question for the tutor"
             placeholder="Ask a question (optional)"
             value={pauseNote}
-            onChange={(event) => setPauseNote(event.target.value)}
+            onChange={(event) => setDraft({ ...draft, pauseNote: event.target.value })}
           />
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -783,7 +816,7 @@ function OpenSequence(props: {
               variant="ghost"
               size="sm"
               disabled={submitting}
-              onClick={() => setPauseComposerOpen(false)}
+              onClick={() => setDraft({ ...draft, pauseComposerOpen: false })}
             >
               Cancel
             </Button>
@@ -791,18 +824,35 @@ function OpenSequence(props: {
         </div>
       ) : null}
 
+      <SendFailure
+        failed={submitting ? null : send.failed}
+        message="That did not reach your tutor. Your answers are still here."
+        onRetry={(sent) => void submitTrace(sent.pausedAtBeat, sent.note)}
+      />
+
       <footer className="flex flex-wrap items-center justify-between gap-2 border-border border-t pt-3">
         <Button
           type="button"
           variant="ghost-muted"
           size="sm"
           disabled={submitting}
-          onClick={() => setPauseComposerOpen((open) => !open)}
+          onClick={() => setDraft({ ...draft, pauseComposerOpen: !pauseComposerOpen })}
         >
           <PauseIcon />
           Pause &amp; ask tutor
         </Button>
 
+        {currentResult === null && !selfCheckPending ? (
+          <Button
+            type="button"
+            variant="ghost-muted"
+            size="sm"
+            disabled={submitting}
+            onClick={handleSkip}
+          >
+            I don't know yet
+          </Button>
+        ) : null}
         {currentResult !== null && !twoMissBreak ? (
           isLastBeat ? (
             <Button
@@ -812,7 +862,7 @@ function OpenSequence(props: {
               disabled={submitting}
               onClick={() => void submitTrace(null)}
             >
-              {submitting ? "Finishing…" : "Finish sequence"}
+              {submitting ? "Sending…" : "Finish"}
             </Button>
           ) : (
             <Button
@@ -822,7 +872,7 @@ function OpenSequence(props: {
               disabled={submitting}
               onClick={() => advanceToBeat(currentIndex + 1)}
             >
-              Next beat
+              Next question
             </Button>
           )
         ) : null}
@@ -844,7 +894,7 @@ function SettledSequence(props: {
 
   const segments: Array<SegmentStatus> = sequence.beats.map((_, index) => {
     const entry = resultByIndex.get(index);
-    if (entry !== undefined) return entry.passed ? "passed" : "missed";
+    if (entry !== undefined) return beatOutcome(entry);
     if (sequence.status === "paused" && sequence.pausedAtBeat === index) return "current";
     return "ahead";
   });
@@ -853,7 +903,7 @@ function SettledSequence(props: {
     sequence.status === "completed"
       ? `${passedCount} of ${totalBeats} right`
       : sequence.status === "paused"
-        ? `Paused at beat ${(sequence.pausedAtBeat ?? 0) + 1} of ${totalBeats}`
+        ? `Paused at question ${(sequence.pausedAtBeat ?? 0) + 1} of ${totalBeats}`
         : "Replaced before you finished it.";
 
   return (
@@ -863,15 +913,15 @@ function SettledSequence(props: {
         "flex flex-col gap-3.5 px-5 py-4 text-sm sm:px-6 sm:py-5",
         sequence.status === "skipped" && "opacity-60",
       )}
-      aria-label={`Sequence: ${sequence.title}`}
+      aria-label={`Practice: ${cardTitle(sequence.title)}`}
     >
       <header className="flex flex-col gap-2">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <Kicker>Sequence</Kicker>
+          <Kicker>Practice</Kicker>
           <span className="font-medium text-foreground text-xs tabular-nums">{summaryLine}</span>
         </div>
         <h3 className="type-display text-balance text-display-sm text-foreground">
-          {sequence.title}
+          {cardTitle(sequence.title)}
         </h3>
         <SequenceProgressBar segments={segments} label={summaryLine} />
       </header>
@@ -885,12 +935,13 @@ function SettledSequence(props: {
               reviewOpen && "rotate-90",
             )}
           />
-          Review beats ({totalBeats})
+          Review questions ({totalBeats})
         </CollapsibleTrigger>
         <CollapsiblePanel>
           <ol className="flex flex-col gap-2.5 pt-3">
             {sequence.beats.map((beat, index) => {
               const entry = resultByIndex.get(index);
+              const outcome = entry === undefined ? null : beatOutcome(entry);
               return (
                 <li
                   // oxlint-disable-next-line react/no-array-index-key -- sequence beats have fixed order
@@ -901,16 +952,16 @@ function SettledSequence(props: {
                     aria-hidden
                     className={cn(
                       "mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border font-semibold font-ui text-xs tabular-nums",
-                      entry?.passed === true
+                      outcome === "passed"
                         ? "border-correct/45 bg-correct-surface text-correct"
-                        : entry?.passed === false
+                        : outcome === "missed"
                           ? "border-wrong-pick/45 bg-wrong-pick-surface text-wrong-pick"
                           : "border-border bg-card text-muted-foreground",
                     )}
                   >
-                    {entry?.passed === true ? (
+                    {outcome === "passed" ? (
                       <Tick className="size-3.5" />
-                    ) : entry?.passed === false ? (
+                    ) : outcome === "missed" ? (
                       <MissMark className="size-3.5" />
                     ) : (
                       index + 1
@@ -922,6 +973,10 @@ function SettledSequence(props: {
                     </div>
                     {entry?.response !== undefined ? (
                       <p className="text-muted-foreground text-xs">Your answer: {entry.response}</p>
+                    ) : outcome === "skipped" ? (
+                      <p className="text-muted-foreground text-xs">
+                        You did not know this one yet.
+                      </p>
                     ) : null}
                     <div className="text-muted-foreground">
                       <ChatMarkdown text={beat.explanation} cwd={props.markdownCwd} />

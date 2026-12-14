@@ -16,42 +16,29 @@ describe("planClaudeSkillDispatch", () => {
     expect(planClaudeSkillDispatch("echo $HOME then $unknown", SKILLS)).toBeUndefined();
   });
 
-  it("keeps the whole request ahead of a mid-prompt slash command", () => {
-    expect(planClaudeSkillDispatch("ok, now $implement all the tickets", SKILLS)).toEqual({
-      leadingText: "ok, now /implement all the tickets",
-      commandText: "/implement all the tickets",
-    });
+  it("references only requested skills and preserves the rest of a multiline message", () => {
+    const text = planClaudeSkillDispatch(
+      "ok, now $implement all the tickets\nthen $review",
+      SKILLS,
+    );
+    expect(text).toContain("ok, now $implement");
+    expect(text).toContain("all the tickets\nthen $review");
+    expect(text).toContain(skillPath("implement"));
+    expect(text).toContain(skillPath("review"));
+    expect(text).not.toContain(skillPath("2spec"));
   });
 
-  it("keeps a mention that opens the prompt as a single command block", () => {
-    expect(planClaudeSkillDispatch("$review\nfocus on auth", SKILLS)).toEqual({
-      leadingText: undefined,
-      commandText: "/review\nfocus on auth",
-    });
-  });
-
-  it("dispatches the last mention and rewrites earlier ones inline", () => {
-    expect(planClaudeSkillDispatch("$review the diff, then $implement the fixes", SKILLS)).toEqual({
-      leadingText: "/review the diff, then /implement the fixes",
-      commandText: "/implement the fixes",
-    });
-  });
-
-  it("dispatches currency-prefixed mentions and preserves their source boundaries", () => {
+  it("recognizes currency-prefixed mentions while preserving source boundaries", () => {
     for (const symbol of ["€", "£", "¥", "₹", "₩", "₿", "𑿝"]) {
-      expect(
-        planClaudeSkillDispatch(
-          `${symbol}review the diff, then ${symbol}implement the fixes`,
-          SKILLS,
-        ),
-      ).toEqual({
-        leadingText: "/review the diff, then /implement the fixes",
-        commandText: "/implement the fixes",
-      });
-      expect(planClaudeSkillDispatch(`${symbol}2spec for this`, SKILLS)).toEqual({
-        leadingText: undefined,
-        commandText: "/2spec for this",
-      });
+      const text = planClaudeSkillDispatch(
+        `${symbol}review the diff, then ${symbol}implement the fixes`,
+        SKILLS,
+      );
+      expect(text).toContain(skillPath("review"));
+      expect(text).toContain(skillPath("implement"));
+      expect(planClaudeSkillDispatch(`${symbol}2spec for this`, SKILLS)).toContain(
+        skillPath("2spec"),
+      );
       expect(planClaudeSkillDispatch(`5${symbol}review ${symbol}unknown`, SKILLS)).toBeUndefined();
     }
   });
@@ -68,19 +55,9 @@ describe("planClaudeSkillDispatch", () => {
     }
   });
 
-  it("bounds notes for repeated user-only skills and leaves the native dispatch unannotated", () => {
-    const skills = new Map([
-      ["interrogate", { path: skillPath("interrogate"), userInvocationOnly: true }],
-      ["implement", { path: skillPath("implement"), userInvocationOnly: true }],
-    ]);
-    expect(
-      planClaudeSkillDispatch(
-        "$interrogate then $interrogate then $implement and $implement the fixes",
-        skills,
-      ),
-    ).toEqual({
-      leadingText: `/interrogate [The user invoked this skill. Follow the instructions at: ${skillPath("interrogate")}] then /interrogate then /implement and /implement the fixes`,
-      commandText: "/implement the fixes",
-    });
+  it("references each selected skill once even on repeated mentions", () => {
+    const text = planClaudeSkillDispatch("$review then $review then $implement", SKILLS);
+    expect(text?.split(skillPath("review"))).toHaveLength(2);
+    expect(text?.split(skillPath("implement"))).toHaveLength(2);
   });
 });

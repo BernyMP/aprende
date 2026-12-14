@@ -81,20 +81,3 @@ export function useLogicalProjectEnvironments(
   });
   return envs;
 }
-
-const GENERIC_LOCAL_ENVIRONMENT_LABELS = new Set(["local", "local environment"]);
-
-/** A primary environment's generic runtime label reads as "This device". */
-export function resolveEnvironmentOptionLabel(input: {
-  isPrimary: boolean;
-  environmentId: EnvironmentId;
-  runtimeLabel?: string | null;
-}): string {
-  const runtimeLabel = input.runtimeLabel?.trim() || null;
-  if (input.isPrimary) {
-    return runtimeLabel && !GENERIC_LOCAL_ENVIRONMENT_LABELS.has(runtimeLabel.toLowerCase())
-      ? runtimeLabel
-      : "This device";
-  }
-  return runtimeLabel ?? input.environmentId;
-}

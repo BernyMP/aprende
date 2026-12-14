@@ -211,7 +211,8 @@ describe("open in editor announcement", () => {
     using _timers = fakeTimers();
     const regions = () => [...document.querySelectorAll('body > [aria-live="polite"]')];
     const spoken = async () => {
-      await act(async () => vi.runAllTimers());
+      // Long enough to speak a waiting message, short of the point where a spoken one is cleared.
+      await act(async () => vi.advanceTimersByTime(1000));
       return regions()
         .map((region) => region.textContent)
         .join("");

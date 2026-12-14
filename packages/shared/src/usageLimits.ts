@@ -305,10 +305,6 @@ export interface LimitPool {
   readonly windows: readonly LimitPoolWindow[];
 }
 
-export function displayLimitWindows(pool: LimitPool) {
-  return pool.windows;
-}
-
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   session: 0,
   weekly: 1,

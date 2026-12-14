@@ -7,10 +7,7 @@ import {
 } from "@aprende/contracts";
 import { Atom } from "effect/reactivity";
 
-import type {
-  EnvironmentConnectionPhase,
-  EnvironmentConnectionPresentation,
-} from "../connection/presentation.ts";
+import type { EnvironmentConnectionPresentation } from "../connection/presentation.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   canNavigateUp,
@@ -70,23 +67,6 @@ export function getFilesystemBrowsePath(query: string, platform = "", enabled = 
   };
 }
 
-export function filterFilesystemBrowseEntries(
-  entries: ReadonlyArray<FilesystemBrowseEntry>,
-  query: string,
-) {
-  const lowerQuery = query.toLowerCase();
-  const showHidden = query.startsWith(".");
-  const visibleEntries = entries.filter(
-    (entry) =>
-      entry.name.toLowerCase().startsWith(lowerQuery) &&
-      (showHidden || !entry.name.startsWith(".")),
-  );
-  const exactEntry =
-    query.length > 0 ? (visibleEntries.find((entry) => entry.name === query) ?? null) : null;
-
-  return { visibleEntries, exactEntry };
-}
-
 /** Shell-style Tab: a single match enters the directory, several extend to their common prefix. */
 export function getFilesystemBrowseTabCompletion(
   visibleEntries: ReadonlyArray<FilesystemBrowseEntry>,
@@ -131,12 +111,6 @@ export function createBrowseNavigationCoordinator() {
       return true;
     },
   };
-}
-
-export function canPreloadBrowsePath(
-  connectionPhase: EnvironmentConnectionPhase | null | undefined,
-): boolean {
-  return connectionPhase === "connected";
 }
 
 export function createFilesystemEnvironmentAtoms<R, E>(

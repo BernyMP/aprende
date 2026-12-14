@@ -46,12 +46,12 @@ function summarize(
       value:
         prompt.value === null
           ? {
-              title: "Open this thread",
+              title: "Open this session",
               description: "It opens in aprende if you're connected to the machine it runs on.",
               prompt: null,
               details: [],
             }
-          : { ...PROMPT_HEADER, prompt: prompt.value, details: ["Opens one of your threads."] },
+          : { ...PROMPT_HEADER, prompt: prompt.value, details: ["Opens one of your sessions."] },
     };
   }
   const link = parseNewThreadLink(url.search);
@@ -63,7 +63,7 @@ function summarize(
       ...PROMPT_HEADER,
       prompt: link.value.prompt,
       details: [
-        repository ? `Repository ${repository.owner}/${repository.name}` : "No project",
+        repository ? `Repository ${repository.owner}/${repository.name}` : "Quick question",
         ...(provider ? [`Model ${model ? `${provider} ${model}` : provider}`] : []),
       ],
     },

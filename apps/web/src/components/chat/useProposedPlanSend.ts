@@ -379,10 +379,7 @@ export function useImplementPlanInNewThread(input: ImplementPlanInNewThreadInput
           stackedThreadToast({
             type: "error",
             title: "Could not start implementation thread",
-            description:
-              error instanceof Error
-                ? error.message
-                : "An error occurred while creating the new thread.",
+            description: error instanceof Error ? error.message : "Could not start a new session.",
           }),
         );
       }

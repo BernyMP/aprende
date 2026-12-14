@@ -2,10 +2,13 @@
 // whatever they were saying. So the regions exist before the first message lands, and
 // messages wait until focus has stayed put for a moment, then are spoken together.
 const FOCUS_SETTLE_MS = 250;
+// A spoken message is over; left in the page it reads as current to anything that reads the page later.
+const SPOKEN_LINGER_MS = 10_000;
 
 let regions: readonly [HTMLElement, HTMLElement] | null = null;
 let pending: { message: string; source: string | undefined }[] = [];
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
+let clearTimer: ReturnType<typeof setTimeout> | undefined;
 
 function scheduleFlush() {
   clearTimeout(flushTimer);
@@ -21,6 +24,11 @@ function flush() {
   second.textContent = "";
   target.textContent = pending.map((entry) => entry.message).join(". ");
   pending = [];
+  clearTimeout(clearTimer);
+  clearTimer = setTimeout(() => {
+    first.textContent = "";
+    second.textContent = "";
+  }, SPOKEN_LINGER_MS);
 }
 
 function createRegion() {

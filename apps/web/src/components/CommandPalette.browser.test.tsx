@@ -26,27 +26,18 @@ function setup(state: { projects?: ReadonlyArray<Project>; threads?: ReadonlyArr
 }
 
 describe("CommandPalette open intents", () => {
-  it("opens New thread in... with focus in the search input, not the Back button", async () => {
-    setup();
-    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-
-    openCommandPalette({ open: "new-thread-in" });
-
-    await expect.element(page.getByPlaceholder("Search...")).toHaveFocus();
-  });
-
   it("opens a search intent with its query in the focused input", async () => {
     setup();
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
 
     openCommandPalette({ query: "acme" });
 
-    const input = page.getByPlaceholder("Search commands, notebooks, and lessons...");
+    const input = page.getByRole("combobox");
     await expect.element(input).toHaveFocus();
     await expect.element(input).toHaveValue("acme");
   });
 
-  it("opens a searched project's latest listed thread, not a newer subagent", async () => {
+  it("opens the scoped goal even when a subagent was more recent", async () => {
     const environmentId = EnvironmentId.make("local");
     const projectId = ProjectId.make("acme");
     const parentId = ThreadId.make("parent");
@@ -89,6 +80,8 @@ describe("CommandPalette open intents", () => {
     openCommandPalette({ query: "Acme" });
     await page.getByRole("option", { name: /Acme/ }).first().click();
 
-    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/parent"));
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location.pathname).toBe("/notebook/local/acme"),
+    );
   });
 });

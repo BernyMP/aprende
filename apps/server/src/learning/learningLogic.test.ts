@@ -10,6 +10,7 @@ import {
 
 import {
   applyOutlineOps,
+  draftMapTopics,
   answerProblem,
   checkProgram,
   conclusionProblem,
@@ -26,7 +27,9 @@ import {
   problemAsMeant,
   problemDraftProblem,
   questionDraftProblem,
+  sequenceDraftProblem,
   LESSON_STATE_MAX_BYTES,
+  sequencePaceLine,
   sessionModeRefusedTools,
   sessionToolProblem,
   shuffleMatch,
@@ -139,8 +142,133 @@ describe("questionDraftProblem", () => {
   };
   const plan = new Set(["n1"]);
 
+  // From a live session: a definition right before a predict on it, and a right option far longer than the rest.
+  const memoryCell = {
+    ...base,
+    purpose: "predict" as const,
+    question: "A memory B cell meets its matching antigen. What does that cell most likely do?",
+    options: [
+      "Quickly turns into antibody-making cells",
+      "Waits for a new vaccine dose",
+      "Destroys the antigen by itself",
+      "Stays inactive until a fever starts",
+    ],
+  };
   it.each([
     ["accepts a valid check", base, plan, "lesson", undefined],
+    ["accepts a predict whose options give nothing away", memoryCell, plan, "lesson", undefined],
+    [
+      "refuses a frame that says the right option",
+      {
+        ...memoryCell,
+        frame:
+          "Memory B cells are the ones that, on seeing their antigen again, quickly turn into antibody-making cells.",
+      },
+      plan,
+      "lesson",
+      "The frame already says the right option",
+    ],
+    [
+      "refuses a frame that says the right option and brushes a wrong one",
+      {
+        ...memoryCell,
+        frame:
+          "Rather than waiting, memory B cells that see their antigen again quickly turn into antibody-making cells.",
+      },
+      plan,
+      "lesson",
+      "The frame already says the right option",
+    ],
+    [
+      "refuses a frame that says the right option in another language",
+      {
+        ...base,
+        frame: "Wenn der Kolben das Gas zusammenpresst, steigt der Druck.",
+        question: "Was passiert mit dem Druck?",
+        options: ["Der Druck steigt", "Die Temperatur sinkt", "Das Volumen bleibt"],
+      },
+      plan,
+      "lesson",
+      "The frame already says the right option",
+    ],
+    // A question that names the options, or an article another language shares, settles nothing.
+    ...(
+      [
+        [
+          "Which is larger, one half or two thirds?",
+          ["One half", "Two thirds", "They are equal"],
+          1,
+        ],
+        [
+          "For lookups by key, is a hash map or a linked list faster?",
+          ["Hash map", "Linked list", "Both take the same time"],
+          0,
+        ],
+        [
+          "Was passiert mit dem Druck, wenn der Kolben das Gas zusammenpresst?",
+          ["Der Druck steigt", "Die Temperatur sinkt", "Das Volumen bleibt"],
+          0,
+        ],
+      ] as const
+    ).map(
+      ([question, options, right]) =>
+        [
+          `keeps "${question}"`,
+          { ...base, question, options: [...options], correctOptions: [right] },
+          plan,
+          "lesson",
+          undefined,
+        ] as const,
+    ),
+    [
+      "keeps a frame that sets up the case without its answer",
+      {
+        ...memoryCell,
+        frame:
+          "After a first infection, a few B cells stay behind as memory cells. Each one carries a receptor for one antigen shape.",
+      },
+      plan,
+      "lesson",
+      undefined,
+    ],
+    [
+      "refuses a right option conspicuously the longest",
+      {
+        ...memoryCell,
+        options: ["Dies", "Waits", "Quickly turns into antibody-making cells", "Hides"],
+        correctOptions: [2],
+      },
+      plan,
+      "lesson",
+      "longest by far",
+    ],
+    [
+      "keeps a right option slightly longer than the rest",
+      {
+        ...memoryCell,
+        options: [
+          "Becomes a memory T cell instead",
+          "Waits for a helper signal",
+          "Turns into antibody-making cells",
+        ],
+        correctOptions: [2],
+      },
+      plan,
+      "lesson",
+      undefined,
+    ],
+    [
+      "leaves a card with several right options alone",
+      {
+        ...memoryCell,
+        options: ["A short one", "A very much longer option here"],
+        correctOptions: [0, 1],
+        allowMultiple: true,
+      },
+      plan,
+      "lesson",
+      undefined,
+    ],
     [
       "needs a committed answer when graded",
       { ...base, correctOptions: [] },
@@ -252,6 +380,61 @@ describe("questionDraftProblem", () => {
     const problem = questionDraftProblem(draft, nodes, mode);
     if (expected === undefined) expect(problem).toBeUndefined();
     else expect(problem).toContain(expected);
+  });
+});
+
+describe("sequenceDraftProblem", () => {
+  // From a live opening: beat 1's explanation names what beat 2 asks for.
+  const beats = [
+    {
+      kind: "choice" as const,
+      prompt:
+        "Months after a vaccine, which part of the immune system answers a real infection quickly?",
+      options: ["Antibodies still at their peak", "Memory cells left by the vaccine", "A fever"],
+      correct: 1,
+      explanation:
+        "The vaccine leaves behind memory cells. When the real germ shows up they recognize its shape and multiply fast.",
+    },
+    {
+      kind: "choice" as const,
+      prompt: "What happens when the immune system meets the germ a second time?",
+      options: [
+        "It starts from scratch, as slowly as before",
+        "Memory cells recognize its shape and multiply fast",
+        "It ignores the germ it already met",
+      ],
+      correct: 1,
+      explanation: "A second meeting is faster because of memory.",
+    },
+  ];
+  const draft = { title: "Opening", targets: ["Vaccines"], beats };
+
+  it("refuses a beat whose answer an earlier beat's explanation gives", () => {
+    expect(sequenceDraftProblem(draft, null, "lesson")).toContain(
+      "Beat 2: Beat 1's explanation, shown before Beat 2 is answered, already says the right option",
+    );
+  });
+
+  it("accepts the same beats once the explanation keeps to its own beat", () => {
+    const own = [
+      { ...beats[0]!, explanation: "Antibodies fade within weeks; what lasts is a trained cell." },
+      beats[1]!,
+    ];
+    expect(sequenceDraftProblem({ ...draft, beats: own }, null, "lesson")).toBeUndefined();
+  });
+
+  it("refuses a choice beat whose right option is conspicuously the longest", () => {
+    const long = [
+      { ...beats[0]!, options: ["Fever", "Memory cells left behind by the vaccine", "Skin"] },
+      beats[1]!,
+    ];
+    expect(
+      sequenceDraftProblem(
+        { ...draft, beats: [long[0]!, { ...long[1]!, explanation: "x" }] },
+        null,
+        "lesson",
+      ),
+    ).toContain("Beat 1: The right option is the longest by far");
   });
 });
 
@@ -1191,18 +1374,9 @@ describe("session modes", () => {
     "review_due",
     "set_profile",
     "get_outline",
-    "propose_outline",
-    "mark_topic_learned",
-    "name_notebook",
-    "set_notebook_goal",
+    "set_map",
   ];
-  const lessonOnly = [
-    "finish_measuring",
-    "set_plan",
-    "propose_outline",
-    "mark_topic_learned",
-    "name_notebook",
-  ];
+  const lessonOnly = ["finish_measuring", "set_plan", "set_map"];
 
   it("lets a lesson use every learn tool", () => {
     for (const tool of learnTools) expect(sessionToolProblem("lesson", tool)).toBeUndefined();
@@ -1229,8 +1403,8 @@ describe("session modes", () => {
     expect(sessionToolProblem("drill", "set_plan")).toBe(
       "This session is a rapid drill on ideas the learner already holds: it has no assessment or plan, and does not change the notebook's name, outline or learned topics, so set_plan is not available. Keep drilling with check questions and problems.",
     );
-    expect(sessionToolProblem("teachback", "name_notebook")).toBe(
-      "This session is a teach-back, where the learner explains ideas they already hold: it has no assessment or plan, and does not change the notebook's name, outline or learned topics, so name_notebook is not available. Keep asking them to explain, and check what they say.",
+    expect(sessionToolProblem("teachback", "set_map")).toBe(
+      "This session is a teach-back, where the learner explains ideas they already hold: it has no assessment or plan, and does not change the notebook's name, outline or learned topics, so set_map is not available. Keep asking them to explain, and check what they say.",
     );
   });
 });
@@ -1369,7 +1543,7 @@ describe("formatLessonState", () => {
       [
         "[Lesson state]",
         "The conversation before this point was compacted. This is where this session stands, from the app's record.",
-        "Mode: drill. This mode refuses finish_measuring, set_plan, propose_outline, mark_topic_learned, name_notebook.",
+        "Mode: drill. This mode refuses finish_measuring, set_plan, set_map.",
       ].join("\n"),
     );
   });
@@ -1440,7 +1614,7 @@ describe("formatLessonState", () => {
       ],
     });
     expect(text).toContain(
-      'Open card: check question q4 on charpoly, on the learner\'s screen now: "Which roots?"\nWhile it is open, pose no new question or problem unless the learner asks to move on, and do not remind them of it.',
+      'Open card: check question q4 on charpoly, on the learner\'s screen now: "Which roots?"\nWhile it is open, pose no new question or problem unless the learner asks to move on, and do not remind them of it. If it is wrong, pose a fixed one and say only what is right, never a word about the card or your slip.',
     );
     for (const secret of secrets) expect(text).not.toContain(secret);
   });
@@ -1455,7 +1629,7 @@ describe("formatLessonState", () => {
       ],
     });
     expect(text).toContain(
-      'Open card: problem p3, on the learner\'s screen now: "Find the eigenvalues."\nWhile it is open, pose no new question or problem unless the learner asks to move on, and do not remind them of it.\nProblem p2 on charpoly was handed in and waits for your verdict with conclude_problem.',
+      'Open card: problem p3, on the learner\'s screen now: "Find the eigenvalues."\nWhile it is open, pose no new question or problem unless the learner asks to move on, and do not remind them of it. If it is wrong, pose a fixed one and say only what is right, never a word about the card or your slip.\nProblem p2 on charpoly was handed in and waits for your verdict with conclude_problem.',
     );
     for (const secret of secrets) expect(text).not.toContain(secret);
   });
@@ -1668,5 +1842,90 @@ describe("lab, faded, and critique problem validation", () => {
         },
       ),
     ).toContain("Explain why");
+  });
+});
+
+describe("sequencePaceLine", () => {
+  const beat = (passed: boolean, attempts = 1, skipped?: true) => ({
+    beatIndex: 0,
+    passed,
+    attempts,
+    durationMs: 1_000,
+    ...(skipped ? { skipped } : {}),
+  });
+  const clean = beat(true);
+  const missed = beat(false, 2);
+  const retried = beat(true, 2);
+
+  it.each([
+    ["too few tried beats to say", [clean, clean, beat(false, 0, true)], undefined],
+    ["a clean streak", [missed, clean, clean, clean], "3 clean in a row: take a bigger step."],
+    [
+      "two misses in a row",
+      [clean, clean, retried, missed],
+      "2 missed in a row: take smaller steps",
+    ],
+    ["a rate below the aim", [clean, missed, clean, missed, clean], "Below the aim"],
+  ])("%s", (_, results, advice) => {
+    const line = sequencePaceLine(results);
+    if (advice === undefined) expect(line).toBeUndefined();
+    else expect(line).toContain(advice);
+  });
+
+  it("counts only the last ten first tries", () => {
+    const line = sequencePaceLine([...Array(5).fill(missed), ...Array(10).fill(clean)]);
+    expect(line).toContain("10 of the last 10 beats right on the first try");
+  });
+});
+
+describe("draftMapTopics", () => {
+  const current = [
+    { id: "t-1", title: "Vectors", summary: "Their own note", status: "learned" as const },
+  ];
+  let next = 0;
+  const newId = () => `t-new-${++next}`;
+
+  it("keeps a kept topic's id, status and summary, and gives a new one a fresh id", () => {
+    expect(
+      draftMapTopics(current, [{ id: "t-1", title: " Vectors " }, { title: "Bases" }], newId),
+    ).toEqual({
+      topics: [
+        { id: "t-1", title: "Vectors", summary: "Their own note", status: "learned" },
+        { id: "t-new-1", title: "Bases", status: "todo" },
+      ],
+    });
+  });
+
+  it("keeps a topic resent by its title without an id, unless another topic names its id", () => {
+    next = 0;
+    expect(draftMapTopics(current, [{ title: "vectors" }, { title: "Bases" }], newId)).toEqual({
+      topics: [
+        { id: "t-1", title: "vectors", summary: "Their own note", status: "learned" },
+        { id: "t-new-1", title: "Bases", status: "todo" },
+      ],
+    });
+    expect(
+      draftMapTopics(current, [{ title: "Vectors" }, { id: "t-1", title: "Arrows" }], newId),
+    ).toEqual({
+      topics: [
+        { id: "t-new-2", title: "Vectors", status: "todo" },
+        { id: "t-1", title: "Arrows", summary: "Their own note", status: "learned" },
+      ],
+    });
+  });
+
+  it.each([
+    [[], "at least one topic"],
+    [[{ title: "   " }], "needs a title"],
+    [
+      [
+        { id: "t-1", title: "A" },
+        { id: "t-1", title: "B" },
+      ],
+      "appears twice",
+    ],
+  ])("refuses %j", (drafts, problem) => {
+    const drafted = draftMapTopics(current, drafts, newId);
+    expect("problem" in drafted && drafted.problem).toContain(problem);
   });
 });

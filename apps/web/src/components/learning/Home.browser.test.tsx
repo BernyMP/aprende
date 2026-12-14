@@ -1,0 +1,471 @@
+import { RegistryContext } from "@effect/atom-react";
+import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/models";
+import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { render } from "../../../test/render";
+
+const state = vi.hoisted(() => ({
+  providers: null as unknown,
+  config: null as unknown,
+  notebooks: {} as Record<string, unknown>,
+  study: null as unknown,
+  createNew: vi.fn(),
+  setOpeningContext: vi.fn(),
+  refreshProviders: vi.fn(),
+  undoMapChange: vi.fn(),
+  startSession: vi.fn(),
+  startLesson: vi.fn(),
+  waitForProject: vi.fn(),
+  projects: [] as ReadonlyArray<unknown>,
+}));
+
+vi.mock(import("../../state/environments"), async (original) => ({
+  ...(await original()),
+  usePrimaryEnvironmentId: (() => "environment") as never,
+  useEnvironments: (() => ({
+    environments: [{ environmentId: "environment", serverConfig: { newProjectsRoot: "/goals" } }],
+  })) as never,
+}));
+vi.mock(import("../../state/server"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      providersValueAtom: (() => state.providers) as never,
+      configValueAtom: (() => state.config) as never,
+      refreshProviders: "refreshProviders" as never,
+      setOpeningContext: "setOpeningContext" as never,
+      undoMapChange: "undoMapChange" as never,
+    },
+  };
+});
+vi.mock(import("../../state/projects"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    projectEnvironment: { ...actual.projectEnvironment, createNew: "createNew" as never },
+  };
+});
+vi.mock(import("../../state/use-atom-command"), async (original) => ({
+  ...(await original()),
+  useAtomCommand: ((
+    command: "createNew" | "setOpeningContext" | "refreshProviders" | "undoMapChange",
+  ) => state[command]) as never,
+}));
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: (() => true) as never,
+}));
+vi.mock(import("../../state/entities"), async (original) => ({
+  ...(await original()),
+  waitForProject: state.waitForProject as never,
+  readProjects: (() => state.projects) as never,
+  readThreadShells: (() => []) as never,
+}));
+vi.mock(import("./useStartSession"), () => ({ useStartSession: () => state.startSession }));
+vi.mock(import("./useStartLesson"), () => ({ useStartLesson: () => state.startLesson }));
+vi.mock(import("./useNotebook"), async (original) => ({
+  ...(await original()),
+  useNotebook: ((_environmentId: string, projectId: string) =>
+    state.notebooks[projectId] ?? null) as never,
+}));
+vi.mock(import("./useStudyToday"), () => ({ useStudyToday: (() => state.study) as never }));
+vi.mock(import("./HomeChrome"), () => ({
+  HomeHeaderActions: (() => null) as never,
+  HomeStatusBar: (() => null) as never,
+  HomeQuickQuestions: (() => null) as never,
+  TutorStateLabel: (() => null) as never,
+}));
+vi.mock(import("./InstantSprintDialog"), () => ({
+  InstantSprintDialog: (() => null) as never,
+}));
+
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { Home } from "./Home";
+
+const tutor = (driver: string, installed: boolean) => ({
+  driver,
+  instanceId: driver,
+  enabled: true,
+  installed,
+  status: installed ? "ready" : "error",
+  auth: { status: installed ? "authenticated" : "unknown" },
+  models: [],
+});
+const READY = [tutor("claudeAgent", true), tutor("codex", false)];
+const NOT_INSTALLED = [tutor("claudeAgent", false), tutor("codex", false)];
+
+const goal = (id: string, title: string) =>
+  ({
+    id,
+    environmentId: "environment",
+    title,
+    archivedAt: null,
+    isScratch: false,
+  }) as unknown as EnvironmentProject;
+
+const session = (id: string, projectId: string, usedAt: string, overrides: object = {}) =>
+  ({
+    id,
+    environmentId: "environment",
+    projectId,
+    title: id,
+    archivedAt: null,
+    deletedAt: null,
+    lineage: { relationshipToParent: null, sideChat: false },
+    createdAt: "2026-12-01T00:00:00.000Z",
+    latestUserMessageAt: usedAt,
+    runtime: null,
+    ...overrides,
+  }) as unknown as EnvironmentThreadShell;
+
+const topic = (id: string, title: string, status = "todo") => ({ id, title, status });
+
+// The mocked modules read `state`, so every test starts by replacing all of it.
+function setup({ providers = READY }: { providers?: ReadonlyArray<unknown> } = {}) {
+  state.providers = Atom.make(providers).pipe(Atom.keepAlive);
+  state.config = Atom.make({
+    environment: { platform: { os: "darwin" } },
+    settings: { providerInstances: {} },
+  }).pipe(Atom.keepAlive);
+  state.notebooks = {};
+  state.study = null;
+  state.createNew.mockReset();
+  state.setOpeningContext.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.refreshProviders.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.undoMapChange.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  localStorage.removeItem("aprende:kept-map-changes");
+  state.startSession.mockReset().mockResolvedValue(true);
+  state.startLesson.mockReset().mockResolvedValue(true);
+  state.waitForProject.mockReset();
+  state.projects = [];
+}
+
+interface HomeProps {
+  goals?: ReadonlyArray<EnvironmentProject>;
+  sessions?: ReadonlyArray<EnvironmentThreadShell>;
+  bootstrapped?: boolean;
+}
+
+const home = (props: HomeProps) => (
+  <RegistryContext.Provider value={appAtomRegistry}>
+    <Home
+      goals={props.goals ?? []}
+      sessionsByGoal={sessionsByGoal(props.sessions ?? [])}
+      questions={[]}
+      bootstrapped={props.bootstrapped ?? true}
+    />
+  </RegistryContext.Provider>
+);
+
+const mount = (props: HomeProps) => render(home(props));
+
+function sessionsByGoal(sessions: ReadonlyArray<EnvironmentThreadShell>) {
+  const byGoal = new Map<string, Array<EnvironmentThreadShell>>();
+  for (const entry of sessions) {
+    const key = `${entry.environmentId}:${entry.projectId}`;
+    byGoal.set(key, [...(byGoal.get(key) ?? []), entry]);
+  }
+  return byGoal;
+}
+
+const startInput = () => page.getByRole("textbox", { name: "What do you want to understand?" });
+
+it("opens a fresh install on the input, with tutor setup beside it instead of in front", async () => {
+  setup({ providers: NOT_INSTALLED });
+  await using screen = await mount({});
+
+  await expect.element(startInput()).toHaveFocus();
+  expect(page.getByRole("dialog").query()).toBeNull();
+  await expect
+    .element(screen.getByRole("region", { name: "Set up your tutor" }))
+    .toMatchTextContent("curl -fsSL https://claude.ai/install.sh | bash");
+
+  // The input works while the tutor is missing; Enter keeps the words and makes nothing.
+  await userEvent.keyboard("SQL joins{Enter}");
+  await expect.element(screen.getByRole("alert")).toMatchTextContent("Your tutor is not ready yet");
+  await expect.element(startInput()).toHaveValue("SQL joins");
+  expect(state.createNew).not.toHaveBeenCalled();
+
+  // An account check that timed out is a warning, not a missing tutor: the session would run.
+  state.createNew.mockReturnValue(new Promise(() => {}));
+  appAtomRegistry.set(state.providers as Atom.Writable<unknown>, [
+    {
+      ...tutor("claudeAgent", true),
+      status: "warning",
+      auth: { status: "unknown" },
+      message: "Could not check your account in time.",
+    },
+    tutor("codex", false),
+  ]);
+  await expect
+    .element(screen.getByText("Claude Code may not answer. Could not check your account in time."))
+    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Check again" })).toBeVisible();
+  await userEvent.click(startInput());
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(state.createNew).toHaveBeenCalledOnce());
+});
+
+it("starts a goal from one line and Enter, showing its session before the server answers", async () => {
+  setup();
+  let resolveCreated: (result: unknown) => void = () => {};
+  state.createNew.mockReturnValue(
+    new Promise((resolve) => {
+      resolveCreated = resolve;
+    }),
+  );
+  const project = goal("goal-new", "How transformers pay attention");
+  state.waitForProject.mockResolvedValue(project);
+  await using screen = await mount({});
+
+  // Enter on nothing, or on spaces, starts nothing: no goal and no tutor turn.
+  await userEvent.keyboard("{Enter}   {Enter}");
+  expect(state.createNew).not.toHaveBeenCalled();
+
+  // An example fills the input and leaves starting to the learner.
+  await userEvent.click(screen.getByRole("button", { name: "Bayes' rule" }));
+  await expect.element(startInput()).toHaveValue("Bayes' rule");
+  expect(state.createNew).not.toHaveBeenCalled();
+
+  await userEvent.fill(startInput(), "I want to learn how transformers pay attention");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(screen.getByRole("heading", { name: "How transformers pay attention" }))
+    .toBeVisible();
+  expect(state.createNew).toHaveBeenCalledExactlyOnceWith({
+    environmentId: "environment",
+    input: { name: "How transformers pay attention" },
+  });
+  expect(state.startSession).not.toHaveBeenCalled();
+
+  // The taps for the wait go to the server under the session's id, made before the session.
+  await userEvent.click(screen.getByRole("button", { name: "Some basics" }));
+  const tapped = state.setOpeningContext.mock.calls[0]![0] as {
+    input: { threadId: string; familiarity: string; purpose: null };
+  };
+  expect(tapped.input).toMatchObject({ familiarity: "basics", purpose: null });
+
+  resolveCreated(AsyncResult.success({ projectId: "goal-new", workspaceRoot: "/goals/new" }));
+  await vi.waitFor(() => expect(state.startSession).toHaveBeenCalledOnce());
+  expect(state.startSession).toHaveBeenCalledWith(
+    project,
+    expect.objectContaining({
+      threadId: tapped.input.threadId,
+      title: "How transformers pay attention",
+      text: "I want to learn how transformers pay attention",
+    }),
+  );
+
+  // A start that failed left its goal with no session: the same words pick it up, not a new one.
+  state.projects = [project];
+  await userEvent.fill(startInput(), "I want to learn how transformers pay attention");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(state.startSession).toHaveBeenCalledTimes(2));
+  expect(state.startSession).toHaveBeenLastCalledWith(project, expect.anything());
+  expect(state.createNew).toHaveBeenCalledOnce();
+});
+
+it("puts the next thing on the goal studied last under Continue and Enter", async () => {
+  setup();
+  const music = goal("goal-music", "Reading sheet music");
+  const transformers = goal("goal-transformers", "Transformers");
+  state.notebooks = {
+    "goal-music": {
+      outline: { topics: [topic("m1", "Pitch", "learned"), topic("m2", "Rhythm")] },
+      lessons: [{ threadId: "music-1", topicId: "m1" }],
+      topicReviews: [],
+      proposal: null,
+    },
+    // A folder the app registered by itself, whose one session never got a tutor.
+    "goal-server": { outline: { topics: [] }, lessons: [], topicReviews: [], proposal: null },
+    "goal-transformers": {
+      outline: { topics: [topic("t1", "Tokens"), topic("t2", "Why position matters")] },
+      lessons: [
+        { threadId: "transformers-1", topicId: "t1" },
+        { threadId: "transformers-2", topicId: "t2" },
+      ],
+      topicReviews: [],
+      proposal: null,
+    },
+  };
+  // A long backlog on the goal in front: Today offers a few ideas, never the count.
+  const idea = (name: string) => ({ id: name, name, statement: "" });
+  state.study = {
+    notebooks: [
+      {
+        projectId: "goal-music",
+        due: 37,
+        batch: ["Clefs", "Rests", "Ledger lines", "Ties"].map(idea),
+      },
+    ],
+    loose: { due: 0 },
+    studiedDays: 0,
+  };
+  const goals = [transformers, music, goal("goal-server", "server")];
+  const sessions = [
+    session("transformers-1", "goal-transformers", "2026-12-09T09:00:00.000Z"),
+    session("transformers-2", "goal-transformers", "2026-12-10T09:00:00.000Z"),
+    session("music-1", "goal-music", "2026-12-12T09:00:00.000Z"),
+    session("server-1", "goal-server", "2026-12-13T09:00:00.000Z", {
+      runtime: { status: "failed", lastErrorClass: null },
+    }),
+  ];
+  await using screen = await mount({ goals, sessions });
+
+  const card = screen.getByRole("article", { name: "Rhythm" });
+  await expect.element(card).toMatchTextContent("Next up");
+  await expect.element(card).toMatchTextContent("Reading sheet music · Topic 2 of 2");
+  const due = screen.getByRole("region", { name: "A few ideas are ready for a quick check" });
+  await expect.element(due).toMatchTextContent("Ledger lines");
+  expect(due.getByText("Ties").query()).toBeNull();
+  expect(screen.container.textContent).not.toContain("37");
+  // The folder was touched last, and still Today neither leads with it nor lists it.
+  expect(screen.getByText("server").query()).toBeNull();
+  // Launch focuses the input, so Enter on nothing typed is Continue.
+  await expect.element(startInput()).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  expect(state.startLesson).toHaveBeenCalledExactlyOnceWith(
+    music,
+    expect.objectContaining({ id: "m2" }),
+  );
+
+  // The other goal returns to the topic touched last, not the first unfinished one in its map.
+  await expect.element(screen.getByText("Where you left off: Why position matters")).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "Continue Transformers" }))
+    .toHaveAttribute("href", "/environment/transformers-2");
+
+  // With Rhythm begun, Continue returns to its session, and Enter still takes the learner there.
+  (state.notebooks["goal-music"] as { lessons: Array<unknown> }).lessons.push({
+    threadId: "music-2",
+    topicId: "m2",
+  });
+  await screen.rerender(
+    home({
+      goals,
+      sessions: [...sessions, session("music-2", "goal-music", "2026-12-12T10:00:00.000Z")],
+    }),
+  );
+  await expect.element(card).toMatchTextContent("Pick up where you left off");
+  await expect.element(startInput()).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/environment/music-2"),
+  );
+});
+
+it("continues on Enter after a cold launch, whether or not anything holds focus", async () => {
+  setup();
+  state.notebooks = {
+    "goal-music": {
+      outline: { topics: [topic("m1", "Pitch")] },
+      lessons: [{ threadId: "music-1", topicId: "m1" }],
+      topicReviews: [],
+      proposal: null,
+    },
+  };
+  const launch = {
+    goals: [goal("goal-music", "Reading sheet music")],
+    sessions: [session("music-1", "goal-music", "2026-12-12T09:00:00.000Z")],
+  };
+  await using screen = await mount({ ...launch, bootstrapped: false });
+  const loseFocus = () => (document.activeElement as HTMLElement).blur();
+
+  // The splash can leave focus on the page; once the sessions have loaded the input has it.
+  loseFocus();
+  await screen.rerender(home({ ...launch, bootstrapped: true }));
+  await expect.element(startInput()).toHaveFocus();
+
+  // Even with focus on nothing, Enter is Continue.
+  loseFocus();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/environment/music-1"),
+  );
+});
+
+it("offers Undo where the tutor changed a path, and never on a goal's first path", async () => {
+  setup();
+  const change = {
+    projectId: "goal-music",
+    threadId: "music-1",
+    reason: "Added Rests before Rhythm.",
+    first: false,
+    changedAt: "2026-12-12T09:00:00.000Z",
+  };
+  const notebook = (mapChange: object) => ({
+    outline: { topics: [topic("t1", "First"), topic("t2", "Second")] },
+    lessons: [],
+    topicReviews: [],
+    proposal: null,
+    mapChange,
+  });
+  state.notebooks = {
+    "goal-music": notebook(change),
+    "goal-transformers": notebook({
+      ...change,
+      projectId: "goal-transformers",
+      reason: "Laid out two topics.",
+      first: true,
+    }),
+  };
+  await using screen = await mount({
+    goals: [goal("goal-music", "Reading sheet music"), goal("goal-transformers", "Transformers")],
+    sessions: [
+      session("music-1", "goal-music", "2026-12-12T09:00:00.000Z"),
+      session("transformers-1", "goal-transformers", "2026-12-10T09:00:00.000Z"),
+    ],
+  });
+
+  const notice = screen.getByRole("status", { name: "Path updated" });
+  await expect.element(notice).toMatchTextContent("Added Rests before Rhythm.");
+  expect(screen.getByText("Laid out two topics.").query()).toBeNull();
+  await notice.getByRole("button", { name: "Undo" }).click();
+  expect(state.undoMapChange).toHaveBeenCalledExactlyOnceWith({
+    environmentId: "environment",
+    input: { projectId: "goal-music", changedAt: change.changedAt },
+  });
+  await notice.getByRole("button", { name: "Keep it" }).click();
+  await expect.element(notice).not.toBeInTheDocument();
+});
+
+it("holds Continue back with the fix in view when no tutor can run", async () => {
+  setup({ providers: NOT_INSTALLED });
+  state.notebooks = {
+    "goal-music": {
+      outline: { topics: [topic("m1", "Pitch")] },
+      lessons: [{ threadId: "music-1", topicId: "m1" }],
+      topicReviews: [],
+      proposal: null,
+    },
+    "goal-chess": {
+      outline: { topics: [topic("c1", "Openings", "learned"), topic("c2", "Endgames")] },
+      lessons: [{ threadId: "chess-1", topicId: "c1" }],
+      topicReviews: [],
+      proposal: null,
+    },
+  };
+  await using screen = await mount({
+    goals: [goal("goal-music", "Reading sheet music"), goal("goal-chess", "Chess")],
+    sessions: [
+      session("music-1", "goal-music", "2026-12-12T09:00:00.000Z"),
+      session("chess-1", "goal-chess", "2026-12-10T09:00:00.000Z"),
+    ],
+  });
+
+  await expect.element(screen.getByRole("region", { name: "Set up your tutor" })).toBeVisible();
+  // Starting the next topic would open a session no tutor can answer in.
+  await userEvent.click(screen.getByRole("button", { name: "Continue Chess" }));
+  await expect.element(screen.getByRole("alert")).toMatchTextContent("Your tutor is not ready yet");
+  expect(state.startLesson).not.toHaveBeenCalled();
+  // A session that already exists can still be opened and read.
+  await expect
+    .element(screen.getByRole("article").getByRole("link", { name: "Continue" }))
+    .toHaveAttribute("href", "/environment/music-1");
+});

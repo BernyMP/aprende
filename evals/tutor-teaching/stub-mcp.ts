@@ -7,15 +7,26 @@
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 
+import type { LearningOutlineTopic } from "@aprende/contracts";
+
+import { draftMapTopics } from "../../apps/server/src/learning/learningLogic.ts";
+import { savedExamNote } from "../../apps/server/src/learning/notebookGoals.ts";
 import {
-  notebookGoalSavedMessage,
+  cardMessage,
+  LEARN_TOOL_MESSAGES,
   poseProblemMessage,
+  setMapMessage,
+  setPlanMessage,
+  setProfileMessage,
 } from "../../apps/server/src/mcp/toolkits/learn/handlers.ts";
 import {
   decodeToolInput,
+  leavesCardOpen,
   parseStubLog,
   refusalFor,
+  stubLesson,
   type StubCall,
+  type StubOutline,
   type StubLogEntry,
 } from "./stub-refusals.ts";
 
@@ -38,6 +49,8 @@ export interface StubConfig {
   readonly missingPrograms?: Readonly<Record<string, string>>;
   /** The learner's day, YYYY-MM-DD: the one the tutor's CLI states as today. */
   readonly today: string;
+  /** The saved learner profile, which set_profile only fills. */
+  readonly profile?: Readonly<Record<string, unknown>>;
 }
 
 const config = JSON.parse(NodeFS.readFileSync(process.env.STUB_CONFIG!, "utf8")) as StubConfig;
@@ -60,8 +73,6 @@ const variantOf = (name: string, input: unknown, log: ReadonlyArray<StubLogEntry
     !log.some((entry) => "name" in entry && entry.name === "get_outline")
   )
     return "get_outline_first";
-  if (name === "set_plan" && listed(input, "nodes").some((node) => node.approach === "worked"))
-    return "set_plan_worked";
   if (
     name === "finish_measuring" &&
     listed(input, "strands").some((strand) => strand.level === "new")
@@ -82,23 +93,91 @@ const resultFor = (
   note: string | undefined,
 ): unknown => {
   const number = log.length + 1;
-  if (name === "ask_question") return { questionId: `q-${number}`, message: config.results[name] };
-  if (name === "pose_problem")
-    return { problemId: `prob-${number}`, message: poseProblemMessage(note) };
-  if (name === "set_plan")
-    return { version: 1, message: config.results[variantOf(name, input, log)] };
-  if (name === "set_notebook_goal") {
-    const fields = input as Record<string, unknown>;
+  const replaced = leavesCardOpen(log);
+  if (name === "ask_question")
     return {
-      goal: Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null)),
-      message: notebookGoalSavedMessage(
-        typeof fields.examDate === "string" ? fields.examDate : undefined,
-        config.today,
+      questionId: `q-${number}`,
+      message: cardMessage(LEARN_TOOL_MESSAGES.ask_question, replaced),
+    };
+  if (name === "pose_problem")
+    return { problemId: `prob-${number}`, message: poseProblemMessage(note, replaced) };
+  if (name === "set_plan") {
+    const lesson = stubLesson(
+      [...log, { name, input: input as Record<string, unknown>, result: {} }],
+      config.results.get_outline as StubOutline,
+    );
+    return {
+      version: 1,
+      message: setPlanMessage(
+        listed(input, "nodes"),
+        lesson.topics.find((topic) => topic.id === lesson.topicId),
       ),
+    };
+  }
+  if (name === "set_profile") {
+    // As the server saves it: a goal kind in a notebook goes on the notebook, and set fields stay.
+    const outline = config.results.get_outline as { inNotebook?: boolean };
+    const fields = input as Record<string, unknown>;
+    const onNotebook = outline.inNotebook === true && typeof fields.goalKind === "string";
+    const saved = config.profile ?? {};
+    const kept = Object.entries(fields).flatMap(([key, value]) =>
+      value === null || value === undefined || (key === "goalKind" && onNotebook)
+        ? []
+        : saved[key] !== undefined && saved[key] !== value
+          ? [key]
+          : [],
+    );
+    return { profile: saved, message: setProfileMessage({ kept, onNotebook }) };
+  }
+  if (name === "run_sequence")
+    return {
+      sequenceId: `seq-${number}`,
+      message: cardMessage(LEARN_TOOL_MESSAGES.run_sequence, replaced),
+    };
+  if (name === "set_map") {
+    // As the server answers: the session moves to the first topic the map leaves to do.
+    const mapped = (config.results.get_outline as { topics?: ReadonlyArray<unknown> }).topics;
+    const first =
+      (mapped ?? []).length === 0 &&
+      !log.some((entry) => "name" in entry && entry.name === "set_map" && !entry.refused);
+    const kept = !Array.isArray((input as Record<string, unknown>).topics);
+    let fresh = 0;
+    const drafted = draftMapTopics(
+      (config.results.get_outline as { topics?: ReadonlyArray<LearningOutlineTopic> }).topics ?? [],
+      listed(input, "topics") as Array<{ title: string }>,
+      () => `t-map-${++fresh}`,
+    );
+    const topics = "topics" in drafted ? drafted.topics : [];
+    const at = topics.findIndex((topic) => topic.status === "todo");
+    const date = (input as Record<string, unknown>).date;
+    return {
+      message: setMapMessage({
+        first: first && !kept,
+        ...(kept ? {} : { lessonTopic: topics[at] ?? null, topics }),
+        ...(typeof date === "string" ? { dateNote: savedExamNote(date, config.today) } : {}),
+      }),
     };
   }
   const canned = config.results[variantOf(name, input, log)];
   return typeof canned === "string" ? { message: canned } : (canned ?? { message: "Done." });
+};
+
+/** What setMap refuses, with the server's own messages. */
+const mapRefusal = (input: Readonly<Record<string, unknown>>) => {
+  const outline = config.results.get_outline as {
+    inNotebook?: boolean;
+    topics?: ReadonlyArray<{ id: string; title: string; status: "todo" | "learned" | "known" }>;
+  };
+  if (outline.inNotebook !== true) return "This session is not in a notebook, so it has no map.";
+  if (typeof input.reason !== "string" || input.reason.trim().length === 0)
+    return "Say in one sentence what the map changes.";
+  if (!Array.isArray(input.topics)) return undefined;
+  const drafted = draftMapTopics(
+    outline.topics ?? [],
+    listed(input, "topics") as Array<{ title: string }>,
+    () => "t-new",
+  );
+  return "problem" in drafted ? drafted.problem : undefined;
 };
 
 const send = (message: unknown) => process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -135,7 +214,15 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
       const refusal =
         "refusal" in decoded
           ? decoded.refusal
-          : refusalFor(name, decoded.input, log, config.missingPrograms);
+          : name === "set_map"
+            ? mapRefusal(decoded.input)
+            : refusalFor(
+                name,
+                decoded.input,
+                log,
+                config.missingPrograms,
+                config.results.get_outline as StubOutline,
+              );
       const result =
         refusal === undefined
           ? resultFor(name, input, log, "note" in decoded ? decoded.note : undefined)

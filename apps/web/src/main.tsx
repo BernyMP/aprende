@@ -1,10 +1,13 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 
-import "@fontsource-variable/bricolage-grotesque/standard.css";
-import "@fontsource-variable/fraunces/full.css";
-import "@fontsource-variable/fraunces/full-italic.css";
-import "@fontsource-variable/inter";
+import "@fontsource-variable/gabarito";
+import "@fontsource-variable/literata";
+import "@fontsource-variable/literata/wght-italic.css";
+import "@fontsource-variable/figtree";
+import "@fontsource-variable/figtree/wght-italic.css";
+import "@fontsource-variable/atkinson-hyperlegible-mono";
+import "@fontsource-variable/atkinson-hyperlegible-mono/wght-italic.css";
 import "./index.css";
 
 import { startAppServices } from "./appInit";

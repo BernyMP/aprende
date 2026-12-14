@@ -48,7 +48,7 @@ const layer = McpHttpServer.toolkitRegistration(LearnToolkit, LearnHandlers.laye
       McpToolAccessTestkit.liveThreadsLayer,
       Layer.mock(LearningService.LearningService)({
         allowTool: () => Effect.void,
-        poseProblem: () => Effect.succeed({ problemId: "prob-1", note }),
+        poseProblem: () => Effect.succeed({ problemId: "prob-1", note, replaced: true }),
       }),
       NodeServices.layer,
       NodeCrypto.layer,
@@ -56,7 +56,7 @@ const layer = McpHttpServer.toolkitRegistration(LearnToolkit, LearnHandlers.laye
   ),
 );
 
-it.effect("tells the tutor in pose_problem's reply what the server dropped from its draft", () =>
+it.effect("tells the tutor in pose_problem's reply what the server dropped and replaced", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const result = yield* server
@@ -81,6 +81,25 @@ it.effect("tells the tutor in pose_problem's reply what the server dropped from 
     const text = result.content[0];
     expect(result.isError).not.toBe(true);
     const { message } = JSON.parse(text?.type === "text" ? text.text : "{}");
-    expect(message).toBe(`${note} ${LearnHandlers.LEARN_TOOL_MESSAGES.pose_problem}`);
+    expect(message).toBe(
+      `${note} ${LearnHandlers.LEARN_TOOL_MESSAGES.pose_problem} ${LearnHandlers.LEARN_TOOL_MESSAGES.replaced}`,
+    );
   }).pipe(Effect.provide(layer)),
 );
+
+it("asks for a fuller map when set_map leaves fewer than three topics", () => {
+  const topics = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      id: `t-${index}`,
+      title: `Topic ${index}`,
+      status: "todo" as const,
+    }));
+  const message = (count: number) =>
+    LearnHandlers.setMapMessage({
+      first: true,
+      lessonTopic: { id: "t-0", title: "Topic 0" },
+      topics: topics(count),
+    });
+  expect(message(1)).toContain(LearnHandlers.LEARN_TOOL_MESSAGES.set_map_thin);
+  expect(message(5)).not.toContain(LearnHandlers.LEARN_TOOL_MESSAGES.set_map_thin);
+});

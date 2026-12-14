@@ -1471,5 +1471,5 @@ it("opens a question's sketch blank and gridless, and keeps it as it was once th
   }
   h.question = { id: "q-other", status: "open", answer: null };
   await using _gone = await render(panel(), { container });
-  await expect.element(page.getByText("This question is no longer in the lesson.")).toBeVisible();
+  await expect.element(page.getByText("This question is no longer in the session.")).toBeVisible();
 });

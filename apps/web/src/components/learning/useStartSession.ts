@@ -16,7 +16,6 @@ import { resolveNewThreadModelSelection } from "@aprende/shared/usageLimits";
 import { useNavigate } from "@tanstack/react-router";
 
 import { newMessageId, newThreadId } from "~/lib/utils";
-import { resolveProjectDefaultProviderModelSelection } from "~/providerInstances";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "~/state/server";
 import { readEnvironmentScope } from "~/state/session";
@@ -26,6 +25,7 @@ import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { waitForStartedServerThread } from "../ChatView.logic";
 import { newLessonRuntimeMode } from "../chat/runtimeModeConfig";
 import { toastManager } from "../ui/toast";
+import { sessionTutorSelection } from "./sessionTutor.logic";
 
 export interface SessionStart {
   readonly title: string;
@@ -34,6 +34,8 @@ export interface SessionStart {
   readonly failureTitle: string;
   /** Runs before the session exists; returning false stops the start. */
   readonly beforeStart?: (threadId: ThreadId) => Promise<boolean>;
+  /** The session's id when the caller already showed something under it. */
+  readonly threadId?: ThreadId;
 }
 
 /** Starts a session in the project with its default model and opens it. */
@@ -54,9 +56,12 @@ export function useStartSession() {
     const providers = config?.providers ?? [];
     const projectSettings = resolveProjectSettings(serverSettings, project.id, project).settings;
     const { selection } = resolveNewThreadModelSelection({
-      defaultSelection:
-        projectSettings.defaultModelSelection ??
-        resolveProjectDefaultProviderModelSelection(providers, serverSettings, project.id),
+      defaultSelection: sessionTutorSelection({
+        providers,
+        settings: serverSettings,
+        projectId: project.id,
+        configured: projectSettings.defaultModelSelection,
+      }),
       fallbackSelection: serverSettings.fallbackModelSelection ?? null,
       providers,
       settings: serverSettings,
@@ -64,11 +69,11 @@ export function useStartSession() {
       now: Date.now(),
     });
     if (selection === null) {
-      failed("Set up Claude or Codex in Settings first.");
+      failed("Your tutor is not ready. Set it up on Home or in Settings.");
       return false;
     }
 
-    const threadId = newThreadId();
+    const threadId = start.threadId ?? newThreadId();
     if (start.beforeStart !== undefined && !(await start.beforeStart(threadId))) return false;
     const createdAt = new Date().toISOString();
     const title = truncate(start.title);

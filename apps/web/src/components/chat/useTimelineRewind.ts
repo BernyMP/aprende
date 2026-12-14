@@ -109,7 +109,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     if (!supportsConversationRollback) {
       setThreadError(
         activeThread.id,
-        "This provider does not support reverting conversation history. Start a new thread instead.",
+        "This tutor cannot rewind the conversation. Start a new session instead.",
       );
       return;
     }
@@ -200,7 +200,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     if (!targetThreadReady) {
       setThreadError(
         activeThread.id,
-        "The fork was created, but its thread data did not reach this client. Reconnect and try opening it from search.",
+        "The copy was created, but it did not reach this window. Reconnect and try opening it from search.",
       );
       return;
     }

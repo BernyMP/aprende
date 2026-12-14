@@ -6,7 +6,7 @@ import {
 } from "@aprende/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { waitingCard, wrapUpFacts } from "./lesson.logic";
+import { cardTitle, waitingCard, wrapUpFacts } from "./lesson.logic";
 
 const threadId = ThreadId.make("thread-1");
 const at = "2026-12-01T10:00:00.000Z";
@@ -92,6 +92,22 @@ describe("waitingCard", () => {
   });
 });
 
+describe("cardTitle", () => {
+  it.each([
+    ["Window functions opening", "Window functions"],
+    ["Opening: How vaccines prepare the body", "How vaccines prepare the body"],
+    ["SQL joins - opening check", "SQL joins"],
+    ["Rates warm-up", "Rates"],
+    ["Rates \u2014 opening hook", "Rates"],
+    // The word as part of the subject stays.
+    ["Opening a bank account", "Opening a bank account"],
+    ["Chess opening principles", "Chess opening principles"],
+    ["Opening", "Opening"],
+  ])("shows %s as %s", (title, shown) => {
+    expect(cardTitle(title)).toBe(shown);
+  });
+});
+
 describe("wrapUpFacts", () => {
   it("counts what the lesson recorded, and nothing it did not grade", () => {
     const facts = wrapUpFacts(
@@ -126,6 +142,8 @@ describe("wrapUpFacts", () => {
       recalled: { answered: 1, dontKnow: 1 },
       problems: { solved: 2, partial: 1, missed: 1 },
       nextReview: { dueAt: "2026-12-04T00:00:00.000Z" },
+      today: { solid: 4, repair: 5 },
+      minutes: null,
     });
     expect(facts?.ideas.map((entry) => entry.name)).toEqual(["Span", "Basis", "Rank"]);
   });
@@ -151,6 +169,36 @@ describe("wrapUpFacts", () => {
       expect(wrapUpFacts(lesson(patch))).toBeNull();
     },
   );
+
+  it("counts a planned lesson's steps and how long it took", () => {
+    const facts = wrapUpFacts(
+      lesson({
+        plan: {
+          nodes: [
+            { id: "a", title: "A" },
+            { id: "b", title: "B" },
+            { id: "c", title: "C" },
+          ],
+          edges: [],
+          version: 1,
+          updatedAt: at,
+        },
+        questions: [
+          question("answered", { planNodeId: "a", correct: true }),
+          {
+            ...question("answered", { planNodeId: "b", correct: false }),
+            answer: {
+              selectedOptions: [],
+              dontKnow: false,
+              correct: false,
+              answeredAt: "2026-12-01T10:11:00.000Z",
+            },
+          },
+        ],
+      }),
+    );
+    expect([facts?.today, facts?.minutes]).toEqual([{ solid: 1, repair: 1 }, 15]);
+  });
 
   it("comes back with the earliest review, due ones first", () => {
     expect(

@@ -5,14 +5,13 @@ A session starts with what you want to understand. Type your goal in the compose
 
 ## How a session goes
 
-1. **Your goal.** The tutor asks a few questions until the goal is concrete enough to test. In your
-   first session it also asks what you are after and how often you plan to study (see
-   [About you](#about-you)).
+1. **Your goal.** Your words are the goal. The tutor does not ask about you; it works out what you
+   know and what you are after from your answers (see [About you](#about-you)).
 2. **Where you are.** Before teaching, the tutor asks questions that find where your understanding
    ends on each thing the goal depends on. It then shows a summary of what is solid and where to
    start.
-3. **Your path.** The tutor draws a map from what you already know to the goal. An arrow means one
-   idea has to come before the next. The map changes when teaching shows it was wrong, and it
+3. **Your path.** The tutor lays out the steps from what you already know to the goal, each after
+   the ones it depends on. The path changes when teaching shows it was wrong, and it
    highlights the step you are on. A step shows as checked once you pass a check question or
    solve a practice problem on it, and as needing repair when one goes wrong, until a later
    check passes.
@@ -22,11 +21,14 @@ A session starts with what you want to understand. Type your goal in the compose
    the explanation is a fully worked example, and each next example hands more to you. Where you
    already know the ground, steps start with a problem for you to try.
 
-**Lesson**, in the side panel, keeps your path in view while you talk: the map, the ideas this
-lesson recorded with when each comes back for review, where you started, and a link to the
-notebook's folder. Above the conversation, the **Stage** rail lets you pin the active card, path,
-or Field Guide into **Focus** mode so it stays front and center while you talk, and the mic button
-in the composer lets you speak your thinking out loud using your browser's speech recognition.
+A session shows one thing to do: the **Current step**, with the tutor's words for it above. Earlier
+turns are under **History**. The top bar shows which topic of your path you are on, and **Wrap up**
+stops there at once: it shows what you did today, where you are on the path and what comes next,
+without waiting for the tutor. **Keep going** takes you back to the step. **Your path** runs down
+the right: your goal, then your topics from new to solid, with the one you are on opened into its
+steps. Today, the top bar and the path all count the same topics. On a narrow window the path folds
+into a button. Ask anything in the composer at the bottom; the step waits for you. The mic button there
+lets you speak your thinking out loud using your browser's speech recognition.
 
 ## Answering
 
@@ -36,7 +38,8 @@ in the composer lets you speak your thinking out loud using your browser's speec
 After you answer, the card shows the correct answer and why.
 
 While a card waits for your answer, opening the session puts you in the card, and the composer
-steps back without closing: type there to ask the tutor about the question instead.
+steps back without closing: type there to ask the tutor about the question instead. A number key
+pressed in the empty composer still picks that option.
 
 ## Practice
 
@@ -98,10 +101,10 @@ Three other practice cards shape themselves to what you are practicing:
   ordering steps, spotting a flaw, faded blanks, and quick predictions). Pick with `1`–`6` or
   `A`–`F`, press `Enter` to advance, or pause on any beat to ask the tutor; two misses in a row
   offer an immediate repair pause.
-- **Quick sprint** refreshes due FIRe frontier ideas locally at 0ms without starting a tutor turn
-  (`Space`/`Enter` to reveal, `1`–`4` to grade, automatic FIRe boosts to underlying premises, and
-  one-click **Repair with tutor** for any missed idea). Start one from **Keep sharp** on Home or
-  from the review bar in **Knowledge**.
+- **Quick review** lets you recall ideas without starting a tutor session. Press Space or Enter
+  to reveal an answer, then 1–4 to rate your recall. Choose **Repair with tutor** to work on
+  anything you missed.
+
 - **Interactive labs** put a live simulation inside the card (such as sliders, draggable points or
   steppable traces). As you manipulate it, the card shows your current state and any built-in checks;
   **Submit** sends that configuration to the tutor, and **Reset** restores the starting state.
@@ -121,26 +124,25 @@ The tutor reads them but never changes them.
 
 The tutor records the key ideas each session taught, and how they follow from each other, in a
 knowledge graph on your computer. New sessions check it first, so the tutor skips what you already
-learned. In a notebook, the tutor looks at what you learned in that notebook and in quick questions,
-and asking it what to review lists that notebook's ideas; ask it to look across all your notebooks
-when you want everything. Moving a session to another notebook takes what it taught along.
+learned. For a copy of your goals, session titles, ideas and review schedules, go to
+**Settings → Your data** and choose **Export JSON**. Conversations and files stay on the
+machine where you studied. You can also open an existing folder of study materials here.
 
-## Notebooks
+## Goals and sessions
 
-Each notebook holds one subject, like a notebook per class. Its outline lists the
-topics you are working through, in order, and each lesson is a session on one topic.
+Press `mod+k` to find a goal, session, message or idea. Pick **New** to start from the home page,
+or choose **Today** to return there. [History](./thread-sidebar.md) groups your sessions by goal
+and lets you restore archived sessions and goals.
 
-aprende opens on **Notebooks**. The notebook you studied last comes first, under **Pick up where
-you left off**, and the rest follow, each with how much of it you have learned and the topic to
-study next. The button on each card takes you to its next step. Come back with the aprende mark
-at the top left of any page or `mod+alt+l` (customize `notebooks.open` in
-[**Settings → Keybindings**](#developer-options)). **Search**, **Knowledge**, **Usage** and
-**Settings** are at the top of this page.
+To rename a goal or take it off Today, open it and use the menu beside its title: **Rename goal**
+or **Archive goal**. Archiving keeps its sessions, path and files; **Restore** brings it back from
+the goal's page or from **History → Archived**.
 
-aprende keeps track of your lessons for you: you pick a notebook and a topic, and it opens the
-right lesson. There is no list of lessons to manage. To see and arrange every lesson yourself,
-turn on [developer options](#developer-options), then **Settings → General → Sidebar → Lesson
-list** (see [Working with threads](./thread-sidebar.md)).
+Open a goal and choose a topic to pick up where you left off. You can add, rename, reorder or
+remove topics without losing past sessions. A finished topic can have **Takeaways** that bring
+together its main ideas and the mistakes you worked through.
+
+## Ideas
 
 **Ask a quick question** starts a session outside any notebook. Its empty page lists five
 questions to try, each a different way to use the tutor: finding where your understanding breaks,
@@ -152,12 +154,10 @@ message brings it back. A question you bring back yourself, with undo or **Show 
 in its menu, stays until you use it again. A question also stays listed while the tutor waits
 for your answer.
 
-**New notebook** opens a session right away. You don't need to know yet what you want to study:
-the tutor asks, one question at a time, what you want to learn, why, and what you are working
-toward, such as an exam. A notebook started from setup's **What do you want to learn?** begins
-with your answer, so the tutor asks only what is still missing. Then it names the notebook, finds your starting point and suggests an
-outline. Accept the outline and your notebook opens, ready for a lesson on its first topic. You can
-rename the notebook in its settings. To bring in a session from outside any notebook, use
+A new notebook opens a session right away, with what you typed as its goal. The tutor does not
+interview you about it: it opens with a few quick questions that find where you stand, answering
+"I don't know" is fine, then draws the notebook's map of topics and starts teaching the first one in
+the same session. You can rename it from the menu beside its title. To bring in a session from outside any notebook, use
 **Move to notebook** in its menu.
 
 Open one notebook by clicking its name, the notebook name above a session, **Open notebook** in the
@@ -183,15 +183,11 @@ command palette, or `mod+alt+o` (customize `notebook.open`).
 - At the start of each lesson the tutor reads a short summary of what earlier lessons in the
   notebook recorded, such as ideas that are fading, so it can warm them up first. It still checks
   what you know before teaching.
-- The tutor marks a topic learned once every step on the lesson's path is checked, or, in a
-  lesson without a path, once you solve a practice problem. A notebook's first session ends
-  with a suggested outline, and later lessons may suggest changes, such as a missing topic. A
-  suggestion shows as a card in the lesson and on the notebook; nothing changes until you choose
-  **Accept**.
-- When a lesson's topic is learned, the tutor publishes a **Field Guide** capturing the core
-  mental-model invariants, traps you repaired, and any interactive lab from the lesson. It appears
-  at the end of the lesson and stays pinned on the topic in your notebook outline so you can reload
-  the idea in seconds or launch a 60-second refresh.
+- A topic is marked learned once every step of it on the lesson's path is checked, and the lesson
+  moves on to the next topic. When the tutor starts teaching a later topic, the lesson moves there
+  with it, so the map shows where you are.
+- When the tutor changes the map, such as adding a missing topic, the change applies at once.
+  **Undo** puts back the map from before its latest change, until you or the tutor edit it again.
 
 Sessions started outside a notebook have no outline.
 
@@ -225,30 +221,11 @@ review schedule.
 
 ## Review
 
-Ideas you learned come back for review, spaced further apart each time you recall them. Bringing
-an idea back from memory just as it starts to fade is what makes it last.
-
-Each idea shows when its next review is. **Due for review** lists the ones due now; open it from
-**Knowledge**, from the command palette (**Review what's due**), or press `mod+alt+r` (customize
-`knowledge.review` in [**Settings → Keybindings**](#developer-options)). **Review** starts a
-session on the ideas you are most likely to forget, up to 10, where the tutor asks you to recall
-them.
-
-**Keep sharp**, at the top of the Notebooks page, compresses due ideas down to the smallest set of
-**frontier checks** whose derivation chains cover the rest. Solving a frontier check cleanly
-implicitly refreshes its underlying foundations via FIRe, so you stay sharp in a few minutes
-instead of grinding through dozens of individual flashcards.
-
-How a problem goes sets the next review. Recalling an idea without hints, in your own words or
-work, spaces it further out, the more so the longer you held on to it; this counts even before it
-is due, once 12 hours have passed since you last practiced it. Solving a higher-level idea cleanly
-also gives fractional implicit credit down its derivation chain, gently strengthening the
-foundations it builds on so you are not asked to re-drill basics you just used. Needing hints, a
-partial answer, or picking the answers in a matching problem keeps the same gap when the idea is
-due. A miss brings it back sooner, once in any 12 hours. How often you study sets the first gap and
-how much of an idea you should still remember when it comes back (see [About you](#about-you)).
-
-**Snooze a week** puts off a due idea; **Unsnooze** brings it back.
+Choose **Review** in Search or press `mod+alt+r` to see ideas due for review.
+Choose a goal to review its ideas. Choose **Quick review** to work through a short set or
+**Review with tutor** to start a session in that goal.
+A correct answer can also refresh related ideas. Ideas you recall on your own come back later.
+A missed idea comes back sooner.
 
 ## About you
 
@@ -260,31 +237,28 @@ how much of an idea you should still remember when it comes back (see [About you
   examples.
 - **Diagrams** and **Explanations:** how often you want a diagram, and how long explanations run.
 
-While either of the first two is not set, the tutor asks for it on a card and saves your answer. It may suggest
-a change later; nothing changes unless you choose it. These change how the tutor teaches, never
+The tutor never spends a turn asking for these. When you tell it what you're after, it saves that
+on the notebook's goal, so other subjects keep theirs. It only fills choices you left unset, never
+changes one you made here, and never sets how often you study. These change how the tutor teaches, never
 whether you do the work: it still asks you to predict and check, and it gives hints, not answers,
 on problems you are working.
 
 ## Choosing your tutor
 
-**Settings → Tutor → New lessons → Model** chooses the tutor for new lessons: Claude or Codex, the
-model, and how hard it thinks. A lesson keeps the tutor it started with. **Tutor app** shows whether
-each one starts on your computer; if aprende cannot find it, enter where it is installed under
-**Binary path**. When the tutor cannot start, the lesson says so in one line with a link to these
-settings, and **Details** shows the full message.
+In **Settings → Tutor**, leave **Automatic** selected to use an available tutor, or choose
+Claude Code or Codex for new sessions. Each uses your own login. Check the sign-in status here.
+If aprende cannot find an installed app, enter the full path to its executable.
 
 ## The tutor prompt
 
-**Settings → Tutor → Tutor prompt** shows the instructions the tutor follows. You can edit them and
+With [developer options](#developer-options) on, **Settings → Tutor → Tutor prompt** shows the instructions the tutor follows. You can edit them and
 restore the default at any time. Your choices under **About you** are added after whichever prompt
 is in use, so you keep them, and later improvements to the default, without editing it. Changes
 apply to sessions you start or resume after saving.
 
 ## Developer options
 
-aprende hides what a learner does not need. **Settings → About → Developer options** shows it:
-the other settings pages (General, Keybindings, Providers, Lessons, Notebooks, Archive and
-Diagnostics), the model picker in the message box, the record of what the tutor did before each
-reply, the timeline's message map, and file and lesson commands in the command palette, such as
-**Go to file**, **Search notebook files**, **Copy lesson** and **Restart tutor session**. Turn it off
-to hide them again.
+Turn on **Settings → About → Developer options** to manage provider instances, models, project
+defaults, screen capture on desktop, or the tutor prompt. This also reveals idea editing, merging
+and review snoozing. Under Ideas, choose **Deleted** to restore a deleted idea with its review
+schedule. Choose **Unmerge** on a combined idea to separate it again.

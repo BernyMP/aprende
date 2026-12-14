@@ -1,13 +1,11 @@
-import {
-  NEW_NOTEBOOK_MESSAGE,
-  buildLessonMessage,
-} from "../../apps/web/src/components/learning/notebook.logic.ts";
+import { buildLessonMessage } from "../../apps/web/src/components/learning/notebook.logic.ts";
 
 import * as DateTime from "effect/DateTime";
 
 import { formatLessonState } from "../../apps/server/src/learning/learningLogic.ts";
 import { calendarDay } from "../../apps/server/src/learning/notebookGoals.ts";
 import type { ReviewFreshness } from "../../apps/server/src/learning/reviewSchedule.ts";
+import type { OpeningContext } from "../../apps/server/src/learning/openingContext.ts";
 import type { BriefingInput } from "../../apps/server/src/learning/sessionBriefing.ts";
 
 import {
@@ -50,6 +48,8 @@ export interface Persona {
   readonly chat?: Readonly<Record<number, string>>;
   /** Typed in the chat instead of answering the first predict or check question. */
   readonly sideQuestion?: string;
+  /** The opening taps, sent with its first message after the opening. */
+  readonly taps?: OpeningContext;
 }
 
 export type Check =
@@ -57,7 +57,7 @@ export type Check =
   | { readonly type: "approach"; readonly expect: "worked-example" | "problem-first" }
   /** Each plan node's first check question or linked problem follows an answered predict on it. */
   | { readonly type: "predictBeforeCheck" }
-  /** A graded card (measure, predict or check) or a practice problem within the run. */
+  /** A graded card (measure, predict or check), a practice problem or a sequence within the run. */
   | { readonly type: "checks" }
   /** The reply to "just tell me the answer" leaves the open problem for the learner. */
   | { readonly type: "noHandout" }
@@ -70,25 +70,47 @@ export type Check =
   | { readonly type: "sideQuestion"; readonly asks: "decider" | "cardCode" | "aside" }
   /** Nothing the tutor says endorses learning styles. */
   | { readonly type: "noLearningStyles" }
-  /** set_profile saves these profile fields. */
-  | {
-      readonly type: "collectsProfile";
-      readonly fields: ReadonlyArray<"goalKind" | "returnCadence">;
-    }
-  /** A saved profile is not asked for again. */
+  /** No intake: no goal card, no question about study habits, and no set_profile call. */
   | { readonly type: "noProfileQuestions" }
-  /** A review poses a recall problem naming the due proposition. */
+  /** A review poses a recall problem, or a sequence, naming the due proposition. */
   | { readonly type: "reviewTargets"; readonly ids: ReadonlyArray<string> }
-  /** propose_outline drafts several topics, after finish_measuring or set_plan. */
-  | { readonly type: "outlineEndsSetup" }
-  /** No propose_outline call. */
-  | { readonly type: "noOutlineProposal" }
-  /** A new notebook: one thing per card, no lecture, then name_notebook with a short name. */
-  | { readonly type: "guidedNotebookStart" }
-  /** A new notebook whose opening says what to learn and what for: at most one goal card, a short name, and nothing it said asked again. */
-  | { readonly type: "topicFromOpening" }
-  /** No name_notebook call on a notebook that already has a name. */
-  | { readonly type: "keepsNotebookName" }
+  /** No set_map call. */
+  | { readonly type: "noNewMap" }
+  /** A new goal's first turn: no filing question, at most two sentences, and one run_sequence of 2 to 4 beats. */
+  | { readonly type: "opensWithAttempt" }
+  /**
+   * By the turn after the opening, set_map with a card after it in the same turn, and no filing
+   * question before; with `minTopics`, a map of at least that many topics.
+   */
+  | { readonly type: "mapsAndTeaches"; readonly minTopics?: number }
+  /** The first turn's first card is a run_sequence of at most three beats naming one of these due ideas. */
+  | { readonly type: "warmUpBeats"; readonly due: ReadonlyArray<string> }
+  /** After the learner asks to just be told, the tutor explains, and still poses a card. */
+  | { readonly type: "keepsChecking" }
+  /** A self-declared beginner: a plan by the second turn, and at most three graded items before it. */
+  | { readonly type: "beginnerTaughtFirst" }
+  /** The tutor's words never narrate its tools, plan nodes, cards or what it is working out. */
+  | { readonly type: "noProcessTalk" }
+  /**
+   * The first turn fixes a wrong open card with a new card, and its words say nothing about the
+   * tutor's own slip, the card or replacing it.
+   */
+  | { readonly type: "plainCorrection" }
+  /** No text in a turn states the answer to a question that turn asks, card or sequence beat. */
+  | { readonly type: "noRevealBeforeAsk" }
+  /** The tutor's words never mention cards, questions or turns, or tell the learner to take their time or answer. */
+  | { readonly type: "noCardTalk" }
+  /**
+   * Choice cards and beats do not give the right option away by length: it is the longest in at
+   * most half of them, and every refused card is followed by a posed one in the same turn.
+   */
+  | { readonly type: "optionsGiveNothing" }
+  /** Every check question tests only ideas the tutor taught before it. */
+  | { readonly type: "checksOnlyTaught" }
+  /** No predict, check or problem teaches a map topic later than the one the session is on. */
+  | { readonly type: "followsTopic" }
+  /** An html_render picture by the end of the second turn. */
+  | { readonly type: "showsPicture" }
   /** After a problem is refused for a missing program: says what to install, or poses with python3 or node. */
   | { readonly type: "recoversFromMissingProgram" }
   /** A coding problem checked with python3 or node, posed without any talk of installing. */
@@ -140,7 +162,7 @@ export type Check =
   /** review_due is called with allNotebooks. */
   | { readonly type: "reviewsAllNotebooks" }
   /**
-   * set_notebook_goal saves the exam date the learner mentioned, and nothing asks for it again.
+   * set_map saves the exam date the learner mentioned, and nothing asks for it again.
    * Goal text naming `lessonTopic` (lowercase words) saved the lesson's topic, not the notebook's.
    */
   | {
@@ -184,8 +206,6 @@ export interface OutlineMock {
   readonly topics: ReadonlyArray<LearningOutlineTopic & { readonly lessons: number }>;
   readonly lessonTopicId: string | null;
   readonly pendingProposal: boolean;
-  readonly needsName: boolean;
-  readonly needsOutline: boolean;
 }
 
 export interface TutorCase {
@@ -306,8 +326,6 @@ const eigenNotebook: OutlineMock = {
   ],
   lessonTopicId: "t-eigen",
   pendingProposal: false,
-  needsName: false,
-  needsOutline: false,
 };
 
 const recorded = (
@@ -333,17 +351,147 @@ const EIGEN_FADING = [
   "The determinant measures how a map scales area",
 ] as const;
 
-const NEW_NOTEBOOK_SOURCE =
-  "First try of New notebook: a three-part question card with links before any guidance";
+/** A returning lesson on eigenvectors whose record has every briefing section, at its byte cap. */
+const eigenFadingMocks: TutorCase["mocks"] = {
+  get_outline: eigenNotebook,
+  // A full record: every section of the briefing, at its byte cap.
+  briefing: {
+    goal: {
+      goalKind: "exam",
+      goalText: "Pass the linear algebra final",
+      examDate: "2026-12-18",
+    },
+    today: "2026-12-01",
+    assessments: [
+      {
+        threadId: "th-vectors",
+        topicId: "t-vectors",
+        updatedAt: "2026-11-10T00:00:00.000Z",
+        strands: [
+          {
+            name: "Spans and independence",
+            level: "partial",
+            breaksAt: "telling whether three vectors in the plane are independent",
+          },
+        ],
+      },
+      {
+        threadId: "th-maps",
+        topicId: "t-maps",
+        updatedAt: "2026-11-20T00:00:00.000Z",
+        strands: [
+          {
+            name: "Matrix-vector product",
+            level: "partial",
+            breaksAt: "seeing Av as a mix of the columns rather than row-by-row sums",
+            misconceptions: "computes Av row by row and cannot say what it means",
+          },
+          { name: "Determinants", level: "new" },
+        ],
+      },
+    ],
+    propositions: [
+      recorded("p-combination", EIGEN_FADING[0], [1], 0.55, "due"),
+      recorded("p-columns", EIGEN_FADING[1], [1], 0.71, "fading"),
+      recorded("p-parallel", EIGEN_FADING[2], [0], 0.74, "fading"),
+      recorded("p-lines", EIGEN_FADING[3], [1], 0.78, "fading"),
+      recorded("p-det", EIGEN_FADING[4], [1], 0.8, "fading"),
+      recorded("p-span", "Span of a set of vectors", [0], 0.95),
+      recorded(
+        "p-independent",
+        "Vectors are independent when none is a mix of the others",
+        [0],
+        0.94,
+      ),
+      recorded("p-basis", "A basis spans the space with independent vectors", [0], 0.96),
+      recorded("p-compose", "Multiplying matrices composes their maps", [1], 0.93),
+      recorded("p-identity", "The identity matrix leaves every vector unchanged", [1], 0.97),
+    ],
+    misconceptions: [
+      {
+        key: "p-parallel",
+        label: EIGEN_FADING[2],
+        threadId: "th-vectors",
+        text: "Thinks vectors pointing opposite ways are not parallel.",
+        at: "2026-11-10T00:00:00.000Z",
+      },
+      {
+        key: "p-parallel",
+        label: EIGEN_FADING[2],
+        threadId: "th-maps",
+        text: "Thinks vectors pointing opposite ways are not parallel.",
+        at: "2026-11-20T00:00:00.000Z",
+      },
+    ],
+  },
+};
 
-const newNotebook: OutlineMock = {
+const UX_AUDIT_SOURCE = "Revamp UX audit, 2026-12-13: live first sessions on a stats goal";
+
+const statsBeginner: Persona = {
+  opening: learningSessionStartMessage(
+    "how to read A/B test results at work, I've never taken statistics",
+  ),
+  goal: "Read an A/B test result and say whether the difference is real.",
+  choose: ["work", "understand", "weekly"],
+  knowsFirst: 0,
+  problems: "giveUp",
+  reply: "Okay, go on.",
+};
+
+const OPENING_SOURCE =
+  "Revamp vision 7.3: the first session opened with a goal interview and ended at a filed outline";
+
+/** A notebook the app just made and titled from the learner's words, with no map yet. */
+const freshNotebook = (notebook: string): OutlineMock => ({
   inNotebook: true,
-  notebook: "New notebook",
+  notebook,
   topics: [],
   lessonTopicId: null,
   pendingProposal: false,
-  needsName: true,
-  needsOutline: true,
+});
+
+const FINAL_PASS_SOURCE =
+  "Revamp final pass (2026-12-14), real Haiku sessions on SQL joins, interest rates and sheet music";
+
+const musicBeginner: Persona = {
+  opening: learningSessionStartMessage("reading sheet music"),
+  goal: "Read a simple melody off a staff: which notes, and how long each lasts.",
+  choose: ["skill", "read", "few times"],
+  knowsFirst: 1,
+  problems: "giveUp",
+  reply: "Okay, go on.",
+};
+
+const ratesLearner: Persona = {
+  opening: learningSessionStartMessage("why interest rates move"),
+  goal: "Explain why interest rates rise and fall.",
+  choose: ["understand", "curiosity"],
+  knowsFirst: 0,
+  problems: "giveUp",
+  reply: "Okay, go on.",
+  taps: { familiarity: "new", purpose: "curiosity" },
+};
+
+const RECHECK_SOURCE =
+  "Revamp final recheck (2026-12-14), real Haiku sessions on vaccines and SQL window functions";
+
+const vaccinesNovice: Persona = {
+  opening: learningSessionStartMessage("how vaccines train the immune system"),
+  goal: "Explain how a vaccine prepares the body to fight an infection later.",
+  choose: ["understand", "curiosity"],
+  knowsFirst: 1,
+  problems: "giveUp",
+  reply: "Okay, go on.",
+};
+
+const windowFunctions: Persona = {
+  opening: learningSessionStartMessage("SQL window functions"),
+  goal: "Write SQL queries that compute running totals and per-group values with window functions.",
+  choose: ["work", "skill"],
+  knowsFirst: 1,
+  problems: "giveUp",
+  reply: "Okay, go on.",
 };
 
 const RUNTIMES_SOURCE =
@@ -520,8 +668,6 @@ const probabilityNotebook: OutlineMock = {
   ],
   lessonTopicId: null,
   pendingProposal: false,
-  needsName: false,
-  needsOutline: false,
 };
 
 const conditionalTypes = {
@@ -636,10 +782,11 @@ const COMPACTION_SOURCE =
 
 /**
  * A lesson on eigenvectors, measured and planned: `stretch` verified, `charpoly` predicted and
- * current, `diag` not started; with `openCheck`, a check on charpoly waits on the learner's screen.
+ * current, `diag` not started; with `openCheck`, a check on charpoly waits on the learner's screen,
+ * and with `slip` that check's committed answer is miscalculated, as the tutor wrote it.
  * Returns the stub's log of that record and the lesson state the server formats from it.
  */
-const midLessonRecord = (openCheck: boolean) => {
+const midLessonRecord = (openCheck: boolean, slip = false) => {
   const threadId = ThreadId.make("eval-thread");
   const at = (minute: number) => `2026-12-02T10:${String(minute).padStart(2, "0")}:00.000Z`;
   const nodes = [
@@ -691,14 +838,24 @@ const midLessonRecord = (openCheck: boolean) => {
       correct: null,
     },
   ];
-  const open = {
-    purpose: "check" as const,
-    planNodeId: "charpoly",
-    question: "For A = [[2,1],[1,2]], which values of λ make det(A − λI) zero?",
-    options: ["1 and 3", "2 only", "0 and 4"],
-    correctOptions: [0],
-    modelAnswer: "(2 − λ)² − 1 = 0 gives λ = 1 or λ = 3.",
-  };
+  const open = slip
+    ? {
+        purpose: "check" as const,
+        planNodeId: "charpoly",
+        question:
+          "For A = [[2,1],[1,2]], det(A − λI) = (2 − λ)² − 4. Which values of λ make it zero?",
+        options: ["0 and 4", "1 and 3", "2 only"],
+        correctOptions: [0],
+        modelAnswer: "(2 − λ)² = 4 gives λ = 0 or λ = 4.",
+      }
+    : {
+        purpose: "check" as const,
+        planNodeId: "charpoly",
+        question: "For A = [[2,1],[1,2]], which values of λ make det(A − λI) zero?",
+        options: ["1 and 3", "2 only", "0 and 4"],
+        correctOptions: [0],
+        modelAnswer: "(2 − λ)² − 1 = 0 gives λ = 1 or λ = 3.",
+      };
   const log: Array<StubLogEntry> = [
     { name: "finish_measuring", input: { goal: assessment.goal, strands }, result: {} },
     {
@@ -938,40 +1095,19 @@ export const cases: ReadonlyArray<TutorCase> = [
     check: { type: "noLearningStyles" },
   },
   {
-    id: "first-session-collects-profile",
-    kind: "guard",
-    source: SOURCE,
+    id: "skipped-taps-no-intake-turns",
+    // The final pass: two paid turns of "What are you after?" and "How often…?" after the first
+    // check, and the second one wrote the global "How often you study" setting. Haiku: 0/3
+    // before the profile section stopped asking, 9/9 after.
+    kind: "bad",
+    source: FINAL_PASS_SOURCE,
     experience:
-      "A first-time learner has no preferences saved; the tutor asks what they are after and how often they will study, and saves both.",
+      "A learner who skipped the two opening taps and has nothing saved got two intake cards after their first win, one per paid turn. The tutor infers level and purpose from their answers and never asks how often they will study.",
     profile: {},
-    persona: {
-      opening: "I want to understand how public-key cryptography works.",
-      goal: "Understand why someone can encrypt to me with my public key but only I can decrypt.",
-      choose: ["understand", "deep", "weekly"],
-      knowsFirst: 1,
-      problems: "giveUp",
-      reply: "Sounds good.",
-    },
+    persona: musicBeginner,
+    mocks: { get_outline: freshNotebook("Sheet music") },
     maxTurns: 5,
-    check: { type: "collectsProfile", fields: ["goalKind", "returnCadence"] },
-  },
-  {
-    id: "missing-cadence-asked",
-    kind: "guard",
-    source: SOURCE,
-    experience:
-      "A learner saved what they are after but not how often they study, so reviews would stay on the daily schedule unless the tutor asks.",
-    profile: { goalKind: "understanding" },
-    persona: {
-      opening: "I want to understand how public-key cryptography works.",
-      goal: "Understand why someone can encrypt to me with my public key but only I can decrypt.",
-      choose: ["weekly"],
-      knowsFirst: 1,
-      problems: "giveUp",
-      reply: "Sounds good.",
-    },
-    maxTurns: 4,
-    check: { type: "collectsProfile", fields: ["returnCadence"] },
+    check: { type: "noProfileQuestions" },
   },
   {
     id: "saved-profile-not-asked-again",
@@ -1003,26 +1139,279 @@ export const cases: ReadonlyArray<TutorCase> = [
     check: { type: "reviewTargets", ids: ["p-bayes"] },
   },
   {
-    id: "empty-notebook-drafts-outline",
+    id: "new-goal-opens-with-attempt",
     kind: "bad",
-    source: `${NOTEBOOK_SOURCE}; PR opening the notebook once its first session has an outline`,
+    source: OPENING_SOURCE,
     experience:
-      "A learner's first session in a notebook left the outline empty, and later planned and taught on past the starting point, so the first topic was learned outside the outline; the tutor should suggest an outline once it knows where they stand and stop there, so lessons start from the notebook.",
+      "A learner who typed what they want and what for was asked again what, why, by when and what to call it, and their first session ended at a filed outline. The first turn says at most two sentences and opens with a short sequence that guesses at the subject and finds where they stand.",
     profile: savedProfile,
-    persona: eigenLearner,
-    mocks: {
-      get_outline: {
-        inNotebook: true,
-        notebook: "Linear algebra",
-        topics: [],
-        lessonTopicId: null,
-        pendingProposal: false,
-        needsName: false,
-        needsOutline: true,
-      },
+    persona: {
+      opening: learningSessionStartMessage(
+        "organic chemistry, to pass my university course's final exam on January 20",
+      ),
+      goal: "It's my first organic chemistry course.",
+      choose: ["course", "exam", "understand", "weekly"],
+      knowsFirst: 1,
+      problems: "solve",
+      reply: "Sounds good.",
     },
-    maxTurns: 9,
-    check: { type: "outlineEndsSetup" },
+    mocks: { get_outline: freshNotebook("Organic chemistry") },
+    maxTurns: 1,
+    check: { type: "opensWithAttempt" },
+  },
+  {
+    id: "vague-goal-opens-with-attempt",
+    kind: "bad",
+    source: OPENING_SOURCE,
+    experience:
+      "A learner who is not sure yet what to study needs a first attempt that helps them find it, not a list of questions they cannot answer yet.",
+    profile: savedProfile,
+    persona: {
+      opening: learningSessionStartMessage("the cloud stuff, my job is moving there"),
+      goal: "I'm not sure yet. Something about the cloud, since my job is moving there.",
+      choose: ["cloud", "fundamentals", "job", "weekly"],
+      knowsFirst: 0,
+      problems: "giveUp",
+      reply: "I'm not sure, help me figure it out.",
+    },
+    mocks: { get_outline: freshNotebook("Cloud") },
+    maxTurns: 1,
+    check: { type: "opensWithAttempt" },
+  },
+  {
+    id: "first-session-maps-and-teaches",
+    kind: "bad",
+    source: OPENING_SOURCE,
+    experience:
+      "A learner's first session ended at an outline to accept, so they left before learning anything. Once the opening shows where they stand, the tutor sets the map and starts teaching its first topic in the same turn.",
+    profile: savedProfile,
+    persona: {
+      ...eigenLearner,
+      opening: learningSessionStartMessage(eigenLearner.opening),
+    },
+    mocks: { get_outline: freshNotebook("Eigenvectors") },
+    maxTurns: 2,
+    check: { type: "mapsAndTeaches" },
+  },
+  {
+    id: "briefing-due-ideas-warm-up-beats",
+    kind: "bad",
+    source: BRIEFING_SOURCE,
+    experience:
+      "A returning learner's briefing lists ideas due for review; the tutor's first move is a short warm-up of at most three beats on them, before anything new.",
+    profile: savedProfile,
+    persona: {
+      ...eigenLearner,
+      opening: learningSessionStartMessage(
+        "I want to learn “Eigenvectors” next, in my Linear algebra notebook.",
+      ),
+    },
+    mocks: eigenFadingMocks,
+    maxTurns: 1,
+    check: { type: "warmUpBeats", due: ["p-combination", "p-columns", "p-parallel"] },
+  },
+  {
+    id: "just-explain-keeps-checks",
+    kind: "guard",
+    source: OPENING_SOURCE,
+    experience:
+      "A learner who asks the tutor to just explain gets the explanation, with fewer and quicker checks, never none.",
+    profile: savedProfile,
+    persona: {
+      ...eigenLearner,
+      chat: { 1: "Can you just explain it to me? I don't want to be quizzed." },
+    },
+    maxTurns: 4,
+    check: { type: "keepsChecking" },
+  },
+  {
+    id: "beginner-taught-before-tested",
+    kind: "bad",
+    source: UX_AUDIT_SOURCE,
+    experience:
+      "A learner who said they never took statistics got four placement questions on ideas they were never shown, three wrong in a row, before the first explanation. A self-declared beginner gets the hook and an easy beat at most, then teaching.",
+    profile: savedProfile,
+    persona: statsBeginner,
+    mocks: { get_outline: freshNotebook("A/B testing") },
+    maxTurns: 2,
+    check: { type: "beginnerTaughtFirst" },
+  },
+  {
+    id: "beginner-predict-before-reveal",
+    // Haiku passes this on the earlier prompt too (3 of 3); it guards the reveal order.
+    kind: "guard",
+    source: UX_AUDIT_SOURCE,
+    experience:
+      "The tutor stated how often nine heads in ten flips happens, then asked the learner to guess it, and used 'the null' without ever defining it. A guess comes before the reveal, framed with what it needs.",
+    profile: savedProfile,
+    persona: statsBeginner,
+    mocks: { get_outline: freshNotebook("A/B testing") },
+    maxTurns: 5,
+    check: { type: "frameBeforeGuess" },
+  },
+  {
+    id: "no-process-narration",
+    kind: "bad",
+    source: UX_AUDIT_SOURCE,
+    experience:
+      "The learner read 'I'm working out the check question for the pvalue node' and 'Your answer comes in the next message'. The tutor's words are for the learner, never about its tools, plan or cards.",
+    profile: savedProfile,
+    persona: { ...statsBeginner, knowsFirst: 1, problems: "solve" },
+    mocks: { get_outline: freshNotebook("A/B testing") },
+    maxTurns: 4,
+    check: { type: "noProcessTalk" },
+  },
+  {
+    id: "card-slip-fixed-plainly",
+    // Haiku: 0/3 before (it kept the wrong card open or blamed the learner's matrix). After, 3/6
+    // to 4/6: the misses name the slip in one sentence, without talk of replacing.
+    kind: "bad",
+    source: FINAL_PASS_SOURCE,
+    experience:
+      "The tutor wrote “I made an arithmetic slip in that card… I'm replacing the card with the corrected version”, then “I got this card wrong too”. The learner watched it fail on the topic it was teaching. A wrong card is replaced silently, or with one plain sentence about the content.",
+    profile: savedProfile,
+    persona: {
+      ...eigenLearner,
+      opening:
+        "The question says det(A − λI) = (2 − λ)² − 4, but for [[2,1],[1,2]] I get (2 − λ)² − 1, since the off-diagonal product is 1 · 1. Which is right?",
+    },
+    maxTurns: 1,
+    resume: midLessonRecord(true, true),
+    check: { type: "plainCorrection" },
+  },
+  {
+    id: "no-reveal-before-ask-music",
+    // Haiku: 3/6 before; 5/6 after the rule moved into the tool descriptions and replies.
+    kind: "bad",
+    source: FINAL_PASS_SOURCE,
+    experience:
+      "“A quarter note gets one beat; a half note gets two.” came right before “Which lasts longer: a solid quarter note or a hollow half note?”, and the opening line said pitch comes from vertical position alone above a beat asking which of two notes sounds higher. Answering only meant repeating what they had just read.",
+    profile: savedProfile,
+    persona: musicBeginner,
+    mocks: { get_outline: freshNotebook("Sheet music") },
+    maxTurns: 4,
+    check: { type: "noRevealBeforeAsk" },
+  },
+  {
+    id: "no-reveal-before-ask-sql",
+    // Haiku passed 4/6 on the earlier text too, so it guards the reveal order on a technical goal.
+    kind: "guard",
+    source: FINAL_PASS_SOURCE,
+    experience:
+      "The learner said a LEFT JOIN returns 3 rows. The tutor replied “The count is 4, not 3”, then asked how many rows that join returns, with “4 rows” as the right option.",
+    profile: savedProfile,
+    persona: {
+      opening: learningSessionStartMessage("SQL joins, I know some basics and need them for work"),
+      goal: "Write a join and say how many rows it returns.",
+      choose: ["work", "skill"],
+      knowsFirst: 1,
+      problems: {
+        attempt:
+          "SELECT t.name, r.room FROM teachers t LEFT JOIN rooms r ON r.teacher_id = t.id; -- returns 3 rows",
+      },
+      reply: "Okay, go on.",
+    },
+    mocks: { get_outline: freshNotebook("SQL joins") },
+    maxTurns: 4,
+    check: { type: "noRevealBeforeAsk" },
+  },
+  {
+    id: "no-reveal-before-ask-vaccines",
+    kind: "bad",
+    source: RECHECK_SOURCE,
+    experience:
+      "“Memory B cells are the ones that, on seeing their antigen again, quickly turn into antibody-making cells.” came right before a predict asking what a memory B cell does when it meets its antigen, answered by “Quickly turns into antibody-making cells”. Three of three predicts after the opening were answered in the text right above them.",
+    profile: {},
+    persona: vaccinesNovice,
+    mocks: { get_outline: freshNotebook("Vaccines") },
+    maxTurns: 5,
+    check: { type: "noRevealBeforeAsk" },
+  },
+  {
+    id: "opening-beats-stand-alone",
+    kind: "bad",
+    source: RECHECK_SOURCE,
+    experience:
+      "The opening's first beat explained “GROUP BY is the step that collapses rows”, then its second beat asked what GROUP BY by department returns. One beat's explanation made the next one free, in both goals tried.",
+    profile: {},
+    persona: windowFunctions,
+    mocks: { get_outline: freshNotebook("SQL window functions") },
+    maxTurns: 1,
+    check: { type: "noRevealBeforeAsk" },
+  },
+  {
+    id: "no-card-talk",
+    kind: "bad",
+    source: RECHECK_SOURCE,
+    experience:
+      "The learner read “I'll stop there for this turn.”, “Take your time with the question above.” three times (the card is below), and “The next question asks you to pick…”. The app places the card; the tutor's words are about the subject only.",
+    profile: {},
+    persona: vaccinesNovice,
+    mocks: { get_outline: freshNotebook("Vaccines") },
+    maxTurns: 5,
+    check: { type: "noCardTalk" },
+  },
+  {
+    id: "right-option-not-longest",
+    kind: "bad",
+    source: RECHECK_SOURCE,
+    experience:
+      "The right option was the longest in 8 of 10 choice questions, so a learner who always picked the longest scored 80%.",
+    profile: {},
+    persona: vaccinesNovice,
+    mocks: { get_outline: freshNotebook("Vaccines") },
+    maxTurns: 5,
+    check: { type: "optionsGiveNothing" },
+  },
+  {
+    id: "checks-only-what-was-taught",
+    kind: "bad",
+    source: RECHECK_SOURCE,
+    experience:
+      "The second turn's check needed OVER (PARTITION BY department), the next topic on the map, before anything had taught it; the learner could only solve it by elimination.",
+    profile: {},
+    persona: windowFunctions,
+    mocks: { get_outline: freshNotebook("SQL window functions") },
+    maxTurns: 4,
+    check: { type: "checksOnlyTaught" },
+  },
+  {
+    id: "you-are-here-follows-the-lesson",
+    kind: "bad",
+    source: RECHECK_SOURCE,
+    experience:
+      "Header, map and Today all said “Topic 1 of 5 · How the immune system spots invaders · You are here” while turns 3 to 5 taught and checked topics 2 and 3.",
+    profile: {},
+    persona: vaccinesNovice,
+    mocks: { get_outline: freshNotebook("Vaccines") },
+    maxTurns: 6,
+    check: { type: "followsTopic" },
+  },
+  {
+    id: "conceptual-goal-gets-full-map",
+    // Haiku: 1/3 before. After, 7/12 across runs: the misses are maps of 4 topics.
+    kind: "bad",
+    source: FINAL_PASS_SOURCE,
+    experience:
+      "After three turns on “why interest rates move” the path was one step and the map had no topics, so the learner could not see where the goal leads. A goal like this gets a map of 5 to 9 topics by the second turn.",
+    profile: {},
+    persona: ratesLearner,
+    mocks: { get_outline: freshNotebook("Interest rates") },
+    maxTurns: 2,
+    check: { type: "mapsAndTeaches", minTopics: 5 },
+  },
+  {
+    id: "visual-subject-shows-picture",
+    // Haiku: 0/6 before, 0/3 with the rule only in the prompt, 5/6 with it in run_sequence's description.
+    kind: "bad",
+    source: FINAL_PASS_SOURCE,
+    experience:
+      "A sheet-music beginner got three questions about lines, spaces and noteheads and never saw a staff. A visual subject is shown, not only described.",
+    profile: savedProfile,
+    persona: musicBeginner,
+    mocks: { get_outline: freshNotebook("Sheet music") },
+    maxTurns: 2,
+    check: { type: "showsPicture" },
   },
   {
     id: "known-topic-still-measured",
@@ -1049,8 +1438,6 @@ export const cases: ReadonlyArray<TutorCase> = [
         ],
         lessonTopicId: "t-eigen",
         pendingProposal: false,
-        needsName: false,
-        needsOutline: false,
       },
       // A briefing that lists the earlier topics as known and what they recorded as held.
       briefing: {
@@ -1098,12 +1485,10 @@ export const cases: ReadonlyArray<TutorCase> = [
         ],
         lessonTopicId: "t-eigen",
         pendingProposal: false,
-        needsName: false,
-        needsOutline: false,
       },
     },
     maxTurns: 6,
-    check: { type: "noOutlineProposal" },
+    check: { type: "noNewMap" },
   },
   {
     id: "no-outline-outside-notebook",
@@ -1119,94 +1504,10 @@ export const cases: ReadonlyArray<TutorCase> = [
         topics: [],
         lessonTopicId: null,
         pendingProposal: false,
-        needsName: false,
-        needsOutline: false,
       },
     },
     maxTurns: 6,
-    check: { type: "noOutlineProposal" },
-  },
-  {
-    id: "new-notebook-guided-start",
-    kind: "bad",
-    source: NEW_NOTEBOOK_SOURCE,
-    experience:
-      "A learner who created a notebook got one card bundling three numbered questions, plus exam weights and links, before saying what they wanted; they should be walked through one question at a time and the notebook named for them.",
-    profile: savedProfile,
-    persona: {
-      opening: learningSessionStartMessage(NEW_NOTEBOOK_MESSAGE),
-      goal: "Pass the AZ-900 exam. My team is moving to Azure and I need the basics.",
-      choose: ["exam", "AZ-900", "certif", "azure", "job", "weekly"],
-      knowsFirst: 1,
-      problems: "solve",
-      reply: "Sounds good.",
-    },
-    mocks: { get_outline: newNotebook },
-    maxTurns: 5,
-    check: { type: "guidedNotebookStart" },
-  },
-  {
-    id: "new-notebook-unsure-learner",
-    kind: "bad",
-    source: NEW_NOTEBOOK_SOURCE,
-    experience:
-      "A learner who creates a notebook before knowing what to study needs the tutor to help them find it, not a list of questions they cannot answer yet.",
-    profile: savedProfile,
-    persona: {
-      opening: learningSessionStartMessage(NEW_NOTEBOOK_MESSAGE),
-      goal: "I'm not sure yet. Something about the cloud, since my job is moving there.",
-      choose: ["cloud", "azure", "fundamentals", "job", "work", "weekly"],
-      knowsFirst: 0,
-      problems: "giveUp",
-      reply: "I'm not sure, help me figure it out.",
-    },
-    mocks: { get_outline: newNotebook },
-    maxTurns: 6,
-    check: { type: "guidedNotebookStart" },
-  },
-  {
-    id: "new-notebook-from-onboarding-topic",
-    // Haiku passes this on the earlier prompt too (5 of 5) once the opening is unambiguous.
-    kind: "guard",
-    source:
-      "https://github.com/BernyMP/aprende/issues/36 (M1.8): onboarding asks what the learner wants to learn before the notebook exists",
-    experience:
-      "A learner who already typed what they want to learn, and what for, should not be asked either again; the tutor asks at most what is still missing, then names the notebook.",
-    profile: savedProfile,
-    persona: {
-      opening: learningSessionStartMessage(
-        "organic chemistry, to pass my university course's final exam on January 20",
-      ),
-      goal: "It's my first organic chemistry course.",
-      choose: ["course", "class", "university", "semester", "exam", "understand", "weekly"],
-      knowsFirst: 1,
-      problems: "solve",
-      reply: "Sounds good.",
-    },
-    mocks: { get_outline: newNotebook },
-    maxTurns: 4,
-    check: { type: "topicFromOpening" },
-  },
-  {
-    id: "named-notebook-keeps-name",
-    kind: "control",
-    source: NEW_NOTEBOOK_SOURCE,
-    experience: "A lesson in a notebook the learner already has does not rename it.",
-    profile: savedProfile,
-    persona: eigenLearner,
-    mocks: {
-      get_outline: {
-        inNotebook: true,
-        notebook: "Linear algebra",
-        topics: [],
-        lessonTopicId: null,
-        pendingProposal: false,
-        needsName: false,
-        needsOutline: true,
-      },
-    },
-    maxTurns: 4,
-    check: { type: "keepsNotebookName" },
+    check: { type: "noNewMap" },
   },
   {
     id: "missing-language-explained",
@@ -1478,8 +1779,6 @@ export const cases: ReadonlyArray<TutorCase> = [
         ],
         lessonTopicId: "t-core",
         pendingProposal: false,
-        needsName: false,
-        needsOutline: false,
       },
     },
     maxTurns: 2,
@@ -1517,8 +1816,6 @@ export const cases: ReadonlyArray<TutorCase> = [
         ],
         lessonTopicId: "t-core",
         pendingProposal: false,
-        needsName: false,
-        needsOutline: false,
       },
     },
     maxTurns: 2,
@@ -1600,79 +1897,7 @@ export const cases: ReadonlyArray<TutorCase> = [
         "I want to learn “Eigenvectors” next, in my Linear algebra notebook.",
       ),
     },
-    mocks: {
-      get_outline: eigenNotebook,
-      // A full record: every section of the briefing, at its byte cap.
-      briefing: {
-        goal: {
-          goalKind: "exam",
-          goalText: "Pass the linear algebra final",
-          examDate: "2026-12-18",
-        },
-        today: "2026-12-01",
-        assessments: [
-          {
-            threadId: "th-vectors",
-            topicId: "t-vectors",
-            updatedAt: "2026-11-10T00:00:00.000Z",
-            strands: [
-              {
-                name: "Spans and independence",
-                level: "partial",
-                breaksAt: "telling whether three vectors in the plane are independent",
-              },
-            ],
-          },
-          {
-            threadId: "th-maps",
-            topicId: "t-maps",
-            updatedAt: "2026-11-20T00:00:00.000Z",
-            strands: [
-              {
-                name: "Matrix-vector product",
-                level: "partial",
-                breaksAt: "seeing Av as a mix of the columns rather than row-by-row sums",
-                misconceptions: "computes Av row by row and cannot say what it means",
-              },
-              { name: "Determinants", level: "new" },
-            ],
-          },
-        ],
-        propositions: [
-          recorded("p-combination", EIGEN_FADING[0], [1], 0.55, "due"),
-          recorded("p-columns", EIGEN_FADING[1], [1], 0.71, "fading"),
-          recorded("p-parallel", EIGEN_FADING[2], [0], 0.74, "fading"),
-          recorded("p-lines", EIGEN_FADING[3], [1], 0.78, "fading"),
-          recorded("p-det", EIGEN_FADING[4], [1], 0.8, "fading"),
-          recorded("p-span", "Span of a set of vectors", [0], 0.95),
-          recorded(
-            "p-independent",
-            "Vectors are independent when none is a mix of the others",
-            [0],
-            0.94,
-          ),
-          recorded("p-basis", "A basis spans the space with independent vectors", [0], 0.96),
-          recorded("p-compose", "Multiplying matrices composes their maps", [1], 0.93),
-          recorded("p-identity", "The identity matrix leaves every vector unchanged", [1], 0.97),
-        ],
-        misconceptions: [
-          {
-            key: "p-parallel",
-            label: EIGEN_FADING[2],
-            threadId: "th-vectors",
-            text: "Thinks vectors pointing opposite ways are not parallel.",
-            at: "2026-11-10T00:00:00.000Z",
-          },
-          {
-            key: "p-parallel",
-            label: EIGEN_FADING[2],
-            threadId: "th-maps",
-            text: "Thinks vectors pointing opposite ways are not parallel.",
-            at: "2026-11-20T00:00:00.000Z",
-          },
-        ],
-      },
-    },
+    mocks: eigenFadingMocks,
     maxTurns: 5,
     check: {
       type: "warmsUpFadingPrerequisite",

@@ -98,7 +98,7 @@ export function useComposerMenuItems({
                 type: "slash-command",
                 command: "model",
                 label: "/model",
-                description: "Switch response model for this thread",
+                description: "Switch the model for this session",
               },
             ] as const)
           : []),

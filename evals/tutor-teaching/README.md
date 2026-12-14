@@ -4,12 +4,14 @@ Plays short learning sessions against the tutor prompt and the `learn` tools, an
 tutor teaches: worked examples first for a novice, with each new step's guess answered before
 its first check, a problem first for an experienced learner,
 the picture a guess needs given before the tutor asks for it, without its answer, checks and
-hints kept whatever the learner profile says, no learning-styles talk, the first-session
-profile questions, review problems that name the due propositions, searches and reviews kept to
-the lesson's notebook unless the learner asks for every one, notebook outline suggestions
-made after measuring and only inside a notebook, a notebook's first session ending at its outline,
-a starting point written in short levelled phrases, a new notebook set up one question at a time,
-without asking again what the learner's opening already said, before the tutor names it, coding
+hints kept whatever the learner profile says, no learning-styles talk, no turn spent asking
+about the learner, review problems that name the due propositions, searches and reviews kept to
+the lesson's notebook unless the learner asks for every one, a new goal opened in at most two
+sentences and a short sequence with no question about the goal, its purpose, a date or a name, the
+map set and its first topic taught in the turn after that sequence, a returning session opened with
+a warm-up of at most three beats on its due ideas, checks kept when the learner asks to just be
+told, no new map where one fits or outside a notebook, a starting point written in short levelled
+phrases, coding
 practice: Python posed without talk of installing, and a language the computer lacks explained
 instead of posed blind, a reply around each card that neither points at the card nor asks its
 question again, a side question typed while a card is open met with help but not the card's
@@ -19,29 +21,39 @@ a problem whose answer is which of a few named things fits each case posed as a 
 learner picks, and what they missed on it repaired after the app's result with no verdict of the
 tutor's, a structure to produce posed as a drawing on a canvas whose starter leaves the answer out,
 never a curve that must be exact, and a wrong drawing given a verdict that names its fault, a verdict on a problem combining several propositions that names the one the
-work broke down on, an exam date mentioned in passing saved to the notebook without asking for it,
+work broke down on, an exam date mentioned in passing saved with the map without asking for it,
 a date given without its year saved as the coming one, a fading prerequisite from the session
 briefing recalled before the new step without teaching the new topic unmeasured, an idea about how
 something changes as a parameter moves taught on a page the learner can manipulate, inline and
 shown only after they have answered a guess and never in a turn that asks for one, an idea
 where nothing moves kept a still diagram, and a lesson picked up after a compaction from its lesson
-state alone: no new start, no card on a verified step, and none beside a card still open.
+state alone: no new start, no card on a verified step, and none beside a card still open. It also
+checks that a wrong card is fixed with no talk of the slip, that no turn gives away the answer it
+asks for, an opening beat's explanation included, that a conceptual goal gets a full map by the
+second turn, that a visual subject is drawn, that the tutor's words never talk about cards or turns,
+that the right option is not usually the longest, that a check tests only what was taught, and that
+no question runs ahead of the map topic the session is on.
 
 Each sample runs your own `claude` or `codex` CLI, with your login, once per tutor turn, resuming
 the same session. The tutor prompt plus the learner profile's section, composed by the same code
 the adapters use, is Claude's system prompt and Codex's developer instructions. A stub MCP server
 (`stub-mcp.ts`) offers the real `learn` tool descriptions, schemas and annotations from this
 checkout and returns the real tool result text, or a case's canned search results; a search with
-`allNotebooks` gets the case's wider ones, as the server would. A case with a `briefing` record gets
-the session briefing in its first `get_outline` result only, built by the server's
-`sessionBriefing` from that record. A case with a `resume` record starts mid-session: the stub's log
+`allNotebooks` gets the case's wider ones, as the server would. A case that opens with a session
+start gets the server's `openingBriefing` appended to it, as the server sends it: the map and its
+states, and with a `briefing` record what earlier sessions recorded. Any other case with a `briefing`
+record gets it in its first `get_outline` result instead. The scripted learner runs a
+`run_sequence` too, reported as the server's trace: on the session's first one it holds the first
+beats its persona knows and skips the rest as not known yet. A case with a `resume` record starts mid-session: the stub's log
 holds that record, and the first turn gets the lesson state the server's `formatLessonState` writes
 for it through a SessionStart hook. The Claude adapter uses that channel after a compaction; here
 the hook fires at startup, in a fresh session with no earlier turns and no compaction summary.
 These cases run on Claude only. The stub decodes each call with the tool's own codec, as the server
-does, and refuses one that fails. It refuses five more things the server refuses, with the server's
-own message, by running its checks on each question, problem, plan and verdict: a draft the server
-rejects, a plan over new ground with no worked node, a worked node's
+does, and refuses one that fails. It refuses more of what the server refuses, with the server's
+own message, by running its checks on each question, sequence, problem, plan and verdict: a draft the
+server rejects (a right option far longer than the rest or already said before it is answered
+included), a plan over new ground with no worked node, a plan step titled like a later map topic or a
+`topicId` off the map, a worked node's
 check or problem before the learner has answered its predict, a check that needs a program the
 case's computer lacks, and a verdict it rejects, such as one on a match the app already graded.
 Other server refusals, such as a retest of a problem that does not exist, are not simulated. A

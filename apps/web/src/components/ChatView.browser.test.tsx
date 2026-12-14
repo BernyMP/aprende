@@ -13,7 +13,7 @@ import "~/components/ChatView";
 import "~/index.css";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -152,13 +152,13 @@ it.each(["open", "answered"] as const)(
       await expect.element(composer).toHaveFocus();
       await expect
         .element(composer)
-        .toHaveAttribute("aria-placeholder", "What do you want to understand?");
+        .toHaveAttribute("aria-placeholder", "Ask anything, or just say “I'm lost”");
       return;
     }
     await expect.element(page.getByRole("radio", { name: /A must come before B/ })).toHaveFocus();
     await expect
       .element(composer)
-      .toHaveAttribute("aria-placeholder", "Stuck? Ask about this question…");
+      .toHaveAttribute("aria-placeholder", "Ask anything, or just say “I'm lost”");
     // Stepped back, not shut: the learner can still ask something.
     await userEvent.click(composer);
     await userEvent.keyboard("Why?");
@@ -207,7 +207,8 @@ it("returning to the window focuses the waiting card, or the composer when it ho
 
 it.each([
   { learner: "has done nothing", focus: "the card" },
-  { learner: "pressed a key that types nothing", focus: "the composer" },
+  // A card that arrives while nothing is being typed has the keys its hint names.
+  { learner: "pressed a key that types nothing", focus: "the card" },
   { learner: "left a draft earlier", focus: "the composer" },
 ] as const)(
   "a card that scrolls into view after a lesson opens gives first focus to $focus when the learner $learner",
@@ -266,16 +267,9 @@ const PLAN = {
   updatedAt: "2026-03-17T19:12:28.000Z",
 };
 
-it.each([
-  { opensWith: "no plan", panel: "opens the Lesson panel", opened: "lesson" },
-  { opensWith: "a plan", panel: "leaves the panel shut", opened: undefined },
-])("a plan arriving in a lesson opened with $opensWith $panel", async ({ opensWith, opened }) => {
+it("a plan arriving in a lesson shows its steps on the map rail", async () => {
   await using _viewport = await desktopViewport();
-  const fixture = lessonThread("open", opensWith.replace(" ", "-"));
-  const thread =
-    opensWith === "a plan"
-      ? { ...fixture, learning: { ...fixture.learning!, plan: PLAN } }
-      : fixture;
+  const thread = lessonThread("open", "no-plan");
   using _environment = installFakeEnvironment([thread]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -291,21 +285,75 @@ it.each([
   });
   // The card comes from the learning record, so the record has loaded.
   await expect.element(page.getByText("What does an edge mean?")).toBeVisible();
+  const map = page.getByRole("navigation", { name: "Your path" });
+  await expect.element(map).not.toBeInTheDocument();
 
-  const learning = thread.learning!;
-  await pushLearning({
-    ...learning,
-    plan: { ...PLAN, version: 2 },
-    questions: learning.questions.map((question) => ({ ...question, prompt: "And a path?" })),
+  await pushLearning({ ...thread.learning!, plan: PLAN, currentNodeId: "edges" });
+  await expect.element(map.getByRole("listitem").filter({ hasText: "Edges" })).toBeVisible();
+  expect(useRightPanelStore.getState().byThreadKey).toEqual({});
+});
+
+it("a lesson shows one path with one place, and wraps up at once with no turn spent", async () => {
+  await using _viewport = await desktopViewport();
+  const lesson = lessonThread("open", "path");
+  const topic = (id: string, status: "todo" | "learned" = "todo") => ({ id, title: id, status });
+  const topics = [topic("Nodes", "learned"), topic("Edges"), topic("Cycles"), topic("Trees")];
+  const thread = {
+    ...lesson,
+    learning: {
+      ...lesson.learning!,
+      topic: topics[1]!,
+      // The tutor often names a step after a topic; it must not show as a second row.
+      plan: {
+        ...PLAN,
+        nodes: [
+          { id: "nodes", title: "Nodes" },
+          { id: "direction", title: "Direction" },
+        ],
+      },
+      currentNodeId: "direction",
+    },
+  };
+  using _environment = installFakeEnvironment([thread], {
+    outline: { projectId: PROJECT_ID, topics, updatedAt: null },
+    lessons: [{ threadId: thread.id, topicId: "Edges" }],
+    proposal: null,
+    goal: { goalText: "Read a graph", goalKind: null, examDate: null },
+    topicReviews: [],
+  } as never);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  await expect.element(page.getByText("And a path?")).toBeVisible();
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const answer = page.getByRole("radio", { name: /A must come before B/ });
+  await expect.element(answer).toHaveFocus();
+
+  // The header and the path beside the session say the same place in the same words.
+  const map = page.getByRole("navigation", { name: "Your path" });
+  await expect.element(map.getByText("Topic 2 of 4")).toBeVisible();
+  await vi.waitFor(() => expect(page.getByText("Topic 2 of 4").elements()).toHaveLength(2));
+  expect(map.getByRole("listitem").filter({ hasText: "Nodes" }).elements()).toHaveLength(1);
   await expect
-    .poll(
-      () =>
-        selectActiveRightPanelSurface(
-          useRightPanelStore.getState().byThreadKey,
-          scopeThreadRef(ENVIRONMENT_ID, thread.id),
-        )?.id,
-    )
-    .toBe(opened);
+    .element(map.getByRole("list", { name: "Steps" }).getByRole("listitem"))
+    .toMatchTextContent("DirectionYou are here");
+
+  await userEvent.click(page.getByRole("button", { name: "Wrap up" }));
+  const wrapUp = page.getByRole("region", { name: "Wrap-up" });
+  await expect.element(wrapUp).toMatchTextContent("Path1 of 4 topics solid");
+  await expect.element(wrapUp).toMatchTextContent("NextPick up at Direction");
+  await expect.element(wrapUp.getByRole("link", { name: "Back to Today" })).toHaveFocus();
+  await expect.element(answer).not.toBeInTheDocument();
+  // Nothing was said for the learner, so no tutor turn was spent.
+  expect(document.body.textContent).not.toContain("wrap up here");
+
+  await userEvent.click(wrapUp.getByRole("button", { name: "Keep going" }));
+  await expect.element(answer).toHaveFocus();
 });

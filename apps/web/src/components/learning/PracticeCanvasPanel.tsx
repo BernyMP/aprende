@@ -86,11 +86,11 @@ export default function PracticeCanvasPanel(props: {
     return (
       <Notice>
         {"questionId" in props.canvas
-          ? "This question is no longer in the lesson."
-          : "This problem is no longer in the lesson."}
+          ? "This question is no longer in the session."
+          : "This problem is no longer in the session."}
       </Notice>
     );
-  if (props.cwd === undefined) return <Notice>Open the notebook's folder to draw.</Notice>;
+  if (props.cwd === undefined) return <Notice>Open the goal's folder to draw.</Notice>;
   return (
     <CanvasEditor
       key={`${props.cwd}\u0000${target.canvas.sketch}`}

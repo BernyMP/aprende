@@ -88,7 +88,7 @@ export function NotebookGoalStrip(props: {
   const passed =
     goal.examDate !== undefined && examState(goal.examDate, props.today).kind === "passed";
   return (
-    <div className={STRIP_CLASS} role="group" aria-label="Notebook goal">
+    <div className={STRIP_CLASS} role="group" aria-label="Your goal">
       {goal.goalText !== undefined ? (
         <span className="min-w-0 text-foreground">{goal.goalText}</span>
       ) : null}
@@ -146,7 +146,7 @@ function GoalForm(props: {
   return (
     <form
       className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-1.5 text-sm sm:px-6"
-      aria-label="Notebook goal"
+      aria-label="Your goal"
       noValidate
       onKeyDown={(event) => {
         // The kind's list renders in a portal; its own Escape only closes the list.

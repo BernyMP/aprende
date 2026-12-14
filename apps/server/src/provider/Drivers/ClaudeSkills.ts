@@ -472,6 +472,53 @@ export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function
   return settingsEnv;
 });
 
+// Everything a Claude login can need from the learner's settings file: API key and cloud
+// credential helpers, the forced sign-in method, and `env` (Bedrock, Vertex, keys, proxies).
+const CLAUDE_LOGIN_SETTING_KEYS = [
+  "apiKeyHelper",
+  "awsAuthRefresh",
+  "awsCredentialExport",
+  "gcpAuthRefresh",
+  "proxyAuthHelper",
+  "forceLoginMethod",
+  "forceLoginOrgUUID",
+  "env",
+] as const;
+const decodeSettingsRecord = Schema.decodeUnknownEffect(
+  fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
+);
+
+/**
+ * The login settings from Claude's user settings file. Lessons and the provider probe skip that
+ * file (no setting sources), so they pass these back as flag settings: the learner's own login
+ * works and their CLAUDE.md, skills, plugins, hooks and MCP servers stay out.
+ */
+export const readClaudeLoginSettings = Effect.fn("readClaudeLoginSettings")(function* (
+  claudeHomePath: string,
+): Effect.fn.Return<Readonly<Record<string, unknown>>, never, FileSystem.FileSystem | Path.Path> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const settings = yield* fileSystem
+    .readFileString(path.join(claudeHomePath, "settings.json"))
+    .pipe(
+      Effect.flatMap(decodeSettingsRecord),
+      Effect.orElseSucceed((): Readonly<Record<string, unknown>> => ({})),
+    );
+  const login: Record<string, unknown> = {};
+  for (const key of CLAUDE_LOGIN_SETTING_KEYS) {
+    if (settings[key] !== undefined) login[key] = settings[key];
+  }
+  if (typeof login.env === "object" && login.env !== null) {
+    // Settings env outranks the process env, where aprende turns claude.ai connectors off.
+    const { ENABLE_CLAUDEAI_MCP_SERVERS: _connectors, ...env } = login.env as Record<
+      string,
+      unknown
+    >;
+    login.env = env;
+  }
+  return login;
+});
+
 // Claude's --add-dir is repeatable and variadic; parseCliArgs keeps only one value.
 export function claudeLaunchArgDirectories(launchArgs?: string): ReadonlyArray<string> {
   const directories: string[] = [];

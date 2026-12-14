@@ -301,6 +301,34 @@ it.effect("reopens the question when the answer cannot reach the tutor", () =>
   }),
 );
 
+it.effect("sends the learner's opening taps with their next answer, once", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      yield* learning.setOpeningContext({ threadId, familiarity: "new", purpose: null });
+      yield* learning.setOpeningContext({ threadId, familiarity: "basics", purpose: "exam" });
+      yield* learning.setOpeningContext({
+        threadId: otherThreadId,
+        familiarity: "fluent",
+        purpose: null,
+      });
+      const answerNext = Effect.gen(function* () {
+        const { questionId } = yield* learning.askQuestion(threadId, measureQuestion);
+        yield* learning.answer({ threadId, questionId, selectedOptions: [0], dontKnow: false });
+        return (yield* Ref.get(sent)).at(-1)!;
+      });
+
+      const first = yield* answerNext;
+      assert.include(first, "I know some basics");
+      assert.include(first, "an exam");
+      assert.notInclude(first, "new to me");
+      assert.notInclude(first, "I use it often");
+      assert.notInclude(yield* answerNext, "About me");
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
+
 it.effect("replaces an unanswered question and derives the phase and current node", () =>
   Effect.gen(function* () {
     const sent = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -633,6 +661,8 @@ it.effect("keeps one card open at a time and retests only problems of the same s
       const question = yield* learning.askQuestion(threadId, measureQuestion);
       const first = yield* learning.poseProblem(threadId, problemDraft);
       const second = yield* learning.poseProblem(threadId, problemDraft);
+      // The tutor is told when a card replaced one the learner had not answered.
+      assert.deepEqual([question.replaced, first.replaced, second.replaced], [false, true, true]);
       const state = yield* learning.getThreadState(threadId);
       assert.equal(state.questions[0]!.id, question.questionId);
       assert.equal(state.questions[0]!.status, "skipped");
@@ -777,7 +807,7 @@ it.effect("links a problem to a node of the plan and follows it as the current s
   }),
 );
 
-it.effect("marks a planned lesson learned only once every step is checked", () =>
+it.effect("marks a lesson's topic learned once every step is checked, then moves on", () =>
   Effect.gen(function* () {
     const sent = yield* Ref.make<ReadonlyArray<string>>([]);
     yield* Effect.gen(function* () {
@@ -785,27 +815,31 @@ it.effect("marks a planned lesson learned only once every step is checked", () =
       const projectId = ProjectId.make("project-learning");
       const outline = yield* learning.editOutline({
         projectId,
-        ops: [{ type: "add", title: "Plans" }],
+        ops: [
+          { type: "add", title: "Plans" },
+          { type: "add", title: "Schedules" },
+        ],
       });
-      yield* learning.setLessonTopic({ projectId, threadId, topicId: outline.topics[0]!.id });
+      const [plans, schedules] = outline.topics;
+      const topic = Effect.map(learning.getThreadState(threadId), (state) => state.topic);
+      // A session with no topic yet plans on the notebook's map and takes its steps' topic.
+      assert.isNull(yield* topic);
       yield* learning.setPlan(threadId, {
         nodes: [
-          { id: "edges", title: "Edges", approach: "problem" },
-          { id: "cycles", title: "Cycles", approach: "problem" },
-          { id: "order", title: "Order", approach: "problem" },
-          { id: "schedule", title: "Scheduling", approach: "problem" },
-          { id: "sort", title: "Sorting", approach: "problem" },
-        ],
+          ["edges", "Edges"],
+          ["cycles", "Cycles"],
+          ["order", "Order"],
+          ["schedule", "Scheduling"],
+          ["sort", "Sorting"],
+        ].map(([id, title]) => ({
+          id: id!,
+          title: title!,
+          approach: "problem",
+          topicId: "Plans",
+        })),
         edges: [],
       });
-      const refusal = Effect.map(
-        learning.markTopicLearned(threadId).pipe(Effect.flip),
-        (error) => error.message,
-      );
-
-      const untouched = yield* refusal;
-      for (const title of ["Edges", "Cycles", "Order", "Scheduling", "Sorting"])
-        assert.include(untouched, title);
+      assert.deepEqual(yield* topic, plans);
 
       yield* answerOn(learning, "edges", "wrong", "predict");
       yield* answerOn(learning, "cycles", "wrong");
@@ -815,21 +849,194 @@ it.effect("marks a planned lesson learned only once every step is checked", () =
       // A prediction starts a step, and an ungraded recall does not clear a failed check.
       yield* answerOn(learning, "edges", "dontKnow", "predict");
       yield* answerOn(learning, "cycles", "recall");
-      const shaky = yield* refusal;
-      for (const title of ["Edges", "Cycles", "Order", "Scheduling"]) assert.include(shaky, title);
-      assert.notInclude(shaky, "Sorting");
-
       yield* answerOn(learning, "edges", "right");
       yield* practise(learning, "solved", "cycles");
       yield* answerOn(learning, "order", "recall");
       yield* practise(learning, "partial", "schedule");
-      const scheduling = yield* refusal;
-      assert.include(scheduling, "Scheduling");
-      assert.notInclude(scheduling, "Cycles");
-      yield* answerOn(learning, "schedule", "right");
+      assert.deepEqual(yield* topic, plans);
 
-      yield* learning.markTopicLearned(threadId);
-      assert.equal((yield* learning.getThreadState(threadId)).topic?.status, "learned");
+      yield* answerOn(learning, "schedule", "right");
+      const notebook = Option.getOrThrow(
+        yield* learning.subscribeNotebook(projectId).pipe(Stream.runHead),
+      );
+      assert.deepEqual(
+        notebook.outline.topics.map((entry) => entry.status),
+        ["learned", "todo"],
+      );
+      // The session goes on to the next topic, and the tutor hears so with the answer.
+      assert.deepEqual(yield* topic, schedules);
+      assert.include((yield* Ref.get(sent)).at(-1), "“Schedules”");
+      const statuses = Effect.map(learning.tutorOutline(threadId), (view) =>
+        view.topics.map((entry) => entry.status),
+      );
+
+      // The finished topic's plan is not the next topic's, so more answers on it settle nothing.
+      yield* answerOn(learning, "edges", "dontKnow", "predict");
+      assert.deepEqual(yield* statuses, ["learned", "todo"]);
+
+      // A plan for the next topic starts over, even on a step id the last plan used.
+      yield* learning.setPlan(threadId, {
+        nodes: [{ id: "edges", title: "Edges again", approach: "problem", topicId: schedules!.id }],
+        edges: [],
+      });
+      yield* answerOn(learning, "edges", "right");
+      assert.deepEqual(yield* statuses, ["learned", "todo"]);
+      yield* answerOn(learning, "edges", "right");
+      assert.deepEqual(yield* statuses, ["learned", "learned"]);
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
+
+it.effect("settles a plan with no topic of its own only for the topic it was made for", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const projectId = ProjectId.make("project-learning");
+      // Planned before the notebook had a map, so neither the plan nor its step names a topic.
+      yield* learning.setPlan(threadId, {
+        nodes: [{ id: "edges", title: "Edges", approach: "problem" }],
+        edges: [],
+      });
+      const outline = yield* learning.editOutline({
+        projectId,
+        ops: [
+          { type: "add", title: "Plans" },
+          { type: "add", title: "Schedules" },
+        ],
+      });
+      const [plans, schedules] = outline.topics;
+      yield* learning.setLessonTopic({ projectId, threadId, topicId: plans!.id });
+      const statuses = Effect.map(learning.tutorOutline(threadId), (view) =>
+        view.topics.map((entry) => entry.status),
+      );
+      yield* answerOn(learning, "edges", "right");
+      yield* answerOn(learning, "edges", "right");
+      assert.deepEqual(yield* statuses, ["learned", "todo"]);
+      assert.equal((yield* learning.tutorOutline(threadId)).lessonTopicId, schedules!.id);
+
+      // Its checked steps were Plans' work, so more answers on them do not settle Schedules.
+      yield* answerOn(learning, "edges", "right");
+      assert.deepEqual(yield* statuses, ["learned", "todo"]);
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
+
+it.effect("leaves the topic to do when the answer that checks it cannot reach the tutor", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+      const database = Layer.succeedContext(
+        yield* Layer.build(SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer))),
+      );
+      const statuses = Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        const view = yield* learning.tutorOutline(threadId);
+        return [view.topics.map((entry) => entry.status), view.lessonTopicId] as const;
+      });
+      const [first] = yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        yield* learning.setMap(threadId, mapOf(["Plans", "Schedules"]));
+        yield* learning.setPlan(threadId, {
+          nodes: [{ id: "edges", title: "Edges", approach: "problem", topicId: "Plans" }],
+          edges: [],
+        });
+        yield* answerOn(learning, "edges", "right");
+        return (yield* learning.tutorOutline(threadId)).topics;
+      }).pipe(Effect.provide(makeLayer(sent, { database })));
+
+      yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(answerOn(learning, "edges", "right"))));
+        assert.equal((yield* learning.getThreadState(threadId)).questions.at(-1)?.status, "open");
+        assert.deepEqual(yield* statuses, [["todo", "todo"], first!.id]);
+      }).pipe(Effect.provide(makeLayer(sent, { database, sendFails: true })));
+
+      // Answered again once the tutor can hear it, the topic settles then.
+      yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        const open = (yield* learning.getThreadState(threadId)).questions.at(-1)!;
+        yield* learning.answer({
+          threadId,
+          questionId: open.id,
+          selectedOptions: [open.options.indexOf("A must come before B")],
+          dontKnow: false,
+        });
+        assert.deepEqual((yield* statuses)[0], ["learned", "todo"]);
+        assert.include((yield* Ref.get(sent)).at(-1), "“Plans” is checked");
+      }).pipe(Effect.provide(makeLayer(sent, { database })));
+    }),
+  ),
+);
+
+it.effect("moves the session to a later topic once work starts on its steps", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      yield* learning.setMap(threadId, mapOf(["Plans", "Schedules", "Sorting"]));
+      const [plans, schedules, sorting] = (yield* learning.tutorOutline(threadId)).topics;
+      const view = learning.tutorOutline(threadId);
+      const here = Effect.map(view, (outline) => outline.lessonTopicId);
+      const step = (id: string, title: string, topicId?: string) => ({
+        id,
+        title,
+        approach: "problem" as const,
+        ...(topicId === undefined ? {} : { topicId }),
+      });
+
+      const offMap = yield* learning
+        .setPlan(threadId, { nodes: [step("edges", "Edges", "t-nope")], edges: [] })
+        .pipe(Effect.flip);
+      assert.include(offMap.message, "is not on the map");
+      // On a map every step says its topic: by id or title, by its own title, or through the plan's.
+      const unplaced = yield* learning
+        .setPlan(threadId, { nodes: [step("edges", "Edges")], edges: [] })
+        .pipe(Effect.flip);
+      assert.include(unplaced.message, "Give each step the map topic");
+      yield* learning.setPlan(threadId, {
+        nodes: [
+          step("edges", "Edges", plans!.id),
+          step("due", "schedules "),
+          step("sort", "Ties", "Sorting"),
+        ],
+        edges: [],
+      });
+      const placed = (yield* learning.getThreadState(threadId)).plan?.nodes;
+      assert.deepEqual(
+        placed?.map((node) => node.topicId),
+        [plans!.id, schedules!.id, sorting!.id],
+      );
+
+      const statuses = Effect.map(view, (outline) => outline.topics.map((topic) => topic.status));
+      yield* answerOn(learning, "edges", "right");
+      assert.equal(yield* here, plans!.id);
+      // A check on a later topic's step moves the session there, and never back.
+      yield* answerOn(learning, "due", "wrong");
+      assert.equal(yield* here, schedules!.id);
+      assert.equal((yield* learning.getThreadState(threadId)).plan?.topicId, schedules!.id);
+
+      // Its own steps checked, the topic is learned, and the session goes on to the topic after
+      // it, the one the tutor is told, though an earlier topic is still to do.
+      yield* answerOn(learning, "due", "right");
+      yield* answerOn(learning, "due", "right");
+      assert.deepEqual(yield* statuses, ["todo", "learned", "todo"]);
+      assert.equal(yield* here, sorting!.id);
+      assert.include((yield* Ref.get(sent)).at(-1), "now teaches “Sorting”; go on with its steps");
+
+      // The topic left behind still settles by its own steps, and the session stays put.
+      yield* answerOn(learning, "edges", "right");
+      assert.deepEqual(yield* statuses, ["learned", "learned", "todo"]);
+      assert.equal(yield* here, sorting!.id);
+      assert.include((yield* Ref.get(sent)).at(-1), "The session stays on “Sorting”");
+
+      // A plan naming a topic by title moves the session there, keeping what was checked.
+      yield* learning.setPlan(threadId, {
+        nodes: [step("edges", "Edges", "Plans")],
+        edges: [],
+        topicId: "Plans",
+      });
+      assert.equal(yield* here, plans!.id);
     }).pipe(Effect.provide(makeLayer(sent)));
   }),
 );
@@ -2336,96 +2543,201 @@ it.effect.each(
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("applies the tutor's outline changes only once the learner accepts them", () =>
+const mapOf = (titles: ReadonlyArray<string>, reason = "A first map.") => ({
+  topics: titles.map((title) => ({ title })),
+  reason,
+});
+
+it.effect("applies the tutor's map at once and lets the learner undo its latest change", () =>
   Effect.gen(function* () {
     const sent = yield* Ref.make<ReadonlyArray<string>>([]);
     yield* Effect.gen(function* () {
       const learning = yield* LearningService.LearningService;
       const projectId = ProjectId.make("project-learning");
-
-      const first = yield* learning.proposeOutline(threadId, {
-        ops: [
-          { type: "add", title: "Vectors" },
-          { type: "add", title: "Linear maps" },
-        ],
-        reason: "A first outline.",
-      });
-      const second = yield* learning.proposeOutline(threadId, {
-        ops: [
-          { type: "add", title: "Vectors" },
-          { type: "add", title: "Matrices" },
-          { type: "add", title: "Eigenvectors" },
-        ],
-        reason: "Matrices come before eigenvectors.",
-      });
-      // Nothing applies until the learner accepts, and only the newest proposal waits.
-      const empty = (yield* learning.tutorOutline(threadId)).topics;
-      assert.deepEqual(empty, []);
-      // Until one is accepted, each drafts the notebook's first outline, and none is needed.
-      assert.deepEqual([first.firstOutline, second.firstOutline], [true, true]);
-      assert.isFalse((yield* learning.tutorOutline(threadId)).needsOutline);
-      const replaced = yield* learning
-        .resolveProposal({ proposalId: first.proposalId, accept: true })
-        .pipe(Effect.exit);
-      assert.isTrue(Exit.isFailure(replaced));
-      assert.deepEqual(
-        (yield* learning.getThreadState(threadId)).proposals.map((entry) => entry.status),
-        ["replaced", "pending"],
-      );
-
-      yield* learning.resolveProposal({ proposalId: second.proposalId, accept: true });
-      const outline = yield* learning.tutorOutline(threadId);
-      assert.deepEqual(
+      const topicsNow = Effect.map(learning.tutorOutline(threadId), (outline) =>
         outline.topics.map((topic) => [topic.title, topic.status]),
-        [
-          ["Vectors", "todo"],
-          ["Matrices", "todo"],
-          ["Eigenvectors", "todo"],
-        ],
       );
-      assert.isFalse(outline.pendingProposal);
-      const [vectors, matrices, eigen] = outline.topics;
+      const changeNow = Effect.map(
+        learning.subscribeNotebook(projectId).pipe(Stream.runHead),
+        (view) => Option.getOrThrow(view).mapChange ?? null,
+      );
 
-      // A proposal naming a topic that does not exist fails, so the tutor can fix it.
-      const unknown = yield* learning
-        .proposeOutline(threadId, { ops: [{ type: "remove", topicId: "t-nope" }], reason: "x" })
-        .pipe(Effect.exit);
-      assert.isTrue(Exit.isFailure(unknown));
-
-      // The learner edits meanwhile; accepting later skips what their edit made moot.
-      const late = yield* learning.proposeOutline(threadId, {
-        ops: [
-          { type: "rename", topicId: matrices!.id, title: "Matrices as maps" },
-          { type: "setStatus", topicId: vectors!.id, status: "known" },
+      // The first map applies with no card to accept, and the session moves to its first topic
+      // left to do, past what the opening showed the learner holds.
+      const first = yield* learning.setMap(threadId, {
+        topics: [
+          { title: "Vectors", held: true },
+          { title: "Matrices" },
+          { title: "Eigenvectors" },
         ],
-        reason: "They already hold vectors.",
+        reason: "From what you hold to eigenvectors.",
       });
-      assert.isFalse(late.firstOutline);
+      assert.isTrue(first.first);
+      assert.equal(first.lessonTopic?.title, "Matrices");
+      assert.deepEqual(yield* topicsNow, [
+        ["Vectors", "learned"],
+        ["Matrices", "todo"],
+        ["Eigenvectors", "todo"],
+      ]);
+      const state = yield* learning.getThreadState(threadId);
+      assert.equal(state.topic?.title, "Matrices");
+      assert.deepInclude(state.mapChange, { threadId, first: true });
+      const [vectors, matrices, eigen] = (yield* learning.tutorOutline(threadId)).topics;
+
+      // A later map keeps topics by id, with their status, and drops the ones it leaves out.
+      const second = yield* learning.setMap(threadId, {
+        topics: [
+          { id: vectors!.id, title: "Vectors" },
+          { id: matrices!.id, title: "Matrices as maps" },
+          { title: "Determinants" },
+          { id: eigen!.id, title: "Eigenvectors" },
+        ],
+        reason: "Determinants come before eigenvectors.",
+      });
+      assert.isFalse(second.first);
+      assert.equal(second.lessonTopic?.id, matrices!.id);
+      assert.deepEqual(yield* topicsNow, [
+        ["Vectors", "learned"],
+        ["Matrices as maps", "todo"],
+        ["Determinants", "todo"],
+        ["Eigenvectors", "todo"],
+      ]);
+      const change = yield* changeNow;
+      assert.equal(change?.reason, "Determinants come before eigenvectors.");
+
+      // A date alone leaves the map, and the change the learner can undo, as they were.
+      const dated = yield* learning.setMap(threadId, { date: "2020-03-01", reason: "Exam date." });
+      // It says where the date stands from today, so a wrong year shows.
+      assert.include(dated.dateNote, "Exam on 2020-03-01, in");
+      assert.isUndefined(dated.lessonTopic);
+      assert.lengthOf(yield* topicsNow, 4);
+      assert.deepEqual(yield* changeNow, change);
+
+      // Undo restores the map from before the change, once.
+      const stale = yield* learning
+        .undoMapChange({ projectId, changedAt: "2020-01-01T00:00:00.000Z" })
+        .pipe(Effect.flip);
+      assert.include(stale.message, "can no longer be undone");
+      yield* learning.undoMapChange({ projectId, changedAt: change!.changedAt });
+      assert.deepEqual(yield* topicsNow, [
+        ["Vectors", "learned"],
+        ["Matrices", "todo"],
+        ["Eigenvectors", "todo"],
+      ]);
+      assert.isNull(yield* changeNow);
+      assert.isTrue(
+        Exit.isFailure(
+          yield* learning
+            .undoMapChange({ projectId, changedAt: change!.changedAt })
+            .pipe(Effect.exit),
+        ),
+      );
+
+      // Undo takes the session back to its topic from before the change, and the tutor hears of
+      // the undo once, with its next message, so it does not make the change again.
+      const replaced = yield* learning.setMap(threadId, {
+        topics: [{ title: "Spans" }, { title: "Bases" }],
+        reason: "Start from spans.",
+      });
+      assert.equal(replaced.lessonTopic?.title, "Spans");
+      yield* learning.undoMapChange({ projectId, changedAt: (yield* changeNow)!.changedAt });
+      assert.equal((yield* learning.getThreadState(threadId)).topic?.id, matrices!.id);
+      const undone = yield* learning.takeTurnNote(threadId);
+      assert.include(undone, "Start from spans.");
+      assert.include(undone, `[${matrices!.id}]: to do <- this session`);
+      assert.isUndefined(yield* learning.takeTurnNote(threadId));
+
+      // A topic resent by its title, as a tutor that never saw the ids would, keeps its status
+      // and its sessions; the reply lists the ids to keep next time.
+      const byTitle = yield* learning.setMap(
+        threadId,
+        mapOf(["Vectors", "Matrices", "Bridge", "Eigenvectors"], "A bridge first."),
+      );
+      assert.deepEqual(yield* topicsNow, [
+        ["Vectors", "learned"],
+        ["Matrices", "todo"],
+        ["Bridge", "todo"],
+        ["Eigenvectors", "todo"],
+      ]);
+      assert.equal(byTitle.lessonTopic?.id, matrices!.id);
+      assert.deepEqual(
+        byTitle.topics?.map((entry) => entry.id),
+        (yield* learning.tutorOutline(threadId)).topics.map((entry) => entry.id),
+      );
+      // Sent again unchanged, as a retried call is, it leaves the change to undo as it was.
+      const bridged = yield* changeNow;
+      const again = yield* learning.setMap(
+        threadId,
+        mapOf(["Vectors", "Matrices", "Bridge", "Eigenvectors"], "Retried."),
+      );
+      assert.isTrue(again.unchanged);
+      assert.deepEqual(yield* changeNow, bridged);
+
+      // The learner's own edit ends the undo, so undoing never throws their edit away.
+      yield* learning.setMap(threadId, {
+        topics: [{ id: vectors!.id, title: "Vectors" }, { title: "Matrices" }],
+        reason: "Shorter.",
+      });
+      assert.isNotNull(yield* changeNow);
       yield* learning.editOutline({
         projectId,
-        ops: [{ type: "remove", topicId: matrices!.id }],
+        ops: [{ type: "add", title: "Bases" }],
       });
-      yield* learning.resolveProposal({ proposalId: late.proposalId, accept: true });
-      assert.deepEqual(
-        (yield* learning.tutorOutline(threadId)).topics.map((topic) => [topic.title, topic.status]),
-        [
-          ["Vectors", "known"],
-          ["Eigenvectors", "todo"],
-        ],
-      );
+      assert.isNull(yield* changeNow);
+      assert.isNull((yield* learning.getThreadState(threadId)).mapChange);
 
-      // A dismissed proposal changes nothing.
-      const dismissed = yield* learning.proposeOutline(threadId, {
-        ops: [{ type: "remove", topicId: eigen!.id }],
-        reason: "x",
-      });
-      yield* learning.resolveProposal({ proposalId: dismissed.proposalId, accept: false });
-      assert.equal((yield* learning.tutorOutline(threadId)).topics.length, 2);
+      const bad = yield* learning.setMap(threadId, mapOf([])).pipe(Effect.flip);
+      assert.include(bad.message, "at least one topic");
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
+
+it.effect("still lets the learner decide a suggestion an earlier tutor left waiting", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = ProjectId.make("project-learning");
+      yield* learning.setMap(threadId, mapOf(["Vectors", "Matrices"]));
+      const [vectors] = (yield* learning.tutorOutline(threadId)).topics;
+      const suggest = (proposalId: string, ops: unknown) =>
+        sql`INSERT INTO learning_outline_proposals ${sql.insert({
+          proposal_id: proposalId,
+          project_id: projectId,
+          thread_id: threadId,
+          ops_json: JSON.stringify(ops),
+          reason: "They hold vectors.",
+          status: "pending",
+          created_at: "2026-01-01T00:00:00.000Z",
+        })}`;
+      yield* suggest("op-old", [{ type: "setStatus", topicId: vectors!.id, status: "known" }]);
+      assert.isTrue((yield* learning.tutorOutline(threadId)).pendingProposal);
+      yield* learning.resolveProposal({ proposalId: "op-old", accept: true });
+      assert.equal((yield* learning.tutorOutline(threadId)).topics[0]?.status, "known");
+
+      // A map set while one waits replaces it: its ops named the map before.
+      yield* suggest("op-older", [{ type: "remove", topicId: vectors!.id }]);
+      yield* learning.setMap(threadId, mapOf(["Vectors", "Matrices"], "Again."));
+      assert.deepEqual(
+        (yield* learning.getThreadState(threadId)).proposals.map((entry) => entry.status),
+        ["accepted", "replaced"],
+      );
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
+
+it.effect("counts a lesson on its topic once its thread exists, and only in its notebook", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const projectId = ProjectId.make("project-learning");
+      yield* learning.setMap(threadId, mapOf(["Vectors", "Eigenvectors"]));
+      const [, eigen] = (yield* learning.tutorOutline(threadId)).topics;
 
       // Starting a lesson links it before its thread reaches the projection; the notebook lists it
       // at once, so the learner is not offered the same topic again.
-      const loose = yield* learning.markTopicLearned(threadId).pipe(Effect.exit);
-      assert.isTrue(Exit.isFailure(loose));
       yield* learning.setLessonTopic({ projectId, threadId, topicId: eigen!.id });
       const notebook = yield* learning.subscribeNotebook(projectId).pipe(Stream.runHead);
       assert.deepEqual(Option.getOrThrow(notebook).lessons, [{ threadId, topicId: eigen!.id }]);
@@ -2436,19 +2748,7 @@ it.effect("applies the tutor's outline changes only once the learner accepts the
       assert.equal((yield* learning.tutorOutline(threadId)).lessonTopicId, eigen!.id);
       // The tutor counts a lesson once its thread exists, as the learner's notebook does.
       assert.equal(yield* lessonsOnEigen, 0);
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
-        thread_id: threadId,
-        project_id: projectId,
-        title: "Eigenvectors",
-        default_provider: "claude",
-        runtime_mode: "auto",
-        interaction_mode: "default",
-        created_at: "2026-01-01T00:00:00.000Z",
-        updated_at: "2026-01-01T00:00:00.000Z",
-        deleted_at: null,
-        payload_json: "{}",
-      })}`;
+      yield* insertThread(threadId, projectId);
       assert.equal(yield* lessonsOnEigen, 1);
       const elsewhere = yield* learning
         .setLessonTopic({ projectId: ProjectId.make("project-other"), threadId, topicId: null })
@@ -2456,6 +2756,7 @@ it.effect("applies the tutor's outline changes only once the learner accepts the
       assert.isTrue(Exit.isFailure(elsewhere));
 
       // A lesson moved to another notebook stops counting here.
+      const sql = yield* SqlClient.SqlClient;
       const moveTo = (to: ProjectId) =>
         sql`UPDATE orchestration_v2_projection_threads SET project_id = ${to} WHERE thread_id = ${threadId}`;
       yield* moveTo(ProjectId.make("project-other"));
@@ -2493,17 +2794,6 @@ it.effect("applies the tutor's outline changes only once the learner accepts the
       const [ideasBefore, ideasAfter] = yield* Fiber.join(lessonIdeas);
       assert.deepEqual(ideasAfter, [...ideasBefore!, "Eigenvector"]);
 
-      // Without a plan, a lesson is learned once the learner solved a practice problem.
-      const uncheckedError = yield* learning.markTopicLearned(threadId).pipe(Effect.flip);
-      assert.include(uncheckedError.message, "solved practice problem");
-      yield* practise(learning, "partial");
-      yield* learning.poseProblem(threadId, problemDraft);
-      const stillUnchecked = yield* learning.markTopicLearned(threadId).pipe(Effect.flip);
-      assert.include(stillUnchecked.message, "solved practice problem");
-      yield* practise(learning, "solved");
-      yield* learning.markTopicLearned(threadId);
-      assert.equal((yield* learning.getThreadState(threadId)).topic?.status, "learned");
-
       // Removing the topic leaves the lesson loose rather than deleting it.
       yield* learning.editOutline({ projectId, ops: [{ type: "remove", topicId: eigen!.id }] });
       assert.isNull((yield* learning.getThreadState(threadId)).topic);
@@ -2511,95 +2801,46 @@ it.effect("applies the tutor's outline changes only once the learner accepts the
   }),
 );
 
-it.effect(
-  "ends a notebook's first session at its outline unless it planned or was turned down",
-  () =>
-    Effect.gen(function* () {
-      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
-      const draft = {
-        ops: [{ type: "add" as const, title: "Vectors" }],
-        reason: "A first outline.",
-      };
-
-      yield* Effect.gen(function* () {
-        const learning = yield* LearningService.LearningService;
-        assert.isTrue((yield* learning.tutorOutline(threadId)).needsOutline);
-        const first = yield* learning.proposeOutline(threadId, draft);
-        assert.isTrue(first.firstOutline);
-        // Dismissed: the tutor is not sent to draft again, but a draft the learner asks for
-        // still leads to the notebook.
-        yield* learning.resolveProposal({ proposalId: first.proposalId, accept: false });
-        assert.isFalse((yield* learning.tutorOutline(threadId)).needsOutline);
-        assert.isTrue((yield* learning.proposeOutline(threadId, draft)).firstOutline);
-      }).pipe(Effect.provide(makeLayer(sent)));
-
-      // A session that planned is teaching: its outline suggestion does not end it.
-      yield* Effect.gen(function* () {
-        const learning = yield* LearningService.LearningService;
-        yield* learning.setPlan(threadId, {
-          nodes: [{ id: "a", title: "A", approach: "problem" }],
-          edges: [],
-        });
-        assert.isFalse((yield* learning.tutorOutline(threadId)).needsOutline);
-        assert.isFalse((yield* learning.proposeOutline(threadId, draft)).firstOutline);
-      }).pipe(Effect.provide(makeLayer(sent)));
-    }),
-);
-
-it.effect("lets the tutor name only a new notebook, keeping an icon the learner chose", () =>
+it.effect("names a notebook from its first map, never over a name the learner gave", () =>
   Effect.gen(function* () {
     const sent = yield* Ref.make<ReadonlyArray<string>>([]);
-    const named = Effect.fn(function* (notebook: {
-      readonly title: string;
-      readonly projectIcon?: unknown;
-    }) {
+    const named = Effect.fn(function* (
+      notebook: { readonly title: string; readonly projectIcon?: unknown },
+      maps: number,
+    ) {
       const projectUpdates = yield* Ref.make<ReadonlyArray<ProjectService.ProjectUpdateInput>>([]);
       return yield* Effect.gen(function* () {
         const learning = yield* LearningService.LearningService;
-        const needsName = (yield* learning.tutorOutline(threadId)).needsName;
-        const tooLong = yield* learning.nameNotebook(threadId, "x".repeat(41)).pipe(Effect.exit);
-        assert.isTrue(Exit.isFailure(tooLong));
-        const named = yield* learning.nameNotebook(threadId, "  Azure AZ-900 ").pipe(Effect.exit);
-        const [update] = yield* Ref.get(projectUpdates);
-        return {
-          needsName,
-          named: Exit.isSuccess(named),
-          title: update?.title,
-          projectIcon: update?.projectIcon,
-        };
+        for (let index = 0; index < maps; index += 1)
+          yield* learning.setMap(threadId, { ...mapOf(["Cloud basics"]), title: "Azure AZ-900" });
+        return yield* Ref.get(projectUpdates);
       }).pipe(Effect.provide(makeLayer(sent, { notebook, projectUpdates })));
     });
 
-    const fresh = yield* named({ title: NEW_NOTEBOOK_TITLE });
-    assert.isTrue(fresh.needsName);
-    assert.equal(fresh.title, "Azure AZ-900");
-    assert.deepInclude(fresh.projectIcon, { kind: "monogram", text: "AA" });
-
-    const chosen = yield* named({
-      title: NEW_NOTEBOOK_TITLE,
-      projectIcon: { kind: "emoji", emoji: "☁️" },
-    });
-    assert.equal(chosen.title, "Azure AZ-900");
-    assert.isUndefined(chosen.projectIcon);
-
-    // The learner owns a name they gave; the tutor cannot replace it.
-    const learnerNamed = yield* named({ title: "Cloud" });
-    assert.isFalse(learnerNamed.needsName);
-    assert.isFalse(learnerNamed.named);
-    assert.isUndefined(learnerNamed.title);
+    // The learner's own words name a new goal; the first map may sharpen them.
+    const [fromWords] = yield* named({ title: "i need to pass az 900" }, 1);
+    assert.equal(fromWords?.title, "Azure AZ-900");
+    assert.deepInclude(fromWords?.projectIcon, { kind: "monogram", text: "AA" });
+    const [chosen] = yield* named(
+      { title: NEW_NOTEBOOK_TITLE, projectIcon: { kind: "emoji", emoji: "☁️" } },
+      1,
+    );
+    assert.equal(chosen?.title, "Azure AZ-900");
+    assert.isUndefined(chosen?.projectIcon);
+    // After the first map, the name is the learner's.
+    assert.lengthOf(yield* named({ title: "Cloud" }, 2), 1);
   }),
 );
 
-it.effect("keeps sessions outside any notebook out of outlines", () =>
+it.effect("keeps sessions outside any notebook out of maps", () =>
   Effect.gen(function* () {
     const sent = yield* Ref.make<ReadonlyArray<string>>([]);
     yield* Effect.gen(function* () {
       const learning = yield* LearningService.LearningService;
       assert.isFalse((yield* learning.tutorOutline(threadId)).inNotebook);
-      const proposed = yield* learning
-        .proposeOutline(threadId, { ops: [{ type: "add", title: "Vectors" }], reason: "x" })
-        .pipe(Effect.exit);
-      assert.isTrue(Exit.isFailure(proposed));
+      const mapped = yield* learning.setMap(threadId, mapOf(["Vectors"])).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(mapped));
+      assert.include(yield* learning.sessionOpening(threadId), "outside any goal");
     }).pipe(Effect.provide(makeLayer(sent, { scratch: true })));
   }),
 );
@@ -2686,6 +2927,35 @@ it.effect("keeps a goal per notebook and clears to nothing", () =>
         assert.include(text, understandingLine);
         assert.notInclude(text, examLine);
       }
+
+      // What the tutor saves from a notebook's session puts the goal kind on that notebook and
+      // only fills profile fields the learner left unset. How often they study is theirs to set
+      // in Settings: a session never writes it.
+      const fromTutor = yield* learning.saveTutorProfile(otherThreadId, {
+        goalKind: "skill",
+        returnCadence: "weekly",
+        language: null,
+      });
+      assert.deepEqual(fromTutor, {
+        profile: { goalKind: "understanding" },
+        kept: [],
+        onNotebook: true,
+      });
+      assert.equal((yield* goalOf("chemistry"))?.goalKind, "skill");
+      assert.isUndefined((yield* learning.getProfile()).returnCadence);
+      yield* learning.updateProfile({ returnCadence: "weekly" });
+      const again = yield* learning.saveTutorProfile(otherThreadId, { returnCadence: "daily" });
+      assert.equal(again.profile.returnCadence, "weekly");
+      const outside = yield* learning.saveTutorProfile(scratchThread, { goalKind: "gist" });
+      assert.deepEqual(outside, {
+        profile: { goalKind: "understanding", returnCadence: "weekly" },
+        kept: ["goalKind"],
+        onNotebook: false,
+      });
+      yield* learning.setNotebookGoal(
+        { projectId: ProjectId.make("chemistry") },
+        { goalKind: null },
+      );
 
       const { goal: cleared } = yield* learning.setNotebookGoal(
         { projectId: algebra },
@@ -2899,14 +3169,23 @@ it.effect("briefs a session on its first outline read or never, across a restart
         assert.isDefined(yield* briefingOf(otherThreadId));
       }).pipe(Effect.provide(makeLayer(sent, { database })));
 
-      // A new notebook's setup session names it and drafts its outline; it gets no briefing.
+      // A session's opening message carries its briefing with the map, so a read does not repeat it.
       yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        const opening = yield* learning.sessionOpening(setupThread);
+        for (const part of [
+          "The map, in order (this session is on no topic yet):",
+          "1. “Spans” [",
+          "2. “Eigenvectors” [",
+          "Exam on 2026-12-18",
+          "breaks at “parallel vectors”",
+          "- “Span”, 3 sessions",
+        ])
+          assert.include(opening, part);
         assert.isUndefined(yield* briefingOf(setupThread));
-      }).pipe(
-        Effect.provide(makeLayer(sent, { database, notebook: { title: NEW_NOTEBOOK_TITLE } })),
-      );
+      }).pipe(Effect.provide(makeLayer(sent, { database })));
 
-      // A restarted server repeats none, not even to the setup session once it is named.
+      // A restarted server repeats none.
       yield* Effect.gen(function* () {
         assert.isUndefined(yield* briefingOf(threadId));
         assert.isUndefined(yield* briefingOf(setupThread));
@@ -3725,6 +4004,53 @@ it.effect(
           (yield* Ref.get(sent)).at(-1)!,
           'Sequence "Widening rapid check": completed (2/2 passed).',
         );
+        // The next trace carries the pace over the beats since the plan began, not the
+        // placement before it.
+        yield* TestClock.adjust("1 second");
+        yield* learning.setPlan(threadId, {
+          nodes: [{ id: "widen", title: "Widening", approach: "problem" }],
+          edges: [],
+        });
+        const next = yield* learning.poseSequence(threadId, {
+          title: "Widening again",
+          targets: [cId],
+          beats: [
+            {
+              kind: "choice",
+              prompt: "What is the type of `const x = 'hi'`?",
+              options: ["string", "'hi'"],
+              correct: 1,
+              explanation: "A const keeps the literal.",
+            },
+            {
+              kind: "choice",
+              prompt: "And `let y = x`?",
+              options: ["string", "'hi'"],
+              correct: 0,
+              explanation: "let widens again.",
+            },
+            {
+              kind: "choice",
+              prompt: "And `const z = y`?",
+              options: ["string", "'hi'"],
+              correct: 0,
+              explanation: "y is already a string.",
+            },
+          ],
+        });
+        yield* learning.submitSequence({
+          threadId,
+          sequenceId: next.sequenceId,
+          results: [
+            { beatIndex: 0, passed: true, attempts: 1, durationMs: 900 },
+            { beatIndex: 1, passed: true, attempts: 1, durationMs: 1100 },
+            { beatIndex: 2, passed: true, attempts: 1, durationMs: 1000 },
+          ],
+        });
+        assert.include(
+          (yield* Ref.get(sent)).at(-1)!,
+          "Pace: 3 of the last 3 beats right on the first try (aim for 80 to 90%). 3 clean in a row",
+        );
 
         const afterKnowledge = yield* learning.getKnowledge();
         assert.equal(
@@ -3735,34 +4061,6 @@ it.effect(
           afterKnowledge.reviews.find((r) => r.propositionId === aId)!.implicitBoosts,
           1,
         );
-
-        // 3. Living Field Guide auto-pins latest lab in the lesson.
-        yield* learning.poseProblem(threadId, {
-          ...problemDraft,
-          lab: {
-            title: "Type widening playground",
-            html: "<!doctype html><html><body><p>lab</p></body></html>",
-            height: 260,
-          },
-        });
-        const { guideId } = yield* learning.publishFieldGuide(threadId, {
-          title: "Widening & const assertions",
-          summary: "Mutable bindings widen literals; const assertions lock them.",
-          invariants: [
-            "let widens literals to their base type",
-            "as const freezes nested literals",
-          ],
-          traps: [
-            {
-              mistake: "Expecting object properties on const to stay literal",
-              fix: "const freezes the binding, not its properties",
-            },
-          ],
-        });
-        const guideState = yield* learning.getThreadState(threadId);
-        assert.equal(guideState.fieldGuide?.id, guideId);
-        assert.equal(guideState.fieldGuide?.labTitle, "Type widening playground");
-        assert.isString(guideState.fieldGuide?.labAttachmentId);
       }).pipe(Effect.provide(makeLayer(sent)));
     }),
 );
@@ -3800,6 +4098,20 @@ it.effect(
         assert.equal(sprint.cards[0]!.propositionId, p3);
         assert.equal(sprint.cards[0]!.coversCount, 2);
         assert.sameMembers([...sprint.cards[0]!.coversNames], ["Base rule", "Middle step"]);
+
+        // A sprint for one subject holds only that subject's ideas, whichever ideas were asked for.
+        const asked = { propositionIds: [p1, p2, p3] };
+        const elsewhere = yield* learning.buildSprint({
+          ...asked,
+          projectId: ProjectId.make("project-other"),
+        });
+        assert.deepEqual(elsewhere.cards, []);
+        assert.equal(elsewhere.totalDue, 0);
+        const here = yield* learning.buildSprint({
+          ...asked,
+          projectId: ProjectId.make("project-learning"),
+        });
+        assert.equal(here.cards[0]!.propositionId, p3);
 
         // Grading the frontier card as "instant" refreshes both underlying premises via FIRe.
         const graded = yield* learning.gradeSprintCard({

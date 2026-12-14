@@ -1679,8 +1679,10 @@ export const layerWsRpc = (currentSession: EnvironmentAuth.AuthenticatedSession)
           learning.subscribeNotebook(input.projectId),
         [WS_METHODS.learningEditOutline]: (input) => learning.editOutline(input),
         [WS_METHODS.learningResolveProposal]: (input) => learning.resolveProposal(input),
+        [WS_METHODS.learningUndoMapChange]: (input) => learning.undoMapChange(input),
         [WS_METHODS.learningSetLessonTopic]: (input) => learning.setLessonTopic(input),
         [WS_METHODS.learningSetSessionMode]: (input) => learning.setSessionMode(input),
+        [WS_METHODS.learningSetOpeningContext]: (input) => learning.setOpeningContext(input),
         [WS_METHODS.learningSetNotebookGoal]: ({ projectId, ...patch }) =>
           learning.setNotebookGoal({ projectId }, patch).pipe(Effect.map(({ goal }) => goal)),
         [WS_METHODS.serverProbe]: (_input) => Effect.succeed({}),

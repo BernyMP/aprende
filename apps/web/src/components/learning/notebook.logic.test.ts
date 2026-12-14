@@ -6,15 +6,11 @@ import { ThreadId } from "@aprende/contracts";
 import {
   describeOutlineOp,
   examState,
-  homeTopicPath,
   listedQuickQuestions,
-  NEW_NOTEBOOK_MESSAGE,
   neighborPlacement,
-  newNotebookOpening,
   nextTopic,
   notebookLessons,
   notebookNextStep,
-  notebookToResume,
   reviewSummary,
   topicFreshness,
 } from "./notebook.logic";
@@ -84,43 +80,6 @@ describe("notebookNextStep", () => {
     ["every topic done", { topics: [topic("a", "learned"), topic("b", "known")] }, "done"],
   ] as const)("offers one next step with %s", (_name, input, expected) => {
     expect(step(input)).toBe(expected);
-  });
-});
-
-describe("homeTopicPath", () => {
-  it("puts known and learned topics behind the learner and marks only the next one", () => {
-    const path = homeTopicPath(
-      [topic("a", "learned"), topic("b", "known"), topic("c"), topic("d")],
-      "c",
-    );
-    expect(path.map((entry) => entry.state)).toEqual(["done", "done", "now", "todo"]);
-    expect(homeTopicPath([topic("a"), topic("b")], null).map((entry) => entry.state)).toEqual([
-      "todo",
-      "todo",
-    ]);
-  });
-});
-
-describe("notebookToResume", () => {
-  it("skips notebooks with no lesson left to return to", () => {
-    const thread = (overrides: Partial<EnvironmentThreadShell> = {}) =>
-      ({
-        archivedAt: null,
-        deletedAt: null,
-        lineage: { relationshipToParent: null, sideChat: false },
-        ...overrides,
-      }) as unknown as EnvironmentThreadShell;
-    const threads: Record<string, ReadonlyArray<EnvironmentThreadShell>> = {
-      empty: [],
-      archived: [thread({ archivedAt: "2026-01-02T00:00:00.000Z" })],
-      sideChatOnly: [thread({ lineage: { relationshipToParent: null, sideChat: true } as never })],
-      studied: [thread({ deletedAt: "2026-01-02T00:00:00.000Z" }), thread()],
-      older: [thread()],
-    };
-    const resume = (names: ReadonlyArray<string>) =>
-      notebookToResume(names, (name) => threads[name] ?? []);
-    expect(resume(["empty", "archived", "sideChatOnly", "studied", "older"])).toBe("studied");
-    expect(resume(["empty", "archived", "sideChatOnly"])).toBeUndefined();
   });
 });
 
@@ -199,16 +158,6 @@ describe("notebookLessons", () => {
     );
     expect(lessons.map((entry) => entry.id)).toEqual(["bb", "a"]);
     expect([...startedTopicIds]).toEqual(["t-1"]);
-  });
-});
-
-describe("newNotebookOpening", () => {
-  it("opens with the learner's own words, exactly, and asks for a plain notebook without them", () => {
-    const typed = "  Organic chemistry, for my\nexam in May  ";
-    expect(newNotebookOpening(typed)).toBe(typed);
-    for (const blank of [undefined, "", "  \n "]) {
-      expect(newNotebookOpening(blank)).toBe(NEW_NOTEBOOK_MESSAGE);
-    }
   });
 });
 

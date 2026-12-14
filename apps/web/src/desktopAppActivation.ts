@@ -85,7 +85,7 @@ export async function handleDesktopAppActivationRequest(
       return failure(
         request.requestId,
         "project-create-failed",
-        errorMessage(error, "aprende could not add the project."),
+        errorMessage(error, "aprende could not open the folder."),
       );
     }
   }
@@ -99,7 +99,7 @@ export async function handleDesktopAppActivationRequest(
       return failure(
         request.requestId,
         "thread-open-failed",
-        "aprende could not open a new thread for the project.",
+        "aprende could not start a session in this folder.",
       );
     }
     return {
@@ -113,7 +113,7 @@ export async function handleDesktopAppActivationRequest(
     return failure(
       request.requestId,
       "thread-open-failed",
-      errorMessage(error, "aprende could not open a new thread for the project."),
+      errorMessage(error, "aprende could not start a session in this folder."),
     );
   }
 }

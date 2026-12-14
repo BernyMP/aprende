@@ -169,32 +169,6 @@ const operations = [
     name: "unarchive",
     run: (actions: ThreadActions, ref: ScopedThreadRef) => actions.unarchiveThread(ref),
   },
-  {
-    name: "settle",
-    run: (actions: ThreadActions, ref: ScopedThreadRef) => actions.settleThread(ref),
-  },
-  {
-    name: "unsettle",
-    run: (actions: ThreadActions, ref: ScopedThreadRef) => actions.unsettleThread(ref),
-  },
-  {
-    name: "snooze",
-    run: (actions: ThreadActions, ref: ScopedThreadRef) =>
-      actions.snoozeThread(ref, "2099-01-01T00:00:00Z"),
-  },
-  {
-    name: "unsnooze",
-    run: (actions: ThreadActions, ref: ScopedThreadRef) => actions.unsnoozeThread(ref),
-  },
-  { name: "pin", run: (actions: ThreadActions, ref: ScopedThreadRef) => actions.pinThread(ref) },
-  {
-    name: "unpin",
-    run: (actions: ThreadActions, ref: ScopedThreadRef) => actions.unpinThread(ref),
-  },
-  {
-    name: "reorderPin",
-    run: (actions: ThreadActions, ref: ScopedThreadRef) => actions.reorderPinnedThread(ref, "b"),
-  },
 ] as const;
 
 beforeEach(() => {
@@ -250,7 +224,7 @@ describe("thread action permissions", () => {
     },
   );
 
-  it.each(["confirmAndDeleteThread", "confirmAndUnpinThread"] as const)(
+  it.each(["confirmAndDeleteThread"] as const)(
     "%s blocks a forbidden confirmation",
     async (action) => {
       await useThreadActions()[action](target);
@@ -259,7 +233,7 @@ describe("thread action permissions", () => {
     },
   );
 
-  it.each(["confirmAndDeleteThread", "confirmAndUnpinThread"] as const)(
+  it.each(["confirmAndDeleteThread"] as const)(
     "%s rechecks after the confirmation",
     async (action) => {
       state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);

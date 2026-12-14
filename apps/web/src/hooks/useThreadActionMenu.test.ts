@@ -34,7 +34,6 @@ function recordEffect(action: string) {
   state.completed.resolve();
 }
 
-vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn() }));
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),
@@ -80,63 +79,24 @@ vi.mock("../localApi", () => ({
     },
   }),
 }));
-vi.mock("@aprende/client-runtime/state/project-grouping", () => ({
-  deriveLogicalProjectKeyFromSettings: () => "project",
-  derivePhysicalProjectKey: () => "project",
-  selectProjectGroupingSettings: () => ({}),
-}));
-vi.mock("../sidebarProjectGrouping", () => ({
-  buildPhysicalToLogicalProjectKeyMap: () => new Map(),
-}));
-vi.mock("../uiStateStore", () => ({
-  useUiStateStore: (select: (store: unknown) => unknown) =>
-    select({
-      markThreadUnread: () => recordEffect("mark-unread"),
-    }),
-}));
 vi.mock("../components/ui/toast", () => ({
   stackedThreadToast: (toast: unknown) => toast,
   toastManager: { add: () => state.completed.resolve() },
-}));
-vi.mock("../components/Sidebar.snooze", () => ({
-  resolveSnoozePresets: () => [
-    { id: "hour", label: "In 1 hour", whenLabel: "3 PM", snoozedUntil: "2099-01-01T00:00:00Z" },
-  ],
-  snoozeWakeDescription: () => "later",
-}));
-vi.mock("./useCopyToClipboard", () => ({
-  useCopyToClipboard: () => ({ copyToClipboard: () => recordEffect("copy") }),
-}));
-vi.mock("./useHandleNewThread", () => ({
-  useNewThreadHandler: () => async () => recordEffect("draft"),
 }));
 vi.mock("./useSettings", () => ({
   useClientSettings: (select: (settings: unknown) => unknown) =>
     select({
       confirmThreadDelete: true,
       confirmThreadArchive: true,
-      timestampFormat: "12-hour",
-      sidebarLessonListEnabled: true,
     }),
 }));
 vi.mock("./useThreadActions", () => ({
-  canTurnThreadIntoProject: () => false,
   useThreadActions: () =>
     Object.fromEntries(
-      [
-        "markThreadUnread",
-        "settleThread",
-        "unsettleThread",
-        "snoozeThread",
-        "unsnoozeThread",
-        "pinThread",
-        "confirmAndUnpinThread",
-        "archiveThread",
-        "deleteThread",
-      ].map((action) => [
+      ["archiveThread", "deleteThread"].map((action) => [
         action,
         async () => {
-          recordEffect(action === "markThreadUnread" ? "mark-unread" : action);
+          recordEffect(action);
           return AsyncResult.success(undefined);
         },
       ]),
@@ -153,7 +113,7 @@ const position = { x: 10, y: 20 };
 const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => void } = {}) =>
   useThreadActionMenu({
     threadRef: target,
-    projectCwd: "/project",
+
     onStartRename: () => recordEffect("rename"),
     onFind: options.onFind,
   });
@@ -166,7 +126,7 @@ beforeEach(() => {
 });
 
 describe("thread menu permissions", () => {
-  it.each(["rename", "regenerate-title", "delete", "pin", "settle", "archive"] as const)(
+  it.each(["rename", "delete", "archive"] as const)(
     "%s rechecks after the native menu closes",
     async (action) => {
       state.granted.add("secondary");
@@ -188,7 +148,7 @@ describe("thread menu permissions", () => {
     createMenu({ onFind }).openMenu(position);
     await state.completed.promise;
     const items = state.show.mock.calls[1]![0];
-    expect(items[0]).toMatchObject({ id: "find", label: "Find in lesson" });
+    expect(items[0]).toMatchObject({ id: "find", label: "Find in session" });
     expect(items[0]?.disabled).not.toBe(true);
     expect(state.effects).toEqual(["find"]);
     expect(onFind).toHaveBeenCalledExactlyOnceWith(target);

@@ -17,6 +17,7 @@ import {
   TurnItemId,
   WS_METHODS,
   WsRpcGroup,
+  type LearningNotebook,
   type LearningThreadState,
   type OrchestrationProjectShell,
   type OrchestrationV2ProjectedTurnItem,
@@ -319,6 +320,9 @@ const json = (body: unknown, status = 200) =>
 const threadSubscribers = new Map<string, Queue.Queue<OrchestrationV2ThreadStreamItem>>();
 const learningSubscribers = new Map<string, Queue.Queue<LearningThreadState>>();
 let threads: ReadonlyArray<FakeThread> = [];
+// A notebook subscription outlives the test that opened it, so a later fixture is pushed to it.
+const notebookSubscribers = new Set<Queue.Queue<LearningNotebook>>();
+let notebook: LearningNotebook | null = null;
 let sequence = 1;
 
 const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>) => () => void) =>
@@ -378,6 +382,11 @@ const handlers: Record<string, (input: never) => unknown> = {
       };
     });
   },
+  [WS_METHODS.learningSubscribeNotebook]: () =>
+    subscribe(notebook === null ? [] : [notebook], (queue) => {
+      notebookSubscribers.add(queue);
+      return () => notebookSubscribers.delete(queue);
+    }),
   [WS_METHODS.subscribeServerConfig]: () =>
     subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig }]),
 };
@@ -429,9 +438,19 @@ const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
   Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor)(descriptor),
 );
 
-/** Serves the environment's HTTP API and these threads until disposed. */
-export function installFakeEnvironment(fixtures: ReadonlyArray<FakeThread>): Disposable {
+/**
+ * Serves the environment's HTTP API and these threads until disposed. `path` is the project's
+ * goal and topics; without one, the notebook subscription stays pending.
+ */
+export function installFakeEnvironment(
+  fixtures: ReadonlyArray<FakeThread>,
+  path: LearningNotebook | null = null,
+): Disposable {
   threads = fixtures;
+  notebook = path;
+  if (path !== null) {
+    for (const queue of notebookSubscribers) Effect.runSync(Queue.offer(queue, path));
+  }
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
     if (url.origin !== window.location.origin) return realFetch(input, init);
@@ -453,6 +472,7 @@ export function installFakeEnvironment(fixtures: ReadonlyArray<FakeThread>): Dis
     [Symbol.dispose]: () => {
       globalThis.fetch = realFetch;
       threads = [];
+      notebook = null;
     },
   };
 }
