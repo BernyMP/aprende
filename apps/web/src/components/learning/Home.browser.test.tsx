@@ -142,20 +142,23 @@ function setup({ providers = READY }: { providers?: ReadonlyArray<unknown> } = {
   state.waitForProject.mockReset();
 }
 
-const mount = (props: {
+interface HomeProps {
   goals?: ReadonlyArray<EnvironmentProject>;
   sessions?: ReadonlyArray<EnvironmentThreadShell>;
-}) =>
-  render(
-    <RegistryContext.Provider value={appAtomRegistry}>
-      <Home
-        goals={props.goals ?? []}
-        sessionsByGoal={sessionsByGoal(props.sessions ?? [])}
-        questions={[]}
-        bootstrapped
-      />
-    </RegistryContext.Provider>,
-  );
+}
+
+const home = (props: HomeProps) => (
+  <RegistryContext.Provider value={appAtomRegistry}>
+    <Home
+      goals={props.goals ?? []}
+      sessionsByGoal={sessionsByGoal(props.sessions ?? [])}
+      questions={[]}
+      bootstrapped
+    />
+  </RegistryContext.Provider>
+);
+
+const mount = (props: HomeProps) => render(home(props));
 
 function sessionsByGoal(sessions: ReadonlyArray<EnvironmentThreadShell>) {
   const byGoal = new Map<string, Array<EnvironmentThreadShell>>();
@@ -184,9 +187,22 @@ it("opens a fresh install on the input, with tutor setup beside it instead of in
   await expect.element(startInput()).toHaveValue("SQL joins");
   expect(state.createNew).not.toHaveBeenCalled();
 
+  // An account check that timed out is a warning, not a missing tutor: the session would run.
   state.createNew.mockReturnValue(new Promise(() => {}));
-  appAtomRegistry.set(state.providers as Atom.Writable<unknown>, READY);
-  await expect.element(screen.getByText("Claude Code connected")).toBeVisible();
+  appAtomRegistry.set(state.providers as Atom.Writable<unknown>, [
+    {
+      ...tutor("claudeAgent", true),
+      status: "warning",
+      auth: { status: "unknown" },
+      message: "Could not check your account in time.",
+    },
+    tutor("codex", false),
+  ]);
+  await expect
+    .element(screen.getByText("Claude Code may not answer. Could not check your account in time."))
+    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Check again" })).toBeVisible();
+  await userEvent.click(startInput());
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(state.createNew).toHaveBeenCalledOnce());
 });
@@ -278,17 +294,16 @@ it("puts the next thing on the goal studied last under Continue and Enter", asyn
     loose: { due: 0 },
     studiedDays: 0,
   };
-  await using screen = await mount({
-    goals: [transformers, music, goal("goal-server", "server")],
-    sessions: [
-      session("transformers-1", "goal-transformers", "2026-12-09T09:00:00.000Z"),
-      session("transformers-2", "goal-transformers", "2026-12-10T09:00:00.000Z"),
-      session("music-1", "goal-music", "2026-12-12T09:00:00.000Z"),
-      session("server-1", "goal-server", "2026-12-13T09:00:00.000Z", {
-        runtime: { status: "failed", lastErrorClass: null },
-      }),
-    ],
-  });
+  const goals = [transformers, music, goal("goal-server", "server")];
+  const sessions = [
+    session("transformers-1", "goal-transformers", "2026-12-09T09:00:00.000Z"),
+    session("transformers-2", "goal-transformers", "2026-12-10T09:00:00.000Z"),
+    session("music-1", "goal-music", "2026-12-12T09:00:00.000Z"),
+    session("server-1", "goal-server", "2026-12-13T09:00:00.000Z", {
+      runtime: { status: "failed", lastErrorClass: null },
+    }),
+  ];
+  await using screen = await mount({ goals, sessions });
 
   const card = screen.getByRole("article", { name: "Rhythm" });
   await expect.element(card).toMatchTextContent("Next up");
@@ -299,7 +314,8 @@ it("puts the next thing on the goal studied last under Continue and Enter", asyn
   expect(screen.container.textContent).not.toContain("37");
   // The folder was touched last, and still Today neither leads with it nor lists it.
   expect(screen.getByText("server").query()).toBeNull();
-  await expect.element(card.getByRole("button", { name: "Continue" })).toHaveFocus();
+  // Launch focuses the input, so Enter on nothing typed is Continue.
+  await expect.element(startInput()).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   expect(state.startLesson).toHaveBeenCalledExactlyOnceWith(
     music,
@@ -311,6 +327,24 @@ it("puts the next thing on the goal studied last under Continue and Enter", asyn
   await expect
     .element(screen.getByRole("link", { name: "Continue Transformers" }))
     .toHaveAttribute("href", "/environment/transformers-2");
+
+  // With Rhythm begun, Continue returns to its session, and Enter still takes the learner there.
+  (state.notebooks["goal-music"] as { lessons: Array<unknown> }).lessons.push({
+    threadId: "music-2",
+    topicId: "m2",
+  });
+  await screen.rerender(
+    home({
+      goals,
+      sessions: [...sessions, session("music-2", "goal-music", "2026-12-12T10:00:00.000Z")],
+    }),
+  );
+  await expect.element(card).toMatchTextContent("Pick up where you left off");
+  await expect.element(startInput()).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/environment/music-2"),
+  );
 });
 
 it("offers Undo where the tutor changed a path, and never on a goal's first path", async () => {

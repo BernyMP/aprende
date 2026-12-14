@@ -45,7 +45,7 @@ import {
   lastUsed,
   weekRhythm,
 } from "./today.logic";
-import { TutorReadiness, useTutorReadiness } from "./TutorReadiness";
+import { TutorReadiness, tutorCanStart, useTutorReadiness } from "./TutorReadiness";
 import { type GoalStart, useStartEnvironmentId, useStartGoal } from "./useNewNotebook";
 import { MapNotice, useMapNotice } from "./MapNotice";
 import { useNotebook } from "./useNotebook";
@@ -86,7 +86,8 @@ export function Home(props: {
   const [words, setWords] = useState("");
   const [starting, setStarting] = useState(false);
   const [heldBack, setHeldBack] = useState(false);
-  const continueRef = useRef<HTMLButtonElement>(null);
+  // A button or, to return to a session, a link: Enter on the empty input clicks either.
+  const continueRef = useRef<HTMLElement>(null);
 
   const sessionsOf = (project: EnvironmentProject) =>
     props.sessionsByGoal.get(goalKey(project)) ?? NO_SESSIONS;
@@ -104,7 +105,7 @@ export function Home(props: {
 
   const start = async (goal: GoalStart) => {
     if (starting) return;
-    if (readiness.kind !== "ready") {
+    if (!tutorCanStart(readiness)) {
       setHeldBack(true);
       return;
     }
@@ -120,13 +121,13 @@ export function Home(props: {
       onValueChange={setWords}
       onStart={(goal) => void start(goal)}
       hero={hero}
-      autoFocus={hero}
+      autoFocus
       acceptsFiles={startEnvironmentId !== null && startEnvironmentId === primaryEnvironmentId}
       {...(hero ? { labelledBy: headingId } : { onEmptyEnter: () => continueRef.current?.click() })}
     />
   );
   const heldBackNote =
-    heldBack && readiness.kind !== "ready" ? (
+    heldBack && !tutorCanStart(readiness) ? (
       <p role="alert" className="text-foreground text-sm">
         {readiness.kind === "checking"
           ? "Still looking for your tutor. Press Enter again in a moment."
@@ -423,7 +424,7 @@ interface TodayGoalsProps extends StartGuard {
   /** Most recently studied first. */
   readonly goals: ReadonlyArray<EnvironmentProject>;
   readonly sessionsOf: (project: EnvironmentProject) => ReadonlyArray<EnvironmentThreadShell>;
-  readonly actionRef: RefObject<HTMLButtonElement | null>;
+  readonly actionRef: RefObject<HTMLElement | null>;
   /** What sits between the Continue card and the other goals. */
   readonly children: ReactNode;
 }
@@ -490,7 +491,7 @@ function ContinueCard(
   props: StartGuard & {
     readonly project: EnvironmentProject;
     readonly state: ReturnType<typeof useGoalState>;
-    readonly actionRef: RefObject<HTMLButtonElement | null>;
+    readonly actionRef: RefObject<HTMLElement | null>;
   },
 ) {
   const { project, state } = props;
@@ -631,17 +632,22 @@ function GoalAction(
     readonly next: GoalNext;
     readonly loaded: boolean;
     readonly hero?: boolean;
-    readonly actionRef?: RefObject<HTMLButtonElement | null>;
+    readonly actionRef?: RefObject<HTMLElement | null>;
   },
 ) {
-  const { project, next, hero = false } = props;
+  const { project, next, hero = false, actionRef } = props;
   const startLesson = useStartLesson();
   const [starting, setStarting] = useState(false);
   const look = {
     size: hero ? "hero" : "sm",
     variant: hero ? "press" : "press-outline",
-    autoFocus: hero,
-    ...(props.actionRef === undefined ? {} : { ref: props.actionRef }),
+    ...(actionRef === undefined
+      ? {}
+      : {
+          ref: (node: HTMLElement | null) => {
+            actionRef.current = node;
+          },
+        }),
     ...(hero ? {} : { "aria-label": `Continue ${goalTitle(project)}` }),
   } as const;
   const enter = hero ? <Kbd aria-hidden>↵</Kbd> : null;
