@@ -49,7 +49,7 @@ const optionLabel = (index: number) => String.fromCharCode(65 + index);
 const revealPending = new Set<string>();
 
 const OPTION_ROW =
-  "flex w-full items-start gap-3 rounded-lg border px-3.5 py-3 text-left text-base leading-relaxed";
+  "@container/option flex w-full flex-wrap items-start gap-x-3 gap-y-1 rounded-lg border px-3.5 py-3 text-left text-base leading-relaxed";
 
 /** The letter on an option, as a keycap. */
 function Keycap(props: { readonly children: ReactNode; readonly className?: string }) {
@@ -468,19 +468,15 @@ function AnsweredQuestion(props: {
                 <span className="min-w-0 flex-1 pt-0.5">
                   <LabelMarkdown text={option} />
                 </span>
-                {chosen ? (
-                  <span
-                    className={cn(
-                      "mt-0.5 shrink-0 font-semibold font-ui text-xs",
-                      missed ? "text-wrong-pick" : "text-muted-foreground",
-                    )}
-                  >
-                    {missed ? "Your guess" : "Your pick"}
-                  </span>
-                ) : null}
-                {correct ? (
-                  <span className="mt-0.5 shrink-0 font-semibold font-ui text-correct text-xs">
-                    Right
+                {chosen || correct ? (
+                  // On a narrow card the words go under the answer, so a long one keeps its width.
+                  <span className="mt-0.5 flex shrink-0 gap-3 font-semibold font-ui text-xs @max-[22rem]/option:basis-full @max-[22rem]/option:ps-9">
+                    {chosen ? (
+                      <span className={missed ? "text-wrong-pick" : "text-muted-foreground"}>
+                        {missed ? "Your guess" : "Your pick"}
+                      </span>
+                    ) : null}
+                    {correct ? <span className="text-correct">Right</span> : null}
                   </span>
                 ) : null}
               </li>

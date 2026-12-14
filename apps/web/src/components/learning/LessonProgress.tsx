@@ -42,7 +42,8 @@ export function LessonProgress(props: {
               ))}
             </span>
           )}
-          <span className="font-medium tabular-nums whitespace-nowrap">
+          {/* A narrow header keeps its room for the title; the step and the path say the place. */}
+          <span className="font-medium tabular-nums whitespace-nowrap max-sm:hidden">
             {pathPlaceLabel(path.place)}
           </span>
         </>
