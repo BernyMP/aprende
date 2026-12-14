@@ -319,7 +319,7 @@ function NotebookBody(props: {
               </EmptyHeader>
             </Empty>
           ) : (
-            <ol className="flex flex-col divide-y divide-border" aria-label="Map">
+            <ol className="flex flex-col divide-y divide-border" aria-label="Your path">
               {topics.map((topic) => (
                 <TopicRow
                   key={topic.id}

@@ -63,7 +63,7 @@ export function SessionWrapUp(props: {
   const nextTitle =
     next?.kind === "start" || next?.kind === "resume" ? (next.topic?.title ?? null) : null;
   const lines: Array<readonly [string, string]> = [["Today", todayLine(facts.today)]];
-  if (topics.length > 0) lines.push(["Map", `${solidTopics} of ${topics.length} topics`]);
+  if (topics.length > 0) lines.push(["Your path", `${solidTopics} of ${topics.length} topics`]);
   if (nextTitle !== null)
     lines.push([
       "Next",
