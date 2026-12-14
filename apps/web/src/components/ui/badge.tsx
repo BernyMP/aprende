@@ -13,6 +13,8 @@ const badgeVariants = cva(
     },
     variants: {
       size: {
+        // A chip's own size: a suggestion or a status the learner can scan in a row.
+        chip: "h-8 gap-1.5 rounded-full px-[calc(--spacing(3.25)-1px)] text-sm sm:h-7.5 sm:text-[0.84375rem]",
         control:
           "h-7 min-w-7 rounded-[var(--control-radius)] px-[calc(--spacing(2)-1px)] text-sm sm:h-6 sm:min-w-6 sm:text-xs",
         default:
@@ -24,6 +26,12 @@ const badgeVariants = cva(
       variant: {
         default: "bg-primary text-primary-foreground [button&,a&]:hover:bg-primary/90",
         accent: "bg-primary/8 text-primary dark:bg-primary/16",
+        // A pill on the surface; as a button or link its outline and ink turn añil on hover.
+        chip: "rounded-full border-border-strong bg-card text-secondary-label [button&,a&]:transition-colors [button&,a&]:hover:border-primary [button&,a&]:hover:text-primary",
+        // The step you are on, or the next one: marigold's soft tint with its readable ink.
+        spark: "bg-spark-soft text-spark-ink",
+        // A miss or an idea to repair. Never the error variant.
+        miss: "bg-wrong-pick-surface text-wrong-pick",
         destructive: "bg-destructive text-white [button&,a&]:hover:bg-destructive/90",
         error: "bg-destructive/8 text-destructive-foreground dark:bg-destructive/16",
         info: "bg-info/8 text-info-foreground dark:bg-info/16",

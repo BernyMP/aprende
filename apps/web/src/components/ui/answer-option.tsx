@@ -1,0 +1,103 @@
+import { cva } from "class-variance-authority";
+import type * as React from "react";
+
+import { cn } from "~/lib/utils";
+
+/**
+ * neutral: not chosen. picked: the learner's choice, before the check. right: the answer
+ * that holds. miss: the learner's guess that did not; bougainvillea, never red.
+ */
+export type AnswerOptionState = "neutral" | "picked" | "right" | "miss";
+
+const answerOptionVariants = cva(
+  "flex min-h-13 w-full items-center gap-3 rounded-lg border-[1.5px] py-2 ps-2.5 pe-3.5 text-left font-medium text-[0.9375rem] text-foreground outline-none transition-[border-color,background-color] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none",
+  {
+    variants: {
+      state: {
+        neutral: "cursor-pointer border-border-strong bg-card hover:border-border-control",
+        picked: "cursor-pointer border-primary bg-accent",
+        right: "border-correct-solid bg-correct-surface",
+        miss: "border-wrong-pick-solid bg-wrong-pick-surface",
+      },
+    },
+  },
+);
+
+const keycapVariants = cva(
+  "flex size-7 shrink-0 items-center justify-center rounded-md border border-b-2 font-mono font-semibold text-[0.8125rem] leading-none transition-[border-color,background-color,color] duration-150 motion-reduce:transition-none",
+  {
+    variants: {
+      state: {
+        neutral: "border-border-strong bg-secondary text-secondary-label",
+        picked: "border-primary bg-primary text-primary-foreground",
+        right: "border-correct-solid bg-correct-solid text-white",
+        miss: "border-wrong-pick-solid bg-wrong-pick-solid text-white",
+      },
+    },
+  },
+);
+
+// Every settled state carries a word as well as a colour.
+const OUTCOME: Record<
+  Exclude<AnswerOptionState, "neutral">,
+  { label: string; className: string }
+> = {
+  picked: { label: "Your pick", className: "text-primary" },
+  right: { label: "Right", className: "text-correct" },
+  miss: { label: "Your guess", className: "text-wrong-pick" },
+};
+
+interface AnswerOptionProps extends Omit<React.ComponentProps<"button">, "type"> {
+  readonly state?: AnswerOptionState;
+  /** The key that picks this option, shown as a keycap: "A", "B", "1". */
+  readonly keycap: string;
+}
+
+/** One answer to a question. Once checked (right or miss) it can no longer be pressed. */
+export function AnswerOption({
+  state = "neutral",
+  keycap,
+  className,
+  children,
+  disabled,
+  ...props
+}: AnswerOptionProps) {
+  const outcome = state === "neutral" ? null : OUTCOME[state];
+  return (
+    <button
+      type="button"
+      data-slot="answer-option"
+      data-state={state}
+      disabled={disabled || state === "right" || state === "miss"}
+      className={cn(answerOptionVariants({ state }), className)}
+      {...props}
+    >
+      <span aria-hidden className={keycapVariants({ state })}>
+        {keycap}
+      </span>
+      <span className="min-w-0 flex-1">{children}</span>
+      {outcome ? (
+        <span
+          className={cn(
+            "ms-auto inline-flex shrink-0 items-center gap-1 font-bold text-[0.71875rem] tracking-[0.06em] uppercase",
+            outcome.className,
+          )}
+        >
+          {state === "right" ? (
+            <svg aria-hidden viewBox="0 0 16 16" className="size-3.5">
+              <path
+                d="M3.5 8.5l3 3 6-7"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2.4}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          ) : null}
+          {outcome.label}
+        </span>
+      ) : null}
+    </button>
+  );
+}
