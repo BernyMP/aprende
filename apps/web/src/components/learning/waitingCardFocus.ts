@@ -106,10 +106,12 @@ export const waitingCardProps = (threadId: string) => ({
     );
     if (submit) event.currentTarget.requestSubmit(submit);
   },
-  // The timeline measures a row before it places it, so the claim waits for the final size.
-  ref: (form: HTMLFormElement | null) =>
-    form === null ? undefined : observeResize(form, () => takeOfferedFocus(threadId)),
+  ref: claimFirstFocusOnLayout(threadId),
 });
+
+/** The step measures a card before it settles, so the first-focus claim waits for its final size. */
+export const claimFirstFocusOnLayout = (threadId: string) => (element: HTMLElement | null) =>
+  element === null ? undefined : observeResize(element, () => takeOfferedFocus(threadId));
 
 const FOREIGN_CONTROL =
   'button, a[href], summary, [role="button"], [role="tab"], [role="menuitem"]';

@@ -18,7 +18,7 @@ import { Textarea } from "../ui/textarea";
 import { Kicker, MissMark, SHEET_CLASS, Tick } from "./Folio";
 import { lessonDrafts } from "./lessonDraft";
 import { LabelMarkdown } from "./QuestionCard";
-import { exerciseOwnsKey } from "./waitingCardFocus";
+import { claimFirstFocusOnLayout, exerciseOwnsKey } from "./waitingCardFocus";
 
 const emptySequence = {
   currentIndex: 0,
@@ -143,7 +143,12 @@ function OpenSequence(props: {
   const twoMissBreak = consecutiveMisses >= 2;
   const [submitting, setSubmitting] = useState(false);
   const beatStartedAt = useRef(0);
-  const rootRef = useRef<HTMLElement>(null);
+  const rootRef = useRef<HTMLElement | null>(null);
+  const threadId = props.threadRef.threadId;
+  const attachRoot = (element: HTMLElement | null) => {
+    rootRef.current = element;
+    return claimFirstFocusOnLayout(threadId)(element);
+  };
 
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- the tutor's duration excludes time in other lessons or hidden views
   useLayoutEffect(() => {
@@ -342,7 +347,8 @@ function OpenSequence(props: {
 
   return (
     <section
-      ref={rootRef}
+      ref={attachRoot}
+      data-waiting-card={props.threadRef.threadId}
       className={cn(SHEET_CLASS, "flex flex-col gap-4 px-5 py-4 text-sm sm:px-6 sm:py-5")}
       aria-label={`Sequence: ${sequence.title}`}
     >

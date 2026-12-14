@@ -522,8 +522,21 @@ it("keeps the submitted work and its verdict together even when the answer prece
   expect(screen.container.querySelectorAll("[data-problem]")).toHaveLength(1);
 });
 
-it("gives sequence shortcuts only to the visible step and restores each thread's own view", async () => {
-  const state = makeThreadState(threadRefA.threadId, { sequences: [openSequence] });
+it("gives sequence shortcuts only to the visible step and keeps its place across views", async () => {
+  const twoBeats: LearningSequenceView = {
+    ...openSequence,
+    beats: [
+      ...openSequence.beats,
+      {
+        kind: "choice",
+        prompt: "Can two parallel vectors span a plane?",
+        options: ["Yes", "No"],
+        correct: 1,
+        explanation: "Parallel vectors stay on one line.",
+      },
+    ],
+  };
+  const state = makeThreadState(threadRefA.threadId, { sequences: [twoBeats] });
   setup([
     [threadRefA, state],
     [threadRefB, makeThreadState(threadRefB.threadId, { problems: [openProblem] })],
@@ -547,6 +560,8 @@ it("gives sequence shortcuts only to the visible step and restores each thread's
   expect(screen.container.textContent).not.toContain("One vector only spans a line.");
   await userEvent.keyboard("2");
   await expect.element(screen.getByText("One vector only spans a line.")).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("Can two parallel vectors span a plane?")).toBeVisible();
   await userEvent.click(history);
   await screen.rerender(
     workspace(threadRefB, [{ ...card, tool: "pose_problem", recordId: openProblem.id }]),
@@ -557,7 +572,8 @@ it("gives sequence shortcuts only to the visible step and restores each thread's
     .element(screen.getByRole("button", { name: "Return to current step" }))
     .toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Current step" }));
-  await expect.element(screen.getByText("One vector only spans a line.")).toBeVisible();
+  await expect.element(screen.getByText("Can two parallel vectors span a plane?")).toBeVisible();
+  await expect.element(screen.getByText(/Beat 2 of 2/)).toBeVisible();
 });
 
 it("VoiceThinkButton hides when unsupported, streams interim caption, and aborts on unmount", async () => {
