@@ -14,8 +14,6 @@ import {
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
 const refB = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-B"));
-const refC = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-C"));
-const refD = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-D"));
 
 beforeEach(() => {
   useClosedViewStore.setState({ entries: [] });
@@ -24,7 +22,6 @@ beforeEach(() => {
     threadPanelVisibilityByThreadKey: {},
     userActionRevisionByThreadKey: {},
     closeRevisionByThreadKey: {},
-    lessonAutoOpenedByThreadKey: {},
   });
 });
 
@@ -103,100 +100,6 @@ describe("rightPanelStore", () => {
     expect(useClosedViewStore.getState().entries).toHaveLength(1);
   });
 
-  it("opens the Lesson panel by itself once per thread, without moving focus", () => {
-    const store = useRightPanelStore.getState();
-    store.autoOpenLesson(refA);
-    const opened = useRightPanelStore.getState();
-    expect(selectActiveRightPanelSurface(opened.byThreadKey, refA)?.id).toBe("lesson");
-    expect(opened.userActionRevisionByThreadKey).toEqual({});
-
-    store.closeSurface(refA, "lesson");
-    store.autoOpenLesson(refA);
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual(
-      selectThreadRightPanelState({}, refA),
-    );
-
-    store.removeThread(refA);
-    expect(useRightPanelStore.getState().lessonAutoOpenedByThreadKey).toEqual({});
-    store.autoOpenLesson(refA);
-    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
-      "lesson",
-    );
-  });
-
-  it("leaves panels the learner arranged as they are when the Lesson panel opens by itself", () => {
-    const store = useRightPanelStore.getState();
-    // An open panel gains the tab behind the one in use.
-    store.openFile(refB, "notes.md");
-    store.autoOpenLesson(refB);
-    const open = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB);
-    expect([open.activeSurfaceId, open.surfaces.map((surface) => surface.id)]).toEqual([
-      "file:notes.md",
-      ["file:notes.md", "lesson"],
-    ]);
-    // An open panel with no tabs shows the Lesson tab.
-    store.toggleVisibility(refA);
-    store.autoOpenLesson(refA);
-    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
-      "lesson",
-    );
-    // A panel the learner hid stays hidden.
-    store.openFile(refC, "notes.md");
-    store.close(refC);
-    store.autoOpenLesson(refC);
-    const hidden = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refC);
-    expect([hidden.isOpen, hidden.surfaces.map((surface) => surface.id)]).toEqual([
-      false,
-      ["file:notes.md"],
-    ]);
-    // A canvas the learner opened keeps the panel in front; opening it again reuses its tab, and
-    // a question's sketch gets a tab of its own.
-    const sketch = {
-      threadId: refD.threadId,
-      questionId: "q-1",
-      label: "Where does the cache go?",
-    };
-    store.openPracticeCanvas(refD, sketch);
-    const canvas = { threadId: refD.threadId, problemId: "prob-1", folder: "practice/cache-1" };
-    store.openPracticeCanvas(refD, canvas);
-    store.openPracticeCanvas(refD, canvas);
-    store.autoOpenLesson(refD);
-    const drawing = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refD);
-    expect([drawing.activeSurfaceId, drawing.surfaces]).toEqual([
-      "practice-canvas:prob-1",
-      [
-        { id: "practice-canvas:q-1", kind: "practice-canvas", ...sketch },
-        { id: "practice-canvas:prob-1", kind: "practice-canvas", ...canvas },
-        { id: "lesson", kind: "lesson" },
-      ],
-    ]);
-  });
-
-  it("loads panels saved before the Lesson panel existed", async () => {
-    const { storage, name, version } = useRightPanelStore.persist.getOptions();
-    await storage!.setItem(name!, {
-      state: {
-        byThreadKey: {
-          "env-1:thread-A": {
-            isOpen: true,
-            activeSurfaceId: "files",
-            surfaces: [{ id: "files", kind: "files" }],
-          },
-        },
-        threadPanelVisibilityByThreadKey: {},
-      },
-      version: version!,
-    });
-    await useRightPanelStore.persist.rehydrate();
-    expect(useRightPanelStore.getState().lessonAutoOpenedByThreadKey).toEqual({});
-    useRightPanelStore.getState().autoOpenLesson(refA);
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.map(
-        (surface) => surface.id,
-      ),
-    ).toEqual(["files", "lesson"]);
-  });
-
   it("keeps a maximized panel per thread", () => {
     const store = useRightPanelStore.getState();
     store.openSideChat(refA, ThreadId.make("side"));
@@ -253,6 +156,7 @@ describe("rightPanelStore", () => {
     { kind: "device", isOpen: true },
     { kind: "pull-request", isOpen: true },
     { kind: "pull-requests", isOpen: true },
+    { kind: "lesson", isOpen: true },
   ])("drops $kind with isOpen=$isOpen and falls back", ({ kind, isOpen }) => {
     expect(
       migratePersistedRightPanelState({

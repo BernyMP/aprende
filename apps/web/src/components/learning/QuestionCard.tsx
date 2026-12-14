@@ -4,10 +4,11 @@ import type {
   LearningQuestionView,
   ScopedThreadRef,
 } from "@aprende/contracts";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { PencilLineIcon } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { projectEnvironment } from "~/state/projects";
@@ -19,6 +20,7 @@ import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { enterDelay, Kicker, MissMark, SHEET_CLASS, Tick } from "./Folio";
+import { lessonDrafts } from "./lessonDraft";
 import { HandedInPicture } from "./HandedInPicture";
 import { SKETCH_WORDING } from "./practiceCanvas.logic";
 import {
@@ -29,7 +31,8 @@ import {
 } from "./practiceCanvasSketch";
 import { answerKeyIndex, OPTION_MARKDOWN_PLUGINS } from "./QuestionCard.logic";
 import { checkSketchDrawn, handInSketch } from "./sketchHandIn";
-import { waitingCardProps } from "./waitingCardFocus";
+import { TaskPrompt, SubmitKeys } from "./TaskPrompt";
+import { exerciseTakesPickKey, waitingCardProps } from "./waitingCardFocus";
 
 const PURPOSE_LABEL: Record<LearningQuestionView["purpose"], string> = {
   goal: "About your goal",
@@ -44,7 +47,8 @@ const optionLabel = (index: number) => String.fromCharCode(65 + index);
 // and not again when the timeline remounts the card.
 const revealPending = new Set<string>();
 
-const OPTION_ROW = "flex w-full items-start gap-3 rounded-2xl border px-3.5 py-3 text-left text-sm";
+const OPTION_ROW =
+  "flex w-full items-start gap-3 rounded-xl border px-3.5 py-3 text-left text-base leading-relaxed";
 
 /** The letter on an option, as a keycap. */
 function Keycap(props: { readonly children: ReactNode; readonly className?: string }) {
@@ -85,17 +89,18 @@ export function QuestionCard(props: {
     <section
       className={cn(
         SHEET_CLASS,
-        "px-5 py-4 outline-none sm:px-6 sm:py-5",
+        "px-5 py-5 outline-none sm:px-7 sm:py-6",
         question.status === "skipped" && "opacity-60",
       )}
       tabIndex={-1}
       aria-label={PURPOSE_LABEL[question.purpose]}
     >
-      <Kicker className="mb-2">
-        {PURPOSE_LABEL[question.purpose]}
-        {question.status === "open" && question.purpose === "predict" ? " · guess first" : ""}
-      </Kicker>
-      <ChatMarkdown text={question.prompt} cwd={props.markdownCwd} />
+      <TaskPrompt
+        label={PURPOSE_LABEL[question.purpose]}
+        active={question.status === "open"}
+        prompt={question.prompt}
+        cwd={props.markdownCwd}
+      />
       {question.status === "open" ? (
         <OpenQuestion
           question={question}
@@ -127,6 +132,9 @@ const sketchCanvasOpen = (questionId: string) =>
     ),
   );
 
+const emptyAnswer = { selected: [] as readonly number[], text: "" };
+const answers = lessonDrafts(emptyAnswer);
+
 function OpenQuestion(props: {
   readonly question: LearningQuestionView;
   readonly threadRef: ScopedThreadRef;
@@ -134,8 +142,7 @@ function OpenQuestion(props: {
 }) {
   const { question } = props;
   const { environmentId } = props.threadRef;
-  const [selected, setSelected] = useState<ReadonlyArray<number>>([]);
-  const [text, setText] = useState("");
+  const [{ selected, text }, setDraft] = useAtom(answers(props.threadRef, question.id));
   const [pending, setPending] = useState(false);
   const [sendingSketch, setSendingSketch] = useState(false);
   const [sketchError, setSketchError] = useState<string | null>(null);
@@ -169,13 +176,14 @@ function OpenQuestion(props: {
   }, [environmentId, sketchCwd, question.id]);
 
   const toggle = (index: number) =>
-    setSelected((current) =>
-      question.allowMultiple
-        ? current.includes(index)
-          ? current.filter((entry) => entry !== index)
-          : [...current, index]
+    setDraft((current) => ({
+      ...current,
+      selected: question.allowMultiple
+        ? current.selected.includes(index)
+          ? current.selected.filter((entry) => entry !== index)
+          : [...current.selected, index]
         : [index],
-    );
+    }));
 
   const submitSketch = async (file: NonNullable<typeof sketch>) => {
     setSketchError(null);
@@ -202,7 +210,10 @@ function OpenQuestion(props: {
       },
     });
     setSendingSketch(false);
-    if (problem === null) return true;
+    if (problem === null) {
+      setDraft(emptyAnswer);
+      return true;
+    }
     setPending(false);
     setSketchError(problem);
     return false;
@@ -233,11 +244,35 @@ function OpenQuestion(props: {
       },
     });
     if (result._tag === "Failure") setPending(false);
+    else setDraft(emptyAnswer);
     return result._tag !== "Failure";
   };
 
   const ready =
     question.format === "choice" ? selected.length > 0 : text.trim().length > 0 || drawn === true;
+
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const cardProps = waitingCardProps(props.threadRef.threadId);
+  const optionCount = question.format === "choice" ? question.options.length : 0;
+  const pickOption = useStableCallback((index: number) => {
+    toggle(index);
+    formRef.current?.querySelectorAll<HTMLElement>("[data-option]")[index]?.focus();
+  });
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- subscribes to window keydown so a pick key pressed outside the options, such as from the empty composer, still picks
+  useEffect(() => {
+    if (optionCount === 0 || pending) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      const form = formRef.current;
+      if (event.target instanceof Node && form?.contains(event.target)) return;
+      if (!exerciseTakesPickKey(event, form)) return;
+      const index = answerKeyIndex(event.key, optionCount);
+      if (index === null) return;
+      event.preventDefault();
+      pickOption(index);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [optionCount, pending, pickOption]);
 
   // A–D or 1–4 picks an option and Enter answers, while focus is on the options.
   const onOptionKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -265,7 +300,11 @@ function OpenQuestion(props: {
   return (
     <form
       className="mt-4 flex flex-col gap-3"
-      {...waitingCardProps(props.threadRef.threadId)}
+      {...cardProps}
+      ref={(form: HTMLFormElement | null) => {
+        formRef.current = form;
+        return cardProps.ref(form);
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         void submit(false);
@@ -291,14 +330,16 @@ function OpenQuestion(props: {
                 onClick={() => toggle(index)}
                 className={cn(
                   OPTION_ROW,
-                  "shadow-lip outline-none transition-[translate,box-shadow,background-color,border-color] duration-100 ease-folio focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset active:translate-y-0.5 active:shadow-lip-pressed motion-reduce:active:translate-y-0",
-                  checked ? "border-foreground bg-accent" : "bg-card hover:bg-accent",
+                  "outline-none transition-[translate,background-color,border-color] duration-100 ease-folio focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:translate-y-px motion-reduce:active:translate-y-0",
+                  checked
+                    ? "border-info/65 bg-info/10"
+                    : "border-border/85 bg-background/50 hover:border-foreground/25 hover:bg-accent/55",
                 )}
               >
                 <Keycap
                   className={
                     checked
-                      ? "border-primary bg-primary text-primary-foreground"
+                      ? "border-logo bg-logo text-logo-foreground"
                       : "bg-background text-muted-foreground"
                   }
                 >
@@ -321,13 +362,19 @@ function OpenQuestion(props: {
       ) : (
         <Textarea
           aria-label="Your answer"
+          size="lg"
           placeholder="Answer in your own words"
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => setDraft({ selected, text: event.target.value })}
         />
       )}
       <div className="flex flex-wrap items-center gap-2 pt-1">
-        <Button variant="press" type="submit" disabled={!ready || pending}>
+        <Button
+          variant="press"
+          type="submit"
+          aria-keyshortcuts="Control+Enter Meta+Enter"
+          disabled={!ready || pending}
+        >
           {sendingSketch ? "Sending your sketch…" : "Answer"}
         </Button>
         {sketches ? (
@@ -356,6 +403,7 @@ function OpenQuestion(props: {
             I don't know
           </Button>
         ) : null}
+        {question.format === "recall" ? <SubmitKeys /> : null}
         {drawn === true ? (
           <span className="text-muted-foreground text-xs">Your sketch goes with your answer.</span>
         ) : null}

@@ -3,7 +3,10 @@ import "~/index.css";
 import {
   EnvironmentId,
   ThreadId,
-  type LearningFieldGuide,
+  MessageId,
+  RunId,
+  learningAnswerMessageHeader,
+  learningSolutionMessageHeader,
   type LearningPlan,
   type LearningProblemView,
   type LearningQuestionView,
@@ -18,9 +21,18 @@ import { act, render, stubGlobal } from "../../../test/render";
 
 const mockState = vi.hoisted(() => ({
   threads: new Map<string, LearningThreadState | null>(),
+  error: null as string | null,
 }));
 
 vi.mock(import("./useLearningThread"), () => ({
+  useWaitingCard: () => null,
+  useWrapUpShown: () => false,
+  useLearningThreadQuery: (threadRef: ScopedThreadRef | null | undefined) => {
+    const data = threadRef
+      ? (mockState.threads.get(`${threadRef.environmentId}:${threadRef.threadId}`) ?? null)
+      : null;
+    return { data, error: mockState.error, isPending: !data && !mockState.error, refresh: vi.fn() };
+  },
   useLearningThread: (threadRef: ScopedThreadRef | null | undefined) =>
     threadRef
       ? (mockState.threads.get(`${threadRef.environmentId}:${threadRef.threadId}`) ?? null)
@@ -31,7 +43,11 @@ vi.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: (() => async () => ({ _tag: "Success" })) as never,
 }));
 
-import { LessonStudioStage } from "./LessonStudioStage";
+import { scopedThreadKey } from "@aprende/client-runtime/environment";
+import { createRef, type ComponentProps } from "react";
+import type { TimelineEntry } from "../../session-logic";
+import { ThreadTimeline } from "../chat/ThreadTimeline";
+import { waitingCard } from "./lesson.logic";
 import type {
   SpeechRecognitionErrorEventLike,
   SpeechRecognitionLike,
@@ -48,6 +64,7 @@ function setup(
   entries: ReadonlyArray<readonly [ScopedThreadRef, LearningThreadState | null]> = [],
 ) {
   mockState.threads.clear();
+  mockState.error = null;
   for (const [ref, state] of entries) {
     mockState.threads.set(`${ref.environmentId}:${ref.threadId}`, state);
   }
@@ -146,26 +163,6 @@ const openSequence: LearningSequenceView = {
   completedAt: null,
 };
 
-const fieldGuide: LearningFieldGuide = {
-  id: "guide-1",
-  threadId: threadRefA.threadId,
-  projectId: null,
-  topicId: null,
-  title: "Span and linear combinations",
-  summary: "Every linear combination scales and adds basis directions.",
-  invariants: ["Scaling a single nonzero vector stays on its line."],
-  traps: [
-    {
-      mistake: "Assuming two vectors always span a plane.",
-      fix: "Check whether one vector is a scalar multiple of the other.",
-    },
-  ],
-  labAttachmentId: null,
-  labTitle: null,
-  labHeight: null,
-  updatedAt: at,
-};
-
 function makeThreadState(
   threadId: ThreadId,
   patch: Partial<LearningThreadState> = {},
@@ -185,136 +182,398 @@ function makeThreadState(
   };
 }
 
-it("renders nothing when the thread has no stageable learning state", async () => {
-  setup([
-    [threadRefA, makeThreadState(threadRefA.threadId)],
-    [threadRefB, null],
-  ]);
-  await using screen = await render(
-    <LessonStudioStage threadRef={threadRefA} markdownCwd={undefined} />,
-  );
-  expect(screen.container.querySelector("[data-lesson-studio-stage]")).toBeNull();
+const runId = RunId.make("lesson");
+const card: TimelineEntry = {
+  kind: "learning",
+  id: "tool",
+  runId,
+  createdAt: at,
+  latest: true,
+  tool: "ask_question",
+  recordId: openQuestion.id,
+};
 
-  await screen.rerender(<LessonStudioStage threadRef={threadRefB} markdownCwd={undefined} />);
-  expect(screen.container.querySelector("[data-lesson-studio-stage]")).toBeNull();
+function message(
+  text: string,
+  run = runId,
+  role: "assistant" | "user" = "assistant",
+): TimelineEntry {
+  return {
+    kind: "message",
+    id: text,
+    createdAt: at,
+    message: {
+      id: MessageId.make(text),
+      role,
+      text,
+      createdAt: at,
+      updatedAt: at,
+      streaming: false,
+      runId: run,
+    },
+  };
+}
+
+function workspace(
+  threadRef: ScopedThreadRef,
+  entries: ReadonlyArray<TimelineEntry>,
+  patch: Partial<ComponentProps<typeof ThreadTimeline>> = {},
+) {
+  const key = scopedThreadKey(threadRef);
+  return (
+    <div className="flex h-96 max-w-[40rem] flex-col">
+      <ThreadTimeline
+        lessonThreadRef={threadRef}
+        threadDetailRef={null}
+        entriesInput={{ optimisticMessages: [] }}
+        draftEntries={entries}
+        activeThreadKey={key}
+        syncing={false}
+        detailLoading={false}
+        isWorking={false}
+        listRef={createRef()}
+        latestRun={null}
+        turnDiffSummaries={[]}
+        runs={[]}
+        routeThreadKey={key}
+        onOpenThread={vi.fn()}
+        supportsConversationRollback={false}
+        onRevertToTurnCount={vi.fn()}
+        isRevertingCheckpoint={false}
+        onImageExpand={vi.fn()}
+        activeThreadEnvironmentId={environmentId}
+        markdownCwd={undefined}
+        resolvedTheme="light"
+        timestampFormat="locale"
+        workspaceRoot={undefined}
+        anchorMessageId={null}
+        onAnchorReady={vi.fn()}
+        onAnchorSizeChanged={vi.fn()}
+        contentInsetEndAdjustment={100}
+        emptyPlaceholderInset={0}
+        liveFollowEnabled
+        onIsAtEndChange={vi.fn()}
+        {...patch}
+      />
+    </div>
+  );
+}
+
+it("waits for the producing run, then starts the framed question at the top with one answer form", async () => {
+  const tall = {
+    ...openQuestion,
+    prompt: "Start here.\n\n" + "Read this paragraph.\n\n".repeat(30),
+  };
+  setup();
+  const entries = [
+    message("Earlier lesson", RunId.make("old")),
+    message("Before the tool"),
+    card,
+    message("After the tool"),
+  ];
+  await using screen = await render(workspace(threadRefA, entries));
+  expect(screen.container.textContent).not.toContain("After the tool");
+  await screen.getByRole("button", { name: "View history" }).click();
+  await expect.element(screen.getByText("After the tool")).toBeVisible();
+  mockState.error = "Could not load practice";
+  await screen.rerender(workspace(threadRefA, entries));
+  await expect.element(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect.element(screen.getByText("After the tool")).toBeVisible();
+  setup([[threadRefA, makeThreadState(threadRefA.threadId, { questions: [tall] })]]);
+  await screen.rerender(workspace(threadRefA, entries, { runningRunId: runId, isWorking: true }));
+  expect(screen.container.querySelector("[data-waiting-card]")).toBeNull();
+  await screen.rerender(workspace(threadRefA, entries));
+  await expect
+    .element(screen.getByRole("button", { name: "Current step" }))
+    .toHaveAttribute("aria-pressed", "true");
+  const step = screen.container.querySelector<HTMLElement>('[data-lesson-studio-panel="active"]')!;
+  expect(step.textContent).toMatch(/Before the tool.*After the tool.*Start here/s);
+  expect(step.textContent).not.toContain("Earlier lesson");
+  expect(step.scrollHeight).toBeGreaterThan(step.clientHeight);
+  expect(step.scrollTop).toBe(0);
+  expect(screen.container.querySelectorAll("[data-waiting-card]")).toHaveLength(1);
+  await screen.getByRole("button", { name: "Jump to your work" }).click();
+  expect(step.scrollTop).toBeGreaterThan(0);
+  await screen.getByRole("button", { name: "Current step" }).click();
+  expect(step.scrollTop).toBe(0);
+  await userEvent.click(screen.getByRole("radio").first());
+  await userEvent.click(screen.getByRole("button", { name: "History" }));
+  const back = screen.getByRole("button", { name: "Return to current step" });
+  await expect.element(back).toBeVisible();
+  expect(screen.container.querySelectorAll("[data-waiting-card]")).toHaveLength(1);
+  await userEvent.click(back);
+  await expect.element(screen.getByRole("radio").first()).toHaveAttribute("aria-checked", "true");
+  const next = { ...tall, id: "next" };
+  setup([[threadRefA, makeThreadState(threadRefA.threadId, { questions: [next] })]]);
+  await screen.rerender(workspace(threadRefA, [{ ...card, recordId: next.id }]));
+  expect(
+    screen.container.querySelector<HTMLElement>('[data-lesson-studio-panel="active"]')?.scrollTop,
+  ).toBe(0);
+  await expect.element(screen.getByRole("radio").first()).toHaveAttribute("aria-checked", "false");
 });
 
-it("defaults to feed mode and pins active card, path with progress, and field guide on click", async () => {
+it("keeps an answer draft through history, help and interruptions until the answer is recorded", async () => {
+  const recall = {
+    ...openQuestion,
+    purpose: "check" as const,
+    format: "recall" as const,
+    options: [],
+  };
+  const state = makeThreadState(threadRefA.threadId, {
+    questions: [answeredCheck, recall],
+    plan: samplePlan,
+    currentNodeId: "n2",
+  });
   setup([
-    [
-      threadRefA,
-      makeThreadState(threadRefA.threadId, {
-        questions: [answeredCheck, openQuestion],
-        plan: samplePlan,
-        currentNodeId: "n2",
-        fieldGuide,
-      }),
-    ],
-  ]);
-  await using screen = await render(
-    <LessonStudioStage threadRef={threadRefA} markdownCwd={undefined} />,
-  );
-
-  const focusButton = screen.getByRole("button", { name: "Focus stage" });
-  const feedButton = screen.getByRole("button", { name: "Feed" });
-  const pathButton = screen.getByRole("button", { name: "Path · 1/2" });
-  const guideButton = screen.getByRole("button", { name: "Field guide" });
-
-  await expect.element(feedButton).toHaveAttribute("aria-pressed", "true");
-  await expect.element(focusButton).toHaveAttribute("aria-pressed", "false");
-  await expect.element(pathButton).toBeVisible();
-  await expect.element(guideButton).toBeVisible();
-  expect(screen.container.querySelector("[data-lesson-studio-panel]")).toBeNull();
-
-  await userEvent.click(focusButton);
-  await expect.element(focusButton).toHaveAttribute("aria-pressed", "true");
-  await expect.element(screen.getByText(openQuestion.prompt)).toBeVisible();
-
-  await userEvent.click(pathButton);
-  await expect.element(pathButton).toHaveAttribute("aria-pressed", "true");
-  await expect.element(screen.getByText("Vectors")).toBeVisible();
-  await expect.element(screen.getByText("Your starting point")).toBeVisible();
-
-  await userEvent.click(guideButton);
-  await expect.element(guideButton).toHaveAttribute("aria-pressed", "true");
-  await expect.element(screen.getByText(fieldGuide.title)).toBeVisible();
-  await expect.element(screen.getByText(fieldGuide.invariants[0]!)).toBeVisible();
-
-  await userEvent.click(screen.getByRole("button", { name: "Back to feed" }));
-  await expect.element(feedButton).toHaveAttribute("aria-pressed", "true");
-  expect(screen.container.querySelector("[data-lesson-studio-panel]")).toBeNull();
-});
-
-it("supports custom sequence and field guide slots and persists selection per thread", async () => {
-  setup([
-    [
-      threadRefA,
-      makeThreadState(threadRefA.threadId, {
-        sequences: [openSequence],
-        fieldGuide,
-      }),
-    ],
+    [threadRefA, state],
     [
       threadRefB,
       makeThreadState(threadRefB.threadId, {
-        problems: [openProblem],
+        questions: [
+          {
+            ...answeredCheck,
+            threadId: threadRefB.threadId,
+            planNodeId: recall.planNodeId,
+            format: "recall",
+            options: [],
+          },
+          { ...recall, threadId: threadRefB.threadId },
+        ],
       }),
     ],
   ]);
-
-  const renderSequence = (sequence: LearningSequenceView) => (
-    <div data-testid="custom-sequence">Custom sequence: {sequence.title}</div>
-  );
-  const renderFieldGuide = (guide: LearningFieldGuide) => (
-    <div data-testid="custom-guide">Custom guide: {guide.title}</div>
-  );
-
-  await using screen = await render(
-    <LessonStudioStage
-      threadRef={threadRefA}
-      markdownCwd={undefined}
-      renderSequence={renderSequence}
-      renderFieldGuide={renderFieldGuide}
-    />,
-  );
-
-  await userEvent.click(screen.getByRole("button", { name: "Active card" }));
+  const entries = [message("One combination can reach it."), card];
+  await using screen = await render(workspace(threadRefA, entries));
+  const explanation = screen.getByText("One combination can reach it.");
+  await expect.element(explanation).toBeVisible();
+  const answer = screen.getByRole("textbox", { name: "Your answer" });
+  await userEvent.type(answer, "My draft");
+  await screen.rerender(workspace(threadRefB, entries));
+  await expect.element(answer).toHaveValue("");
+  await expect.element(explanation).not.toBeInTheDocument();
+  await userEvent.type(answer, "Another draft");
+  await screen.getByRole("button", { name: "Show feedback" }).click();
+  await expect.element(explanation).toBeVisible();
+  await expect.element(answer).toHaveValue("Another draft");
+  await screen.rerender(workspace(threadRefA, entries));
+  await expect.element(answer).toHaveValue("My draft");
+  await userEvent.click(screen.getByRole("button", { name: "History" }));
   await expect
-    .element(screen.getByTestId("custom-sequence"))
-    .toHaveTextContent(`Custom sequence: ${openSequence.title}`);
-
-  await userEvent.click(screen.getByRole("button", { name: "Field guide" }));
-  await expect
-    .element(screen.getByTestId("custom-guide"))
-    .toHaveTextContent(`Custom guide: ${fieldGuide.title}`);
-
-  // Switching to thread B starts in feed mode and shows thread B's open problem when focused.
+    .element(screen.getByRole("button", { name: "Return to current step" }))
+    .toBeVisible();
+  const current = screen.getByRole("button", { name: "Current step" });
+  await userEvent.click(current);
+  await expect.element(answer).toHaveValue("My draft");
+  const field = answer.element();
+  await screen.getByRole("button", { name: "Hide explanation" }).click();
+  await expect.element(explanation).not.toBeInTheDocument();
+  expect(answer.element()).toBe(field);
+  await expect.element(answer).toHaveValue("My draft");
+  const helpRun = RunId.make("help");
+  const help = [
+    ...entries,
+    message("Can you clarify?", helpRun, "user"),
+    message("Think of a line.", helpRun),
+  ];
   await screen.rerender(
-    <LessonStudioStage
-      threadRef={threadRefB}
-      markdownCwd={undefined}
-      renderSequence={renderSequence}
-      renderFieldGuide={renderFieldGuide}
-    />,
+    workspace(threadRefA, help, {
+      isWorking: true,
+      runningRunId: helpRun,
+      footer: <span>One queued</span>,
+    }),
   );
-  await expect
-    .element(screen.getByRole("button", { name: "Feed" }))
-    .toHaveAttribute("aria-pressed", "true");
-  await userEvent.click(screen.getByRole("button", { name: "Focus stage" }));
+  await expect.element(current).toHaveAttribute("aria-pressed", "true");
+  await expect.element(answer).toHaveValue("My draft");
+  await expect.element(screen.getByText("One queued")).toBeVisible();
+  await expect.element(screen.getByText("Think of a line.")).toBeVisible();
+  await screen.rerender(workspace(threadRefA, help));
+  await userEvent.click(current);
+  await expect.element(screen.getByText("Think of a line.")).toBeVisible();
+  await expect.element(answer).toHaveValue("My draft");
+  const answerField = answer.element();
+  const cited = {
+    key: "citation-1",
+    citation: {
+      ...threadRefA,
+      version: 1,
+      messageId: MessageId.make("Think of a line."),
+      text: "line",
+      start: 11,
+      end: 15,
+      prefix: "Think of a ",
+      suffix: ".",
+    },
+  } as const;
+  await screen.rerender(workspace(threadRefA, help, { citationRequest: cited }));
+  await expect.element(answerField).not.toBeVisible();
+  const followup = [...help, message("A second question", RunId.make("clarify"), "user")];
+  await screen.rerender(workspace(threadRefA, followup, { citationRequest: cited }));
+  await expect.element(answerField).toBeVisible();
+  await screen.rerender(
+    workspace(threadRefA, help, { citationRequest: { ...cited, key: "citation-2" } }),
+  );
+  await expect.element(answerField).not.toBeVisible();
+  await userEvent.click(current);
+  await expect.element(answer).toHaveValue("My draft");
+  for (const patch of [
+    { awaitingUser: "input" },
+    { awaitingUser: "approval" },
+    { findOpen: true },
+  ] as const) {
+    await screen.rerender(workspace(threadRefA, help, patch));
+    await expect.element(answerField).not.toBeVisible();
+    await screen.rerender(workspace(threadRefA, help));
+    await userEvent.click(current);
+    await expect.element(answer).toHaveValue("My draft");
+  }
+  const recent = help.slice(1);
+  await screen.rerender(
+    workspace(threadRefA, recent, {
+      isWorking: true,
+      runningRunId: helpRun,
+      historyControls: {
+        hasMoreHistory: true,
+        loading: false,
+        onLoadEarlier: vi.fn(),
+        error: null,
+      },
+    }),
+  );
+  await screen.rerender(workspace(threadRefA, help));
+  await expect.element(answer).toHaveValue("My draft");
+  const graded = [
+    ...help,
+    message(learningAnswerMessageHeader(recall.id), RunId.make("grade"), "user"),
+    message("Feedback", RunId.make("grade")),
+  ];
+  await screen.rerender(
+    workspace(threadRefA, graded, { isWorking: true, runningRunId: RunId.make("grade") }),
+  );
+  expect(answerField.checkVisibility()).toBe(false);
+  expect(screen.container.textContent).not.toContain(learningAnswerMessageHeader(recall.id));
+  setup([[threadRefA, { ...state, questions: [{ ...answeredCheck, id: recall.id }] }]]);
+  await screen.rerender(workspace(threadRefA, graded));
+  await expect.element(screen.getByText("Feedback")).toBeVisible();
+  await expect.element(screen.getByText(answeredCheck.prompt)).toBeVisible();
+  await expect.element(current).toHaveAttribute("aria-pressed", "true");
+  await expect.element(answerField).not.toBeInTheDocument();
+  await screen.rerender(
+    workspace(threadRefA, [...graded, message("Let's move on", RunId.make("later"), "user")]),
+  );
+  await expect.element(current).not.toBeInTheDocument();
+  setup([[threadRefB, makeThreadState(threadRefB.threadId)]]);
+  await screen.rerender(workspace(threadRefB, [message("No lesson yet")]));
+  await expect.element(screen.getByText("No lesson yet")).toBeVisible();
+  expect(screen.container.querySelector("[data-lesson-studio-stage]")).toBeNull();
+});
+
+it("keeps the submitted work and its verdict together even when the answer precedes its tutor turn", async () => {
+  const step = { ...card, tool: "pose_problem", recordId: openProblem.id } as const;
+  const entries = [
+    message("A separate turn", RunId.make("old")),
+    message("Look at the ratio."),
+    step,
+  ];
+  const setProblem = (problem: LearningProblemView) =>
+    setup([[threadRefB, makeThreadState(threadRefB.threadId, { problems: [problem] })]]);
+  const newCase = { ...openProblem, targets: [] };
+  setProblem(newCase);
+  await using screen = await render(workspace(threadRefB, entries));
+  const region = screen.getByRole("region", { name: "Current step" });
+  const cardNode = screen.container.querySelector("[data-problem]");
+  await expect.element(region.getByText("Look at the ratio.")).toBeVisible();
+  expect(screen.container.querySelector("[data-problem]")).toBe(cardNode);
+  const submitted = {
+    ...newCase,
+    status: "submitted",
+    attempt: { text: "Two copies", gaveUp: false, submittedAt: at },
+  } as const;
+  setProblem(submitted);
+  await screen.rerender(workspace(threadRefB, entries));
+  await expect.element(region.getByText("Two copies")).toBeVisible();
+  const grade = RunId.make("grade");
+  const grading = [
+    ...entries,
+    message(learningSolutionMessageHeader(openProblem.id), grade, "user"),
+  ];
+  await screen.rerender(workspace(threadRefB, grading, { isWorking: true, runningRunId: grade }));
+  expect(screen.container.querySelector("[data-problem]")).toBe(cardNode);
+  setProblem({
+    ...submitted,
+    status: "concluded",
+    conclusion: {
+      outcome: "solved",
+      verdict: "The factor is right.",
+      retest: false,
+      concludedAt: at,
+    },
+  });
+  await screen.rerender(
+    workspace(threadRefB, [...grading, message("Try another vector.", grade)], {
+      onSendAppMessage: vi.fn(),
+    }),
+  );
+  await expect.element(region.getByText("The factor is right.")).toBeVisible();
+  await expect.element(region.getByText("Try another vector.")).toBeVisible();
+  await expect.element(region.getByRole("button", { name: "Next problem" })).toBeVisible();
+  expect(screen.container.textContent).not.toContain(learningSolutionMessageHeader(openProblem.id));
+  await screen.getByRole("button", { name: "History" }).click();
+  await expect.element(screen.getByText("The factor is right.")).toBeVisible();
+  expect(screen.container.querySelectorAll("[data-problem]")).toHaveLength(1);
+});
+
+it("gives sequence shortcuts only to the visible step and keeps its place across views", async () => {
+  const twoBeats: LearningSequenceView = {
+    ...openSequence,
+    beats: [
+      ...openSequence.beats,
+      {
+        kind: "choice",
+        prompt: "Can two parallel vectors span a plane?",
+        options: ["Yes", "No"],
+        correct: 1,
+        explanation: "Parallel vectors stay on one line.",
+      },
+    ],
+  };
+  const state = makeThreadState(threadRefA.threadId, { sequences: [twoBeats] });
+  setup([
+    [threadRefA, state],
+    [threadRefB, makeThreadState(threadRefB.threadId, { problems: [openProblem] })],
+  ]);
+  expect(waitingCard(state)).toBe("question");
+  const sequence = [{ ...card, tool: "run_sequence", recordId: openSequence.id }] as const;
+  await using screen = await render(workspace(threadRefA, sequence));
+  const history = screen.getByRole("button", { name: "History" });
+  await userEvent.click(history);
+  await userEvent.keyboard("1");
+  await userEvent.click(screen.getByRole("button", { name: "Current step" }));
+  expect(screen.container.querySelectorAll("[aria-label^='Practice:']")).toHaveLength(1);
+  // A dialog over the step keeps its keys.
+  const dialog = document.createElement("div");
+  dialog.setAttribute("role", "dialog");
+  dialog.tabIndex = -1;
+  document.body.append(dialog);
+  dialog.focus();
+  await userEvent.keyboard("1");
+  dialog.remove();
+  expect(screen.container.textContent).not.toContain("One vector only spans a line.");
+  await userEvent.keyboard("2");
+  await expect.element(screen.getByText("One vector only spans a line.")).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("Can two parallel vectors span a plane?")).toBeVisible();
+  await userEvent.click(history);
+  await screen.rerender(
+    workspace(threadRefB, [{ ...card, tool: "pose_problem", recordId: openProblem.id }]),
+  );
   await expect.element(screen.getByText(openProblem.statement)).toBeVisible();
-
-  // Returning to thread A restores its pinned field guide.
-  await screen.rerender(
-    <LessonStudioStage
-      threadRef={threadRefA}
-      markdownCwd={undefined}
-      renderSequence={renderSequence}
-      renderFieldGuide={renderFieldGuide}
-    />,
-  );
+  await screen.rerender(workspace(threadRefA, sequence));
   await expect
-    .element(screen.getByTestId("custom-guide"))
-    .toHaveTextContent(`Custom guide: ${fieldGuide.title}`);
+    .element(screen.getByRole("button", { name: "Return to current step" }))
+    .toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Current step" }));
+  await expect.element(screen.getByText("Can two parallel vectors span a plane?")).toBeVisible();
+  await expect.element(screen.getByText(/Question 2 of 2/)).toBeVisible();
 });
 
 it("VoiceThinkButton hides when unsupported, streams interim caption, and aborts on unmount", async () => {

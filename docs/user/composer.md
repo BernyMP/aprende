@@ -153,7 +153,7 @@ into a normal draft.
 
 ## Edit an earlier prompt
 
-On web and desktop, choose **Edit from here** beneath a sent message to rewind
+With developer mode on, choose **Edit from here** beneath a sent message to rewind
 the conversation to before that message, then confirm with **Rewind**. The selected prompt and
 its attachments return to the composer for editing and resending. Any unsent draft stays above the
 restored prompt.
@@ -165,8 +165,9 @@ rewind.
 
 ## Prompt stash
 
-On web and desktop, press `Cmd+S` on macOS or `Ctrl+S` on Windows and Linux to save
-the current prompt and its attachments for later. Wait for uploads to finish first.
+With developer mode on, press `Cmd+S` on macOS or `Ctrl+S` on Windows and Linux to save
+the current prompt and its attachments for later. Prompts stashed earlier stay in the stash menu
+either way. Wait for uploads to finish first.
 With an empty composer, the same shortcut restores a single stash or opens the
 stash menu when there are several.
 

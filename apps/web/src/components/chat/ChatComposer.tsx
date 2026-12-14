@@ -75,7 +75,7 @@ import {
   extendReplacementRangeForTrailingSpace,
   replaceTextRange,
 } from "../../composer-logic";
-import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
+import { ASK_COMPOSER_PLACEHOLDER, DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
 import { useWaitingCard } from "../learning/useLearningThread";
 import { joinVoiceTranscript } from "../learning/useVoiceInput";
 import { VoiceThinkButton } from "../learning/VoiceThinkButton";
@@ -1153,9 +1153,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const waitingCard = useWaitingCard(
     typeof composerDraftTarget === "string" ? null : composerDraftTarget,
   );
+  // The card shows once the turn that posed it settles; help is offered only for a visible card.
   const cardWaits =
-    waitingCard != null && !isComposerApprovalState && activePendingProgress === null;
-  const waitingCardPlaceholder = cardWaits ? `Stuck? Ask about this ${waitingCard}…` : null;
+    waitingCard != null &&
+    phase !== "running" &&
+    !isComposerApprovalState &&
+    activePendingProgress === null;
+  const waitingCardPlaceholder = cardWaits ? ASK_COMPOSER_PLACEHOLDER : null;
   // The card is where the learner answers; the composer stays usable for a side question.
   const stepsBackForCard = cardWaits && !composerSendState.hasSendableContent;
   const showComposerTopDrawer =
@@ -2188,6 +2192,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     deleteStashEntryStable,
     toggleStashMenuStable,
   } = useComposerStash({
+    canStash: settings.developerMode,
     environmentId,
     composerDraftTarget,
     promptRef,
@@ -3131,12 +3136,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             </ComposerBanner.Attachment>
           ) : null}
         </ComposerBanner.Column>
-        <ComposerStashBadge
-          count={stashQueue.length}
-          menuOpen={isStashMenuOpen}
-          pulseKey={stashPulseKey}
-          onToggleMenu={toggleStashMenuStable}
-        />
+        {settings.developerMode || stashQueue.length > 0 ? (
+          <ComposerStashBadge
+            count={stashQueue.length}
+            menuOpen={isStashMenuOpen}
+            pulseKey={stashPulseKey}
+            onToggleMenu={toggleStashMenuStable}
+          />
+        ) : null}
       </ComposerBanner.Dock>
       <div className="relative">
         <ComposerSurface.Main
@@ -3147,6 +3154,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           <div
             ref={composerSurfaceRef}
             data-chat-composer-surface="true"
+            data-lesson-help={
+              cardWaits && !isComposerCollapsedMobile && !showComposerTopDrawer ? "" : undefined
+            }
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
             className={cn(
               "rounded-2xl transition-[background-color,opacity] duration-200",
@@ -3174,7 +3184,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   {prompt.trim() ||
                     (showProviderUnavailable
                       ? "Enable a provider in Settings"
-                      : (waitingCardPlaceholder ?? "Ask the tutor anything..."))}
+                      : ASK_COMPOSER_PLACEHOLDER)}
                 </button>
                 {collapsedComposerImagePreviews}
                 <button
@@ -3335,7 +3345,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                               ? "Choose a notebook above to start a lesson"
                               : showProviderUnavailable
                                 ? "Enable a provider in Settings to send a message"
-                                : (waitingCardPlaceholder ?? DEFAULT_COMPOSER_PLACEHOLDER)
+                                : (waitingCardPlaceholder ??
+                                  (routeKind === "server"
+                                    ? ASK_COMPOSER_PLACEHOLDER
+                                    : DEFAULT_COMPOSER_PLACEHOLDER))
                     }
                     disabled={
                       projectSelectionRequired ||
@@ -3476,7 +3489,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             )}
             {showInlineRestingControls ? (
-              <div className="h-8">
+              <div
+                className={cn(
+                  "h-8",
+                  cardWaits && "has-[[data-chat-composer-resting-controls]:empty]:h-0",
+                )}
+              >
                 <div
                   ref={setInlineRestingControlsHost}
                   className="absolute bottom-2 inset-x-4 min-w-0"

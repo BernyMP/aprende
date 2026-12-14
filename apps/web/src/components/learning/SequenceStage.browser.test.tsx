@@ -88,7 +88,7 @@ it("runs all five beat types at 0ms locally and submits the full trace", async (
   );
 
   // Beat 1: choice via keyboard shortcut "2" (index 1 = Microtasks)
-  await expect.element(screen.getByText("Sequence · Beat 1 of 5")).toBeVisible();
+  await expect.element(screen.getByText("Question 1 of 5")).toBeVisible();
   await userEvent.keyboard("2");
   await expect
     .element(screen.getByText("Microtasks always drain completely before the next macrotask."))
@@ -96,7 +96,7 @@ it("runs all five beat types at 0ms locally and submits the full trace", async (
   await userEvent.click(screen.getByRole("button", { name: "Next beat" }));
 
   // Beat 2: order (initial: [0: Timer, 1: Sync, 2: Promise], target: [1, 2, 0])
-  await expect.element(screen.getByText("Sequence · Beat 2 of 5")).toBeVisible();
+  await expect.element(screen.getByText("Question 2 of 5")).toBeVisible();
   const moveDown = screen.getByRole("button", { name: "Move down" });
   // Move Timer (index 0) down twice to the end -> [1, 2, 0]
   await userEvent.click(moveDown.nth(0));
@@ -108,7 +108,7 @@ it("runs all five beat types at 0ms locally and submits the full trace", async (
   await userEvent.click(screen.getByRole("button", { name: "Next beat" }));
 
   // Beat 3: spot_flaw (flawedStep = 1)
-  await expect.element(screen.getByText("Sequence · Beat 3 of 5")).toBeVisible();
+  await expect.element(screen.getByText("Question 3 of 5")).toBeVisible();
   await userEvent.click(screen.getByRole("radio").nth(1));
   await expect
     .element(screen.getByText("Promise microtasks run ahead of setTimeout callbacks."))
@@ -116,7 +116,7 @@ it("runs all five beat types at 0ms locally and submits the full trace", async (
   await userEvent.click(screen.getByRole("button", { name: "Next beat" }));
 
   // Beat 4: faded_blank with normalized local accepted match
-  await expect.element(screen.getByText("Sequence · Beat 4 of 5")).toBeVisible();
+  await expect.element(screen.getByText("Question 4 of 5")).toBeVisible();
   await userEvent.type(
     screen.getByRole("textbox", { name: "Your answer" }),
     "  Microtask   Queue ",
@@ -128,7 +128,7 @@ it("runs all five beat types at 0ms locally and submits the full trace", async (
   await userEvent.click(screen.getByRole("button", { name: "Next beat" }));
 
   // Beat 5: predict with empty accepted -> reveal + self-check
-  await expect.element(screen.getByText("Sequence · Beat 5 of 5")).toBeVisible();
+  await expect.element(screen.getByText("Question 5 of 5")).toBeVisible();
   await userEvent.type(
     screen.getByRole("textbox", { name: "Your prediction" }),
     "It runs before the next timer.",
@@ -229,7 +229,7 @@ it("offers repair after two consecutive misses and lets the learner repair or ke
   await userEvent.click(keepGoingScreen.getByRole("button", { name: "Next beat" }));
   await userEvent.click(keepGoingScreen.getByRole("radio").nth(0));
   await userEvent.click(keepGoingScreen.getByRole("button", { name: "Keep going" }));
-  await expect.element(keepGoingScreen.getByText("Sequence · Beat 3 of 3")).toBeVisible();
+  await expect.element(keepGoingScreen.getByText("Question 3 of 3")).toBeVisible();
   expect(command).not.toHaveBeenCalled();
 });
 
@@ -290,5 +290,5 @@ it("renders compact completed and paused summaries with a collapsible beat revie
   await using pausedScreen = await render(
     <SequenceStage sequence={paused} threadRef={threadRef} markdownCwd={undefined} />,
   );
-  await expect.element(pausedScreen.getByText("Paused at beat 2 of 2")).toBeVisible();
+  await expect.element(pausedScreen.getByText("Paused at question 2 of 2")).toBeVisible();
 });

@@ -1,29 +1,37 @@
-import {
-  planNodeMastery,
-  type LearningThreadState,
-  type ScopedThreadRef,
-} from "@aprende/contracts";
-import { use } from "react";
+import type { LearningThreadState } from "@aprende/contracts";
+import { createContext, use } from "react";
 
-import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { Button } from "../ui/button";
 
 import { TimelineRowCtx, type TimelineRow } from "../chat/timelineRowContext";
 import { FieldGuideCard } from "./FieldGuideCard";
-import { Kicker } from "./Folio";
-import { showLessonMap } from "./LessonCompanion";
 import { OutlineProposalCard } from "./OutlineProposalCard";
-import { PlanMap, PlanStatus, PlanStrip } from "./PlanMap";
 import { ProblemCard } from "./ProblemCard";
 import { QuestionCard } from "./QuestionCard";
 import { SequenceStage } from "./SequenceStage";
 import { StartingPoint } from "./StartingPoint";
-import { useLearningThread } from "./useLearningThread";
+import { waitingCard } from "./lesson.logic";
+import { useLearningThreadQuery } from "./useLearningThread";
+
+export const CurrentStepContext = createContext<{
+  readonly tool: Extract<TimelineRow, { kind: "learning" }>["tool"];
+  readonly recordId: string;
+  readonly show: (() => void) | undefined;
+} | null>(null);
 
 export function LearningTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "learning" }> }) {
   const ctx = use(TimelineRowCtx);
-  const state = useLearningThread(ctx.threadRef);
-  if (state === null || ctx.threadRef === null) return null;
+  const { data: state, error, refresh } = useLearningThreadQuery(ctx.threadRef);
+  if (ctx.threadRef === null) return null;
+  if (state === null) return <RecordUnavailable error={error !== null} retry={refresh} />;
+  const step = use(CurrentStepContext);
+  if (step && row.tool === step.tool && row.recordId === step.recordId) {
+    return (
+      <Button size="sm" variant="outline" disabled={!step.show} onClick={step.show}>
+        Return to current step
+      </Button>
+    );
+  }
 
   if (row.tool === "pose_problem") {
     const problem = state.problems.find((entry) => entry.id === row.recordId);
@@ -33,7 +41,7 @@ export function LearningTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
       send !== undefined &&
       problem.status === "concluded" &&
       state.problems.at(-1)?.id === problem.id &&
-      !state.questions.some((question) => question.status === "open");
+      waitingCard(state) === null;
     return (
       <div className="min-w-0 px-1">
         <ProblemCard
@@ -114,36 +122,34 @@ export function LearningTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   if (!row.latest || state.plan === null) {
     return <p className="px-1 text-muted-foreground text-sm">The plan changed.</p>;
   }
-  return <PlanRow threadRef={ctx.threadRef} state={state} />;
+  return <PlanRow state={state} />;
 }
 
-// The Lesson panel shows the map while it is open, so the row keeps only its status line.
-function PlanRow(props: {
-  readonly threadRef: ScopedThreadRef;
-  readonly state: LearningThreadState;
-}) {
-  const { threadRef } = props;
-  const { plan, currentNodeId, questions, problems } = props.state;
-  const inPanel = useRightPanelStore(
-    (store) => selectActiveRightPanelSurface(store.byThreadKey, threadRef)?.kind === "lesson",
-  );
-  if (plan === null) return null;
-  const mastery = planNodeMastery(questions, problems);
+// The map rail shows the steps; the row keeps the path's status line where it changed.
+/** History records that the path was laid out; Your path is the one place that tracks progress. */
+function PlanRow(props: { readonly state: LearningThreadState }) {
+  const steps = props.state.plan?.nodes.length ?? 0;
+  if (steps === 0) return null;
   return (
-    <section className="flex min-w-0 flex-col gap-3 px-1 py-2 text-sm" aria-label="Your path">
-      <div className="flex flex-col gap-2">
-        <Kicker>Your path</Kicker>
-        <PlanStrip plan={plan} currentNodeId={currentNodeId} mastery={mastery} />
-        <div className="flex flex-wrap items-baseline gap-x-2">
-          <PlanStatus plan={plan} currentNodeId={currentNodeId} mastery={mastery} />
-          {inPanel ? (
-            <Button size="xs" variant="ghost-muted" onClick={showLessonMap}>
-              See the map
-            </Button>
-          ) : null}
-        </div>
-      </div>
-      {inPanel ? null : <PlanMap plan={plan} currentNodeId={currentNodeId} mastery={mastery} />}
-    </section>
+    <p className="px-1 py-2 text-muted-foreground text-sm">
+      Your tutor laid out {steps} {steps === 1 ? "step" : "steps"} to your goal, shown under Your
+      path.
+    </p>
+  );
+}
+
+/** A card whose record has not arrived keeps its place, so a failed read never reads as no work. */
+function RecordUnavailable(props: { readonly error: boolean; readonly retry: () => void }) {
+  return props.error ? (
+    <div role="alert" className="flex items-center gap-3 px-1 py-2 text-muted-foreground text-sm">
+      <span>This card couldn’t load.</span>
+      <Button size="xs" variant="outline" onClick={props.retry}>
+        Try again
+      </Button>
+    </div>
+  ) : (
+    <p role="status" className="px-1 py-2 text-muted-foreground text-sm">
+      Loading this card…
+    </p>
   );
 }

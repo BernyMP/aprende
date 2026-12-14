@@ -1,236 +1,348 @@
-import {
-  planNodeMastery,
-  type LearningFieldGuide,
-  type LearningSequenceView,
-  type ScopedThreadRef,
-} from "@aprende/contracts";
-import { BookOpenIcon, LayersIcon, MapIcon, SparklesIcon, XIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
-
+import { scopedThreadKey } from "@aprende/client-runtime/environment";
+import { planNodeMastery, type LearningThreadState } from "@aprende/contracts";
+import { ArrowDownIcon, EyeIcon, EyeOffIcon, MessageCircleReplyIcon } from "lucide-react";
+import { Activity, type ReactNode, useRef, useState } from "react";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
-import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
+import type { TimelineEntry } from "../../session-logic";
+import { useChatCanvas } from "../chat/ChatCanvasContext";
+import { closeThreadFind } from "../chat/threadFindStore";
 import { Button } from "../ui/button";
-import { FieldGuideCard } from "./FieldGuideCard";
-import { Kicker, SHEET_CLASS } from "./Folio";
-import { PlanMap, PlanStatus, PlanStrip } from "./PlanMap";
-import { planProgress } from "./PlanMap.logic";
+import { Kicker, Tick } from "./Folio";
+import { CurrentStepContext } from "./LearningTimelineRow";
+import { MAP_STEP_STATE_LABEL, mapSteps } from "./lessonMap.logic";
+import { LessonStepContent, type StepContentProps } from "./LessonStepContent";
+import {
+  currentLessonCard,
+  isRepeatAttempt,
+  isStepSubmission,
+  lessonStep,
+  type SettledStep,
+} from "./lessonStep";
 import { ProblemCard } from "./ProblemCard";
 import { QuestionCard } from "./QuestionCard";
+import { READING_TYPE } from "./readingType";
 import { SequenceStage } from "./SequenceStage";
-import { useLearningThread } from "./useLearningThread";
+import { useLearningThreadQuery } from "./useLearningThread";
 
-export type StudioStageMode = "feed" | "focus";
-export type StudioStagePanel = "active" | "path" | "guide";
-
-interface ThreadStageSelection {
-  readonly mode: StudioStageMode;
-  readonly panel: StudioStagePanel;
+type Panel = "active" | "history";
+interface StageProps extends StepContentProps {
+  readonly entries: ReadonlyArray<TimelineEntry>;
+  readonly busy: boolean;
+  readonly footer: ReactNode;
+  readonly failed: boolean;
+  readonly findOpen: boolean;
+  readonly awaitingUser: boolean;
+  readonly citationKey: string | null;
+  readonly children: ReactNode;
+  readonly attachPageScroll: ((node: HTMLElement) => () => void) | undefined;
+  /** Height of the composer that overlays the bottom of the stage. */
+  readonly inset: number;
 }
 
-export interface LessonStudioStageProps {
-  readonly threadRef: ScopedThreadRef;
-  readonly markdownCwd: string | undefined;
-  readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
-  readonly onNextProblem?: (() => Promise<void>) | undefined;
-  readonly renderSequence?: ((sequence: LearningSequenceView) => ReactNode) | undefined;
-  readonly renderFieldGuide?: ((guide: LearningFieldGuide) => ReactNode) | undefined;
+interface Selection {
+  readonly panel: Panel;
+  readonly stepKey: string | null;
+  readonly citationKey: string | null;
+  readonly messageKey: string | null;
 }
 
-const PANEL_TITLE: Record<StudioStagePanel, string> = {
-  active: "Active card",
-  path: "Your path",
-  guide: "Field guide",
-};
-
-export function LessonStudioStage(props: LessonStudioStageProps) {
-  const state = useLearningThread(props.threadRef);
-  const [selectionByThread, setSelectionByThread] = useState<Record<string, ThreadStageSelection>>(
-    {},
+export function LessonStudioStage({
+  children,
+  attachPageScroll,
+  entries,
+  busy,
+  footer,
+  failed,
+  findOpen,
+  awaitingUser,
+  citationKey,
+  inset,
+  ...content
+}: StageProps) {
+  const { threadRef, markdownCwd, onImageExpand } = content;
+  const { data: state, isPending, error } = useLearningThreadQuery(threadRef);
+  const [selections, setSelections] = useState<Record<string, Selection>>({});
+  const [explanation, setExplanation] = useState<{ key: string; shown: boolean } | null>(null);
+  const register = useChatCanvas()?.registerTimeline;
+  const attachScroller = useStableCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    register?.(node);
+    const detach = attachPageScroll?.(node);
+    return () => {
+      detach?.();
+      register?.(null);
+    };
+  });
+  const threadKey = scopedThreadKey(threadRef);
+  const reply = useRef<HTMLDivElement>(null);
+  const work = useRef<HTMLDivElement>(null);
+  const lastUser = entries.findLast(
+    (entry) => entry.kind === "message" && entry.message.role === "user",
   );
-
-  if (state === null) return null;
-
-  const openProblem = state.problems.findLast((problem) => problem.status === "open") ?? null;
-  const openQuestion = state.questions.findLast((question) => question.status === "open") ?? null;
-  const openSequence =
-    (state.sequences ?? []).findLast((sequence) => sequence.status === "open") ?? null;
-  const plan = state.plan;
-  const fieldGuide = state.fieldGuide ?? null;
-
-  const hasActiveCard = openProblem !== null || openQuestion !== null || openSequence !== null;
-  const availablePanels: StudioStagePanel[] = [];
-  if (hasActiveCard) availablePanels.push("active");
-  if (plan !== null) availablePanels.push("path");
-  if (fieldGuide !== null) availablePanels.push("guide");
-
-  const defaultPanel = availablePanels[0];
-  if (defaultPanel === undefined) return null;
-
-  const threadKey = `${props.threadRef.environmentId}:${props.threadRef.threadId}`;
-  const saved = selectionByThread[threadKey];
-  const mode: StudioStageMode = saved?.mode ?? "feed";
-  const resolvedPanel: StudioStagePanel =
-    saved !== undefined && availablePanels.includes(saved.panel) ? saved.panel : defaultPanel;
-
-  const mastery = plan !== null ? planNodeMastery(state.questions, state.problems) : null;
-  const progress = plan !== null && mastery !== null ? planProgress(plan.nodes, mastery) : null;
-
-  const updateSelection = (next: ThreadStageSelection) => {
-    setSelectionByThread((current) => ({
-      ...current,
-      [threadKey]: next,
+  const messageKey = lastUser?.id ?? null;
+  const message = lastUser?.kind === "message" ? lastUser.message.text : "";
+  const [settled, setSettled] = useState<SettledStep | null>(null);
+  const previous = settled?.thread === threadKey ? settled : null;
+  const current = currentLessonCard(state, previous, messageKey, message);
+  const stepKey = current ? `${threadKey}:${current.tool}:${current.card.id}` : null;
+  const step = lessonStep(entries, current, busy);
+  const sameStep = current && previous?.id === current.card.id && previous.tool === current.tool;
+  const waiting = current?.card.status === "open";
+  if (step && current && (!sameStep || (waiting && previous?.messageKey !== messageKey))) {
+    setSettled({ thread: threadKey, id: current.card.id, tool: current.tool, messageKey });
+  }
+  const recording = waiting && busy && previous && sameStep && isStepSubmission(previous, message);
+  const mountCard = step !== null || sameStep;
+  const send = content.onSendAppMessage;
+  const next =
+    !busy &&
+    send &&
+    current?.tool === "pose_problem" &&
+    current.card.status === "concluded" &&
+    state?.problems.at(-1)?.id === current.card.id
+      ? () => send("Next problem.")
+      : undefined;
+  const saved = selections[threadKey];
+  const remember = (panel: Panel) => {
+    setSelections((previous) => ({
+      ...previous,
+      [threadKey]: { panel, stepKey, citationKey, messageKey },
     }));
   };
-
-  const selectMode = (nextMode: StudioStageMode) => {
-    updateSelection({ mode: nextMode, panel: resolvedPanel });
+  const select = (panel: Panel) => {
+    if (findOpen) closeThreadFind();
+    remember(panel);
   };
-
-  const togglePanel = (panel: StudioStagePanel) => {
-    if (mode === "focus" && resolvedPanel === panel) {
-      updateSelection({ mode: "feed", panel });
-      return;
-    }
-    updateSelection({ mode: "focus", panel });
-  };
-
-  return (
-    <section
-      aria-label="Lesson studio"
-      data-lesson-studio-stage="true"
-      data-studio-mode={mode}
-      className={cn(
-        "peer bg-background",
-        mode === "focus" ? "flex min-h-0 flex-1 flex-col" : "shrink-0 border-b border-border/70",
-      )}
+  const selection =
+    saved?.stepKey === stepKey &&
+    saved.citationKey === citationKey &&
+    saved.messageKey === messageKey
+      ? saved.panel
+      : null;
+  const newCitation = citationKey !== null && citationKey !== saved?.citationKey;
+  // A citation activates History once. The URL may stay put for subsequent turns.
+  if (newCitation && step) remember("history");
+  const defaultPanel = step && !step.needsHistory && !failed && !newCitation ? "active" : "history";
+  const panel =
+    findOpen || awaitingUser || (selection === "active" && !step)
+      ? "history"
+      : (selection ?? defaultPanel);
+  const showStep = () => select("active");
+  const hasContext = panel === "active" && !!step?.content.length;
+  const canCover =
+    hasContext &&
+    waiting &&
+    step.content.every((entry) => entry.kind === "message" && !entry.message.attachments?.length);
+  const explanationKey = JSON.stringify([stepKey, messageKey, step?.replyId]);
+  const repeat = waiting && isRepeatAttempt(current, state);
+  const fromMemory =
+    repeat &&
+    !step?.replyId &&
+    step?.content.every((entry) => entry.kind === "message" && entry.message.role === "assistant");
+  const framed =
+    hasContext &&
+    (!canCover || (explanation?.key === explanationKey ? explanation.shown : !fromMemory));
+  const explanationLabel = `${framed ? "Hide" : "Show"} ${repeat && fromMemory ? "feedback" : "explanation"}`;
+  const tab = (value: Panel, label: string) => (
+    <Button
+      size="xs"
+      variant={panel === value ? "secondary" : "ghost-muted"}
+      aria-pressed={panel === value}
+      onClick={() => {
+        if (value === "active" && panel === "active") {
+          work.current?.closest("[data-lesson-studio-panel]")?.scrollTo({ top: 0 });
+        }
+        select(value);
+      }}
     >
-      <div className="chat-content-lane flex flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6">
-        <div role="group" aria-label="Lesson view mode" className="flex items-center gap-1">
-          <Button
-            size="xs"
-            variant={mode === "focus" ? "secondary" : "ghost-muted"}
-            aria-pressed={mode === "focus"}
-            onClick={() => selectMode("focus")}
-          >
-            <LayersIcon aria-hidden />
-            Focus stage
-          </Button>
-          <Button
-            size="xs"
-            variant={mode === "feed" ? "secondary" : "ghost-muted"}
-            aria-pressed={mode === "feed"}
-            onClick={() => selectMode("feed")}
-          >
-            Feed
-          </Button>
-        </div>
-
-        <div
-          role="group"
-          aria-label="Lesson stage items"
-          className="flex flex-wrap items-center gap-1.5"
-        >
-          {hasActiveCard ? (
-            <Button
-              size="xs"
-              variant={mode === "focus" && resolvedPanel === "active" ? "outline" : "ghost-muted"}
-              aria-pressed={mode === "focus" && resolvedPanel === "active"}
-              onClick={() => togglePanel("active")}
-            >
-              <SparklesIcon aria-hidden />
-              Active card
-            </Button>
-          ) : null}
-          {plan !== null && progress !== null ? (
-            <Button
-              size="xs"
-              variant={mode === "focus" && resolvedPanel === "path" ? "outline" : "ghost-muted"}
-              aria-pressed={mode === "focus" && resolvedPanel === "path"}
-              onClick={() => togglePanel("path")}
-            >
-              <MapIcon aria-hidden />
-              Path · {progress.checked}/{progress.steps}
-            </Button>
-          ) : null}
-          {fieldGuide !== null ? (
-            <Button
-              size="xs"
-              variant={mode === "focus" && resolvedPanel === "guide" ? "outline" : "ghost-muted"}
-              aria-pressed={mode === "focus" && resolvedPanel === "guide"}
-              onClick={() => togglePanel("guide")}
-            >
-              <BookOpenIcon aria-hidden />
-              Field guide
-            </Button>
-          ) : null}
-        </div>
+      {label}
+    </Button>
+  );
+  const scroller = (contents: ReactNode) => (
+    <div
+      key={`${threadKey}:active`}
+      data-lesson-studio-panel="active"
+      ref={attachScroller}
+      role="region"
+      tabIndex={0}
+      data-workspace-focus-default
+      aria-label="Current step"
+      className="messages-timeline-scroll scrollbar-gutter-both min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      style={{ scrollPaddingBottom: `calc(${inset}px + 1rem)` }}
+    >
+      <div
+        className="chat-content-lane flex flex-col gap-6 px-1 pt-5 sm:pt-9"
+        style={{ paddingBottom: `calc(${inset}px + 1.5rem)` }}
+      >
+        {contents}
       </div>
-
-      {mode === "focus" ? (
+    </div>
+  );
+  const cardProps = { threadRef, markdownCwd, onImageExpand };
+  const missingRecord =
+    !state &&
+    !findOpen &&
+    !awaitingUser &&
+    !citationKey &&
+    entries.some((entry) => entry.kind === "learning");
+  if (missingRecord && isPending && !busy && !error && selection !== "history") {
+    return (
+      <div className="chat-content-lane flex items-center justify-between gap-3 py-6 text-sm text-muted-foreground">
+        <span role="status">Opening your lesson…</span>
+        <Button variant="ghost-muted" size="sm" onClick={() => select("history")}>
+          View history
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <>
+      {!findOpen && !awaitingUser && step ? (
         <div
-          data-lesson-studio-panel={resolvedPanel}
-          className="min-h-0 flex-1 overflow-y-auto border-t border-border/50 bg-muted/20"
+          className="chat-composer-lane shrink-0 border-b border-border/60 py-2"
+          data-lesson-studio-stage
+          data-lesson-view={panel}
         >
-          <div className="chat-content-lane flex flex-col gap-2.5 px-4 pt-3 pb-36 sm:px-6">
-            <div className="flex items-center justify-between gap-2">
-              <Kicker>Pinned · {PANEL_TITLE[resolvedPanel]}</Kicker>
-              <Button size="xs" variant="ghost-muted" onClick={() => selectMode("feed")}>
-                <XIcon aria-hidden />
-                Back to feed
-              </Button>
-            </div>
-
-            {resolvedPanel === "active" ? (
-              openProblem !== null ? (
-                <ProblemCard
-                  problem={openProblem}
-                  threadRef={props.threadRef}
-                  markdownCwd={props.markdownCwd}
-                  onNextProblem={props.onNextProblem}
-                  onImageExpand={props.onImageExpand}
-                />
-              ) : openQuestion !== null ? (
-                <QuestionCard
-                  question={openQuestion}
-                  threadRef={props.threadRef}
-                  markdownCwd={props.markdownCwd}
-                  onImageExpand={props.onImageExpand}
-                />
-              ) : openSequence !== null ? (
-                props.renderSequence !== undefined ? (
-                  props.renderSequence(openSequence)
-                ) : (
-                  <SequenceStage
-                    sequence={openSequence}
-                    threadRef={props.threadRef}
-                    markdownCwd={props.markdownCwd}
-                  />
-                )
-              ) : null
-            ) : resolvedPanel === "path" && plan !== null && mastery !== null ? (
-              <section
-                className={cn(SHEET_CLASS, "flex flex-col gap-3 px-5 py-4 text-sm sm:px-6 sm:py-5")}
-                aria-label="Your path"
+          <div
+            role="group"
+            aria-label="Lesson view"
+            className="chat-content-lane flex flex-wrap items-center gap-1 px-1"
+          >
+            {tab("active", "Current step")}
+            {tab("history", "History")}
+            {framed && (
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label="Jump to your work"
+                title="Jump to your work"
+                onClick={() => {
+                  work.current?.scrollIntoView({ block: "start" });
+                  work.current?.focus({ preventScroll: true });
+                }}
               >
-                <PlanStrip plan={plan} currentNodeId={state.currentNodeId} mastery={mastery} />
-                <PlanStatus plan={plan} currentNodeId={state.currentNodeId} mastery={mastery} />
-                <PlanMap plan={plan} currentNodeId={state.currentNodeId} mastery={mastery} />
-              </section>
-            ) : resolvedPanel === "guide" && fieldGuide !== null ? (
-              props.renderFieldGuide !== undefined ? (
-                props.renderFieldGuide(fieldGuide)
-              ) : (
-                <FieldGuideCard
-                  guide={fieldGuide}
-                  environmentId={props.threadRef.environmentId}
-                  threadRef={props.threadRef}
-                  markdownCwd={props.markdownCwd}
-                />
-              )
-            ) : null}
+                <ArrowDownIcon aria-hidden />
+              </Button>
+            )}
+            {framed && step.replyId && (
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label="Latest reply"
+                title="Latest reply"
+                onClick={() => reply.current?.scrollIntoView({ block: "start" })}
+              >
+                <MessageCircleReplyIcon aria-hidden />
+              </Button>
+            )}
+            {canCover && (
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                className="ms-auto"
+                aria-label={explanationLabel}
+                aria-expanded={framed}
+                onClick={() => setExplanation({ key: explanationKey, shown: !framed })}
+              >
+                {framed ? <EyeOffIcon aria-hidden /> : <EyeIcon aria-hidden />}
+                {explanationLabel}
+              </Button>
+            )}
           </div>
         </div>
       ) : null}
-    </section>
+      {mountCard && current && (waiting || panel === "active") ? (
+        <Activity key={stepKey} mode={panel === "active" ? "visible" : "hidden"}>
+          {scroller(
+            <>
+              {state ? <StepHeading state={state} /> : null}
+              {framed &&
+                step?.content.map((entry) => (
+                  <div
+                    key={entry.id}
+                    ref={entry.id === step.replyId ? reply : undefined}
+                    className={cn("min-w-0 scroll-mt-6", READING_TYPE)}
+                  >
+                    <LessonStepContent entry={entry} {...content} />
+                  </div>
+                ))}
+              <div
+                key="work"
+                ref={work}
+                tabIndex={-1}
+                data-current-step
+                className="min-w-0 scroll-mt-5 outline-none"
+              >
+                {recording ? (
+                  <p role="status">Recording your answer…</p>
+                ) : current.tool === "pose_problem" ? (
+                  <ProblemCard {...cardProps} problem={current.card} onNextProblem={next} />
+                ) : current.tool === "ask_question" ? (
+                  <QuestionCard {...cardProps} question={current.card} />
+                ) : (
+                  <SequenceStage
+                    threadRef={threadRef}
+                    markdownCwd={markdownCwd}
+                    sequence={current.card}
+                  />
+                )}
+              </div>
+            </>,
+          )}
+        </Activity>
+      ) : null}
+      {panel === "active" && (
+        <div className="max-h-[25dvh] shrink-0 overflow-y-auto">
+          {busy && (
+            <p role="status" className="chat-content-lane py-1 text-xs text-muted-foreground">
+              Tutor is working…
+            </p>
+          )}
+          {footer}
+        </div>
+      )}
+      {panel === "history" ? (
+        <CurrentStepContext
+          value={
+            current && waiting
+              ? {
+                  tool: current.tool,
+                  recordId: current.card.id,
+                  show: awaitingUser ? undefined : showStep,
+                }
+              : null
+          }
+        >
+          {children}
+        </CurrentStepContext>
+      ) : null}
+    </>
+  );
+}
+
+/** Names the step on the path the card belongs to, after the step just made solid. */
+function StepHeading(props: { readonly state: LearningThreadState }) {
+  const { plan, questions, problems, currentNodeId } = props.state;
+  if (plan === null) return null;
+  const steps = mapSteps(plan, planNodeMastery(questions, problems), currentNodeId);
+  const here = steps.findIndex((step) => step.current);
+  if (here < 0) return null;
+  const before = steps[here - 1];
+  return (
+    <div className="flex flex-col items-start gap-4">
+      {before && (before.state === "solid" || before.state === "growing") ? (
+        <p className="flex items-center gap-2 rounded-xl bg-correct/10 px-3 py-2 font-medium text-correct text-sm">
+          <Tick />
+          Step {here} · {before.title}
+          <span className="font-normal text-muted-foreground">
+            {MAP_STEP_STATE_LABEL[before.state]}.
+          </span>
+        </p>
+      ) : null}
+      <Kicker className="text-logo">
+        Step {here + 1} · {steps[here]!.title}
+      </Kicker>
+    </div>
   );
 }

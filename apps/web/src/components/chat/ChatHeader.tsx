@@ -21,6 +21,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
+import { LessonProgress } from "../learning/LessonProgress";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -56,6 +57,8 @@ interface ChatHeaderProps {
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  /** Asks the tutor to wrap the lesson up; absent while it cannot. */
+  onWrapUp?: (() => void) | undefined;
 }
 
 function resolveRenameCommit(input: {
@@ -86,6 +89,7 @@ export const ChatHeader = memo(function ChatHeader({
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
+  onWrapUp,
 }: ChatHeaderProps) {
   const activeProjectName = activeProject?.isScratch ? SCRATCH_PROJECT_LABEL : activeProject?.title;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
@@ -473,6 +477,7 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {isServerThread ? <LessonProgress threadRef={activeThreadRef} onWrapUp={onWrapUp} /> : null}
     </div>
   );
 });

@@ -213,11 +213,10 @@ import {
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
-import { LessonPanelAutoOpen } from "./learning/LessonCompanion";
-import { LessonStudioStage } from "./learning/LessonStudioStage";
+import { LessonMapRail } from "./learning/LessonMapRail";
 import { SessionWrapUp } from "./learning/SessionWrapUp";
 import { StarterQuestions } from "./learning/StarterQuestions";
-import { useLessonPanelAvailable, useWrapUpShown } from "./learning/useLearningThread";
+import { useWrapUpShown } from "./learning/useLearningThread";
 import {
   isInWaitingCard,
   offerFirstFocus,
@@ -1631,6 +1630,9 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const sendAppMessageStable = useStableCallback(sendAppMessage);
+  const wrapUpLesson = useStableCallback(() => {
+    void sendAppMessage("Let's wrap up here.").catch(() => undefined);
+  });
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
 
   const threadPanelInlineOpen = useRightPanelStore((state) =>
@@ -1728,6 +1730,7 @@ export default function ChatView(props: ChatViewProps) {
     onIsAtEndChangeStable,
     anchorNewTurn,
     attachTimelineViewport,
+    attachPageScroll,
     attachComposerOverlay: attachFollowComposerOverlay,
   } = useTimelineFollow({
     legendListRef,
@@ -2231,12 +2234,6 @@ export default function ChatView(props: ChatViewProps) {
               ? "Side chats start after the first message."
               : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());
-  const lessonPanelOffered = useLessonPanelAvailable(
-    isServerThread && !embedded ? activeThreadRef : null,
-  );
-  const openLessonPanelStable = useStableCallback(() => {
-    if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "lesson");
-  });
   const wrapUpShown = useWrapUpShown(isServerThread ? activeThreadRef : null);
   const sendSideChatStable = useStableCallback((prompt: string) => sideChat.open(prompt));
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
@@ -2571,11 +2568,6 @@ export default function ChatView(props: ChatViewProps) {
       keybindings={keybindings}
       workspaceMutationId={workspaceMutationId}
       onCloseSurface={closeRightPanelSurface}
-      notebookFolder={
-        activeProject && !activeProject.isScratch && activeWorkspaceRoot
-          ? (activeWorkspaceRoot.split(/[\\/]/).findLast((part) => part !== "") ?? null)
-          : null
-      }
       files={{
         projectName: activeProject?.isScratch
           ? SCRATCH_PROJECT_LABEL
@@ -2602,7 +2594,7 @@ export default function ChatView(props: ChatViewProps) {
   const panelToggleControls = (
     <PanelLayoutControls
       {...panelToggleControlProps}
-      showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+      showThreadPanelControl={settings.developerMode && !inlineRightPanelOwnsTitleBar}
       showRightPanelControl={false}
     />
   );
@@ -2664,7 +2656,9 @@ export default function ChatView(props: ChatViewProps) {
               />
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
-            {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
+            {inlineRightPanelOwnsTitleBar && settings.developerMode
+              ? threadPanelHeaderControl
+              : null}
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
@@ -2682,6 +2676,7 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
+              onWrapUp={isServerThread && !isWorking && !wrapUpShown ? wrapUpLesson : undefined}
             />
           </header>
         )}
@@ -2720,19 +2715,25 @@ export default function ChatView(props: ChatViewProps) {
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />
-            {isServerThread && activeThreadRef && !isDraftHeroState ? (
-              <LessonStudioStage
-                threadRef={activeThreadRef}
-                markdownCwd={gitCwd ?? undefined}
-                onImageExpand={onExpandTimelineImageStable}
-              />
-            ) : null}
             <div
               {...conversationArea}
-              className="relative flex min-h-0 flex-1 flex-col bg-background peer-data-[studio-mode=focus]:hidden"
+              className="relative flex min-h-0 flex-1 flex-col bg-background"
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
+                  attachPageScroll={attachPageScroll}
+                  lessonThreadRef={isServerThread && !isDraftHeroState ? activeThreadRef : null}
+                  findOpen={isThreadFindActive}
+                  scrollToEndButton={
+                    showScrollToBottom &&
+                    !isThreadFindActive && (
+                      <ScrollToEndButton
+                        bottom={scrollToEndClearance + 4}
+                        summary={scrollToEndSummary}
+                        onScrollToEnd={() => scrollToEnd(true)}
+                      />
+                    )
+                  }
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -2783,12 +2784,17 @@ export default function ChatView(props: ChatViewProps) {
                   routeThreadKey={displayedTimelineKey}
                   displayThreadKey={displayedTimelineKey}
                   announceTurnStatus={!isProviderSubagent}
-                  // A fork would promote the side chat.
-                  {...(embedded ? {} : { onForkFromRun: onForkFromRunStable })}
+                  // Rewind and fork are developer tools: a rewind would not rewind the learning
+                  // record, and a fork would promote the side chat.
+                  {...(embedded || !settings.developerMode
+                    ? {}
+                    : { onForkFromRun: onForkFromRunStable })}
                   onOpenThread={onOpenRelatedThreadStable}
                   parentThreadLink={parentThreadLink}
                   workflowOpening={workflowOpening}
-                  supportsConversationRollback={supportsConversationRollback}
+                  supportsConversationRollback={
+                    settings.developerMode && supportsConversationRollback
+                  }
                   threadStartCheckpointReady={threadStartCheckpointReady}
                   availableRevertTurnCounts={availableRevertTurnCounts}
                   onRevertToTurnCount={onRevertTimelineTurnStable}
@@ -2819,14 +2825,6 @@ export default function ChatView(props: ChatViewProps) {
                     : { historyControls: threadHistoryControls })}
                 />
               </WorkspaceMutationIdContext>
-
-              {showScrollToBottom && !isThreadFindActive && (
-                <ScrollToEndButton
-                  bottom={scrollToEndClearance + 4}
-                  summary={scrollToEndSummary}
-                  onScrollToEnd={() => scrollToEnd(true)}
-                />
-              )}
             </div>
 
             <div
@@ -3074,7 +3072,7 @@ export default function ChatView(props: ChatViewProps) {
               </div>
             </div>
 
-            {embedded ? null : (
+            {embedded || !settings.developerMode ? null : (
               <>
                 <ThreadDetailsPanel
                   anchor={threadPanelPopoverAnchorRef}
@@ -3102,6 +3100,12 @@ export default function ChatView(props: ChatViewProps) {
               </>
             )}
           </ThreadFindCanvas>
+          {isServerThread && activeThreadRef && !embedded && !isDraftHeroState ? (
+            <LessonMapRail
+              threadRef={activeThreadRef}
+              projectId={activeProject && !activeProject.isScratch ? activeProject.id : null}
+            />
+          ) : null}
         </div>
       </div>
 
@@ -3140,7 +3144,6 @@ export default function ChatView(props: ChatViewProps) {
           onCopyFilePath={copyRightPanelFilePathStable}
           onAddFiles={addFilesSurfaceStable}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
-          onAddLesson={lessonPanelOffered ? openLessonPanelStable : undefined}
           filesAvailable={activeProject !== null}
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
@@ -3149,9 +3152,6 @@ export default function ChatView(props: ChatViewProps) {
         </ChatRightPanel>
       ) : null}
 
-      {isServerThread && activeThreadRef && !embedded && !prefersPlanSidebarSheet ? (
-        <LessonPanelAutoOpen key={activeThreadKey} threadRef={activeThreadRef} />
-      ) : null}
       <RevertConfirmHost threadKey={routeThreadKey} onConfirm={onConfirmRevertStable} />
       <ThreadVisitWatermark threadRef={routeThreadRef} />
       <ExpandedImageDialogHost threadKey={routeThreadKey} />

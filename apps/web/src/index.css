@@ -251,6 +251,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-correct-surface: var(--correct-surface);
   --color-emphasis: var(--emphasis);
   /* Folio type scale: a kicker over display steps for Fraunces headings. */
+  --text-reading: 1.0625rem;
+  --text-reading--line-height: 1.6;
   --text-kicker: 0.71875rem;
   --text-kicker--line-height: 1.35;
   --text-kicker--letter-spacing: 0.11em;
@@ -2577,6 +2579,31 @@ code {
 
 .composer-tiptap li[data-checked] > div > p {
   margin: 0;
+}
+
+@layer utilities {
+  [data-chat-canvas]:has([data-lesson-view="active"]) > [data-chat-composer-overlay] {
+    position: relative;
+    flex-shrink: 0;
+    background: var(--background);
+  }
+
+  @container composer-surface (width >= 30rem) {
+    [data-lesson-help]:has(> [data-chat-composer-body] + [data-chat-composer-footer]) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: end;
+      & > [data-chat-composer-body] {
+        padding-block: 0.875rem;
+      }
+      & .composer-tiptap {
+        min-height: calc(1lh + 0.5rem);
+      }
+      & > [data-chat-composer-footer] {
+        padding-block: 0.625rem;
+      }
+    }
+  }
 }
 
 @layer components {

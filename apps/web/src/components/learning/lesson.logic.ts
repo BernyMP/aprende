@@ -1,28 +1,33 @@
-import type { LearningThreadIdea, LearningThreadState } from "@aprende/contracts";
+import {
+  planNodeMastery,
+  type LearningThreadIdea,
+  type LearningThreadState,
+} from "@aprende/contracts";
+
+import { planProgress } from "./PlanMap.logic";
 
 export type WaitingCard = "question" | "problem";
 
-/** The card waiting for the learner's answer, if any. The server keeps one open at a time. */
-export function waitingCard(
-  state: Pick<LearningThreadState, "questions" | "problems"> | null,
-): WaitingCard | null {
+type LessonCards = Pick<LearningThreadState, "questions" | "problems" | "sequences">;
+
+/** The server keeps one card open at a time. */
+export function openLessonCard(state: LessonCards | null) {
   if (state === null) return null;
-  if (state.questions.some((question) => question.status === "open")) return "question";
-  if (state.problems.some((problem) => problem.status === "open")) return "problem";
-  return null;
+  const question = state.questions.findLast((card) => card.status === "open");
+  if (question) return { tool: "ask_question", card: question } as const;
+  const problem = state.problems.findLast((card) => card.status === "open");
+  if (problem) return { tool: "pose_problem", card: problem } as const;
+  const sequence = state.sequences?.findLast((card) => card.status === "open");
+  return sequence ? ({ tool: "run_sequence", card: sequence } as const) : null;
 }
 
-/** The Lesson panel has something to show once the tutor measured or planned. */
-export const lessonPanelAvailable = (
-  state: Pick<LearningThreadState, "plan" | "assessment"> | null,
-): boolean => state !== null && (state.plan !== null || state.assessment !== null);
+export function waitingCard(state: LessonCards | null): WaitingCard | null {
+  const open = openLessonCard(state);
+  return open === null ? null : open.tool === "pose_problem" ? "problem" : "question";
+}
 
 export const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-
-/** The Knowledge page's wording for when an idea comes back. */
-export const ideaReviewText = (idea: Pick<LearningThreadIdea, "due" | "dueAt">) =>
-  idea.due ? "Due for review" : `Next review ${shortDate(idea.dueAt)}`;
 
 export interface WrapUpFacts {
   readonly topicTitle: string;
@@ -34,6 +39,13 @@ export interface WrapUpFacts {
   readonly problems: { readonly solved: number; readonly partial: number; readonly missed: number };
   /** Whichever of this lesson's ideas comes back first. */
   readonly nextReview: Pick<LearningThreadIdea, "due" | "dueAt"> | null;
+  /**
+   * What held and what needs repair: the plan's steps when the lesson had a plan, else its
+   * graded work. A miss, a partial solve and "I don't know" all need repair.
+   */
+  readonly today: { readonly solid: number; readonly repair: number };
+  /** From the first card to the last answer, rounded up to 5; null with fewer than two moments. */
+  readonly minutes: number | null;
 }
 
 /**
@@ -57,6 +69,24 @@ export function wrapUpFacts(state: LearningThreadState | null): WrapUpFacts | nu
       : [],
   );
   const count = (outcome: string) => outcomes.filter((entry) => entry === outcome).length;
+  const plan = state.plan;
+  const progress =
+    plan === null
+      ? null
+      : planProgress(plan.nodes, planNodeMastery(state.questions, state.problems));
+  const moments = [
+    ...state.questions.flatMap((question) =>
+      question.answer === null
+        ? [question.createdAt]
+        : [question.createdAt, question.answer.answeredAt],
+    ),
+    ...state.problems.flatMap((problem) =>
+      problem.conclusion === null
+        ? [problem.createdAt]
+        : [problem.createdAt, problem.conclusion.concludedAt],
+    ),
+  ].map(Date.parse);
+  const spanMs = moments.length < 2 ? 0 : Math.max(...moments) - Math.min(...moments);
   const facts: WrapUpFacts = {
     topicTitle: state.topic.title,
     ideas: state.ideas,
@@ -66,6 +96,14 @@ export function wrapUpFacts(state: LearningThreadState | null): WrapUpFacts | nu
     nextReview:
       state.ideas.toSorted((left, right) => Date.parse(left.dueAt) - Date.parse(right.dueAt))[0] ??
       null,
+    today:
+      progress === null
+        ? {
+            solid: correct + recall.length - recallDontKnow + count("solved"),
+            repair: choice.length - correct + recallDontKnow + count("partial") + count("missed"),
+          }
+        : { solid: progress.checked, repair: progress.shaky },
+    minutes: spanMs <= 0 ? null : Math.max(5, Math.ceil(spanMs / 300_000) * 5),
   };
   const recorded = facts.ideas.length + choice.length + recall.length + outcomes.length > 0;
   return recorded ? facts : null;
