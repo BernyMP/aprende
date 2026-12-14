@@ -1,9 +1,11 @@
 # Appearance
 
-aprende has one theme, Folio, built for long study sessions: paper cards on a warm vellum page,
-espresso ink, and quiet colour only where it means something: green for a right answer, ochre for a
-miss, never red. Open **Settings → Appearance** to follow the system appearance or stay in light or
-dark mode. The choice is saved separately on each device or browser.
+aprende has one theme, built for long study sessions: white cards on a warm porcelain page and
+deep indigo ink. Colour means something. Indigo is what you know: selection, links, and progress.
+The marigold button is the next step, one per screen. Green is a right answer and pink is a miss,
+never red. Dark mode is the same room by lamplight. Open **Settings → Appearance** to follow the
+system appearance or stay in light or dark mode. The choice is saved separately on each device or
+browser.
 
 Use **Change appearance** in the command palette to choose System, Light, or Dark without leaving
 chat. **Cmd+Option+Shift+A** on macOS or **Ctrl+Alt+Shift+A** on Windows/Linux cycles through those

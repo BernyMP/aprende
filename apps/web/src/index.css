@@ -450,6 +450,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   font-weight: 700;
   letter-spacing: -0.02em;
   text-wrap: balance;
+  /* Without this the browser slants an italic span into a fake oblique. */
+  font-synthesis-style: none;
 
   & em {
     font-style: normal;
@@ -557,12 +559,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 @utility dialog-backdrop {
-  background: color-mix(in srgb, var(--background) 60%, transparent);
+  /* An ink scrim, so the page dims toward night instead of washing out. */
+  background: rgb(23 22 63 / 36%);
   -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
 
   @variant dark {
-    background: color-mix(in srgb, var(--background) 64%, transparent);
+    background: rgb(5 5 14 / 60%);
   }
 }
 
@@ -849,6 +852,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
   body {
     @apply text-foreground relative;
+  }
+  ::selection {
+    background-color: color-mix(in srgb, var(--primary) 24%, transparent);
   }
 }
 
@@ -1625,7 +1631,7 @@ html[data-theme-id] [data-chat-header] {
   color: var(--contrast-toolbar-foreground);
 }
 
-html[data-theme-id] [data-chat-header] [data-slot="button"],
+html[data-theme-id] [data-chat-header] [data-slot="button"]:not([data-lamp]),
 html[data-theme-id] [data-chat-header] [data-slot="menu-trigger"],
 html[data-theme-id] [data-chat-header] [data-toolbar-control] {
   --control-icon-color: var(--contrast-toolbar-control-foreground);
@@ -1659,8 +1665,8 @@ html[data-theme-id] [data-workspace-titlebar-controls] [data-slot="tooltip-trigg
   color: color-mix(in oklab, var(--contrast-toolbar-foreground) 55%, var(--toolbar-background));
 }
 
-html[data-theme-id] [data-chat-header] [data-slot="button"]:hover,
-html[data-theme-id] [data-chat-header] [data-slot="button"][data-pressed],
+html[data-theme-id] [data-chat-header] [data-slot="button"]:not([data-lamp]):hover,
+html[data-theme-id] [data-chat-header] [data-slot="button"]:not([data-lamp])[data-pressed],
 html[data-theme-id] [data-chat-header] [data-slot="menu-trigger"]:hover,
 html[data-theme-id] [data-chat-header] [data-slot="menu-trigger"][data-pressed],
 html[data-theme-id] [data-chat-header] [data-toolbar-control]:hover,
