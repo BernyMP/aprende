@@ -8,7 +8,6 @@ export const Route = createFileRoute("/_chat/knowledge")({
     ...(typeof raw.environment === "string" ? { environment: raw.environment } : {}),
     ...(raw.view === "due" || raw.view === "deleted" ? { view: raw.view } : {}),
     ...(typeof raw.subject === "string" && raw.subject !== "" ? { subject: raw.subject } : {}),
-    ...(raw.layout === "atlas" || raw.layout === "list" ? { layout: raw.layout } : {}),
   }),
   component: KnowledgeRoute,
 });

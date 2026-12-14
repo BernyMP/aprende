@@ -113,7 +113,7 @@ describe("InstantSprintDialog", () => {
     );
 
     await expect.element(screen.getByText("Const assertions lock literals")).toBeInTheDocument();
-    await expect.element(screen.getByText("Refreshes +2 premises")).toBeInTheDocument();
+    await expect.element(screen.getByText("Also reviews 2 related ideas")).toBeInTheDocument();
 
     // Press Space to reveal card 1, then press 4 for Instant.
     await userEvent.keyboard(" ");
@@ -127,15 +127,13 @@ describe("InstantSprintDialog", () => {
     await expect
       .element(screen.getByText("Shaky foundation: Structural assignability"))
       .toBeInTheDocument();
-    await expect
-      .element(screen.getByText("FIRe refreshed 2 underlying premises"))
-      .toBeInTheDocument();
+    await expect.element(screen.getByText("Reviewed 2 related ideas")).toBeInTheDocument();
 
     // Reveal card 2 and grade 1 (Missed).
     await userEvent.keyboard("{Enter}");
     await userEvent.keyboard("1");
 
-    await expect.element(screen.getByText("Sprint complete")).toBeInTheDocument();
+    await expect.element(screen.getByText("Review complete")).toBeInTheDocument();
     expect(mockState.gradedCalls).toEqual([
       { propositionId: "p-top-1", grade: "instant" },
       { propositionId: "p-top-2", grade: "missed" },

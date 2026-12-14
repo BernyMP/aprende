@@ -14,41 +14,27 @@ import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import {
   BookOpenIcon,
-  ChevronRightIcon,
   CircleCheckIcon,
   CircleDashedIcon,
   CircleDotIcon,
   CircleIcon,
   EllipsisIcon,
-  ListTreeIcon,
-  SquarePenIcon,
 } from "lucide-react";
 import { useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { isElectron } from "~/env";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
-import { cn } from "~/lib/utils";
 import { useProject, useThreadShells } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Dialog, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { Input } from "../ui/input";
-import {
-  Menu,
-  MenuGroupLabel,
-  MenuItem,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuSeparator,
-  MenuTrigger,
-} from "../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
@@ -104,11 +90,6 @@ const FRESHNESS_CLASS: Record<TopicFreshness, string> = {
   untested: "text-muted-foreground",
   fresh: "text-muted-foreground",
 };
-
-const NO_TOPIC = "none";
-
-const shortDate = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 export function NotebookPage(props: {
   readonly environmentId: EnvironmentId;
@@ -174,7 +155,7 @@ function NotebookBody(props: {
     reportFailure: false,
   });
   const setLessonTopic = useAtomCommand(serverEnvironment.setLessonTopic, {
-    label: "file the lesson under a topic",
+    label: "start a review on this topic",
     reportFailure: false,
   });
   const setNotebookGoal = useAtomCommand(serverEnvironment.setNotebookGoal, {
@@ -235,21 +216,6 @@ function NotebookBody(props: {
         `Remove “${topic.title}” from the outline?\nIts lessons stay in this notebook.`,
       )) ?? true;
     if (confirmed) await edit([{ type: "remove", topicId: topic.id }]);
-  };
-
-  const relink = async (thread: EnvironmentThreadShell, topicId: string | null) =>
-    reportNotebookResult(
-      await setLessonTopic({
-        environmentId,
-        input: { projectId: project.id, threadId: thread.id, topicId },
-      }),
-      "Could not move the lesson",
-    );
-  const lessonProps = {
-    topics,
-    topicOfLesson,
-    onRelink: (thread: EnvironmentThreadShell, topicId: string | null) =>
-      void relink(thread, topicId),
   };
 
   const step = notebookNextStep({
@@ -377,7 +343,6 @@ function NotebookBody(props: {
             </ol>
           )}
           <AddTopic onAdd={(title) => edit([{ type: "add", title }])} />
-          {lessons.length > 0 ? <AllLessons lessons={lessons} lessonProps={lessonProps} /> : null}
         </div>
       </div>
       <Dialog
@@ -512,7 +477,7 @@ export function TopicRow(props: {
           onClick={props.onOpenFieldGuide}
         >
           <BookOpenIcon />
-          Field guide
+          Takeaways
         </Button>
       ) : null}
       <Menu>
@@ -609,97 +574,5 @@ function AddTopic(props: { readonly onAdd: (title: string) => Promise<boolean> }
         Add
       </Button>
     </form>
-  );
-}
-
-/** Every lesson in the notebook, folded away: topics are how a learner gets to one. */
-function AllLessons(props: {
-  readonly lessons: ReadonlyArray<EnvironmentThreadShell>;
-  readonly lessonProps: LessonTopicProps;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <Collapsible open={open} onOpenChange={setOpen} className="mt-2">
-      <CollapsibleTrigger className="flex items-center gap-1.5 rounded-sm font-medium text-muted-foreground text-xs uppercase tracking-wide outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
-        <ChevronRightIcon
-          aria-hidden
-          className={cn(
-            "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-            open && "rotate-90",
-          )}
-        />
-        All lessons ({props.lessons.length})
-      </CollapsibleTrigger>
-      <CollapsiblePanel>
-        <ul className="flex flex-col gap-1 pt-1.5 text-sm">
-          {props.lessons.map((thread) => (
-            <LessonLink key={thread.id} thread={thread} {...props.lessonProps} />
-          ))}
-        </ul>
-      </CollapsiblePanel>
-    </Collapsible>
-  );
-}
-
-interface LessonTopicProps {
-  readonly topics: ReadonlyArray<LearningOutlineTopic>;
-  readonly topicOfLesson: ReadonlyMap<string, string>;
-  readonly onRelink: (thread: EnvironmentThreadShell, topicId: string | null) => void;
-}
-
-function LessonLink(props: LessonTopicProps & { readonly thread: EnvironmentThreadShell }) {
-  const { thread } = props;
-  const linked = props.topicOfLesson.get(thread.id);
-  const value =
-    linked !== undefined && props.topics.some((topic) => topic.id === linked) ? linked : NO_TOPIC;
-  return (
-    <li className="group/lesson flex min-w-0 items-center gap-2 text-muted-foreground">
-      <SquarePenIcon aria-hidden className="size-3 shrink-0" />
-      <Link
-        className="min-w-0 truncate text-foreground underline-offset-2 hover:underline"
-        to="/$environmentId/$threadId"
-        params={{ environmentId: thread.environmentId, threadId: thread.id }}
-      >
-        {thread.title}
-      </Link>
-      <span className="shrink-0 tabular-nums">{shortDate(thread.createdAt)}</span>
-      {value === NO_TOPIC ? null : (
-        <span className="min-w-0 shrink truncate">
-          {props.topics.find((topic) => topic.id === value)?.title}
-        </span>
-      )}
-      {props.topics.length > 0 ? (
-        <Menu>
-          <MenuTrigger
-            render={
-              <Button
-                aria-label={`Topic for ${thread.title}`}
-                size="icon-xs"
-                variant="ghost-muted"
-              />
-            }
-          >
-            <ListTreeIcon />
-          </MenuTrigger>
-          <MenuPopup align="start">
-            <MenuRadioGroup
-              value={value}
-              onValueChange={(next) => {
-                if (typeof next === "string" && next !== value)
-                  props.onRelink(thread, next === NO_TOPIC ? null : next);
-              }}
-            >
-              <MenuGroupLabel>Lesson topic</MenuGroupLabel>
-              {props.topics.map((topic) => (
-                <MenuRadioItem key={topic.id} value={topic.id}>
-                  {topic.title}
-                </MenuRadioItem>
-              ))}
-              <MenuRadioItem value={NO_TOPIC}>No topic</MenuRadioItem>
-            </MenuRadioGroup>
-          </MenuPopup>
-        </Menu>
-      ) : null}
-    </li>
   );
 }

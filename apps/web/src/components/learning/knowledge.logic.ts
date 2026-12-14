@@ -152,16 +152,15 @@ export const reviewDueLabel = (due: number) =>
     ? `${LEARNING_REVIEW_BATCH_SIZE} of ${due} ideas to review`
     : ideasToReview(due);
 
-/** Calm FIRe-compressed summary when frontier checks cover underlying due ideas. */
+/** Calm FIRe-compressed summary when checks cover underlying due ideas. */
 export function frontierReviewLabel(
   frontierCount: number,
   coveredCount: number,
   totalDue: number,
 ): string {
   if (coveredCount > 0 && frontierCount > 0) {
-    const checks = frontierCount === 1 ? "1 frontier check" : `${frontierCount} frontier checks`;
-    const underlying =
-      coveredCount === 1 ? "1 underlying idea" : `${coveredCount} underlying ideas`;
+    const checks = frontierCount === 1 ? "1 check" : `${frontierCount} checks`;
+    const underlying = coveredCount === 1 ? "1 related idea" : `${coveredCount} related ideas`;
     return `${checks} · refreshes ${underlying}`;
   }
   return reviewDueLabel(totalDue);
@@ -187,16 +186,14 @@ export function knowledgeSubject(
     : null;
 }
 
-/** Whether a session in `subject` taught the idea; every idea is in no subject at all. */
 export function taughtInSubject(
   proposition: Pick<LearningProposition, "sourceThreadIds">,
   subject: string | null,
-  sessions: ReadonlyArray<LearningKnowledgeSession>,
+  sessions: ReadonlyMap<LearningKnowledgeSession["threadId"], LearningKnowledgeSession>,
 ): boolean {
-  if (subject === null) return true;
-  const sourceIds = new Set(proposition.sourceThreadIds);
-  return sessions.some(
-    (session) => session.projectId === subject && sourceIds.has(session.threadId),
+  return (
+    subject === null ||
+    proposition.sourceThreadIds.some((threadId) => sessions.get(threadId)?.projectId === subject)
   );
 }
 

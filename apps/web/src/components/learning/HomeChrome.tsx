@@ -2,13 +2,7 @@ import { scopedThreadKey, scopeThreadRef } from "@aprende/client-runtime/environ
 import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/models";
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
-import {
-  HistoryIcon,
-  LibraryIcon,
-  MessageSquareDashedIcon,
-  SearchIcon,
-  SettingsIcon,
-} from "lucide-react";
+import { HistoryIcon, MessageSquareDashedIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
@@ -69,13 +63,6 @@ export function HomeHeaderActions() {
         onClick={() => openCommandPalette()}
       >
         <SearchIcon />
-      </HeaderAction>
-      <HeaderAction
-        label="Knowledge"
-        shortcut={shortcutLabelForCommand(keybindings, "knowledge.open")}
-        render={<Link to="/knowledge" />}
-      >
-        <LibraryIcon />
       </HeaderAction>
       <HeaderAction label="History" render={<Link to="/history" />}>
         <HistoryIcon />
