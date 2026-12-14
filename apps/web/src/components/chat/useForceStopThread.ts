@@ -35,7 +35,7 @@ export function useForceStopThread(environmentId: EnvironmentId) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: "Could not force stop the agent",
+        title: "Could not force stop your tutor",
         description: error instanceof Error ? error.message : undefined,
       });
       return;
@@ -44,14 +44,14 @@ export function useForceStopThread(environmentId: EnvironmentId) {
     if (result.value.outcome === "releasing") {
       toastManager.add({
         type: "info",
-        title: "Turn stopped; the agent is still shutting down",
+        title: "Turn stopped; your tutor is still shutting down",
       });
     }
     if (result.value.outcome === "shared") {
       toastManager.add({
         type: "info",
-        title: "Turn stopped; the agent process kept running",
-        description: `It is shared with ${others === 0 ? "other" : others} working ${others === 1 ? "thread" : "threads"}. Stop those to free it.`,
+        title: "Turn stopped; your tutor kept running",
+        description: `It is shared with ${others === 0 ? "other" : others} working ${others === 1 ? "session" : "sessions"}. Stop those to free it.`,
       });
     }
   };

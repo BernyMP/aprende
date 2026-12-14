@@ -581,7 +581,7 @@ function useChatMarkdownState({
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       return Promise.resolve(
         AsyncResult.failure<void, Error>(
-          Cause.fail(new Error("This connection cannot open files on this environment.")),
+          Cause.fail(new Error("This connection cannot open files here.")),
         ),
       );
     }

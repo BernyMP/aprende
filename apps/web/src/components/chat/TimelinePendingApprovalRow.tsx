@@ -97,7 +97,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
             </>
           ) : (
             <span className="text-warning">
-              Provider process is gone. Interrupt or restart the run to respond.
+              Your tutor stopped. Stop this turn or start it again to respond.
             </span>
           )}
           {approval.fullAccessOverride ? (

@@ -42,7 +42,7 @@ export function isEmptyStartupSession(thread: SidebarThreadSummary) {
   return (
     source.createdBy === "system" &&
     source.creationSource === "server" &&
-    source.title === "New thread" &&
+    source.title === "New session" &&
     source.archivedAt === null &&
     source.latestRunId === null &&
     source.activeRunId === null &&

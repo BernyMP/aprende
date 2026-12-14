@@ -417,7 +417,7 @@ export function providerErrorPresentation(
       label:
         item.failure.class === "usage_limit"
           ? "Usage limit reached"
-          : item.title?.trim() || "Provider error",
+          : item.title?.trim() || "Tutor error",
       detail: item.failure.message,
     };
   }
@@ -427,12 +427,12 @@ export function providerErrorPresentation(
       : `${item.retry.attempt}/${item.retry.maxAttempts}`;
   const label =
     item.status === "running"
-      ? `Retrying provider (${progress})`
+      ? `Retrying your tutor (${progress})`
       : item.status === "completed"
-        ? `Provider recovered (${progress} retries)`
+        ? `Your tutor recovered (${progress} retries)`
         : item.status === "failed"
-          ? `${item.failure.class === "usage_limit" ? "Usage limit reached" : "Provider error"} after ${progress} retries`
-          : `Provider retry stopped (${progress})`;
+          ? `${item.failure.class === "usage_limit" ? "Usage limit reached" : "Tutor error"} after ${progress} retries`
+          : `Stopped retrying your tutor (${progress})`;
   const retryDelay =
     item.status === "running" && item.retry.retryDelayMs !== null && item.retry.retryDelayMs > 0
       ? item.retry.retryDelayMs < 1_000
@@ -464,7 +464,7 @@ function projectedWorkEntry(row: OrchestrationV2ProjectedTurnItem): WorkLogEntry
     case "thread_created":
       return {
         ...common,
-        label: "Created thread",
+        label: "Started a session",
       };
     case "compaction":
       return {

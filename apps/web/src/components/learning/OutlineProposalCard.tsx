@@ -11,7 +11,7 @@ import { reportNotebookResult, useNotebook } from "./useNotebook";
 import { SHEET_CLASS } from "./Folio";
 
 const OUTCOME: Record<Exclude<LearningOutlineProposal["status"], "pending">, string> = {
-  accepted: "Applied to your outline.",
+  accepted: "Applied to your path.",
   dismissed: "Dismissed.",
   replaced: "Replaced by a newer suggestion.",
 };
@@ -30,7 +30,7 @@ export function OutlineProposalCard(props: {
   const navigate = useNavigate();
   const notebook = useNotebook(props.environmentId, proposal.projectId);
   const resolve = useAtomCommand(serverEnvironment.resolveOutlineProposal, {
-    label: "change your outline",
+    label: "change your path",
     reportFailure: false,
   });
   const [pending, setPending] = useState(false);
@@ -54,7 +54,7 @@ export function OutlineProposalCard(props: {
         environmentId: props.environmentId,
         input: { proposalId: proposal.id, accept },
       }),
-      "Could not change your outline",
+      "Could not change your path",
     );
     if (applied && accept && opensNotebook) {
       const opened = await navigate({
@@ -79,10 +79,10 @@ export function OutlineProposalCard(props: {
         "px-5 py-4 text-sm sm:px-6 sm:py-5",
         proposal.status === "replaced" && "opacity-60",
       )}
-      aria-label="Suggested outline change"
+      aria-label="Suggested change to your path"
     >
       <p className="mb-2 font-semibold font-ui text-kicker text-muted-foreground uppercase">
-        {first ? "A first outline for this notebook" : "Suggested outline change"}
+        {first ? "A first path for this goal" : "Suggested change to your path"}
       </p>
       <p>{proposal.reason}</p>
       {first ? (
@@ -101,7 +101,7 @@ export function OutlineProposalCard(props: {
       {proposal.status === "pending" || opening ? (
         <div className="mt-3 flex gap-2">
           <Button size="sm" disabled={pending} onClick={() => void decide(true)}>
-            {opensNotebook ? "Accept and open notebook" : "Accept"}
+            {opensNotebook ? "Accept and open your path" : "Accept"}
           </Button>
           <Button size="sm" variant="ghost" disabled={pending} onClick={() => void decide(false)}>
             Dismiss
@@ -118,12 +118,12 @@ export function OutlineProposalCard(props: {
                 to="/notebook/$environmentId/$projectId"
                 params={notebookParams}
               >
-                Open notebook
+                Open your path
               </Link>
             </>
           ) : null}
           {props.session === "setup" && proposal.status === "dismissed"
-            ? " Tell the tutor what to change, or add topics in your notebook."
+            ? " Tell your tutor what to change, or add topics on your path."
             : null}
         </p>
       )}

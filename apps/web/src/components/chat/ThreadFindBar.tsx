@@ -69,7 +69,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
         size="lg"
         onContextMenu={(event) => event.stopPropagation()}
         role="search"
-        aria-label="Find in lesson"
+        aria-label="Find in session"
         aria-busy={props.status === "loading" || props.counting === true}
         className="w-full"
       >
@@ -78,8 +78,8 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
           type="search"
           size="sm"
           value={props.query}
-          aria-label="Find in lesson"
-          placeholder="Find in lesson"
+          aria-label="Find in session"
+          placeholder="Find in session"
           maxLength={200}
           spellCheck={false}
           autoComplete="off"

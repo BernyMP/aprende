@@ -114,12 +114,12 @@ export function V2LifecycleRow(props: {
             <MessageSquareIcon className="size-4 text-secondary-label" aria-hidden />
           </span>
           <span className="min-w-0 flex-1 truncate text-sm font-medium">
-            {item.title ?? "Created thread"}
+            {item.title ?? "Started a session"}
           </span>
           <Button
             size="xs"
             variant="outline"
-            aria-label={`Open ${item.title ?? "created thread"}`}
+            aria-label={`Open ${item.title ?? "the new session"}`}
             onClick={() => props.onOpenThread(item.targetThreadId)}
           >
             Open chat
@@ -134,7 +134,7 @@ export function V2LifecycleRow(props: {
         label={<>Created thread{item.title ? ` · ${item.title}` : ""}</>}
         trailing={
           <InlineButton
-            aria-label={`Open ${item.title ?? "created thread"}`}
+            aria-label={`Open ${item.title ?? "the new session"}`}
             onClick={() => props.onOpenThread(item.targetThreadId)}
           >
             Open chat

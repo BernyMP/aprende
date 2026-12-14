@@ -28,7 +28,7 @@ const mockState: MockState = {
 
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (_command: unknown, options?: { readonly label?: string }) => {
-    if (options?.label === "build instant sprint") {
+    if (options?.label === "build a quick review") {
       return async (args: { input: unknown }) => {
         mockState.buildCalls.push(args.input);
         return { _tag: "Success" as const, value: mockState.sprint };

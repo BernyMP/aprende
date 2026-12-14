@@ -136,7 +136,7 @@ export function startThreadNotifications(
           : status === "limited"
             ? "Usage limit reached"
             : status === "failed"
-              ? "Lesson stopped with an error"
+              ? "Your tutor stopped with an error"
               : "Input needed";
     if (hasNotificationSound(mode)) {
       void playNotificationSound(kind, () =>
@@ -171,7 +171,7 @@ export function startThreadNotifications(
             ),
         },
         actionProps: {
-          children: "Open lesson",
+          children: "Open session",
           onClick: () => {
             toastManager.close(toastId);
             void router.navigate({

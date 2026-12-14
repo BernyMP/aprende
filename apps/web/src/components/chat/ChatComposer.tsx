@@ -1212,7 +1212,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentUnavailable !== null ||
     (!composerSendState.hasSendableContent && !showResumeAction);
   const collapsedComposerPrimaryActionLabel = showResumeAction
-    ? "Resume thread"
+    ? "Resume session"
     : props.resumeCompactionTokens !== null && !props.keepFullHistory
       ? "Open composer to compact and send"
       : "Send message";
@@ -3063,7 +3063,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 >
                   {prompt.trim() ||
                     (showProviderUnavailable
-                      ? "Enable a provider in Settings"
+                      ? "Set up your tutor in Settings"
                       : ASK_COMPOSER_PLACEHOLDER)}
                 </button>
                 {collapsedComposerImagePreviews}
@@ -3214,7 +3214,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       isComposerApprovalState
                         ? activePendingApproval?.supportsFeedback
                           ? "Send feedback to decline this request"
-                          : "Send a message to decline and redirect the agent"
+                          : "Send a message to decline and redirect your tutor"
                         : activePendingProgress
                           ? isChoiceOnlyPendingQuestion
                             ? "Choose an option above"
@@ -3222,9 +3222,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           : showPlanFollowUpPrompt && activeProposedPlan
                             ? "Add feedback to refine the plan, or leave this blank to implement it"
                             : projectSelectionRequired
-                              ? "Choose a notebook above to start a lesson"
+                              ? "Choose a goal above to start a session"
                               : showProviderUnavailable
-                                ? "Enable a provider in Settings to send a message"
+                                ? "Set up your tutor in Settings to send a message"
                                 : (waitingCardPlaceholder ??
                                   (routeKind === "server"
                                     ? ASK_COMPOSER_PLACEHOLDER

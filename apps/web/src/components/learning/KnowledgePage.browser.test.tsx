@@ -87,7 +87,7 @@ vi.mock("../../state/use-atom-command", () => {
   const grade = async () => ({ _tag: "Success", value: { refreshedPremises: [] } });
   return {
     useAtomCommand: (_command: unknown, options?: { label?: string }) =>
-      options?.label === "build instant sprint" ? build : grade,
+      options?.label === "build a quick review" ? build : grade,
   };
 });
 

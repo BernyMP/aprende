@@ -666,7 +666,7 @@ function OpenSequence(props: {
         {selfCheckPending && (beat.kind === "faded_blank" || beat.kind === "predict") ? (
           <div className="flex flex-col gap-3">
             <div className="rounded-2xl bg-muted px-4 py-3">
-              <Kicker className="mb-1">Model answer</Kicker>
+              <Kicker className="mb-1">A complete answer</Kicker>
               <ChatMarkdown text={beat.modelAnswer} cwd={props.markdownCwd} />
             </div>
             <div className="rounded-2xl bg-muted px-4 py-3">
@@ -703,7 +703,7 @@ function OpenSequence(props: {
             {(beat.kind === "faded_blank" || beat.kind === "predict") &&
             beat.modelAnswer.trim().length > 0 ? (
               <div className="rounded-2xl bg-muted px-4 py-3">
-                <Kicker className="mb-1">Model answer</Kicker>
+                <Kicker className="mb-1">A complete answer</Kicker>
                 <ChatMarkdown text={beat.modelAnswer} cwd={props.markdownCwd} />
               </div>
             ) : null}

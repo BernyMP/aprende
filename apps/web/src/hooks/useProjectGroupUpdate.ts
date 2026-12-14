@@ -115,7 +115,7 @@ export function useProjectPin() {
     void updateProjectGroup(
       group.memberProjects,
       { pinned },
-      pinned ? "Failed to pin project" : "Failed to unpin project",
+      pinned ? "Could not pin the goal" : "Could not unpin the goal",
     );
   };
   return {

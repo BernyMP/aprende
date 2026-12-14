@@ -196,7 +196,7 @@ it("omits only empty startup sessions and keeps archived sessions and pending re
     ...makeThread().source,
     createdBy: "system" as const,
     creationSource: "server" as const,
-    title: "New thread",
+    title: "New session",
   };
   expect(isSidebarHiddenThread(presentThreadShell(localEnvironmentId, source))).toBe(true);
   expect(

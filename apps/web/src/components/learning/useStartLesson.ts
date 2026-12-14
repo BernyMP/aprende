@@ -11,7 +11,7 @@ import { useStartSession } from "./useStartSession";
 export function useStartLesson() {
   const startSession = useStartSession();
   const setLessonTopic = useAtomCommand(serverEnvironment.setLessonTopic, {
-    label: "start the lesson",
+    label: "start the session",
     reportFailure: false,
   });
 
@@ -19,7 +19,7 @@ export function useStartLesson() {
     startSession(project, {
       title: topic.title,
       text: buildLessonMessage(topic, project.title),
-      failureTitle: "Could not start the lesson",
+      failureTitle: "Could not start the session",
       // Linked first, so the tutor's first turn already knows its topic.
       beforeStart: async (threadId) =>
         reportNotebookResult(
@@ -27,7 +27,7 @@ export function useStartLesson() {
             environmentId: project.environmentId,
             input: { projectId: project.id, threadId, topicId: topic.id },
           }),
-          "Could not start the lesson",
+          "Could not start the session",
         ),
     });
 }

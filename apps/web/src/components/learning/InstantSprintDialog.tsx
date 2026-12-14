@@ -90,10 +90,10 @@ function InstantSprintBody(props: {
   readonly onClose: () => void;
 }) {
   const buildSprint = useAtomCommand(serverEnvironment.buildLearningSprint, {
-    label: "build instant sprint",
+    label: "build a quick review",
   });
   const gradeSprintCard = useAtomCommand(serverEnvironment.gradeLearningSprintCard, {
-    label: "grade sprint card",
+    label: "check your answer",
   });
   const startPractice = usePracticeSession();
 

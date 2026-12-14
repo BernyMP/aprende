@@ -189,7 +189,7 @@ export function LessonStudioStage({
   if (missingRecord && isPending && !busy && !error && selection !== "history") {
     return (
       <div className="chat-content-lane flex items-center justify-between gap-3 py-6 text-sm text-muted-foreground">
-        <span role="status">Opening your lesson…</span>
+        <span role="status">Opening your session…</span>
         <Button variant="ghost-muted" size="sm" onClick={() => select("history")}>
           View history
         </Button>
@@ -206,7 +206,7 @@ export function LessonStudioStage({
         >
           <div
             role="group"
-            aria-label="Lesson view"
+            aria-label="Session view"
             className="chat-content-lane flex flex-wrap items-center gap-1 px-1"
           >
             {tab("active", "Current step")}

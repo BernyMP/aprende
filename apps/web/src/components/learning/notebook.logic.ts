@@ -136,13 +136,10 @@ export function notebookNextStep(notebook: {
 }
 
 export function buildLessonMessage(topic: LearningOutlineTopic, notebook: string): string {
-  const lines = [`I want to learn “${topic.title}” next, in my ${notebook} notebook.`];
+  const lines = [`I want to learn “${topic.title}” next, toward my goal: ${notebook}.`];
   if (topic.summary) lines.push("", topic.summary);
   return lines.join("\n");
 }
-
-/** What starting a new notebook asks the tutor for; the tutor takes it from there. */
-export const NEW_NOTEBOOK_MESSAGE = "I want to start a new notebook.";
 
 /** Where `topicId` lands when it moves one place up or down, as a `move` op's `after`. */
 export function neighborPlacement(

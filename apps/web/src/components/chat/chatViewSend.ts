@@ -89,7 +89,7 @@ export async function rewindToMessage(input: {
       throw new Error("Wait for attachments to finish preparing before rewinding.");
     }
     const connection = readPreparedConnection(environmentId);
-    if (!connection) throw new Error("The environment is not connected.");
+    if (!connection) throw new Error("aprende is not connected.");
     const files = await prepareRevertedMessageAttachments({
       message,
       environmentId,

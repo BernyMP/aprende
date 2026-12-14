@@ -156,7 +156,7 @@ function NotebookBody(props: {
   const startLessonOn = useStartLesson();
   const startSession = useStartSession();
   const editOutline = useAtomCommand(serverEnvironment.editOutline, {
-    label: "change your outline",
+    label: "change your path",
     reportFailure: false,
   });
   const setLessonTopic = useAtomCommand(serverEnvironment.setLessonTopic, {
@@ -164,7 +164,7 @@ function NotebookBody(props: {
     reportFailure: false,
   });
   const setNotebookGoal = useAtomCommand(serverEnvironment.setNotebookGoal, {
-    label: "save the notebook's goal",
+    label: "save your goal",
     reportFailure: false,
   });
   const canSetGoal = useAtomValue(serverEnvironment.setNotebookGoal.permissionAtom(environmentId));
@@ -184,7 +184,7 @@ function NotebookBody(props: {
 
   const edit = async (ops: ReadonlyArray<LearningOutlineOp>) => {
     const result = await editOutline({ environmentId, input: { projectId: project.id, ops } });
-    return reportNotebookResult(result, "Could not change your outline");
+    return reportNotebookResult(result, "Could not change your path");
   };
 
   const startLesson = async (topic: LearningOutlineTopic) => {
@@ -218,7 +218,7 @@ function NotebookBody(props: {
   const removeTopic = async (topic: LearningOutlineTopic) => {
     const confirmed =
       (await requestConfirmDialog(
-        `Remove “${topic.title}” from the outline?\nYou can still find its sessions in History.`,
+        `Remove “${topic.title}” from your path?\nYou can still find its sessions in History.`,
       )) ?? true;
     if (confirmed) await edit([{ type: "remove", topicId: topic.id }]);
   };

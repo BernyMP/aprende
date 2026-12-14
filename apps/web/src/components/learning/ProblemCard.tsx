@@ -501,7 +501,7 @@ function OpenProblem(props: {
     const { environmentId } = props.threadRef;
     const cwd = props.markdownCwd;
     if (cwd === undefined && !gaveUp) {
-      setCanvasError("Open the notebook's folder to hand in a drawing.");
+      setCanvasError("Open the goal's folder to hand in a drawing.");
       return;
     }
     const handIn = async (canvasImage: ChatImageAttachment | undefined) => {

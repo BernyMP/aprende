@@ -13,10 +13,10 @@ const DEFAULT_LAB_HEIGHT = 360;
 /** Opening message for a quick 60-second refresh sequence built from a Field Guide. */
 export function buildFieldGuideRefreshMessage(guide: LearningFieldGuide): string {
   const lines = [
-    `Run a 60-second refresh sequence for my Field Guide "${guide.title}".`,
+    `Run a 60-second refresh sequence on my takeaways from "${guide.title}".`,
     "Keep it brief: 3 to 4 quick recall, flaw-spotting, or ordering beats focused on the core invariants and traps below.",
     "",
-    "Core mental model:",
+    "Core ideas:",
     ...guide.invariants.map((item) => `- ${item}`),
   ];
   if (guide.traps.length > 0) {
@@ -49,10 +49,10 @@ export function FieldGuideCard(props: {
   return (
     <article
       className={cn(SHEET_CLASS, "flex flex-col gap-5 px-5 py-5 text-sm sm:px-6 sm:py-6")}
-      aria-label={`Field guide: ${guide.title}`}
+      aria-label={`Takeaways: ${guide.title}`}
     >
       <header className="flex flex-col gap-1.5">
-        <Kicker>Field guide</Kicker>
+        <Kicker>Takeaways</Kicker>
         <h3 className="type-display text-balance text-display-sm text-foreground">{guide.title}</h3>
         <div className="text-muted-foreground">
           <ChatMarkdown text={guide.summary} cwd={props.markdownCwd} />
@@ -60,8 +60,8 @@ export function FieldGuideCard(props: {
       </header>
 
       {guide.invariants.length > 0 ? (
-        <section className="flex flex-col gap-2.5" aria-label="Core mental model">
-          <Kicker>Core mental model</Kicker>
+        <section className="flex flex-col gap-2.5" aria-label="Core ideas">
+          <Kicker>Core ideas</Kicker>
           <ol className="flex flex-col gap-2">
             {guide.invariants.map((invariant, index) => (
               <li
@@ -133,9 +133,9 @@ export function FieldGuideCard(props: {
       ) : null}
 
       {guide.labAttachmentId !== null ? (
-        <section className="flex flex-col gap-2" aria-label="Interactive model">
+        <section className="flex flex-col gap-2" aria-label="Try it yourself">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <Kicker>Interactive model</Kicker>
+            <Kicker>Try it yourself</Kicker>
             {guide.labTitle !== null ? (
               <span className="text-muted-foreground text-xs">{guide.labTitle}</span>
             ) : null}

@@ -271,7 +271,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const compactsBeforeSend = compactTokens !== null && !keepFullHistory;
 
   const submitLabel = showResume
-    ? "Resume thread"
+    ? "Resume session"
     : isEditingQueuedMessage
       ? "Update queued message"
       : compactsBeforeSend
@@ -282,7 +282,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
             ? "Steer message"
             : "Submit message";
   const submitStatus = isEnvironmentUnavailable
-    ? "Environment disconnected"
+    ? "Not connected"
     : (sendDisabledReason ??
       (isPreparingWorktree
         ? "Preparing worktree"

@@ -222,7 +222,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Failed to wake thread",
+          title: "Could not reopen the session",
           description: error instanceof Error ? error.message : "An error occurred.",
         }),
       );
@@ -311,7 +311,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     }
     const shell = readThreadShell(threadRef);
     if (shell === null ? !shellOmitsChildren && isEnvironmentLive() : shell.deletedAt != null) {
-      toastManager.add({ type: "info", title: "This thread is no longer available" });
+      toastManager.add({ type: "info", title: "This session is no longer available" });
       return;
     }
     if (activeThreadRef && openSideChatTab(activeThreadRef, shell)) return;

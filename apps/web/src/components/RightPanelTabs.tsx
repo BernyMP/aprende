@@ -95,7 +95,7 @@ export interface RightPanelTabsProps {
 }
 
 const SURFACE_DISABLED_REASONS = {
-  files: "Files are only available when a notebook is open.",
+  files: "Files are available once a goal is open.",
   sideChat: "Side chats start after the first message.",
 } as const;
 
@@ -114,7 +114,7 @@ const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
   .join(",");
 
 const SURFACE_UNAVAILABLE_HINTS = {
-  files: "Available when a notebook is open.",
+  files: "Available once a goal is open.",
   sideChat: "Available after the first message.",
 } as const;
 
@@ -208,7 +208,7 @@ function RightPanelEmptyState(props: {
       ? [
           {
             label: "Side chat",
-            description: "Ask a side question without interrupting this lesson.",
+            description: "Ask a side question without interrupting this session.",
             icon: MessagesSquare,
             shortcut: "S",
             available: props.sideChatAvailable && !props.sideChatDisabledReason,

@@ -49,7 +49,7 @@ export class ThreadArchiveBlockedError extends Schema.TaggedError<ThreadArchiveB
   },
 ) {
   override get message(): string {
-    return "Cannot archive while the provider is active.";
+    return "Cannot archive while your tutor is working.";
   }
 }
 
@@ -60,7 +60,7 @@ export async function navigateAfterThreadDeletion(navigate: () => Promise<void>)
     toastManager.add(
       stackedThreadToast({
         type: "error",
-        title: "Lesson deleted, but navigation failed",
+        title: "Session deleted, but the next page did not open",
         description: error instanceof Error ? error.message : "An error occurred.",
       }),
     );
@@ -97,7 +97,7 @@ function threadOperationFailure(target: ScopedThreadRef) {
     : AsyncResult.failure(
         Cause.fail(
           new EnvironmentAuthorizationError({
-            message: "This connection cannot change lessons.",
+            message: "This connection cannot change sessions.",
             requiredScope: AuthOrchestrationOperateScope,
           }),
         ),
@@ -298,12 +298,12 @@ export function useThreadActions() {
     const resolved = resolveThreadTarget(target);
 
     if (confirmThreadDelete && localApi) {
-      const title = resolved?.thread.title ?? "this lesson";
+      const title = resolved?.thread.title ?? "this session";
       const confirmationResult = await settlePromise(() =>
         localApi.dialogs.confirm(
           [
-            `Delete lesson "${title}"?`,
-            "This permanently clears conversation history for this lesson.",
+            `Delete session "${title}"?`,
+            "This permanently clears the history of this session.",
           ].join("\n"),
           { variant: "destructive" },
         ),
