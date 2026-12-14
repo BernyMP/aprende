@@ -1,4 +1,3 @@
-import { goalTitle } from "@aprende/client-runtime/state/projects";
 import { scopeProjectRef } from "@aprende/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/models";
 import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
@@ -59,6 +58,7 @@ import {
   type TopicProgress,
 } from "./notebook.logic";
 import { buildFieldGuideRefreshMessage, FieldGuideCard } from "./FieldGuideCard";
+import { ArchivedGoalNotice, GoalTitle, TitleInput } from "./goalActions";
 import { NotebookGoalStrip } from "./NotebookGoal";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { OutlineProposalCard } from "./OutlineProposalCard";
@@ -119,9 +119,13 @@ export function NotebookPage(props: {
               {project !== null ? (
                 <ProjectFavicon project={project} className="size-4 shrink-0" />
               ) : null}
-              <WorkspaceBreadcrumbText className="font-medium text-foreground">
-                {project ? goalTitle(project) : "Goal"}
-              </WorkspaceBreadcrumbText>
+              {project === null ? (
+                <WorkspaceBreadcrumbText className="font-medium text-foreground">
+                  Goal
+                </WorkspaceBreadcrumbText>
+              ) : (
+                <GoalTitle project={project} />
+              )}
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
         </WorkspacePageHeader>
@@ -134,7 +138,10 @@ export function NotebookPage(props: {
             .
           </p>
         ) : project !== null && notebook !== null ? (
-          <NotebookBody project={project} notebook={notebook} />
+          <>
+            <ArchivedGoalNotice project={project} />
+            <NotebookBody project={project} notebook={notebook} />
+          </>
         ) : (
           <p className="px-6 py-4 text-muted-foreground text-sm">
             {project === null ? "This goal is unavailable on this machine." : "Loading…"}
@@ -423,7 +430,8 @@ export function TopicRow(props: {
       </Tooltip>
       <span className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
         {renaming ? (
-          <TopicTitleInput
+          <TitleInput
+            label="Topic title"
             initial={topic.title}
             onDone={async (title) => {
               if (title !== null && title !== topic.title)
@@ -525,29 +533,6 @@ export function TopicRow(props: {
         </MenuPopup>
       </Menu>
     </li>
-  );
-}
-
-function TopicTitleInput(props: {
-  readonly initial: string;
-  readonly onDone: (title: string | null) => void;
-}) {
-  const [value, setValue] = useState(props.initial);
-  const finish = (save: boolean) => props.onDone(save && value.trim() ? value.trim() : null);
-  return (
-    <Input
-      autoFocus
-      aria-label="Topic title"
-      size="sm"
-      value={value}
-      onChange={(event) => setValue(event.target.value)}
-      onBlur={() => finish(true)}
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return;
-        if (event.key === "Enter") finish(true);
-        else if (event.key === "Escape") finish(false);
-      }}
-    />
   );
 }
 

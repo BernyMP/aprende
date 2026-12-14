@@ -131,7 +131,11 @@ machine where you studied. You can also open an existing folder of study materia
 
 Press `mod+k` to find a goal, session, message or idea. Pick **New** to start from the home page,
 or choose **Today** to return there. [History](./thread-sidebar.md) groups your sessions by goal
-and lets you restore archived sessions.
+and lets you restore archived sessions and goals.
+
+To rename a goal or take it off Today, open it and use the menu beside its title: **Rename goal**
+or **Archive goal**. Archiving keeps its sessions, path and files; **Restore** brings it back from
+the goal's page or from **History → Archived**.
 
 Open a goal and choose a topic to pick up where you left off. You can add, rename, reorder or
 remove topics without losing past sessions. A finished topic can have **Takeaways** that bring
@@ -152,7 +156,7 @@ for your answer.
 A new notebook opens a session right away, with what you typed as its goal. The tutor does not
 interview you about it: it opens with a few quick questions that find where you stand, answering
 "I don't know" is fine, then draws the notebook's map of topics and starts teaching the first one in
-the same session. You can rename the notebook in its settings. To bring in a session from outside any notebook, use
+the same session. You can rename it from the menu beside its title. To bring in a session from outside any notebook, use
 **Move to notebook** in its menu.
 
 Open one notebook by clicking its name, the notebook name above a session, **Open notebook** in the

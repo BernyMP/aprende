@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import {
   AuthSettingsWriteScope,
   disallowedProviderMessage,
@@ -22,7 +21,6 @@ import {
   usePersistEnvironmentProviderInstanceMutation,
 } from "~/hooks/useSettings";
 import { useManagedPolicy } from "~/state/managedPolicy";
-import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { formatProviderDriverKindLabel } from "../../providerModels";
 import { useEnvironment, useEnvironmentProviders } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
@@ -31,6 +29,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { getProviderStatusMessage } from "../chat/ProviderStatusBanner";
 import { GOAL_KIND_LABEL } from "../learning/notebook.logic";
+import { useStartEnvironmentId } from "../learning/useNewNotebook";
 import { ManagedControl } from "../ManagedPolicy";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
@@ -88,7 +87,8 @@ const CHOICES: {
 };
 
 export function TutorSettingsPanel() {
-  const environmentId = useAtomValue(primaryEnvironmentIdAtom);
+  // The computer a new goal starts on, as Home names it: in a paired browser, the connected one.
+  const environmentId = useStartEnvironmentId();
   const developerMode = useDeveloperMode();
   return (
     <SettingsPageContainer>

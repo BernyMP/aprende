@@ -15,7 +15,9 @@ export const lastUsed = (session: Pick<Session, "latestUserMessageAt" | "created
 
 /**
  * The goals Home shows, most recently studied first. A goal counts once the learner has said
- * something in one of its sessions, so a folder the app made by itself is not one.
+ * something in one of its sessions, so a folder the app made by itself (a session nobody typed
+ * in) is not one. A goal with no session to list was made on purpose: a folder opened as a goal,
+ * a first start that failed, or one whose sessions were all archived. It counts from `madeAt`.
  */
 export function goalsByRecency<Goal>(
   goals: ReadonlyArray<Goal>,
@@ -24,11 +26,14 @@ export function goalsByRecency<Goal>(
   ) => ReadonlyArray<
     Pick<Session, "archivedAt" | "deletedAt" | "lineage" | "latestUserMessageAt" | "createdAt">
   >,
+  madeAt: (goal: Goal) => string,
 ): ReadonlyArray<Goal> {
   return goals
     .flatMap((goal) => {
-      const studied = sessionsOf(goal)
-        .filter((session) => isListedLesson(session) && session.latestUserMessageAt !== null)
+      const listed = sessionsOf(goal).filter(isListedLesson);
+      if (listed.length === 0) return [{ goal, studied: madeAt(goal) }];
+      const studied = listed
+        .filter((session) => session.latestUserMessageAt !== null)
         .map(lastUsed)
         .toSorted()
         .at(-1);
@@ -92,9 +97,10 @@ export function goalNext(goal: {
 const UNSTARTED_DAYS = 7;
 
 /**
- * Whether Today shows a goal. One with a map always has a next thing. One without is shown only
- * while its start is fresh and its session could run, so a folder the app registered, a start
- * that died and a start the learner walked away from do not sit on Today.
+ * Whether Today shows a goal. One with a map always has a next thing, and so does one with no
+ * session to list: it was made on purpose and waits for its first. Otherwise it is shown only
+ * while its start is fresh and its session could run, so a start that died and a start the learner
+ * walked away from do not sit on Today.
  */
 export function goalOnToday(
   goal: {
@@ -113,7 +119,7 @@ export function goalOnToday(
   const latest = goal.sessions
     .filter(isListedLesson)
     .toSorted((left, right) => lastUsed(right).localeCompare(lastUsed(left)))[0];
-  if (latest === undefined) return false;
+  if (latest === undefined) return true;
   // Out of usage is a wait, not a dead start.
   const died =
     latest.runtime?.status === "failed" && latest.runtime.lastErrorClass !== "usage_limit";

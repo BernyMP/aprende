@@ -384,7 +384,7 @@ function OpenQuestion(props: {
             disabled={pending}
             onClick={() => void submit(true)}
           >
-            I don't know
+            I don't know yet
           </Button>
         ) : null}
         {question.format === "recall" ? <SubmitKeys /> : null}

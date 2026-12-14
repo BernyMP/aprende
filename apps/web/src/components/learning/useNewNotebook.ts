@@ -7,7 +7,7 @@ import { AuthOrchestrationOperateScope, type EnvironmentId } from "@aprende/cont
 import { useNavigate } from "@tanstack/react-router";
 
 import { newThreadId } from "~/lib/utils";
-import { waitForProject } from "~/state/entities";
+import { readProjects, readThreadShells, waitForProject } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { projectEnvironment } from "~/state/projects";
 import { useEnvironmentScope } from "~/state/session";
@@ -78,17 +78,23 @@ export function useStartGoal() {
       return false;
     };
 
-    const result = await createNew({ environmentId, input: { name: title } });
-    if (result._tag === "Failure") {
-      if (isAtomCommandInterrupted(result)) {
-        end(threadId);
-        return false;
+    // A start that failed left its goal empty; the same words again pick it up, not a second one.
+    const unstarted = unstartedGoalTitled(environmentId, title);
+    let projectId = unstarted?.id;
+    if (projectId === undefined) {
+      const result = await createNew({ environmentId, input: { name: title } });
+      if (result._tag === "Failure") {
+        if (isAtomCommandInterrupted(result)) {
+          end(threadId);
+          return false;
+        }
+        return failed(errorMessage(squashAtomCommandFailure(result)));
       }
-      return failed(errorMessage(squashAtomCommandFailure(result)));
+      projectId = result.value.projectId;
     }
-    const project = await waitForProject(
-      scopeProjectRef(environmentId, result.value.projectId),
-    ).catch(() => null);
+    const project = await waitForProject(scopeProjectRef(environmentId, projectId)).catch(
+      () => null,
+    );
     if (project === null) return failed("It was created, but did not open. Find it on Home.");
     const started = await startSession(project, {
       threadId,
@@ -105,6 +111,21 @@ export function useStartGoal() {
     }
     return started;
   };
+}
+
+/** A live goal with this title and no session at all, which only a failed start leaves. */
+function unstartedGoalTitled(environmentId: EnvironmentId, title: string) {
+  const sessions = readThreadShells();
+  return readProjects().find(
+    (project) =>
+      project.environmentId === environmentId &&
+      project.title === title &&
+      project.archivedAt == null &&
+      !project.isScratch &&
+      !sessions.some(
+        (session) => session.environmentId === environmentId && session.projectId === project.id,
+      ),
+  );
 }
 
 /** Announces that the learner asked to start something new, so Home can focus its input. */

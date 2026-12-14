@@ -22,6 +22,7 @@ import { useEnvironments } from "~/state/environments";
 import { useEnvironmentsWithScope } from "~/state/session";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "~/state/olderSettledShelf";
 import { useThreadSearch } from "~/state/queries";
+import { ArchivedGoals } from "./learning/ArchivedGoals";
 import { HomeHeaderActions, TutorStateLabel } from "./learning/HomeChrome";
 import { lastStudiedLabel } from "./learning/today.logic";
 import { isSidebarHiddenThread } from "./Sidebar.logic";
@@ -119,7 +120,7 @@ export function HistoryPage({ archivedOnly }: { archivedOnly: boolean }) {
         <div className="mx-auto flex max-w-3xl flex-col gap-6 px-5 py-8">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h1 className="type-display text-display-md text-foreground">
-              {archivedOnly ? "Archived sessions" : "History"}
+              {archivedOnly ? "Archived" : "History"}
             </h1>
             <Link
               to="/history"
@@ -127,7 +128,7 @@ export function HistoryPage({ archivedOnly }: { archivedOnly: boolean }) {
               className="text-sm text-muted-foreground hover:underline"
               onClick={() => setLimit(PAGE_SIZE)}
             >
-              {archivedOnly ? "All sessions" : "Archived sessions"}
+              {archivedOnly ? "All sessions" : "Archived"}
             </Link>
           </div>
           <Input
@@ -140,12 +141,26 @@ export function HistoryPage({ archivedOnly }: { archivedOnly: boolean }) {
               setLimit(PAGE_SIZE);
             }}
           />
+          {archivedOnly ? <ArchivedGoals projects={projects} query={query} /> : null}
           {Array.from(groups, ([key, sessions]) => {
             const env = environments.find((e) => e.environmentId === sessions[0]?.environmentId);
+            const project = projects.find(
+              (p) => p.environmentId + ":" + p.id === key && p.isScratch !== true,
+            );
             return (
               <section key={key}>
                 <h2 className="mb-2 font-semibold font-ui text-foreground">
-                  {goals.get(key) ?? "Other sessions"}
+                  {project === undefined ? (
+                    (goals.get(key) ?? "Other sessions")
+                  ) : (
+                    <Link
+                      to="/notebook/$environmentId/$projectId"
+                      params={{ environmentId: project.environmentId, projectId: project.id }}
+                      className="hover:underline"
+                    >
+                      {goals.get(key)}
+                    </Link>
+                  )}
                   {environments.length > 1 && env ? (
                     <span className="text-sm text-muted-foreground"> · {env.label}</span>
                   ) : null}

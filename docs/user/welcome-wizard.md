@@ -22,8 +22,9 @@ never asks for an API key or a password.
 
 One line under the input says whether a tutor is ready, such as **Claude Code connected**. If none
 is installed or signed in, that line becomes the fix: the command to run in your own terminal and
-**Check again**. You can type while it checks; `Enter` waits until a tutor is ready. You need only
-one. If aprende finds one but cannot start it, set where it is installed in **Settings → Tutor**.
+**Check again**. You can type while it checks; `Enter` waits until a tutor is ready. If a tutor is
+installed but its last check only warned, such as an account check that timed out, the line says so
+and you can still start. You need only one. If aprende finds one but cannot start it, set where it is installed in **Settings → Tutor**.
 
 ## Coming back
 

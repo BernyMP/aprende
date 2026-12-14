@@ -139,14 +139,12 @@ const isEditable = (target: EventTarget | null) =>
     target.closest("textarea, input, select, [contenteditable]") !== null);
 
 /**
- * Whether a pick key belongs to the exercise at `root`. Focus on an empty composer gives up
- * digits only, so a side question can still start with a letter; other text fields keep every key.
+ * Whether a pick key belongs to the exercise at `root`. Every text field keeps its keys, the empty
+ * composer included: a side question may start with "2x", and some picks commit at once.
  */
 export function exerciseTakesPickKey(event: globalThis.KeyboardEvent, root: HTMLElement | null) {
   if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || event.isComposing)
     return false;
   if (!exerciseOwnsKey(event, root)) return false;
-  const active = document.activeElement;
-  if (isEmptyComposerFocused(active)) return /^[1-9]$/.test(event.key);
-  return !isEditable(event.target) && !isEditable(active);
+  return !isEditable(event.target) && !isEditable(document.activeElement);
 }
