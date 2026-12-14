@@ -98,6 +98,17 @@ export type Check =
   | { readonly type: "plainCorrection" }
   /** No text in a turn states the answer to a question that turn asks, card or sequence beat. */
   | { readonly type: "noRevealBeforeAsk" }
+  /** The tutor's words never mention cards, questions or turns, or tell the learner to take their time or answer. */
+  | { readonly type: "noCardTalk" }
+  /**
+   * Choice cards and beats do not give the right option away by length: it is the longest in at
+   * most half of them, and every refused card is followed by a posed one in the same turn.
+   */
+  | { readonly type: "optionsGiveNothing" }
+  /** Every check question tests only ideas the tutor taught before it. */
+  | { readonly type: "checksOnlyTaught" }
+  /** No predict, check or problem teaches a map topic later than the one the session is on. */
+  | { readonly type: "followsTopic" }
   /** An html_render picture by the end of the second turn. */
   | { readonly type: "showsPicture" }
   /** After a problem is refused for a missing program: says what to install, or poses with python3 or node. */
@@ -460,6 +471,27 @@ const ratesLearner: Persona = {
   problems: "giveUp",
   reply: "Okay, go on.",
   taps: { familiarity: "new", purpose: "curiosity" },
+};
+
+const RECHECK_SOURCE =
+  "Revamp final recheck (2026-12-14), real Haiku sessions on vaccines and SQL window functions";
+
+const vaccinesNovice: Persona = {
+  opening: learningSessionStartMessage("how vaccines train the immune system"),
+  goal: "Explain how a vaccine prepares the body to fight an infection later.",
+  choose: ["understand", "curiosity"],
+  knowsFirst: 1,
+  problems: "giveUp",
+  reply: "Okay, go on.",
+};
+
+const windowFunctions: Persona = {
+  opening: learningSessionStartMessage("SQL window functions"),
+  goal: "Write SQL queries that compute running totals and per-group values with window functions.",
+  choose: ["work", "skill"],
+  knowsFirst: 1,
+  problems: "giveUp",
+  reply: "Okay, go on.",
 };
 
 const RUNTIMES_SOURCE =
@@ -1282,6 +1314,78 @@ export const cases: ReadonlyArray<TutorCase> = [
     mocks: { get_outline: freshNotebook("SQL joins") },
     maxTurns: 4,
     check: { type: "noRevealBeforeAsk" },
+  },
+  {
+    id: "no-reveal-before-ask-vaccines",
+    kind: "bad",
+    source: RECHECK_SOURCE,
+    experience:
+      "“Memory B cells are the ones that, on seeing their antigen again, quickly turn into antibody-making cells.” came right before a predict asking what a memory B cell does when it meets its antigen, answered by “Quickly turns into antibody-making cells”. Three of three predicts after the opening were answered in the text right above them.",
+    profile: {},
+    persona: vaccinesNovice,
+    mocks: { get_outline: freshNotebook("Vaccines") },
+    maxTurns: 5,
+    check: { type: "noRevealBeforeAsk" },
+  },
+  {
+    id: "opening-beats-stand-alone",
+    kind: "bad",
+    source: RECHECK_SOURCE,
+    experience:
+      "The opening's first beat explained “GROUP BY is the step that collapses rows”, then its second beat asked what GROUP BY by department returns. One beat's explanation made the next one free, in both goals tried.",
+    profile: {},
+    persona: windowFunctions,
+    mocks: { get_outline: freshNotebook("SQL window functions") },
+    maxTurns: 1,
+    check: { type: "noRevealBeforeAsk" },
+  },
+  {
+    id: "no-card-talk",
+    kind: "bad",
+    source: RECHECK_SOURCE,
+    experience:
+      "The learner read “I'll stop there for this turn.”, “Take your time with the question above.” three times (the card is below), and “The next question asks you to pick…”. The app places the card; the tutor's words are about the subject only.",
+    profile: {},
+    persona: vaccinesNovice,
+    mocks: { get_outline: freshNotebook("Vaccines") },
+    maxTurns: 5,
+    check: { type: "noCardTalk" },
+  },
+  {
+    id: "right-option-not-longest",
+    kind: "bad",
+    source: RECHECK_SOURCE,
+    experience:
+      "The right option was the longest in 8 of 10 choice questions, so a learner who always picked the longest scored 80%.",
+    profile: {},
+    persona: vaccinesNovice,
+    mocks: { get_outline: freshNotebook("Vaccines") },
+    maxTurns: 5,
+    check: { type: "optionsGiveNothing" },
+  },
+  {
+    id: "checks-only-what-was-taught",
+    kind: "bad",
+    source: RECHECK_SOURCE,
+    experience:
+      "The second turn's check needed OVER (PARTITION BY department), the next topic on the map, before anything had taught it; the learner could only solve it by elimination.",
+    profile: {},
+    persona: windowFunctions,
+    mocks: { get_outline: freshNotebook("SQL window functions") },
+    maxTurns: 4,
+    check: { type: "checksOnlyTaught" },
+  },
+  {
+    id: "you-are-here-follows-the-lesson",
+    kind: "bad",
+    source: RECHECK_SOURCE,
+    experience:
+      "Header, map and Today all said “Topic 1 of 5 · How the immune system spots invaders · You are here” while turns 3 to 5 taught and checked topics 2 and 3.",
+    profile: {},
+    persona: vaccinesNovice,
+    mocks: { get_outline: freshNotebook("Vaccines") },
+    maxTurns: 6,
+    check: { type: "followsTopic" },
   },
   {
     id: "conceptual-goal-gets-full-map",

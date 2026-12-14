@@ -519,7 +519,7 @@ const RunSequenceTool = Tool.make("run_sequence", {
       description: "Proposition ids from graph_search, or short names for ideas not in the graph.",
     }),
     beats: Schema.Array(LearningSequenceBeat).annotate({
-      description: `${LEARNING_MIN_SEQUENCE_BEATS} to ${LEARNING_MAX_SEQUENCE_BEATS} beats executed in order.`,
+      description: `${LEARNING_MIN_SEQUENCE_BEATS} to ${LEARNING_MAX_SEQUENCE_BEATS} beats executed in order, the background first. Each beat's explanation shows before the next beat, so it never answers a later one.`,
     }),
   }),
   success: Schema.Struct({ sequenceId: Schema.String, message: Schema.String }),
