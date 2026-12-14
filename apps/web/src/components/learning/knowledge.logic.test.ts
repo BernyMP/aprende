@@ -16,6 +16,7 @@ import {
   propositionMatches,
   reviewDueLabel,
   reviewMinutes,
+  reviewSummary,
   studyTodayCounts,
   taughtInSubject,
   todaysStudy,
@@ -291,6 +292,20 @@ describe("review estimate", () => {
   it("rounds up to a whole minute, and says at least one", () => {
     expect(reviewMinutes(1, 30)).toBe(1);
     expect(reviewMinutes(3, 30)).toBe(2);
+  });
+
+  it("sums a finished review from one set of grades: asked plus related is reviewed", () => {
+    const grade = (propositionId: string, grade: "missed" | "shaky" | "solid" | "instant") => ({
+      propositionId,
+      grade,
+    });
+    // p2 was also asked, and r1 is behind two cards: each idea counts once.
+    expect(
+      reviewSummary(
+        [grade("p1", "solid"), grade("p2", "instant"), grade("p3", "shaky")],
+        ["r1", "r2", "p2", "r1", "r3"],
+      ),
+    ).toEqual({ recalled: 3, clean: 2, needsRepair: 1, related: 3, reviewed: 6 });
   });
 });
 

@@ -4,6 +4,7 @@ import {
   type LearningKnowledgeSession,
   type LearningProposition,
   type LearningReview,
+  type LearningSprintGrade,
   type LearningStudyToday,
   type ProjectId,
 } from "@aprende/contracts";
@@ -175,6 +176,22 @@ export const reviewIdeasLabel = (due: number) => {
 /** Minutes for one review session of these, rounded up, at least one. */
 export const reviewMinutes = (due: number, secondsPerIdea: number) =>
   Math.max(1, Math.ceil((Math.min(due, LEARNING_REVIEW_BATCH_SIZE) * secondsPerIdea) / 60));
+
+/**
+ * What a finished quick review covered. Every number comes from the same grades and the related
+ * ideas they reviewed, so they add up: `reviewed` is `recalled` plus `related`.
+ */
+export function reviewSummary(
+  grades: ReadonlyArray<{ readonly propositionId: string; readonly grade: LearningSprintGrade }>,
+  relatedIds: ReadonlyArray<string>,
+) {
+  const recalled = grades.length;
+  const clean = grades.filter(({ grade }) => grade === "solid" || grade === "instant").length;
+  const asked = new Set(grades.map(({ propositionId }) => propositionId));
+  // An idea two cards build on, or one the review also asked, is one idea.
+  const related = new Set(relatedIds.filter((id) => !asked.has(id))).size;
+  return { recalled, clean, needsRepair: recalled - clean, related, reviewed: recalled + related };
+}
 
 export function taughtInSubject(
   proposition: Pick<LearningProposition, "sourceThreadIds">,
