@@ -100,7 +100,7 @@ Three other practice cards shape themselves to what you are practicing:
   offer an immediate repair pause.
 - **Quick sprint** refreshes due FIRe frontier ideas locally at 0ms without starting a tutor turn
   (`Space`/`Enter` to reveal, `1`–`4` to grade, automatic FIRe boosts to underlying premises, and
-  one-click **Repair with tutor** for any missed idea). Start one from **Keep sharp** on Home or
+  one-click **Repair with tutor** for any missed idea). Start one from **Quick review** on Home or
   from the review bar in **Knowledge**.
 - **Interactive labs** put a live simulation inside the card (such as sliders, draggable points or
   steppable traces). As you manipulate it, the card shows your current state and any built-in checks;
@@ -146,16 +146,15 @@ list** (see [Working with threads](./thread-sidebar.md)).
 questions to try, each a different way to use the tutor: finding where your understanding breaks,
 planning a path to a goal, studying from your own notes, being quizzed, and reviewing. Picking one
 puts a fuller request in the message box for you to edit and send. The questions you are still
-using are listed under **Quick questions** on the Notebooks page. A question leaves the list a day
+using are listed under **Quick questions** on Home. A question leaves the list a day
 after you last used it, or when you choose **Done**; search still finds it, and sending it a
 message brings it back. A question you bring back yourself, with undo or **Show on the home page**
 in its menu, stays until you use it again. A question also stays listed while the tutor waits
 for your answer.
 
-**New notebook** opens a session right away. You don't need to know yet what you want to study:
-the tutor asks, one question at a time, what you want to learn, why, and what you are working
-toward, such as an exam. A notebook started from setup's **What do you want to learn?** begins
-with your answer, so the tutor asks only what is still missing. Then it names the notebook, finds your starting point and suggests an
+To start something new, type what you want to learn on Home and press `Enter` (see
+[First run](./welcome-wizard.md)). aprende titles the notebook from your words and opens its first
+session right away. The tutor finds your starting point and suggests an
 outline. Accept the outline and your notebook opens, ready for a lesson on its first topic. You can
 rename the notebook in its settings. To bring in a session from outside any notebook, use
 **Move to notebook** in its menu.
@@ -234,7 +233,7 @@ Each idea shows when its next review is. **Due for review** lists the ones due n
 session on the ideas you are most likely to forget, up to 10, where the tutor asks you to recall
 them.
 
-**Keep sharp**, at the top of the Notebooks page, compresses due ideas down to the smallest set of
+**Quick review**, on Home when ideas are fading, compresses due ideas down to the smallest set of
 **frontier checks** whose derivation chains cover the rest. Solving a frontier check cleanly
 implicitly refreshes its underlying foundations via FIRe, so you stay sharp in a few minutes
 instead of grinding through dozens of individual flashcards.
