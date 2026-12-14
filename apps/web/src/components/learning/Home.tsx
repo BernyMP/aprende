@@ -31,6 +31,7 @@ import {
   type GoalNext,
   goalNext,
   goalNextLine,
+  goalOnToday,
   goalProgress,
   goalsByRecency,
   weekRhythm,
@@ -76,8 +77,7 @@ export function Home(props: {
   const sessionsOf = (project: EnvironmentProject) =>
     props.sessionsByGoal.get(goalKey(project)) ?? NO_SESSIONS;
   const goals = goalsByRecency(props.goals, sessionsOf);
-  const [current, ...others] = goals;
-  const hasGoals = current !== undefined;
+  const hasGoals = goals.length > 0;
 
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- remembers in browser storage which screen to paint first on the next launch
   useEffect(() => {
@@ -143,35 +143,23 @@ export function Home(props: {
                 {input(false)}
                 {heldBackNote}
               </div>
-              {current === undefined ? null : (
-                <ContinueCard
-                  key={goalKey(current)}
-                  project={current}
-                  sessions={sessionsOf(current)}
-                  actionRef={continueRef}
-                />
-              )}
-              {others.length === 0 ? null : (
-                <section aria-labelledby="home-learning-now" className="flex flex-col gap-3">
-                  <h2 id="home-learning-now" className={SECTION_HEADING_CLASS}>
-                    Also learning
-                  </h2>
-                  <ul className={cn(SHEET_CLASS, "flex flex-col divide-y divide-border")}>
-                    {others.map((project) => (
-                      <GoalRow
-                        key={goalKey(project)}
-                        project={project}
-                        sessions={sessionsOf(project)}
-                      />
-                    ))}
-                  </ul>
-                </section>
-              )}
+              {readiness.kind === "setup" ? (
+                <TutorReadiness environmentId={startEnvironmentId} />
+              ) : null}
+              <TodayGoals
+                goals={goals}
+                sessionsOf={sessionsOf}
+                actionRef={continueRef}
+                tutorReady={readiness.kind !== "setup"}
+                onHeldBack={() => setHeldBack(true)}
+              />
               <HomeQuickQuestions
                 questions={props.questions}
                 headingClassName={SECTION_HEADING_CLASS}
               />
-              <TutorReadiness environmentId={startEnvironmentId} />
+              {readiness.kind === "setup" ? null : (
+                <TutorReadiness environmentId={startEnvironmentId} />
+              )}
             </div>
           ) : (
             <section
@@ -262,6 +250,7 @@ interface GoalProps {
 function useGoalState({ project, sessions }: GoalProps) {
   const notebook = useNotebook(project.environmentId, project.id);
   const study = useStudyToday(usePrimaryEnvironmentId());
+  const nowMs = Date.parse(`${useNowMinute()}:00Z`);
   const topics = notebook?.outline.topics ?? [];
   const links = notebook?.lessons ?? [];
   const scope = { environmentId: project.environmentId, projectId: project.id, links };
@@ -269,6 +258,10 @@ function useGoalState({ project, sessions }: GoalProps) {
   const due = study?.notebooks.find((entry) => entry.projectId === project.id)?.due ?? 0;
   return {
     loaded: notebook !== null,
+    /** Known only once loaded: a goal with no map may not belong on Today. */
+    onToday:
+      notebook !== null &&
+      goalOnToday({ hasMap: topics.length > 0 || notebook.proposal !== null, sessions }, nowMs),
     next,
     line: goalNextLine(next, due, topics.length > 0),
     progress: goalProgress(topics, notebook?.topicReviews ?? []),
@@ -277,12 +270,82 @@ function useGoalState({ project, sessions }: GoalProps) {
   };
 }
 
+interface StartGuard {
+  /** False when no tutor can run: starting something new would open a session that cannot answer. */
+  readonly tutorReady: boolean;
+  readonly onHeldBack: () => void;
+}
+
+interface TodayGoalsProps extends StartGuard {
+  /** Most recently studied first. */
+  readonly goals: ReadonlyArray<EnvironmentProject>;
+  readonly sessionsOf: (project: EnvironmentProject) => ReadonlyArray<EnvironmentThreadShell>;
+  readonly actionRef: RefObject<HTMLButtonElement | null>;
+}
+
+/**
+ * Today's goals: the first one Today shows gets the Continue card and the rest are rows. Whether
+ * a goal is shown is known only once its map loads, so a goal that is not shown hands the card on.
+ */
+function TodayGoals(props: TodayGoalsProps) {
+  const [lead, ...rest] = props.goals;
+  return lead === undefined ? null : (
+    <LeadGoal key={goalKey(lead)} {...props} project={lead} rest={rest} />
+  );
+}
+
+function LeadGoal(
+  props: TodayGoalsProps & {
+    readonly project: EnvironmentProject;
+    readonly rest: ReadonlyArray<EnvironmentProject>;
+  },
+) {
+  const { project, rest } = props;
+  const state = useGoalState({ project, sessions: props.sessionsOf(project) });
+  if (state.loaded && !state.onToday) return <TodayGoals {...props} goals={rest} />;
+  return (
+    <>
+      <ContinueCard
+        project={project}
+        state={state}
+        actionRef={props.actionRef}
+        tutorReady={props.tutorReady}
+        onHeldBack={props.onHeldBack}
+      />
+      {rest.length === 0 ? null : (
+        <section
+          aria-labelledby="home-learning-now"
+          className="flex flex-col gap-3 [&:not(:has(li))]:hidden"
+        >
+          <h2 id="home-learning-now" className={SECTION_HEADING_CLASS}>
+            Also learning
+          </h2>
+          <ul className={cn(SHEET_CLASS, "flex flex-col divide-y divide-border")}>
+            {rest.map((other) => (
+              <GoalRow
+                key={goalKey(other)}
+                project={other}
+                sessions={props.sessionsOf(other)}
+                tutorReady={props.tutorReady}
+                onHeldBack={props.onHeldBack}
+              />
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}
+
 /** The one big card: the next thing on the goal studied last. Enter starts it. */
 function ContinueCard(
-  props: GoalProps & { readonly actionRef: RefObject<HTMLButtonElement | null> },
+  props: StartGuard & {
+    readonly project: EnvironmentProject;
+    readonly state: ReturnType<typeof useGoalState>;
+    readonly actionRef: RefObject<HTMLButtonElement | null>;
+  },
 ) {
-  const { project } = props;
-  const state = useGoalState(props);
+  const { project, state } = props;
   const [reviewing, setReviewing] = useState(false);
   const { done, total } = state.progress;
 
@@ -321,6 +384,8 @@ function ContinueCard(
           loaded={state.loaded}
           hero
           actionRef={props.actionRef}
+          tutorReady={props.tutorReady}
+          onHeldBack={props.onHeldBack}
         />
         {total === 0 ? null : (
           <span className="flex items-center gap-2.5 text-muted-foreground text-sm">
@@ -349,10 +414,12 @@ function ContinueCard(
   );
 }
 
-function GoalRow(props: GoalProps) {
+/** A row appears once its goal's map has loaded and Today shows it, so none flashes and leaves. */
+function GoalRow(props: GoalProps & StartGuard) {
   const { project } = props;
   const state = useGoalState(props);
   const { done, total, fading } = state.progress;
+  if (!state.onToday) return null;
   return (
     <li className="flex min-w-0 items-center gap-4 px-5 py-4">
       <ProgressRing done={done} total={total} />
@@ -365,12 +432,18 @@ function GoalRow(props: GoalProps) {
           {project.title}
         </Link>
         <span className="truncate text-muted-foreground text-sm">
-          {state.loaded ? state.line : " "}
+          {state.line}
           {fading ? " · Fading" : ""}
         </span>
       </div>
       <TutorStateLabel threads={state.listed} className="max-sm:hidden" />
-      <GoalAction project={project} next={state.next} loaded={state.loaded} />
+      <GoalAction
+        project={project}
+        next={state.next}
+        loaded
+        tutorReady={props.tutorReady}
+        onHeldBack={props.onHeldBack}
+      />
     </li>
   );
 }
@@ -404,13 +477,15 @@ function ProgressRing(props: { readonly done: number; readonly total: number }) 
 }
 
 /** The one action a goal offers: return to its session, start its next topic, or open it. */
-function GoalAction(props: {
-  readonly project: EnvironmentProject;
-  readonly next: GoalNext;
-  readonly loaded: boolean;
-  readonly hero?: boolean;
-  readonly actionRef?: RefObject<HTMLButtonElement | null>;
-}) {
+function GoalAction(
+  props: StartGuard & {
+    readonly project: EnvironmentProject;
+    readonly next: GoalNext;
+    readonly loaded: boolean;
+    readonly hero?: boolean;
+    readonly actionRef?: RefObject<HTMLButtonElement | null>;
+  },
+) {
   const { project, next, hero = false } = props;
   const startLesson = useStartLesson();
   const [starting, setStarting] = useState(false);
@@ -465,6 +540,11 @@ function GoalAction(props: {
       {...look}
       disabled={starting}
       onClick={async () => {
+        // With no tutor to run it, a new session would open and never answer.
+        if (!props.tutorReady) {
+          props.onHeldBack();
+          return;
+        }
         setStarting(true);
         await startLesson(project, next.topic);
         setStarting(false);

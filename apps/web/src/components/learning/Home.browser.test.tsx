@@ -102,7 +102,7 @@ const goal = (id: string, title: string) =>
     isScratch: false,
   }) as unknown as EnvironmentProject;
 
-const session = (id: string, projectId: string, usedAt: string) =>
+const session = (id: string, projectId: string, usedAt: string, overrides: object = {}) =>
   ({
     id,
     environmentId: "environment",
@@ -113,6 +113,8 @@ const session = (id: string, projectId: string, usedAt: string) =>
     lineage: { relationshipToParent: null, sideChat: false },
     createdAt: "2026-12-01T00:00:00.000Z",
     latestUserMessageAt: usedAt,
+    runtime: null,
+    ...overrides,
   }) as unknown as EnvironmentThreadShell;
 
 const topic = (id: string, title: string, status = "todo") => ({ id, title, status });
@@ -195,6 +197,10 @@ it("starts a goal from one line and Enter, showing its session before the server
   state.waitForProject.mockResolvedValue(project);
   await using screen = await mount({});
 
+  // Enter on nothing, or on spaces, starts nothing: no goal and no tutor turn.
+  await userEvent.keyboard("{Enter}   {Enter}");
+  expect(state.createNew).not.toHaveBeenCalled();
+
   // An example fills the input and leaves starting to the learner.
   await userEvent.click(screen.getByRole("button", { name: "SQL joins" }));
   await expect.element(startInput()).toHaveValue("SQL joins");
@@ -239,7 +245,10 @@ it("puts the next thing on the goal studied last under Continue and Enter", asyn
       outline: { topics: [topic("m1", "Pitch", "learned"), topic("m2", "Rhythm")] },
       lessons: [{ threadId: "music-1", topicId: "m1" }],
       topicReviews: [],
+      proposal: null,
     },
+    // A folder the app registered by itself, whose one session never got a tutor.
+    "goal-server": { outline: { topics: [] }, lessons: [], topicReviews: [], proposal: null },
     "goal-transformers": {
       outline: { topics: [topic("t1", "Tokens"), topic("t2", "Why position matters")] },
       lessons: [
@@ -247,22 +256,28 @@ it("puts the next thing on the goal studied last under Continue and Enter", asyn
         { threadId: "transformers-2", topicId: "t2" },
       ],
       topicReviews: [],
+      proposal: null,
     },
   };
   // A long backlog on the goal in front: Today shows a short warm-up, never the count.
   state.study = { notebooks: [{ projectId: "goal-music", due: 37 }], studiedDays: 0 };
   await using screen = await mount({
-    goals: [transformers, music],
+    goals: [transformers, music, goal("goal-server", "server")],
     sessions: [
       session("transformers-1", "goal-transformers", "2026-12-09T09:00:00.000Z"),
       session("transformers-2", "goal-transformers", "2026-12-10T09:00:00.000Z"),
       session("music-1", "goal-music", "2026-12-12T09:00:00.000Z"),
+      session("server-1", "goal-server", "2026-12-13T09:00:00.000Z", {
+        runtime: { status: "failed", lastErrorClass: null },
+      }),
     ],
   });
 
   const card = screen.getByRole("article", { name: "Reading sheet music" });
   await expect.element(card).toMatchTextContent("3 ideas to warm up, then: Rhythm");
   expect(screen.container.textContent).not.toContain("37");
+  // The folder was touched last, and still Today neither leads with it nor lists it.
+  expect(screen.getByText("server").query()).toBeNull();
   await expect.element(card.getByRole("button", { name: "Continue" })).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   expect(state.startLesson).toHaveBeenCalledExactlyOnceWith(
@@ -275,4 +290,39 @@ it("puts the next thing on the goal studied last under Continue and Enter", asyn
   await expect
     .element(screen.getByRole("link", { name: "Continue Transformers" }))
     .toHaveAttribute("href", "/environment/transformers-2");
+});
+
+it("holds Continue back with the fix in view when no tutor can run", async () => {
+  setup({ providers: NOT_INSTALLED });
+  state.notebooks = {
+    "goal-music": {
+      outline: { topics: [topic("m1", "Pitch")] },
+      lessons: [{ threadId: "music-1", topicId: "m1" }],
+      topicReviews: [],
+      proposal: null,
+    },
+    "goal-chess": {
+      outline: { topics: [topic("c1", "Openings", "learned"), topic("c2", "Endgames")] },
+      lessons: [{ threadId: "chess-1", topicId: "c1" }],
+      topicReviews: [],
+      proposal: null,
+    },
+  };
+  await using screen = await mount({
+    goals: [goal("goal-music", "Reading sheet music"), goal("goal-chess", "Chess")],
+    sessions: [
+      session("music-1", "goal-music", "2026-12-12T09:00:00.000Z"),
+      session("chess-1", "goal-chess", "2026-12-10T09:00:00.000Z"),
+    ],
+  });
+
+  await expect.element(screen.getByRole("region", { name: "Set up your tutor" })).toBeVisible();
+  // Starting the next topic would open a session no tutor can answer in.
+  await userEvent.click(screen.getByRole("button", { name: "Continue Chess" }));
+  await expect.element(screen.getByRole("alert")).toMatchTextContent("Your tutor is not ready yet");
+  expect(state.startLesson).not.toHaveBeenCalled();
+  // A session that already exists can still be opened and read.
+  await expect
+    .element(screen.getByRole("article").getByRole("link", { name: "Continue" }))
+    .toHaveAttribute("href", "/environment/music-1");
 });

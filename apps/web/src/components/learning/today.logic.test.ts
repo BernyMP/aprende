@@ -2,7 +2,7 @@ import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/model
 import { ThreadId } from "@aprende/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { goalNext, goalNextLine, goalsByRecency, weekRhythm } from "./today.logic";
+import { goalNext, goalNextLine, goalOnToday, goalsByRecency, weekRhythm } from "./today.logic";
 
 const session = (id: string, usedAt: string | null, overrides: object = {}) =>
   ({
@@ -99,13 +99,56 @@ describe("goalNext", () => {
       "start b",
     ],
     [
-      "a session on no topic does not hide the next topic",
-      { topics: [topic("a")], sessions: [tuesday] },
-      "start a",
+      "a map but no topic begun: the first session is the one in progress",
+      {
+        topics: [topic("a"), topic("b")],
+        sessions: [
+          session("first", "2026-12-07T09:00:00.000Z", { createdAt: "2026-12-07T08:00:00.000Z" }),
+          session("later", "2026-12-08T09:00:00.000Z", { createdAt: "2026-12-08T08:00:00.000Z" }),
+        ],
+      },
+      "resume first on no topic",
+    ],
+    [
+      "a session on no topic after a topic was begun does not hide the next topic",
+      {
+        topics: [topic("a", "learned"), topic("b")],
+        sessions: [monday, tuesday],
+        links: { mon: "a" },
+      },
+      "start b",
     ],
     ["every topic done", { topics: [topic("a", "learned"), topic("b", "known")] }, "open"],
   ] as const)("with %s", (_name, input, expected) => {
     expect(next(input)).toBe(expected);
+  });
+});
+
+describe("goalOnToday", () => {
+  const now = Date.parse("2026-12-13T12:00:00.000Z");
+  const yesterday = session("y", "2026-12-12T12:00:00.000Z");
+  const failed = (lastErrorClass: string | null) =>
+    session("f", "2026-12-12T12:00:00.000Z", { runtime: { status: "failed", lastErrorClass } });
+
+  it.each([
+    [
+      "a goal with a map, untouched for months",
+      true,
+      [session("o", "2026-06-01T09:00:00.000Z")],
+      true,
+    ],
+    ["a start from yesterday, map not drawn yet", false, [yesterday], true],
+    [
+      "a start the learner walked away from",
+      false,
+      [session("o", "2026-12-05T09:00:00.000Z")],
+      false,
+    ],
+    ["a start whose tutor could not run", false, [failed("provider_unavailable")], false],
+    ["a start waiting on usage to come back", false, [failed("usage_limit")], true],
+    ["a folder with no session", false, [], false],
+  ] as const)("%s", (_name, hasMap, sessions, expected) => {
+    expect(goalOnToday({ hasMap, sessions }, now)).toBe(expected);
   });
 });
 
@@ -116,6 +159,12 @@ describe("goalNextLine", () => {
     expect(goalNextLine(start, 0, true)).toBe("Next: WHY POSITION MATTERS");
     expect(goalNextLine(start, 1, true)).toBe("1 idea to warm up, then: WHY POSITION MATTERS");
     expect(goalNextLine(start, 37, true)).toBe("3 ideas to warm up, then: WHY POSITION MATTERS");
+  });
+
+  it("says the first session is still where the learner is, with or without a map", () => {
+    const resume = { kind: "resume", session: session("s", null), topic: null } as never;
+    expect(goalNextLine(resume, 0, true)).toBe("Where you left off: your first steps.");
+    expect(goalNextLine(resume, 0, false)).toBe("Your first steps, and the map they draw.");
   });
 });
 

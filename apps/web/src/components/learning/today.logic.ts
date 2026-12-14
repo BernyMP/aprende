@@ -49,9 +49,9 @@ export type GoalNext =
   | { readonly kind: "open" };
 
 /**
- * What Continue does for a goal: return to the unfinished topic the learner touched last, else
- * start the first topic not yet begun. Before a goal has a map, its latest session is where the
- * map is being drawn.
+ * What Continue does for a goal: return to the session in progress, else start the first topic
+ * not yet begun. The session in progress is the unfinished topic touched last, or the goal's
+ * first session while no topic has a session of its own: that is where its first steps are taught.
  */
 export function goalNext(goal: {
   readonly environmentId: string;
@@ -76,7 +76,47 @@ export function goalNext(goal: {
     if (topic !== undefined) return { kind: "resume", session, topic };
   }
   const first = todo.values().next().value;
-  return first === undefined ? { kind: "open" } : { kind: "start", topic: first };
+  if (first === undefined) return { kind: "open" };
+  const opening = lessons.toSorted((left, right) =>
+    left.createdAt.localeCompare(right.createdAt),
+  )[0];
+  const untouched =
+    todo.size === goal.topics.length && lessons.every((lesson) => !topicOfLesson.has(lesson.id));
+  return untouched && opening !== undefined
+    ? { kind: "resume", session: opening, topic: null }
+    : { kind: "start", topic: first };
+}
+
+/** A goal with no map yet leaves Today this long after its last use: it was never really begun. */
+const UNSTARTED_DAYS = 7;
+
+/**
+ * Whether Today shows a goal. One with a map always has a next thing. One without is shown only
+ * while its start is fresh and its session could run, so a folder the app registered, a start
+ * that died and a start the learner walked away from do not sit on Today.
+ */
+export function goalOnToday(
+  goal: {
+    /** Topics, or a map waiting for the learner's look. */
+    readonly hasMap: boolean;
+    readonly sessions: ReadonlyArray<
+      Pick<
+        Session,
+        "archivedAt" | "deletedAt" | "lineage" | "latestUserMessageAt" | "createdAt" | "runtime"
+      >
+    >;
+  },
+  nowMs: number,
+): boolean {
+  if (goal.hasMap) return true;
+  const latest = goal.sessions
+    .filter(isListedLesson)
+    .toSorted((left, right) => lastUsed(right).localeCompare(lastUsed(left)))[0];
+  if (latest === undefined) return false;
+  // Out of usage is a wait, not a dead start.
+  const died =
+    latest.runtime?.status === "failed" && latest.runtime.lastErrorClass !== "usage_limit";
+  return !died && nowMs - Date.parse(lastUsed(latest)) < UNSTARTED_DAYS * 24 * 60 * 60 * 1000;
 }
 
 /** A session opens with at most this many review beats before new material. */
@@ -91,9 +131,10 @@ export function goalNextLine(next: GoalNext, due: number, hasMap: boolean): stri
         ? `Next: ${next.topic.title}`
         : `${warmUp} ${warmUp === 1 ? "idea" : "ideas"} to warm up, then: ${next.topic.title}`;
     case "resume":
-      return next.topic === null
-        ? "Your first steps, and the map they draw."
-        : `Where you left off: ${next.topic.title}`;
+      if (next.topic !== null) return `Where you left off: ${next.topic.title}`;
+      return hasMap
+        ? "Where you left off: your first steps."
+        : "Your first steps, and the map they draw.";
     case "open":
       return hasMap ? "Every topic is done." : "Nothing started yet.";
   }
