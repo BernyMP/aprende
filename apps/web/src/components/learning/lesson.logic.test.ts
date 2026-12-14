@@ -126,6 +126,8 @@ describe("wrapUpFacts", () => {
       recalled: { answered: 1, dontKnow: 1 },
       problems: { solved: 2, partial: 1, missed: 1 },
       nextReview: { dueAt: "2026-12-04T00:00:00.000Z" },
+      today: { solid: 4, repair: 5 },
+      minutes: null,
     });
     expect(facts?.ideas.map((entry) => entry.name)).toEqual(["Span", "Basis", "Rank"]);
   });
@@ -151,6 +153,36 @@ describe("wrapUpFacts", () => {
       expect(wrapUpFacts(lesson(patch))).toBeNull();
     },
   );
+
+  it("counts a planned lesson's steps and how long it took", () => {
+    const facts = wrapUpFacts(
+      lesson({
+        plan: {
+          nodes: [
+            { id: "a", title: "A" },
+            { id: "b", title: "B" },
+            { id: "c", title: "C" },
+          ],
+          edges: [],
+          version: 1,
+          updatedAt: at,
+        },
+        questions: [
+          question("answered", { planNodeId: "a", correct: true }),
+          {
+            ...question("answered", { planNodeId: "b", correct: false }),
+            answer: {
+              selectedOptions: [],
+              dontKnow: false,
+              correct: false,
+              answeredAt: "2026-12-01T10:11:00.000Z",
+            },
+          },
+        ],
+      }),
+    );
+    expect([facts?.today, facts?.minutes]).toEqual([{ solid: 1, repair: 1 }, 15]);
+  });
 
   it("comes back with the earliest review, due ones first", () => {
     expect(
