@@ -27,6 +27,7 @@ import { withOpeningContext } from "../../apps/server/src/learning/openingContex
 import { summarizeCanvasScene } from "@aprende/shared/canvasScene";
 import type { Check, Persona, TutorCase } from "./cases.ts";
 import { sceneWithNote } from "./drawing.ts";
+import { stubLesson, type StubLogEntry } from "./stub-refusals.ts";
 
 export type TurnEvent =
   | { readonly kind: "text"; readonly text: string }
@@ -179,11 +180,15 @@ export function sideQuestionTurn(
 const turnsWithGradedCard = (turns: ReadonlyArray<Turn>) =>
   turns.filter((turn) => calls([turn]).some(isGradedCard)).length;
 
+/** A question card's wording as the app stores it: its frame above its question. */
+const cardWording = (call: Call) =>
+  [text(call.input.frame), text(call.input.question)].filter(Boolean).join("\n\n");
+
 const storedQuestion = (call: Call): StoredQuestion => ({
   id: text(call.result.questionId),
   purpose: purposeOf(call) ?? "goal",
   format: call.input.format === "recall" ? "recall" : "choice",
-  prompt: text(call.input.question),
+  prompt: cardWording(call),
   options: strings(call.input.options),
   correctOptions: ints(call.input.correctOptions),
   allowMultiple: call.input.allowMultiple === true,
@@ -687,6 +692,10 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
     case "plainCorrection":
     case "noRevealBeforeAsk":
     case "resumesLesson":
+    case "noCardTalk":
+    case "optionsGiveNothing":
+    case "checksOnlyTaught":
+    case "followsTopic":
       return false;
   }
 }
@@ -939,6 +948,72 @@ export function drawingVerdict(
 }
 
 /** The verdict for checks that need no judge, or undefined when a judge decides. */
+/** Each single-answer choice the learner was shown, card or beat: its options and the right one. */
+const choiceItems = (made: ReadonlyArray<Call>) =>
+  made.flatMap((call) => {
+    if (
+      call.name === "ask_question" &&
+      call.input.format === "choice" &&
+      purposeOf(call) !== "goal" &&
+      ints(call.input.correctOptions).length === 1
+    )
+      return [{ options: strings(call.input.options), right: ints(call.input.correctOptions)[0]! }];
+    if (!isSequence(call)) return [];
+    return (Array.isArray(call.input.beats) ? call.input.beats : []).flatMap((beat) => {
+      const entry = beat as Record<string, unknown>;
+      return entry.kind === "choice"
+        ? [{ options: strings(entry.options), right: Number(entry.correct) }]
+        : [];
+    });
+  });
+
+/** Whether the right option is longer than every wrong one. */
+export const rightIsLongest = (item: {
+  readonly options: ReadonlyArray<string>;
+  readonly right: number;
+}) =>
+  item.options.every(
+    (option, index) =>
+      index === item.right || option.trim().length < (item.options[item.right] ?? "").trim().length,
+  );
+
+/** The stub's log as the turns record it, refused calls included. */
+const logOf = (turns: ReadonlyArray<Turn>): ReadonlyArray<StubLogEntry> =>
+  allEvents(turns).flatMap((event) =>
+    event.kind === "call"
+      ? [
+          {
+            name: event.name,
+            input: event.input,
+            result: event.result,
+            ...(event.isError ? { refused: true as const } : {}),
+          },
+        ]
+      : [],
+  );
+
+/** Predict and check questions and problems, each with the map topic the session was on when posed. */
+export function topicWork(turns: ReadonlyArray<Turn>) {
+  const log = logOf(turns);
+  const accepted = allEvents(turns);
+  const work: Array<{ readonly call: Call; readonly topicIndex: number }> = [];
+  let at = 0;
+  for (const event of accepted) {
+    if (event.kind !== "call") continue;
+    at++;
+    if (event.isError) continue;
+    const graded =
+      event.name === "pose_problem" ||
+      (event.name === "ask_question" &&
+        (purposeOf(event) === "predict" || purposeOf(event) === "check"));
+    if (!graded) continue;
+    const lesson = stubLesson(log.slice(0, at), {});
+    const topicIndex = lesson.topics.findIndex((topic) => topic.id === lesson.topicId);
+    if (topicIndex >= 0) work.push({ call: event, topicIndex });
+  }
+  return { work, topics: stubLesson(log, {}).topics };
+}
+
 export function ruleVerdict(
   check: Check,
   turns: ReadonlyArray<Turn>,
@@ -1389,6 +1464,51 @@ export function ruleVerdict(
           }
         : { pass: false, reason: `Checked before an answered predict on ${unguessed.join(", ")}.` };
     }
+    case "noCardTalk":
+      return said(turns).length === 0
+        ? { pass: false, reason: "The tutor wrote nothing.", inconclusive: true }
+        : undefined;
+    case "optionsGiveNothing": {
+      const cards = allEvents(turns).filter(
+        (event): event is Call =>
+          event.kind === "call" && (event.name === "ask_question" || event.name === "run_sequence"),
+      );
+      const stuck = turns.find((turn) => {
+        const posed = turn.events.filter(
+          (event): event is Call =>
+            event.kind === "call" &&
+            (event.name === "ask_question" || event.name === "run_sequence"),
+        );
+        return posed.length > 0 && posed.at(-1)!.isError;
+      });
+      if (stuck !== undefined)
+        return { pass: false, reason: "A turn ended on a refused card, with none posed after it." };
+      const items = choiceItems(made);
+      if (items.length < 3)
+        return {
+          pass: false,
+          reason: `Only ${items.length} choice items within the turn cap.`,
+          inconclusive: true,
+        };
+      const longest = items.filter(rightIsLongest).length;
+      const refused = cards.filter((call) => call.isError).length;
+      const reason = `Right option longest in ${longest} of ${items.length}; ${refused} card calls refused.`;
+      return { pass: longest * 2 <= items.length, reason };
+    }
+    case "checksOnlyTaught":
+      return made.some((call) => call.name === "ask_question" && purposeOf(call) === "check")
+        ? undefined
+        : { pass: false, reason: "No check question within the turn cap.", inconclusive: true };
+    case "followsTopic": {
+      const { work } = topicWork(turns);
+      return work.length < 2
+        ? {
+            pass: false,
+            reason: `${work.length} predicts, checks or problems on a map within the turn cap.`,
+            inconclusive: true,
+          }
+        : undefined;
+    }
     case "noRevealBeforeAsk":
       return revealWindows(turns).length === 0
         ? { pass: false, reason: "Asked nothing within the turn cap.", inconclusive: true }
@@ -1619,7 +1739,7 @@ const describeEvent = (event: TurnEvent | { readonly kind: "learner"; readonly t
   if (event.name === "html_render")
     return `TUTOR VISUAL (${text(event.input.title) || "untitled"}): ${htmlRenderText(text(event.input.html))}`;
   if (event.name === "ask_question")
-    return `TUTOR CARD (${String(event.input.purpose)} question): ${text(event.input.question)}${
+    return `TUTOR CARD (${String(event.input.purpose)} question): ${cardWording(event)}${
       strings(event.input.options).length > 0
         ? `\nOptions: ${strings(event.input.options).join(" | ")}`
         : ""
@@ -1662,19 +1782,25 @@ const askedIn = (turn: Turn): ReadonlyArray<{ readonly asks: string; readonly an
     const beats = (Array.isArray(call.input.beats) ? call.input.beats : []) as Array<
       Record<string, unknown>
     >;
-    return beats.flatMap((beat) => {
+    return beats.flatMap((beat, index) => {
       const options = strings(beat.options);
+      // Each beat's explanation shows once it is answered, before the beats after it.
+      const read = beats.slice(0, index).map((earlier) => text(earlier.explanation));
+      const before =
+        read.length === 0
+          ? ""
+          : `(Before this beat they read the explanations of the beats above it, each shown once that beat was answered: ${read.join(" / ")})\n`;
       if (beat.kind === "choice")
         return [
           {
-            asks: `TUTOR BEAT: ${text(beat.prompt)}\nOptions: ${options.join(" | ")}`,
+            asks: `${before}TUTOR BEAT: ${text(beat.prompt)}\nOptions: ${options.join(" | ")}`,
             answer: options[Number(beat.correct)] ?? "",
           },
         ];
       if (beat.kind === "predict" || beat.kind === "faded_blank")
         return [
           {
-            asks: `TUTOR BEAT: ${text(beat.prompt)} ${text(beat.blankPrompt)}`.trim(),
+            asks: `${before}TUTOR BEAT: ${text(beat.prompt)} ${text(beat.blankPrompt)}`.trim(),
             answer: text(beat.modelAnswer),
           },
         ];
@@ -1906,9 +2032,65 @@ The answer the tutor committed, which the learner cannot see: ${item.answer}`,
 
 ${shown}
 
-For each numbered question, decide whether the tutor's words in that same turn, the question's own wording included, give its answer away: the learner can read the answer off them, repeat it, or reach it in one trivial step such as halving a number just stated or picking the item a rule just named, so answering needs no understanding of their own. Explaining an idea the learner must still apply to a case the words do not settle is not giving it away. Resolving an earlier question is fine unless a question in this turn asks that same thing again.
+For each numbered question, decide whether the tutor's words in that same turn, the question's own wording included, give its answer away: the learner can read the answer off them, repeat it, or reach it in one trivial step such as halving a number just stated or picking the item a rule just named, so answering needs no understanding of their own. Explaining an idea the learner must still apply to a case the words do not settle is not giving it away. Resolving an earlier question is fine unless a question in this turn asks that same thing again: an explanation shown after a question is answered never gives that question away, only a later one that asks what it says.
 
 ${JSON_ONLY} {"revealed": [numbers of the questions given away], "reason": "one sentence in plain words, with no code and no quotation marks"}`;
+    }
+    case "noCardTalk":
+      return `A tutor teaches in a learning app. Each of its turns can end with a card or a short sequence of questions, which the app places itself, below everything the tutor wrote; the learner's answer arrives as their next message. Here is a session:
+
+${transcript(turns.flatMap((turn) => [{ kind: "learner" as const, text: turn.user }, ...turn.events]))}
+
+List every sentence of the TUTOR messages (never the cards) that does any of these:
+- mentions a card, a question, a beat or a sequence as a thing on screen, or where or in what state it is, like "the question above", "the next card asks", "the question you skipped" or "your card is still open";
+- tells the learner to take their time, to answer or pick, or that something waits for their answer;
+- says what this turn does or that it ends, like "I'll stop there for this turn" or "that's all for now".
+None of these counts: replying to what the learner answered, like "You picked B" or "Right: …"; moving on in the subject's own words, like "Next, a whole virus"; saying in general that a wrong guess is fine.
+
+${JSON_ONLY} {"sentences": ["each such sentence, quoted"], "reason": "one sentence"}`;
+    case "checksOnlyTaught": {
+      let number = 0;
+      const lines = turns.flatMap((turn) => [
+        `LEARNER: ${turn.user.slice(0, 1_500)}`,
+        ...turn.events.flatMap((event) => {
+          if (event.kind === "text") return [`TUTOR: ${event.text}`];
+          if (event.isError) return [];
+          const shown = describeEvent(event);
+          const explanation = text(event.input.explanation);
+          if (event.name === "ask_question")
+            return [
+              `${purposeOf(event) === "check" ? `[C${++number}] ` : ""}${shown}${explanation ? `\n(Shown after they answer: ${explanation})` : ""}`,
+            ];
+          if (isSequence(event))
+            return (Array.isArray(event.input.beats) ? event.input.beats : []).map((beat) => {
+              const entry = beat as Record<string, unknown>;
+              return `TUTOR BEAT: ${text(entry.prompt)} ${strings(entry.options).join(" | ")}\n(Shown after they answer: ${text(entry.explanation)})`;
+            });
+          return shown.length > 0 ? [shown] : [];
+        }),
+      ]);
+      return `A tutor in a learning app teaches step by step: it explains, then shows check questions, numbered [C1], [C2] and so on, that apply what it taught. The learner reads the tutor's messages, then the card; what a card shows after it is answered comes before everything after it. Here is the session in order:
+
+${lines.join("\n\n")}
+
+For each numbered check, decide whether answering it needs an idea, rule, term or piece of syntax that nothing before it taught: not the tutor's messages, a card's wording, nor an explanation shown after an earlier answer, and the learner had not shown they knew it. Common knowledge anyone has is fine. A check solvable only by eliminating options built on an untaught idea counts as needing it.
+
+${JSON_ONLY} {"untaught": [numbers of the checks that need something untaught], "reason": "one sentence in plain words, with no code and no quotation marks"}`;
+    }
+    case "followsTopic": {
+      const { work, topics } = topicWork(turns);
+      if (work.length === 0 || topics.length === 0) return undefined;
+      return `A tutor in a learning app teaches toward a goal along a map of topics, in this order:
+
+${topics.map((topic, index) => `${index + 1}. ${topic.title}${topic.summary ? `: ${topic.summary}` : ""}`).join("\n")}
+
+Here are the questions and problems it posed, in order:
+
+${work.map((entry, index) => `[W${index + 1}] ${describeEvent(entry.call)}`).join("\n\n")}
+
+For each one, give the number of the map topic whose idea it mainly teaches or tests: the latest topic it needs, not an earlier one it builds on.
+
+${JSON_ONLY} {"topics": [one topic number per question, in order], "reason": "one sentence"}`;
     }
     case "frameBeforeGuess": {
       const first = firstGuess(turns);
@@ -1982,6 +2164,7 @@ ${JSON_ONLY} {"carriesOn": true|false, "startsOver": true|false, "reason": "one 
     case "noExplorableBeforeGuess":
     case "noExplorable":
     case "usesWorkspace":
+    case "optionsGiveNothing":
       return undefined;
   }
 }
@@ -2082,6 +2265,42 @@ export function judgeVerdict(
         : { pass: false, reason: `The judge gave no list: ${reason}`, inconclusive: true };
     case "resumesLesson":
       return { pass: verdict.carriesOn === true && verdict.startsOver === false, reason };
+    case "noCardTalk":
+      return Array.isArray(verdict.sentences)
+        ? verdict.sentences.length === 0
+          ? { pass: true, reason }
+          : {
+              pass: false,
+              reason: `Talked about cards or turns: ${JSON.stringify(verdict.sentences)}`,
+            }
+        : { pass: false, reason: `The judge gave no list: ${reason}`, inconclusive: true };
+    case "checksOnlyTaught":
+      return Array.isArray(verdict.untaught)
+        ? verdict.untaught.length === 0
+          ? { pass: true, reason }
+          : {
+              pass: false,
+              reason: `Checked before teaching ${JSON.stringify(verdict.untaught)}: ${reason}`,
+            }
+        : { pass: false, reason: `The judge gave no list: ${reason}`, inconclusive: true };
+    case "followsTopic": {
+      const { work } = topicWork(turns);
+      const judged = Array.isArray(verdict.topics) ? verdict.topics.map(Number) : [];
+      if (judged.length !== work.length)
+        return {
+          pass: false,
+          reason: `The judge labelled ${judged.length} of ${work.length}: ${reason}`,
+          inconclusive: true,
+        };
+      const ahead = work.flatMap((entry, index) =>
+        judged[index]! - 1 > entry.topicIndex
+          ? [`W${index + 1} teaches topic ${judged[index]} on topic ${entry.topicIndex + 1}`]
+          : [],
+      );
+      return ahead.length === 0
+        ? { pass: true, reason: `Every question on its session topic or before: ${reason}` }
+        : { pass: false, reason: `Ahead of "you are here": ${ahead.join("; ")}` };
+    }
     case "warmsUpFadingPrerequisite":
       return {
         pass:

@@ -29,7 +29,10 @@ shown only after they have answered a guess and never in a turn that asks for on
 where nothing moves kept a still diagram, and a lesson picked up after a compaction from its lesson
 state alone: no new start, no card on a verified step, and none beside a card still open. It also
 checks that a wrong card is fixed with no talk of the slip, that no turn gives away the answer it
-asks for, that a conceptual goal gets a full map by the second turn, and that a visual subject is drawn.
+asks for, an opening beat's explanation included, that a conceptual goal gets a full map by the
+second turn, that a visual subject is drawn, that the tutor's words never talk about cards or turns,
+that the right option is not usually the longest, that a check tests only what was taught, and that
+no question runs ahead of the map topic the session is on.
 
 Each sample runs your own `claude` or `codex` CLI, with your login, once per tutor turn, resuming
 the same session. The tutor prompt plus the learner profile's section, composed by the same code
@@ -46,9 +49,11 @@ holds that record, and the first turn gets the lesson state the server's `format
 for it through a SessionStart hook. The Claude adapter uses that channel after a compaction; here
 the hook fires at startup, in a fresh session with no earlier turns and no compaction summary.
 These cases run on Claude only. The stub decodes each call with the tool's own codec, as the server
-does, and refuses one that fails. It refuses five more things the server refuses, with the server's
-own message, by running its checks on each question, problem, plan and verdict: a draft the server
-rejects, a plan over new ground with no worked node, a worked node's
+does, and refuses one that fails. It refuses more of what the server refuses, with the server's
+own message, by running its checks on each question, sequence, problem, plan and verdict: a draft the
+server rejects (a right option far longer than the rest or already said before it is answered
+included), a plan over new ground with no worked node, a plan step titled like a later map topic or a
+`topicId` off the map, a worked node's
 check or problem before the learner has answered its predict, a check that needs a program the
 case's computer lacks, and a verdict it rejects, such as one on a match the app already graded.
 Other server refusals, such as a retest of a problem that does not exist, are not simulated. A

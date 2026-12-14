@@ -824,12 +824,17 @@ it.effect("marks a lesson's topic learned once every step is checked, then moves
       yield* learning.setLessonTopic({ projectId, threadId, topicId: plans!.id });
       yield* learning.setPlan(threadId, {
         nodes: [
-          { id: "edges", title: "Edges", approach: "problem" },
-          { id: "cycles", title: "Cycles", approach: "problem" },
-          { id: "order", title: "Order", approach: "problem" },
-          { id: "schedule", title: "Scheduling", approach: "problem" },
-          { id: "sort", title: "Sorting", approach: "problem" },
-        ],
+          ["edges", "Edges"],
+          ["cycles", "Cycles"],
+          ["order", "Order"],
+          ["schedule", "Scheduling"],
+          ["sort", "Sorting"],
+        ].map(([id, title]) => ({
+          id: id!,
+          title: title!,
+          approach: "problem",
+          topicId: plans!.id,
+        })),
         edges: [],
       });
       const topic = Effect.map(learning.getThreadState(threadId), (state) => state.topic);
@@ -869,7 +874,7 @@ it.effect("marks a lesson's topic learned once every step is checked, then moves
 
       // A plan for the next topic starts over, even on a step id the last plan used.
       yield* learning.setPlan(threadId, {
-        nodes: [{ id: "edges", title: "Edges again", approach: "problem" }],
+        nodes: [{ id: "edges", title: "Edges again", approach: "problem", topicId: schedules!.id }],
         edges: [],
       });
       yield* answerOn(learning, "edges", "right");
@@ -896,7 +901,7 @@ it.effect("leaves the topic to do when the answer that checks it cannot reach th
         const learning = yield* LearningService.LearningService;
         yield* learning.setMap(threadId, mapOf(["Plans", "Schedules"]));
         yield* learning.setPlan(threadId, {
-          nodes: [{ id: "edges", title: "Edges", approach: "problem" }],
+          nodes: [{ id: "edges", title: "Edges", approach: "problem", topicId: "Plans" }],
           edges: [],
         });
         yield* answerOn(learning, "edges", "right");
@@ -925,6 +930,75 @@ it.effect("leaves the topic to do when the answer that checks it cannot reach th
       }).pipe(Effect.provide(makeLayer(sent, { database })));
     }),
   ),
+);
+
+it.effect("moves the session to a later topic once work starts on its steps", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      yield* learning.setMap(threadId, mapOf(["Plans", "Schedules", "Sorting"]));
+      const [plans, schedules, sorting] = (yield* learning.tutorOutline(threadId)).topics;
+      const view = learning.tutorOutline(threadId);
+      const here = Effect.map(view, (outline) => outline.lessonTopicId);
+      const step = (id: string, title: string, topicId?: string) => ({
+        id,
+        title,
+        approach: "problem" as const,
+        ...(topicId === undefined ? {} : { topicId }),
+      });
+
+      const offMap = yield* learning
+        .setPlan(threadId, { nodes: [step("edges", "Edges", "t-nope")], edges: [] })
+        .pipe(Effect.flip);
+      assert.include(offMap.message, "is not on the map");
+      // On a map every step says its topic: by id or title, by its own title, or through the plan's.
+      const unplaced = yield* learning
+        .setPlan(threadId, { nodes: [step("edges", "Edges")], edges: [] })
+        .pipe(Effect.flip);
+      assert.include(unplaced.message, "Give each step the map topic");
+      yield* learning.setPlan(threadId, {
+        nodes: [
+          step("edges", "Edges", plans!.id),
+          step("due", "schedules "),
+          step("sort", "Ties", "Sorting"),
+        ],
+        edges: [],
+      });
+      const placed = (yield* learning.getThreadState(threadId)).plan?.nodes;
+      assert.deepEqual(
+        placed?.map((node) => node.topicId),
+        [plans!.id, schedules!.id, sorting!.id],
+      );
+
+      yield* answerOn(learning, "edges", "right");
+      assert.equal(yield* here, plans!.id);
+      // A check on a later topic's step moves the session there, and never back.
+      yield* answerOn(learning, "due", "wrong");
+      assert.equal(yield* here, schedules!.id);
+      yield* answerOn(learning, "edges", "right");
+      assert.equal(yield* here, schedules!.id);
+      assert.equal((yield* learning.getThreadState(threadId)).plan?.topicId, schedules!.id);
+
+      // Its own steps checked, the topic is learned, and the session goes on to the next one the plan has.
+      yield* answerOn(learning, "due", "right");
+      yield* answerOn(learning, "due", "right");
+      assert.deepEqual(
+        (yield* view).topics.map((topic) => topic.status),
+        ["todo", "learned", "todo"],
+      );
+      assert.equal(yield* here, sorting!.id);
+      assert.include((yield* Ref.get(sent)).at(-1), "go on with its steps");
+
+      // A plan naming a topic by title moves the session there, keeping what was checked.
+      yield* learning.setPlan(threadId, {
+        nodes: [step("edges", "Edges", "Plans")],
+        edges: [],
+        topicId: "Plans",
+      });
+      assert.equal(yield* here, plans!.id);
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
 );
 
 it.effect("needs a worked node in a plan over new ground", () =>

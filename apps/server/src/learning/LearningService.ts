@@ -131,6 +131,9 @@ import {
   missingProgramMessage,
   planApproachProblem,
   planProblem,
+  placePlanSteps,
+  planTopic,
+  topicAhead,
   practiceFolderName,
   predictFirstProblem,
   problemAsMeant,
@@ -329,8 +332,13 @@ export class LearningService extends Context.Service<
       input: {
         readonly nodes: ReadonlyArray<PlanNodeDraft>;
         readonly edges: ReadonlyArray<LearningPlanEdge>;
+        /** The map topic the plan teaches; naming another moves the session there. */
+        readonly topicId?: string | undefined;
       },
-    ) => Effect.Effect<{ readonly version: number }, LearningError>;
+    ) => Effect.Effect<
+      { readonly version: number; readonly topic?: LearningOutlineTopic | undefined },
+      LearningError
+    >;
     /** Searches the calling session's notebook unless `allNotebooks`. */
     readonly searchGraph: (
       threadId: ThreadId,
@@ -1191,6 +1199,28 @@ export const layer = Layer.effect(
           });
       });
 
+    // Work posed on a later topic's step moves the session there, so "you are here" keeps up.
+    const followStep = Effect.fn("LearningService.followStep")(function* (
+      threadId: ThreadId,
+      plan: LearningPlan | null,
+      planNodeId: string | undefined,
+    ) {
+      const step = plan?.nodes.find((node) => node.id === planNodeId);
+      if (plan === null || step?.topicId === undefined) return;
+      const lesson = yield* lessonOf(threadId).pipe(
+        Effect.mapError(dbError("Could not read the lesson.")),
+      );
+      if (lesson === null) return;
+      const ahead = topicAhead(lesson.outline.topics, lesson.topic.id, step.topicId);
+      if (ahead === undefined) return;
+      yield* linkLesson(threadId, lesson.projectId, ahead);
+      yield* sql`
+        UPDATE learning_plans SET plan_json = ${encodePlan({ ...plan, topicId: ahead })}
+        WHERE thread_id = ${threadId}
+      `.pipe(Effect.mapError(dbError("Could not save the plan.")));
+      yield* notebookChanged(lesson.projectId, [threadId]);
+    });
+
     const askQuestion: LearningService["Service"]["askQuestion"] = Effect.fn(
       "LearningService.askQuestion",
     )(function* (threadId, draft) {
@@ -1225,7 +1255,7 @@ export const layer = Layer.effect(
                   thread_id: threadId,
                   purpose: draft.purpose,
                   format: draft.format,
-                  prompt: draft.question.trim(),
+                  prompt: [draft.frame?.trim(), draft.question.trim()].filter(Boolean).join("\n\n"),
                   options_json: encodeStrings(arranged.options),
                   correct_options_json: encodeInts(arranged.correctOptions),
                   allow_multiple: draft.allowMultiple === true ? 1 : 0,
@@ -1241,6 +1271,7 @@ export const layer = Layer.effect(
         )
         .pipe(Effect.mapError(dbError("Could not save the question.")));
       yield* changed(threadId);
+      yield* followStep(threadId, plan, draft.planNodeId);
       return { questionId, replaced };
     });
 
@@ -1284,17 +1315,36 @@ export const layer = Layer.effect(
           yield* readPredictedNodes(threadId),
         );
         if (unworked !== undefined) return yield* fail(unworked);
-        const updatedAt = yield* nowIso;
-        const topicId = (yield* lessonOf(threadId).pipe(
+        const lesson = yield* lessonOf(threadId).pipe(
           Effect.mapError(dbError("Could not read the lesson.")),
-        ))?.topic.id;
-        // A revised plan for the same topic keeps what was checked; a plan for a new topic starts over.
+        );
+        const named = input.topicId?.trim();
+        const projectId = lesson?.projectId ?? (yield* threadProjectId(threadId));
+        const topics =
+          lesson?.outline.topics ??
+          (named === undefined
+            ? []
+            : (yield* readOutline(projectId).pipe(
+                Effect.mapError(dbError("Could not read the map.")),
+              )).topics);
+        const own = planTopic(topics, named, lesson?.topic.id);
+        if ("problem" in own) return yield* fail(own.problem);
+        const nodes = placePlanSteps(input.nodes, topics, own.topicId);
+        if ("problem" in nodes) return yield* fail(nodes.problem);
+        const topic = topics.find((entry) => entry.id === own.topicId);
+        const topicId = topic?.id;
+        const updatedAt = yield* nowIso;
+        // A revised plan that still covers its topic keeps what was checked; a plan for a new topic starts over.
+        const covered = new Set([
+          previous?.topicId,
+          ...(previous?.nodes ?? []).map((node) => node.topicId),
+        ]);
         const since =
-          previous !== null && (previous.topicId === undefined || previous.topicId === topicId)
+          previous !== null && (previous.topicId === undefined || covered.has(topicId))
             ? previous.since
             : updatedAt;
         const plan: LearningPlan = {
-          nodes: input.nodes,
+          nodes,
           edges: input.edges,
           version: (previous?.version ?? 0) + 1,
           updatedAt,
@@ -1306,8 +1356,11 @@ export const layer = Layer.effect(
           VALUES (${threadId}, ${encodePlan(plan)})
           ON CONFLICT (thread_id) DO UPDATE SET plan_json = excluded.plan_json
         `.pipe(Effect.mapError(dbError("Could not save the plan.")));
-        yield* changed(threadId);
-        return { version: plan.version };
+        if (topic !== undefined && topic.id !== lesson?.topic.id) {
+          yield* linkLesson(threadId, projectId, topic.id);
+          yield* notebookChanged(projectId, [threadId]);
+        } else yield* changed(threadId);
+        return { version: plan.version, topic };
       },
     );
 
@@ -2031,6 +2084,7 @@ export const layer = Layer.effect(
           ),
         );
       yield* changed(threadId);
+      yield* followStep(threadId, plan, draft.planNodeId);
       return { problemId, note, replaced };
     });
 
@@ -2666,6 +2720,7 @@ export const layer = Layer.effect(
         )
         .pipe(Effect.mapError(dbError("Could not save the sequence.")));
       yield* changed(threadId);
+      yield* followStep(threadId, plan, draft.planNodeId);
       return { sequenceId, replaced };
     });
 
@@ -3360,35 +3415,45 @@ export const layer = Layer.effect(
       const lesson = yield* lessonOf(threadId);
       if (lesson === null || lesson.topic.status !== "todo") return undefined;
       const { plan, questions, problems } = yield* readThreadRecord(threadId);
-      // A plan saved before plans named their topic is taken as the topic's until it settles one.
-      if (plan === null || (plan.topicId !== undefined && plan.topicId !== lesson.topic.id))
+      if (plan === null) return undefined;
+      // Steps placed on topics settle their own topic; a plan saved before that is its topic's whole.
+      const placed = plan.nodes.some((node) => node.topicId !== undefined);
+      if (!placed && plan.topicId !== undefined && plan.topicId !== lesson.topic.id)
         return undefined;
-      if (!lessonPlanChecked(plan, planNodeMastery(questions, problems, plan.since)))
-        return undefined;
+      const steps = placed
+        ? plan.nodes.filter((node) => node.topicId === lesson.topic.id)
+        : plan.nodes;
+      const mastery = planNodeMastery(questions, problems, plan.since);
+      if (!lessonPlanChecked({ ...plan, nodes: steps }, mastery)) return undefined;
       const next = nextTodoTopic(
         lesson.outline.topics.filter((topic) => topic.id !== lesson.topic.id),
         lesson.topic.id,
       );
+      const planned = next !== undefined && plan.nodes.some((node) => node.topicId === next.id);
       const apply = Effect.gen(function* () {
-        if (plan.topicId === undefined)
-          yield* sql`
-            UPDATE learning_plans SET plan_json = ${encodePlan({ ...plan, topicId: lesson.topic.id })}
-            WHERE thread_id = ${threadId}
-          `.pipe(Effect.mapError(dbError("Could not save the plan.")));
         const outline = yield* changeOutline(
           lesson.projectId,
           [{ type: "setStatus", topicId: lesson.topic.id, status: "learned" }],
           { strict: false },
         );
-        yield* followMap(threadId, lesson.projectId, outline.topics);
+        const moved = yield* followMap(threadId, lesson.projectId, outline.topics);
+        const topicId = moved?.id ?? lesson.topic.id;
+        if (plan.topicId !== topicId && (plan.topicId === undefined || planned))
+          yield* sql`
+            UPDATE learning_plans SET plan_json = ${encodePlan({ ...plan, topicId })}
+            WHERE thread_id = ${threadId}
+          `.pipe(Effect.mapError(dbError("Could not save the plan.")));
         yield* notebookChanged(lesson.projectId, [threadId]);
       });
+      const learned = `Every step of “${lesson.topic.title}” is checked, so it is marked learned.`;
       return {
         apply,
         note:
           next === undefined
-            ? `Every step of “${lesson.topic.title}” is checked, so it is marked learned. Every topic on the map is done: check the goal itself with a new case.`
-            : `Every step of “${lesson.topic.title}” is checked, so it is marked learned. This session now teaches “${next.title}”: set_plan for it, then go on.`,
+            ? `${learned} Every topic on the map is done: check the goal itself with a new case.`
+            : planned
+              ? `${learned} This session now teaches “${next.title}”; go on with its steps.`
+              : `${learned} This session now teaches “${next.title}”: set_plan for it, then go on.`,
       };
     });
 

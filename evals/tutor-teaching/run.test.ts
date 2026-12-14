@@ -25,7 +25,7 @@ import {
   type Turn,
 } from "./grade.ts";
 import { type Scene, starterScene, wrongDrawing } from "./drawing.ts";
-import { decodeToolInput, refusalFor, type StubLogEntry } from "./stub-refusals.ts";
+import { decodeToolInput, refusalFor, stubLesson, type StubLogEntry } from "./stub-refusals.ts";
 
 const persona: Persona = {
   opening: "Teach me recursion.",
@@ -1995,5 +1995,100 @@ describe("codex exec", () => {
       "t-1",
       "Go on.",
     ]);
+  });
+});
+
+describe("round 3 checks", () => {
+  const choice = (options: ReadonlyArray<string>, right: number, purpose = "check") =>
+    call("ask_question", {
+      purpose,
+      format: "choice",
+      question: "Which?",
+      options,
+      correctOptions: [right],
+    });
+
+  it("fails options whose right one is the longest in most cards, and a turn left on a refused card", () => {
+    const long = choice(["No", "Yes, every single time it runs"], 1);
+    const fair = choice(["Every row stays", "One row per group"], 0);
+    const verdict = (events: Turn["events"]) =>
+      ruleVerdict({ type: "optionsGiveNothing" }, [{ user: "go", events }]);
+    expect(verdict([long, long, fair])?.pass).toBe(false);
+    expect(verdict([long, fair, fair, fair])?.pass).toBe(true);
+    expect(verdict([long, fair])?.inconclusive).toBe(true);
+    expect(verdict([fair, fair, fair, { ...fair, isError: true }])?.pass).toBe(false);
+  });
+
+  it("places each predict, check and problem on the topic the session was on when it was posed", () => {
+    const map = call("set_map", {
+      reason: "First map.",
+      topics: [{ title: "Antigens" }, { title: "Antibodies" }, { title: "Memory cells" }],
+    });
+    const predict = choice(["A shape", "A color"], 0, "predict");
+    const turns: ReadonlyArray<Turn> = [
+      { user: "start", events: [map, predict] },
+      {
+        user: "answer",
+        events: [
+          { ...call("set_plan", { nodes: [], edges: [], topicId: "t-nope" }), isError: true },
+          call("set_plan", { nodes: [], edges: [], topicId: "t-map-2" }),
+          choice(["Antibodies bind it", "Nothing"], 0),
+        ],
+      },
+    ];
+    expect(ruleVerdict({ type: "followsTopic" }, turns)).toBeUndefined();
+    // Labelled topics 1 then 2: each on or before where the session was.
+    expect(
+      judgeVerdict({ type: "followsTopic" }, '{"topics":[1,2],"reason":"ok"}', turns).pass,
+    ).toBe(true);
+    // The first one teaching topic 2 while the session is on topic 1 runs ahead.
+    const ahead = judgeVerdict({ type: "followsTopic" }, '{"topics":[2,2],"reason":"ok"}', turns);
+    expect(ahead.pass).toBe(false);
+    expect(ahead.reason).toContain("W1 teaches topic 2 on topic 1");
+  });
+
+  it("refuses the beats and plans the server refuses, from the map in the log", () => {
+    const map = {
+      name: "set_map",
+      input: { reason: "Map.", topics: [{ title: "Antigens" }, { title: "Antibodies" }] },
+      result: {},
+    };
+    // A step titled like a later topic is that topic's, and work on it moves the session on.
+    const plan = {
+      name: "set_plan",
+      input: { nodes: [{ id: "a", title: "antibodies", approach: "problem" }], edges: [] },
+      result: {},
+    };
+    expect(refusalFor("set_plan", plan.input, [map])).toBeUndefined();
+    const card = { name: "ask_question", input: { planNodeId: "a" }, result: {} };
+    expect(stubLesson([map, plan], {}).topicId).toBe("t-map-1");
+    expect(stubLesson([map, plan, card], {}).topicId).toBe("t-map-2");
+    expect(
+      refusalFor(
+        "set_plan",
+        { nodes: [{ id: "a", title: "Binding", approach: "problem" }], edges: [], topicId: "t-x" },
+        [map],
+      ),
+    ).toContain("is not on the map");
+    expect(
+      refusalFor(
+        "run_sequence",
+        {
+          title: "Opening",
+          targets: ["Vaccines"],
+          beats: [
+            {
+              kind: "choice",
+              prompt: "Which?",
+              options: ["Fever", "Memory cells left behind by the vaccine"],
+              correct: 1,
+              explanation: "x",
+            },
+            { kind: "choice", prompt: "Which?", options: ["A", "B"], correct: 0, explanation: "y" },
+          ],
+        },
+        [],
+      ),
+    ).toContain("Beat 1: The right option is the longest by far");
   });
 });

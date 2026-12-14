@@ -16,6 +16,7 @@ import {
   LEARN_TOOL_MESSAGES,
   poseProblemMessage,
   setMapMessage,
+  setPlanMessage,
   setProfileMessage,
 } from "../../apps/server/src/mcp/toolkits/learn/handlers.ts";
 import {
@@ -23,7 +24,9 @@ import {
   leavesCardOpen,
   parseStubLog,
   refusalFor,
+  stubLesson,
   type StubCall,
+  type StubOutline,
   type StubLogEntry,
 } from "./stub-refusals.ts";
 
@@ -70,8 +73,6 @@ const variantOf = (name: string, input: unknown, log: ReadonlyArray<StubLogEntry
     !log.some((entry) => "name" in entry && entry.name === "get_outline")
   )
     return "get_outline_first";
-  if (name === "set_plan" && listed(input, "nodes").some((node) => node.approach === "worked"))
-    return "set_plan_worked";
   if (
     name === "finish_measuring" &&
     listed(input, "strands").some((strand) => strand.level === "new")
@@ -100,8 +101,19 @@ const resultFor = (
     };
   if (name === "pose_problem")
     return { problemId: `prob-${number}`, message: poseProblemMessage(note, replaced) };
-  if (name === "set_plan")
-    return { version: 1, message: config.results[variantOf(name, input, log)] };
+  if (name === "set_plan") {
+    const lesson = stubLesson(
+      [...log, { name, input: input as Record<string, unknown>, result: {} }],
+      config.results.get_outline as StubOutline,
+    );
+    return {
+      version: 1,
+      message: setPlanMessage(
+        listed(input, "nodes"),
+        lesson.topics.find((topic) => topic.id === lesson.topicId),
+      ),
+    };
+  }
   if (name === "set_profile") {
     // As the server saves it: a goal kind in a notebook goes on the notebook, and set fields stay.
     const outline = config.results.get_outline as { inNotebook?: boolean };
@@ -204,7 +216,13 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
           ? decoded.refusal
           : name === "set_map"
             ? mapRefusal(decoded.input)
-            : refusalFor(name, decoded.input, log, config.missingPrograms);
+            : refusalFor(
+                name,
+                decoded.input,
+                log,
+                config.missingPrograms,
+                config.results.get_outline as StubOutline,
+              );
       const result =
         refusal === undefined
           ? resultFor(name, input, log, "note" in decoded ? decoded.note : undefined)

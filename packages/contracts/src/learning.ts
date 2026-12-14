@@ -103,6 +103,8 @@ export const LearningPlanNode = Schema.Struct({
   title: BoundedText,
   summary: Schema.optional(Schema.String),
   approach: Schema.optional(LearningPlanApproach),
+  /** The notebook topic this step belongs to; steps saved before this carry none. */
+  topicId: Schema.optional(Schema.String),
 });
 export type LearningPlanNode = typeof LearningPlanNode.Type;
 
