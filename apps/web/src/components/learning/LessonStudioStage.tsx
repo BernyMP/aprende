@@ -53,7 +53,7 @@ export function LessonStudioStage({
   ...content
 }: StageProps) {
   const { threadRef, markdownCwd, onImageExpand } = content;
-  const { data: state, isPending, error, refresh } = useLearningThreadQuery(threadRef);
+  const { data: state, isPending, error } = useLearningThreadQuery(threadRef);
   const [selections, setSelections] = useState<Record<string, Selection>>({});
   const [explanation, setExplanation] = useState<{ key: string; shown: boolean } | null>(null);
   const register = useChatCanvas()?.registerTimeline;
@@ -190,17 +190,6 @@ export function LessonStudioStage({
   }
   return (
     <>
-      {missingRecord && error && (
-        <div
-          role="alert"
-          className="chat-content-lane flex items-center justify-between gap-3 py-2 text-sm text-muted-foreground"
-        >
-          <span>Couldn’t load the lesson. Your conversation is still here.</span>
-          <Button variant="outline" size="sm" onClick={refresh}>
-            Try again
-          </Button>
-        </div>
-      )}
       {!findOpen && !awaitingUser && step ? (
         <div
           className="chat-composer-lane shrink-0 border-b border-border/60 py-2"

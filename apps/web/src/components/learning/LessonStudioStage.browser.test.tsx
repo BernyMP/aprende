@@ -25,8 +25,6 @@ const mockState = vi.hoisted(() => ({
 }));
 
 vi.mock(import("./useLearningThread"), () => ({
-  useLessonHasPlan: () => false,
-  useLessonPanelAvailable: () => false,
   useWaitingCard: () => null,
   useWrapUpShown: () => false,
   useLearningThreadQuery: (threadRef: ScopedThreadRef | null | undefined) => {

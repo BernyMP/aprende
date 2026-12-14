@@ -3,7 +3,7 @@ import { AsyncResult } from "effect/reactivity";
 
 import { useEnvironmentQuery, useEnvironmentQuerySelector } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { lessonPanelAvailable, waitingCard, wrapUpFacts, type WaitingCard } from "./lesson.logic";
+import { waitingCard, wrapUpFacts, type WaitingCard } from "./lesson.logic";
 
 const learningThreadAtom = (threadRef: ScopedThreadRef | null | undefined) =>
   threadRef
@@ -36,20 +36,6 @@ const selectWaitingCard = (result: ThreadResult): WaitingCard | null =>
 
 export const useWaitingCard = (threadRef: ScopedThreadRef | null | undefined) =>
   useEnvironmentQuerySelector(learningThreadAtom(threadRef), selectWaitingCard);
-
-const selectLessonPanelAvailable = (result: ThreadResult) => lessonPanelAvailable(stateOf(result));
-
-export const useLessonPanelAvailable = (threadRef: ScopedThreadRef | null | undefined) =>
-  useEnvironmentQuerySelector(learningThreadAtom(threadRef), selectLessonPanelAvailable);
-
-const selectHasPlan = (result: ThreadResult): boolean | undefined => {
-  const state = stateOf(result);
-  return state === null ? undefined : state.plan !== null;
-};
-
-/** Whether the lesson has a plan; undefined until its learning record has loaded. */
-export const useLessonHasPlan = (threadRef: ScopedThreadRef | null | undefined) =>
-  useEnvironmentQuerySelector(learningThreadAtom(threadRef), selectHasPlan);
 
 const selectWrapUpShown = (result: ThreadResult) => wrapUpFacts(stateOf(result)) !== null;
 

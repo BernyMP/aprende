@@ -20,17 +20,8 @@ export function waitingCard(state: LessonCards | null): WaitingCard | null {
   return open === null ? null : open.tool === "pose_problem" ? "problem" : "question";
 }
 
-/** The Lesson panel has something to show once the tutor measured or planned. */
-export const lessonPanelAvailable = (
-  state: Pick<LearningThreadState, "plan" | "assessment"> | null,
-): boolean => state !== null && (state.plan !== null || state.assessment !== null);
-
 export const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-
-/** The Knowledge page's wording for when an idea comes back. */
-export const ideaReviewText = (idea: Pick<LearningThreadIdea, "due" | "dueAt">) =>
-  idea.due ? "Due for review" : `Next review ${shortDate(idea.dueAt)}`;
 
 export interface WrapUpFacts {
   readonly topicTitle: string;
