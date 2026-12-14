@@ -15,7 +15,9 @@ import {
   draftMapTopics,
   planApproachProblem,
   planProblem,
-  planTopicProblem,
+  placePlanSteps,
+  planTopic,
+  topicAhead,
   predictFirstProblem,
   problemAsMeant,
   problemDraftProblem,
@@ -107,7 +109,8 @@ export interface StubOutline {
 /**
  * The map and the session's topic as the server would hold them after this log: the stub drafts
  * set_map's topics from the starting map with ids `t-map-1`, `t-map-2`, …, a map moves the session
- * to its first topic left to do, and set_plan's topicId moves it there.
+ * to its first topic left to do, set_plan's topicId moves it there, and work posed on a later
+ * topic's plan step moves it on. Topics settling as learned is not simulated.
  */
 export function stubLesson(
   log: ReadonlyArray<StubLogEntry>,
@@ -115,6 +118,7 @@ export function stubLesson(
 ): { readonly topics: ReadonlyArray<LearningOutlineTopic>; readonly topicId: string | undefined } {
   let topics = outline.topics ?? [];
   let topicId = outline.lessonTopicId ?? undefined;
+  let steps: ReadonlyArray<LearningPlanNode> = [];
   for (const entry of log) {
     if (!("name" in entry) || entry.refused === true) continue;
     if (entry.name === "set_map" && Array.isArray(entry.input.topics)) {
@@ -129,8 +133,22 @@ export function stubLesson(
       const current = topics.find((topic) => topic.id === topicId);
       if (current?.status !== "todo") topicId = topics.find((topic) => topic.status === "todo")?.id;
     }
-    if (entry.name === "set_plan" && typeof entry.input.topicId === "string")
-      topicId = entry.input.topicId;
+    if (entry.name === "set_plan") {
+      const own = planTopic(topics, entry.input.topicId as string | undefined, topicId);
+      if ("problem" in own) continue;
+      const placed = placePlanSteps(
+        listed<LearningPlanNode>(entry.input.nodes),
+        topics,
+        own.topicId,
+      );
+      if ("problem" in placed) continue;
+      topicId = own.topicId;
+      steps = placed;
+    }
+    if (entry.name in CARD_IDS) {
+      const step = steps.find((node) => node.id === entry.input.planNodeId);
+      topicId = topicAhead(topics, topicId, step?.topicId) ?? topicId;
+    }
   }
   return { topics, topicId };
 }
@@ -172,11 +190,8 @@ export function refusalFor(
       const nodes = listed<PlanNodeDraft>(input.nodes);
       const measured = made.findLast((call) => call.name === "finish_measuring");
       const lesson = stubLesson(log, outline);
-      const named = typeof input.topicId === "string" ? input.topicId.trim() : undefined;
-      if (named !== undefined && !lesson.topics.some((topic) => topic.id === named))
-        return lesson.topics.length === 0
-          ? "This session has no map yet, so leave out topicId."
-          : `topicId "${named}" is not on the map. Its topics: ${lesson.topics.map((topic) => `${topic.title} [${topic.id}]`).join(", ")}.`;
+      const own = planTopic(lesson.topics, input.topicId as string | undefined, lesson.topicId);
+      const placed = "problem" in own ? own : placePlanSteps(nodes, lesson.topics, own.topicId);
       return (
         planProblem(nodes, listed<LearningPlanEdge>(input.edges)) ??
         planApproachProblem(
@@ -185,7 +200,7 @@ export function refusalFor(
           plan,
           predicted,
         ) ??
-        planTopicProblem(nodes, lesson.topics, named ?? lesson.topicId)
+        ("problem" in placed ? placed.problem : undefined)
       );
     }
     case "run_sequence":

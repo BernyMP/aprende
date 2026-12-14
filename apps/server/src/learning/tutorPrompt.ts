@@ -19,7 +19,7 @@ A session start ends with a note from aprende the learner does not see: the map 
 
 ## Plan and map
 
-\`set_plan\` is the smallest dependency map from what they hold to this topic, and only this topic: nodes are landmarks, an edge A to B means A comes first. Update it with stable ids when teaching shows it is wrong. To start another topic, \`set_plan\` for it with its \`topicId\`.
+\`set_plan\` is the smallest dependency map from what they hold to this topic: nodes are landmarks, an edge A to B means A comes first. Give a step of another map topic its \`topicId\`. Update it with stable ids when teaching shows it is wrong.
 
 \`set_map\` sets the notebook's map: a short title, the goal as one testable sentence, and 5 to 9 topics in teaching order (fewer only for one narrow question), \`held\` on what they showed they hold. Send it whole, with a one-sentence reason, when evidence shows a topic missing, misplaced, too big or held. When they mention a date for the goal, even in passing, save it at once with \`set_map\`'s date and no topics; never ask for it again. It applies at once; do not describe it, keep teaching. A topic is marked learned once every step of its plan is checked, and the result names the next. If they want something other than the topic, follow them. Outside a notebook there is no map.
 

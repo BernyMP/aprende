@@ -347,29 +347,66 @@ export function planProblem(
   return undefined;
 }
 
+type MapTopic = Pick<LearningOutlineTopic, "id" | "title" | "status">;
+
+/** The map topic a tutor names, by its id or its title. */
+const findTopic = <T extends MapTopic>(topics: ReadonlyArray<T>, named: string) =>
+  topics.find((topic) => topic.id === named.trim()) ??
+  topics.find((topic) => sameTitle(topic.title) === sameTitle(named));
+
+const offMap = (named: string, topics: ReadonlyArray<MapTopic>) =>
+  topics.length === 0
+    ? "This session has no map yet, so leave out topicId."
+    : `topicId "${named}" is not on the map. Its topics: ${topics.map((topic) => `${topic.title} [${topic.id}]`).join(", ")}.`;
+
 /**
- * Why a plan reaches into a later topic of the map, or undefined. A step titled like a topic left
- * to do after the plan's own is that topic's work, and the session would stay on the earlier one.
+ * Each plan step's map topic, or why one cannot be placed: a step names its topic by id or title,
+ * a step titled like a topic is that topic, and any other belongs to the plan's own topic.
  */
-export function planTopicProblem(
-  nodes: ReadonlyArray<Pick<LearningPlanNode, "title">>,
-  topics: ReadonlyArray<Pick<LearningOutlineTopic, "id" | "title" | "status">>,
-  topicId: string | undefined,
-): string | undefined {
-  const at = topics.findIndex((topic) => topic.id === topicId);
-  if (at < 0) return undefined;
-  const later = new Map(
-    topics
-      .slice(at + 1)
-      .filter((topic) => topic.status === "todo")
-      .map((topic) => [sameTitle(topic.title), topic]),
-  );
+export function placePlanSteps<N extends Pick<LearningPlanNode, "title" | "topicId">>(
+  nodes: ReadonlyArray<N>,
+  topics: ReadonlyArray<MapTopic>,
+  planTopicId: string | undefined,
+): ReadonlyArray<N> | { readonly problem: string } {
+  const placed: Array<N> = [];
   for (const node of nodes) {
-    const topic = later.get(sameTitle(node.title));
-    if (topic !== undefined)
-      return `“${node.title}” is a later topic on the map [${topic.id}]. Plan only the steps of “${topics[at]!.title}”; when you start that topic, set_plan for it with topicId "${topic.id}".`;
+    const named = node.topicId?.trim();
+    const topic =
+      named === undefined || named.length === 0
+        ? (findTopic(topics, node.title)?.id ?? planTopicId)
+        : findTopic(topics, named)?.id;
+    if (named !== undefined && named.length > 0 && topic === undefined)
+      return { problem: offMap(named, topics) };
+    const { topicId: _named, ...rest } = node;
+    placed.push((topic === undefined ? rest : { ...rest, topicId: topic }) as N);
   }
-  return undefined;
+  return placed;
+}
+
+/** The plan's own topic as set_plan names it, or why it is off the map. */
+export function planTopic(
+  topics: ReadonlyArray<MapTopic>,
+  named: string | undefined,
+  current: string | undefined,
+): { readonly topicId: string | undefined } | { readonly problem: string } {
+  if (named === undefined || named.trim().length === 0) return { topicId: current };
+  const topic = findTopic(topics, named);
+  return topic === undefined ? { problem: offMap(named, topics) } : { topicId: topic.id };
+}
+
+/**
+ * The topic work on a plan step moves the session to: the step's own topic when it is left to do
+ * and comes later on the map than the session's, so "you are here" follows the lesson forward.
+ */
+export function topicAhead(
+  topics: ReadonlyArray<MapTopic>,
+  currentId: string | undefined,
+  stepTopicId: string | undefined,
+): string | undefined {
+  if (stepTopicId === undefined || stepTopicId === currentId) return undefined;
+  const at = topics.findIndex((topic) => topic.id === currentId);
+  const to = topics.findIndex((topic) => topic.id === stepTopicId);
+  return to > at && topics[to]!.status === "todo" ? stepTopicId : undefined;
 }
 
 /** A plan node as set_plan takes it; nodes of plans saved before approaches carry none. */

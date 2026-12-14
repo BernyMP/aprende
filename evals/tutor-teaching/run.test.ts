@@ -25,7 +25,7 @@ import {
   type Turn,
 } from "./grade.ts";
 import { type Scene, starterScene, wrongDrawing } from "./drawing.ts";
-import { decodeToolInput, refusalFor, type StubLogEntry } from "./stub-refusals.ts";
+import { decodeToolInput, refusalFor, stubLesson, type StubLogEntry } from "./stub-refusals.ts";
 
 const persona: Persona = {
   opening: "Teach me recursion.",
@@ -2011,11 +2011,8 @@ describe("round 3 checks", () => {
   it("fails options whose right one is the longest in most cards, and a turn left on a refused card", () => {
     const long = choice(["No", "Yes, every single time it runs"], 1);
     const fair = choice(["Every row stays", "One row per group"], 0);
-    const verdict = (
-      events: ReadonlyArray<
-        ReturnType<typeof call> | { readonly kind: "text"; readonly text: string }
-      >,
-    ) => ruleVerdict({ type: "optionsGiveNothing" }, [{ user: "go", events }]);
+    const verdict = (events: Turn["events"]) =>
+      ruleVerdict({ type: "optionsGiveNothing" }, [{ user: "go", events }]);
     expect(verdict([long, long, fair])?.pass).toBe(false);
     expect(verdict([long, fair, fair, fair])?.pass).toBe(true);
     expect(verdict([long, fair])?.inconclusive).toBe(true);
@@ -2056,13 +2053,16 @@ describe("round 3 checks", () => {
       input: { reason: "Map.", topics: [{ title: "Antigens" }, { title: "Antibodies" }] },
       result: {},
     };
-    expect(
-      refusalFor(
-        "set_plan",
-        { nodes: [{ id: "a", title: "antibodies", approach: "problem" }], edges: [] },
-        [map],
-      ),
-    ).toContain('topicId "t-map-2"');
+    // A step titled like a later topic is that topic's, and work on it moves the session on.
+    const plan = {
+      name: "set_plan",
+      input: { nodes: [{ id: "a", title: "antibodies", approach: "problem" }], edges: [] },
+      result: {},
+    };
+    expect(refusalFor("set_plan", plan.input, [map])).toBeUndefined();
+    const card = { name: "ask_question", input: { planNodeId: "a" }, result: {} };
+    expect(stubLesson([map, plan], {}).topicId).toBe("t-map-1");
+    expect(stubLesson([map, plan, card], {}).topicId).toBe("t-map-2");
     expect(
       refusalFor(
         "set_plan",

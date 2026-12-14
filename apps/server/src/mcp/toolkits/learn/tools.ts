@@ -313,6 +313,12 @@ const SetPlanTool = Tool.make("set_plan", {
     nodes: Schema.Array(
       Schema.Struct({
         ...LearningPlanNode.fields,
+        topicId: Schema.optional(
+          Schema.String.annotate({
+            description:
+              "The map topic this step belongs to, by id or title, when it is not the plan's own. The session moves to a later topic when you pose work on its steps.",
+          }),
+        ),
         approach: LearningPlanApproach.annotate({
           description:
             "worked: they have nothing to attempt it with yet; a worked example and an answered predict come before any check or problem. problem: they can attempt it from what they hold, even when the idea is new; open with a problem.",
@@ -323,7 +329,7 @@ const SetPlanTool = Tool.make("set_plan", {
     topicId: Schema.optional(
       Schema.String.annotate({
         description:
-          "The map topic these steps teach. Plan one topic at a time; to move on, set_plan with the next topic's id.",
+          "The map topic these steps teach, by id or title; the session moves there. Defaults to the session's topic.",
       }),
     ),
   }),
