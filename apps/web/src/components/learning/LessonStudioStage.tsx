@@ -1,8 +1,9 @@
 import { scopedThreadKey } from "@aprende/client-runtime/environment";
-import { planNodeMastery, type LearningThreadState } from "@aprende/contracts";
+import type { LearningThreadState, ProjectId, ScopedThreadRef } from "@aprende/contracts";
 import { ArrowDownIcon, EyeIcon, EyeOffIcon, MessageCircleReplyIcon } from "lucide-react";
 import { Activity, type ReactNode, useRef, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import type { TimelineEntry } from "../../session-logic";
 import { useChatCanvas } from "../chat/ChatCanvasContext";
@@ -10,7 +11,7 @@ import { closeThreadFind } from "../chat/threadFindStore";
 import { Button } from "../ui/button";
 import { Kicker, Tick } from "./Folio";
 import { CurrentStepContext } from "./LearningTimelineRow";
-import { MAP_STEP_STATE_LABEL, mapSteps } from "./lessonMap.logic";
+import { MAP_STEP_STATE_LABEL, sessionPath } from "./lessonMap.logic";
 import { LessonStepContent, type StepContentProps } from "./LessonStepContent";
 import {
   currentLessonCard,
@@ -24,6 +25,8 @@ import { QuestionCard } from "./QuestionCard";
 import { READING_TYPE } from "./readingType";
 import { SequenceStage } from "./SequenceStage";
 import { useLearningThreadQuery } from "./useLearningThread";
+import { useNotebook } from "./useNotebook";
+import { landOnWaitingCard } from "./waitingCardFocus";
 
 type Panel = "active" | "history";
 interface StageProps extends StepContentProps {
@@ -38,6 +41,10 @@ interface StageProps extends StepContentProps {
   readonly attachPageScroll: ((node: HTMLElement) => () => void) | undefined;
   /** Height of the composer that overlays the bottom of the stage. */
   readonly inset: number;
+  /** The goal the session belongs to, for its place on the path. */
+  readonly projectId: ProjectId | null;
+  /** The wrap-up the learner asked for; while set it is all the stage shows. */
+  readonly wrapUp: ReactNode;
 }
 
 interface Selection {
@@ -58,6 +65,8 @@ export function LessonStudioStage({
   awaitingUser,
   citationKey,
   inset,
+  projectId,
+  wrapUp,
   ...content
 }: StageProps) {
   const { threadRef, markdownCwd, onImageExpand } = content;
@@ -92,6 +101,15 @@ export function LessonStudioStage({
   if (step && current && (!sameStep || (waiting && previous?.messageKey !== messageKey))) {
     setSettled({ thread: threadKey, id: current.card.id, tool: current.tool, messageKey });
   }
+  // Decided once per opening, when the record first arrives: was a card already waiting?
+  const [opened, setOpened] = useState<{ thread: string; onCard: boolean } | null>(null);
+  if (state && opened?.thread !== threadKey) setOpened({ thread: threadKey, onCard: waiting });
+  const landsOnCard = opened?.thread === threadKey && opened.onCard;
+  const attachWork = useStableCallback((node: HTMLDivElement | null) => {
+    work.current = node;
+    if (!node || !landsOnCard) return;
+    return observeResize(node, () => landOnWaitingCard(threadRef.threadId, node));
+  });
   const recording = waiting && busy && previous && sameStep && isStepSubmission(previous, message);
   const mountCard = step !== null || sameStep;
   const send = content.onSendAppMessage;
@@ -123,7 +141,9 @@ export function LessonStudioStage({
   const newCitation = citationKey !== null && citationKey !== saved?.citationKey;
   // A citation activates History once. The URL may stay put for subsequent turns.
   if (newCitation && step) remember("history");
-  const defaultPanel = step && !step.needsHistory && !failed && !newCitation ? "active" : "history";
+  // A card waiting for an answer is where the session is, whatever else the turn recorded.
+  const defaultPanel =
+    step && !newCitation && (waiting || (!step.needsHistory && !failed)) ? "active" : "history";
   const panel =
     findOpen || awaitingUser || (selection === "active" && !step)
       ? "history"
@@ -196,6 +216,18 @@ export function LessonStudioStage({
       </div>
     );
   }
+  if (wrapUp !== null && wrapUp !== undefined && !findOpen && !awaitingUser) {
+    return (
+      <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
+        <div
+          className="chat-content-lane px-1 pt-5 sm:pt-9"
+          style={{ paddingBottom: `calc(${inset}px + 1.5rem)` }}
+        >
+          {wrapUp}
+        </div>
+      </div>
+    );
+  }
   return (
     <>
       {!findOpen && !awaitingUser && step ? (
@@ -256,7 +288,14 @@ export function LessonStudioStage({
         <Activity key={stepKey} mode={panel === "active" ? "visible" : "hidden"}>
           {scroller(
             <>
-              {state ? <StepHeading state={state} /> : null}
+              {state ? (
+                <StepHeading
+                  threadRef={threadRef}
+                  projectId={projectId}
+                  state={state}
+                  veiled={waiting && guessesFirst(current)}
+                />
+              ) : null}
               {framed &&
                 step?.content.map((entry) => (
                   <div
@@ -269,7 +308,7 @@ export function LessonStudioStage({
                 ))}
               <div
                 key="work"
-                ref={work}
+                ref={attachWork}
                 tabIndex={-1}
                 data-current-step
                 className="min-w-0 scroll-mt-5 outline-none"
@@ -321,28 +360,44 @@ export function LessonStudioStage({
   );
 }
 
-/** Names the step on the path the card belongs to, after the step just made solid. */
-function StepHeading(props: { readonly state: LearningThreadState }) {
-  const { plan, questions, problems, currentNodeId } = props.state;
-  if (plan === null) return null;
-  const steps = mapSteps(plan, planNodeMastery(questions, problems, plan.since), currentNodeId);
-  const here = steps.findIndex((step) => step.current);
-  if (here < 0) return null;
-  const before = steps[here - 1];
+type CurrentCard = NonNullable<ReturnType<typeof currentLessonCard>>;
+
+/** A card that asks for a guess before the idea is taught: naming the idea above it gives it away. */
+const guessesFirst = (card: CurrentCard) =>
+  card.tool === "run_sequence" ||
+  (card.tool === "ask_question" &&
+    (card.card.purpose === "predict" || card.card.purpose === "measure"));
+
+/** Names the card's place on the path, after the step just before it when that one held. */
+function StepHeading(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly projectId: ProjectId | null;
+  readonly state: LearningThreadState;
+  /** Leaves the idea's title out until the learner has answered. */
+  readonly veiled: boolean;
+}) {
+  const notebook = useNotebook(props.threadRef.environmentId, props.projectId);
+  const path = sessionPath(props.state, notebook);
+  const { here } = path;
+  if (here === null) return null;
+  const steps = path.topics.find((topic) => topic.current)?.steps ?? path.steps;
+  const before = here.kind === "step" ? steps[here.index - 1] : undefined;
+  const place = here.kind === "step" ? `Step ${here.index + 1}` : `Topic ${path.place?.place ?? 1}`;
+  const title = here.kind === "step" ? here.step.title : here.topic.title;
   return (
     <div className="flex flex-col items-start gap-4">
-      {before && (before.state === "solid" || before.state === "growing") ? (
+      {here.kind === "step" &&
+      before &&
+      (before.state === "solid" || before.state === "growing") ? (
         <p className="flex items-center gap-2 rounded-xl bg-correct/10 px-3 py-2 font-medium text-correct text-sm">
           <Tick />
-          Step {here} · {before.title}
+          Step {here.index} · {before.title}
           <span className="font-normal text-muted-foreground">
             {MAP_STEP_STATE_LABEL[before.state]}.
           </span>
         </p>
       ) : null}
-      <Kicker className="text-info">
-        Step {here + 1} · {steps[here]!.title}
-      </Kicker>
+      <Kicker className="text-info">{props.veiled ? place : `${place} · ${title}`}</Kicker>
     </div>
   );
 }

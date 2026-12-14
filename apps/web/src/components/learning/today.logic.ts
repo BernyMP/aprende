@@ -6,6 +6,7 @@ import type {
   LearningTopicReview,
 } from "@aprende/contracts";
 
+import { pathPlaceLabel, topicPlace } from "./lessonMap.logic";
 import { isListedLesson, notebookLessons, topicFreshness } from "./notebook.logic";
 
 type Session = EnvironmentThreadShell;
@@ -157,12 +158,12 @@ export function goalHeadline(
 } {
   const named = next.kind === "open" ? null : next.topic;
   if (named !== null) {
-    const place = topics.findIndex((topic) => topic.id === named.id) + 1;
+    const place = topicPlace(topics, named.id);
     return {
       kicker: next.kind === "resume" ? "Pick up where you left off" : "Next up",
       title: named.title,
       goal: goalTitle,
-      detail: `Topic ${place} of ${topics.length}`,
+      detail: place === null ? goalNextLine(next, true) : pathPlaceLabel(place),
     };
   }
   return {

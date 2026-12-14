@@ -54,6 +54,7 @@ import type {
   SpeechRecognitionResultEventLike,
 } from "./useVoiceInput";
 import { VoiceThinkButton } from "./VoiceThinkButton";
+import { offerFirstFocus, withdrawFirstFocus } from "./waitingCardFocus";
 
 const environmentId = EnvironmentId.make("env-1");
 const threadRefA: ScopedThreadRef = { environmentId, threadId: ThreadId.make("thread-a") };
@@ -224,6 +225,8 @@ function workspace(
     <div className="flex h-96 max-w-[40rem] flex-col">
       <ThreadTimeline
         lessonThreadRef={threadRef}
+        lessonProjectId={null}
+        wrapUp={null}
         threadDetailRef={null}
         entriesInput={{ optimisticMessages: [] }}
         draftEntries={entries}
@@ -310,6 +313,45 @@ it("waits for the producing run, then starts the framed question at the top with
     screen.container.querySelector<HTMLElement>('[data-lesson-studio-panel="active"]')?.scrollTop,
   ).toBe(0);
   await expect.element(screen.getByRole("radio").first()).toHaveAttribute("aria-checked", "false");
+});
+
+it("opens a session on its waiting card: Current step, the card brought up and focused, its idea unnamed until answered", async () => {
+  const state = makeThreadState(threadRefA.threadId, {
+    questions: [openQuestion],
+    plan: samplePlan,
+    currentNodeId: "n2",
+  });
+  setup([[threadRefA, state]]);
+  // What a session offers as it opens; the learner's first key or click ends the offer.
+  offerFirstFocus(threadRefA.threadId);
+  using _offer = { [Symbol.dispose]: withdrawFirstFocus };
+  const entries = [
+    message("Read this paragraph.\n\n".repeat(40)),
+    card,
+    // A record after the card, such as a changed plan, used to open the session on History.
+    { ...card, id: "plan", tool: "set_plan", recordId: null } as const,
+  ];
+  await using screen = await render(workspace(threadRefA, entries));
+
+  await expect
+    .element(screen.getByRole("button", { name: "Current step" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(screen.getByRole("radio").first()).toHaveFocus();
+  const step = screen.container.querySelector<HTMLElement>('[data-lesson-studio-panel="active"]')!;
+  expect(step.scrollTop).toBeGreaterThan(0);
+  // A prediction's step title is its answer in a line.
+  expect(step.textContent).toContain("Step 2");
+  expect(step.textContent).not.toContain("Linear combinations");
+
+  const answered = {
+    ...openQuestion,
+    status: "answered" as const,
+    answer: { selectedOptions: [0], dontKnow: false, correct: true, answeredAt: at },
+    reveal: { correctOptions: [0], modelAnswer: null, explanation: null },
+  };
+  setup([[threadRefA, { ...state, questions: [answered] }]]);
+  await screen.rerender(workspace(threadRefA, entries));
+  await expect.element(screen.getByText("Step 2 · Linear combinations")).toBeVisible();
 });
 
 it("keeps an answer draft through history, help and interruptions until the answer is recorded", async () => {

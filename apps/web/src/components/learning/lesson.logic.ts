@@ -30,7 +30,10 @@ export const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 export interface WrapUpFacts {
-  readonly topicTitle: string;
+  /** Null for a session with no topic of its own. */
+  readonly topicTitle: string | null;
+  /** The topic's checks all passed and nothing waits; false for a wrap-up the learner asked for early. */
+  readonly learned: boolean;
   readonly ideas: ReadonlyArray<LearningThreadIdea>;
   /** Choice checks; "I don't know" is missed. */
   readonly checks: { readonly correct: number; readonly missed: number };
@@ -49,12 +52,14 @@ export interface WrapUpFacts {
 }
 
 /**
- * What a learned topic's lesson recorded, from its state alone. Null while the topic is not
- * learned, while a card waits, or when the lesson recorded nothing.
+ * What a session recorded, from its state alone. By itself it is offered only for a learned topic
+ * with no card waiting and something recorded; `asked` is the learner wrapping up early, which
+ * always has an answer.
  */
-export function wrapUpFacts(state: LearningThreadState | null): WrapUpFacts | null {
-  if (state === null || state.topic === null || state.topic.status !== "learned") return null;
-  if (waitingCard(state) !== null) return null;
+export function wrapUpFacts(state: LearningThreadState | null, asked = false): WrapUpFacts | null {
+  if (state === null) return null;
+  const learned = state.topic?.status === "learned" && waitingCard(state) === null;
+  if (!learned && !asked) return null;
   const answeredChecks = state.questions.filter(
     (question) =>
       question.purpose === "check" && question.status === "answered" && question.answer !== null,
@@ -88,7 +93,8 @@ export function wrapUpFacts(state: LearningThreadState | null): WrapUpFacts | nu
   ].map(Date.parse);
   const spanMs = moments.length < 2 ? 0 : Math.max(...moments) - Math.min(...moments);
   const facts: WrapUpFacts = {
-    topicTitle: state.topic.title,
+    topicTitle: state.topic?.title ?? null,
+    learned,
     ideas: state.ideas,
     checks: { correct, missed: choice.length - correct },
     recalled: { answered: recall.length - recallDontKnow, dontKnow: recallDontKnow },
@@ -106,5 +112,5 @@ export function wrapUpFacts(state: LearningThreadState | null): WrapUpFacts | nu
     minutes: spanMs <= 0 ? null : Math.max(5, Math.ceil(spanMs / 300_000) * 5),
   };
   const recorded = facts.ideas.length + choice.length + recall.length + outcomes.length > 0;
-  return recorded ? facts : null;
+  return recorded || asked ? facts : null;
 }

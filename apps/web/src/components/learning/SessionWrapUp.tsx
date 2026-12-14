@@ -1,4 +1,5 @@
 import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
+import { goalTitle } from "@aprende/client-runtime/state/projects";
 import type { LearningNotebook, ScopedThreadRef } from "@aprende/contracts";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -9,7 +10,7 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Kicker, SHEET_CLASS, Tick } from "./Folio";
 import { shortDate, wrapUpFacts, type WrapUpFacts } from "./lesson.logic";
-import { mapTopics } from "./lessonMap.logic";
+import { sessionPath } from "./lessonMap.logic";
 import { notebookLessons, notebookNextStep, type NotebookNextStep } from "./notebook.logic";
 import { useLearningThread } from "./useLearningThread";
 import { useNotebook } from "./useNotebook";
@@ -28,48 +29,61 @@ function returnsLine(review: NonNullable<WrapUpFacts["nextReview"]>, now: number
 }
 
 function todayLine(today: WrapUpFacts["today"]): string {
+  if (today.solid === 0 && today.repair === 0) return "Nothing checked yet";
   const parts = [`${today.solid} solid`];
   if (today.repair > 0) parts.push(`${today.repair} to repair`);
   return parts.join(" · ");
 }
 
-/** What a finished topic's lesson changed and where to go next. Facts only, one action. */
+// A stable ref: it runs when the button mounts and not on every render after.
+const focusOnMount = (node: HTMLElement | null) => node?.focus({ preventScroll: true });
+
+/**
+ * What the session changed and what comes next, built here from the learning record: no tutor
+ * turn is spent on it. It shows by itself once a topic is learned, and at once when the learner
+ * asks to wrap up (`onKeepGoing` is then the way back to the open card).
+ */
 export function SessionWrapUp(props: {
   readonly threadRef: ScopedThreadRef;
   readonly project: EnvironmentProject | null;
+  readonly onKeepGoing?: (() => void) | undefined;
 }) {
+  const asked = props.onKeepGoing !== undefined;
   const state = useLearningThread(props.threadRef);
   const notebook = useNotebook(
     props.threadRef.environmentId,
     props.project === null ? null : props.project.id,
   );
   const threads = useThreadShells();
-  // The wrap-up mounts once a topic is learned; "now" is when the learner sees it.
+  // "Now" is when the learner first sees the wrap-up.
   const [now] = useState(Date.now);
-  const facts = wrapUpFacts(state);
+  const facts = wrapUpFacts(state, asked);
   if (facts === null) return null;
   const project = props.project;
   const next = project !== null && notebook !== null ? nextStep(project, notebook, threads) : null;
-  const topics =
-    notebook === null
-      ? []
-      : mapTopics({
-          topics: notebook.outline.topics,
-          lessons: notebook.lessons,
-          topicReviews: notebook.topicReviews,
-          currentTopicId: null,
-        });
-  const solidTopics = topics.filter((topic) => topic.state === "solid").length;
-  const nextTitle =
+  const path = sessionPath(state, notebook);
+  const solidTopics = path.topics.filter((topic) => topic.state === "solid").length;
+  const here =
+    path.here === null
+      ? null
+      : path.here.kind === "step"
+        ? path.here.step.title
+        : path.here.topic.title;
+  const nextTopic =
     next?.kind === "start" || next?.kind === "resume" ? (next.topic?.title ?? null) : null;
+  const nextLine = facts.learned
+    ? nextTopic === null || facts.minutes === null
+      ? nextTopic
+      : `${nextTopic} (about ${facts.minutes} min)`
+    : here === null
+      ? null
+      : `Pick up at ${here}`;
   const lines: Array<readonly [string, string]> = [["Today", todayLine(facts.today)]];
-  if (topics.length > 0) lines.push(["Your path", `${solidTopics} of ${topics.length} topics`]);
-  if (nextTitle !== null)
-    lines.push([
-      "Next",
-      facts.minutes === null ? nextTitle : `${nextTitle} (about ${facts.minutes} min)`,
-    ]);
+  if (path.topics.length > 0)
+    lines.push(["Path", `${solidTopics} of ${path.topics.length} topics solid`]);
+  if (nextLine !== null) lines.push(["Next", nextLine]);
   if (facts.nextReview !== null) lines.push(["Returns", returnsLine(facts.nextReview, now)]);
+  const title = facts.topicTitle ?? (project === null ? "This session" : goalTitle(project));
 
   return (
     <section
@@ -77,16 +91,18 @@ export function SessionWrapUp(props: {
         SHEET_CLASS,
         "my-4 flex animate-enter flex-col gap-4 px-5 py-5 text-sm sm:px-6",
       )}
-      aria-label="Topic learned"
+      aria-label={facts.learned ? "Topic learned" : "Wrap-up"}
     >
       <div className="flex items-center gap-3">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-full border-2 border-correct/45 bg-correct-surface text-correct">
-          <Tick className="size-5" draw />
-        </span>
+        {facts.learned ? (
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-full border-2 border-correct/45 bg-correct-surface text-correct">
+            <Tick className="size-5" draw />
+          </span>
+        ) : null}
         <div className="flex min-w-0 flex-col gap-0.5">
-          <Kicker>Topic learned</Kicker>
+          <Kicker>{facts.learned ? "Topic learned" : "Wrapped up for now"}</Kicker>
           <p className="type-display text-balance text-display-sm text-foreground">
-            <em>{facts.topicTitle}</em>
+            <em>{title}</em>
           </p>
         </div>
       </div>
@@ -98,7 +114,23 @@ export function SessionWrapUp(props: {
           </div>
         ))}
       </dl>
-      {project === null || next === null ? null : <NextAction project={project} step={next} />}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant="press"
+          render={<Link to="/" />}
+          ref={asked ? focusOnMount : undefined}
+        >
+          Back to Today
+        </Button>
+        {props.onKeepGoing !== undefined ? (
+          <Button size="sm" variant="press-outline" onClick={props.onKeepGoing}>
+            Keep going
+          </Button>
+        ) : project === null || next === null ? null : (
+          <KeepGoing project={project} step={next} />
+        )}
+      </div>
     </section>
   );
 }
@@ -122,7 +154,8 @@ function nextStep(
   });
 }
 
-function NextAction(props: {
+/** After a learned topic: straight on to the next one, for the learner who has more in them. */
+function KeepGoing(props: {
   readonly project: EnvironmentProject;
   readonly step: NotebookNextStep;
 }) {
@@ -131,54 +164,35 @@ function NextAction(props: {
   const [starting, setStarting] = useState(false);
   if (step.kind === "start") {
     return (
-      <div>
-        <Button
-          size="sm-multiline"
-          variant="press"
-          disabled={starting}
-          onClick={async () => {
-            setStarting(true);
-            await startLesson(project, step.topic);
-            setStarting(false);
-          }}
-        >
-          {starting ? "Starting…" : `Start: ${step.topic.title}`}
-        </Button>
-      </div>
+      <Button
+        size="sm-multiline"
+        variant="press-outline"
+        disabled={starting}
+        onClick={async () => {
+          setStarting(true);
+          await startLesson(project, step.topic);
+          setStarting(false);
+        }}
+      >
+        {starting ? "Starting…" : `Keep going: ${step.topic.title}`}
+      </Button>
     );
   }
   if (step.kind === "resume" && step.topic !== null) {
     return (
-      <div>
-        <Button
-          size="sm-multiline"
-          variant="press"
-          render={
-            <Link
-              to="/$environmentId/$threadId"
-              params={{ environmentId: project.environmentId, threadId: step.lesson.id }}
-            />
-          }
-        >
-          Continue: {step.topic.title}
-        </Button>
-      </div>
-    );
-  }
-  return (
-    <div>
       <Button
         size="sm-multiline"
         variant="press-outline"
         render={
           <Link
-            to="/notebook/$environmentId/$projectId"
-            params={{ environmentId: project.environmentId, projectId: project.id }}
+            to="/$environmentId/$threadId"
+            params={{ environmentId: project.environmentId, threadId: step.lesson.id }}
           />
         }
       >
-        Back to {project.title}
+        Keep going: {step.topic.title}
       </Button>
-    </div>
-  );
+    );
+  }
+  return null;
 }

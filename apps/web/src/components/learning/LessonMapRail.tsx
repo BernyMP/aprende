@@ -1,4 +1,4 @@
-import { planNodeMastery, type ProjectId, type ScopedThreadRef } from "@aprende/contracts";
+import type { ProjectId, ScopedThreadRef } from "@aprende/contracts";
 import { MapIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -8,60 +8,31 @@ import { MasteryTile, type MasteryLevel } from "../ui/mastery-tile";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Kicker } from "./Folio";
 import {
-  MAP_STEP_STATE_LABEL,
-  MAP_TOPIC_STATE_LABEL,
-  mapSteps,
-  mapTopics,
+  PATH_STATE_LABEL,
+  PATH_TILE,
+  pathPlaceLabel,
   type MapStep,
-  type MapTopic,
-  type MapTopicState,
+  type PathTopic,
 } from "./lessonMap.logic";
 import { MapNotice, useMapNotice } from "./MapNotice";
 import { READING_TYPE } from "./readingType";
-import { useLearningThread } from "./useLearningThread";
-import { useNotebook } from "./useNotebook";
-
-const TOPIC_TILE: Record<MapTopicState, MasteryLevel> = {
-  solid: "solid",
-  fading: "growing",
-  learning: "met",
-  ready: "new",
-  ahead: "new",
-};
+import { useSessionPath } from "./useSessionPath";
 
 /**
- * The learner's path beside the session: the goal, this session's steps on the mastery scale, then
- * the goal's topics. A narrow window folds it into a button so it never covers the step.
+ * The learner's path beside the session: the goal, then its topics, the current one opened into
+ * its steps. A narrow window folds it into a button so it never covers the step.
  */
 export function LessonMapRail(props: {
   readonly threadRef: ScopedThreadRef;
   readonly projectId: ProjectId | null;
 }) {
-  const state = useLearningThread(props.threadRef);
-  const notebook = useNotebook(props.threadRef.environmentId, props.projectId);
+  const { state, notebook, path } = useSessionPath(props.threadRef, props.projectId);
   const notice = useMapNotice(props.threadRef.environmentId, notebook);
-  const plan = state?.plan ?? null;
-  const steps =
-    state !== null && plan !== null
-      ? mapSteps(
-          plan,
-          planNodeMastery(state.questions, state.problems, plan.since),
-          state.currentNodeId,
-        )
-      : [];
-  const topics =
-    notebook === null
-      ? []
-      : mapTopics({
-          topics: notebook.outline.topics,
-          lessons: notebook.lessons,
-          topicReviews: notebook.topicReviews,
-          currentTopicId: state?.topic?.id ?? null,
-        });
+  const { topics, steps, here } = path;
   if (topics.length === 0 && steps.length === 0 && notice === null) return null;
   const goal = state?.assessment?.goal ?? notebook?.goal.goalText ?? null;
   const notes = state?.fieldGuide?.invariants.slice(0, 3) ?? [];
-  const solid = topics.filter((topic) => topic.state === "solid").length;
+  const hereStepId = here?.kind === "step" ? here.step.id : null;
 
   const body: ReactNode = (
     <>
@@ -74,14 +45,14 @@ export function LessonMapRail(props: {
         ) : null}
       </div>
       {notice === null ? null : <MapNotice key={notice.key} notice={notice} />}
-      {steps.length > 0 ? <StepList steps={steps} /> : null}
+      {path.place === null ? null : <Kicker>{pathPlaceLabel(path.place)}</Kicker>}
+      {steps.length > 0 ? <StepList steps={steps} hereId={hereStepId} /> : null}
       {topics.length > 0 ? (
-        <section aria-label="Topics" className="flex flex-col gap-2">
-          <Kicker as="h2">
-            Topics · {solid} of {topics.length} solid
-          </Kicker>
-          <TopicList topics={topics} />
-        </section>
+        <ol aria-label="Topics" className="-mx-2.5 flex flex-col">
+          {topics.map((topic) => (
+            <TopicRow key={topic.id} topic={topic} hereStepId={hereStepId} />
+          ))}
+        </ol>
       ) : null}
       {notes.length > 0 ? (
         <section
@@ -186,44 +157,62 @@ function PathRow(props: {
   );
 }
 
-function StepList(props: { readonly steps: ReadonlyArray<MapStep> }) {
+function StepList(props: {
+  readonly steps: ReadonlyArray<MapStep>;
+  readonly hereId: string | null;
+  readonly nested?: boolean;
+}) {
   return (
-    <ol aria-label="Steps" className="-mx-2.5 flex flex-col">
-      {props.steps.map((step) => (
-        <PathRow
-          key={step.id}
-          tile={step.current ? "now" : step.state}
-          title={step.title}
-          note={
-            step.current
-              ? "You are here"
-              : step.state === "new"
-                ? null
-                : MAP_STEP_STATE_LABEL[step.state]
-          }
-          here={step.current}
-          muted={step.state === "new" && !step.current}
-          repair={step.state === "repair" && !step.current}
-        />
-      ))}
+    <ol aria-label="Steps" className={cn("flex flex-col", props.nested ? "ms-6" : "-mx-2.5")}>
+      {props.steps.map((step) => {
+        const here = step.id === props.hereId;
+        return (
+          <PathRow
+            key={step.id}
+            tile={here ? "now" : step.state}
+            title={step.title}
+            note={
+              here ? "You are here" : step.state === "new" ? null : PATH_STATE_LABEL[step.state]
+            }
+            here={here}
+            muted={step.state === "new" && !here}
+            repair={step.state === "repair" && !here}
+          />
+        );
+      })}
     </ol>
   );
 }
 
-function TopicList(props: { readonly topics: ReadonlyArray<MapTopic> }) {
+function TopicRow(props: { readonly topic: PathTopic; readonly hereStepId: string | null }) {
+  const { topic } = props;
+  // The current topic holds the marker itself unless one of its steps does.
+  const here = topic.current && props.hereStepId === null;
   return (
-    <ol aria-label="Topics" className="-mx-2.5 flex flex-col">
-      {props.topics.map((topic) => (
-        <PathRow
-          key={topic.id}
-          tile={TOPIC_TILE[topic.state]}
-          title={topic.title}
-          note={topic.current ? "In this session" : MAP_TOPIC_STATE_LABEL[topic.state]}
-          here={false}
-          muted={topic.state === "ahead"}
-          repair={false}
-        />
-      ))}
-    </ol>
+    <>
+      <PathRow
+        tile={topic.current ? "now" : PATH_TILE[topic.state]}
+        title={topic.title}
+        note={
+          here
+            ? "You are here"
+            : topic.current
+              ? null
+              : topic.next
+                ? "Next"
+                : topic.state === "new"
+                  ? null
+                  : PATH_STATE_LABEL[topic.state]
+        }
+        here={here}
+        muted={topic.state === "new" && !topic.current && !topic.next}
+        repair={topic.state === "repair" && !topic.current}
+      />
+      {topic.steps.length > 0 ? (
+        <li className="contents">
+          <StepList steps={topic.steps} hereId={props.hereStepId} nested />
+        </li>
+      ) : null}
+    </>
   );
 }

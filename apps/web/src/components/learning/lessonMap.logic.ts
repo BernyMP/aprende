@@ -1,61 +1,13 @@
-import type {
-  LearningLessonTopic,
-  LearningOutlineTopic,
-  LearningPlan,
-  LearningPlanNodeMastery,
-  LearningTopicReview,
+import {
+  planNodeMastery,
+  type LearningNotebook,
+  type LearningPlan,
+  type LearningPlanNodeMastery,
+  type LearningThreadState,
 } from "@aprende/contracts";
 
+import type { MasteryLevel } from "../ui/mastery-tile";
 import { topicFreshness } from "./notebook.logic";
-
-/** Where a topic stands on the learner's map, derived from what lessons recorded. */
-export type MapTopicState = "ahead" | "ready" | "learning" | "solid" | "fading";
-
-export const MAP_TOPIC_STATE_LABEL: Record<MapTopicState, string> = {
-  ahead: "Ahead",
-  ready: "Ready",
-  learning: "Learning",
-  solid: "Solid",
-  fading: "Fading",
-};
-
-export interface MapTopic {
-  readonly id: string;
-  readonly title: string;
-  readonly state: MapTopicState;
-  readonly current: boolean;
-}
-
-/**
- * The outline as a path. Done topics are solid until their ideas fade; a topic with a lesson is
- * being learned; the first untouched topic is ready and the rest wait ahead.
- */
-export function mapTopics(input: {
-  readonly topics: ReadonlyArray<LearningOutlineTopic>;
-  readonly lessons: ReadonlyArray<LearningLessonTopic>;
-  readonly topicReviews: ReadonlyArray<LearningTopicReview>;
-  readonly currentTopicId: string | null;
-}): ReadonlyArray<MapTopic> {
-  const started = new Set(input.lessons.map((lesson) => lesson.topicId));
-  const reviews = new Map(input.topicReviews.map((review) => [review.topicId, review]));
-  let readyGiven = false;
-  return input.topics.map((topic) => {
-    const current = topic.id === input.currentTopicId;
-    let state: MapTopicState;
-    if (topic.status !== "todo") {
-      const freshness = topicFreshness(reviews.get(topic.id));
-      state = freshness === "due" || freshness === "fading" ? "fading" : "solid";
-    } else if (started.has(topic.id) || current) {
-      state = "learning";
-    } else if (!readyGiven) {
-      state = "ready";
-      readyGiven = true;
-    } else {
-      state = "ahead";
-    }
-    return { id: topic.id, title: topic.title, state, current };
-  });
-}
 
 /** A step's place on the mastery scale. Mastered needs spaced reviews, so a lesson stops at solid. */
 export type MapStepState = "new" | "met" | "growing" | "solid" | "repair";
@@ -111,4 +63,140 @@ export function mapSteps(
     state: STEP_STATE[mastery.get(node.id) ?? "ahead"],
     current: node.id === currentNodeId,
   }));
+}
+
+/** A topic's place on the same scale as a step. A done topic whose ideas slip is fading. */
+export type PathState = MapStepState | "fading";
+
+export const PATH_STATE_LABEL: Record<PathState, string> = {
+  ...MAP_STEP_STATE_LABEL,
+  fading: "Fading",
+};
+
+export const PATH_TILE: Record<PathState, MasteryLevel> = {
+  new: "new",
+  met: "met",
+  growing: "growing",
+  solid: "solid",
+  repair: "repair",
+  fading: "growing",
+};
+
+export interface PathTopic {
+  readonly id: string;
+  readonly title: string;
+  readonly state: PathState;
+  /** The topic this session teaches. */
+  readonly current: boolean;
+  /** The first topic nothing has touched yet. */
+  readonly next: boolean;
+  /** The current topic's own steps; empty for every other topic. */
+  readonly steps: ReadonlyArray<MapStep>;
+}
+
+/** Where the learner is, in the words every surface uses: "Topic 2 of 5", or "Step 1 of 3". */
+export interface PathPlace {
+  readonly kind: "topic" | "step";
+  readonly place: number;
+  readonly total: number;
+}
+
+export const pathPlaceLabel = (place: PathPlace) =>
+  `${place.kind === "topic" ? "Topic" : "Step"} ${place.place} of ${place.total}`;
+
+/** A topic's place among its goal's topics; null when it is not one of them. */
+export function topicPlace(
+  topics: ReadonlyArray<{ readonly id: string }>,
+  topicId: string | null,
+): PathPlace | null {
+  const index = topics.findIndex((topic) => topic.id === topicId);
+  return index < 0 ? null : { kind: "topic", place: index + 1, total: topics.length };
+}
+
+export interface SessionPath {
+  readonly topics: ReadonlyArray<PathTopic>;
+  /** Steps no topic holds: a goal with no topics yet, or a session before its first topic. */
+  readonly steps: ReadonlyArray<MapStep>;
+  readonly place: PathPlace | null;
+  /** The one row the learner is on: a step when the path lists it, else the session's topic. */
+  readonly here:
+    | { readonly kind: "step"; readonly step: MapStep; readonly index: number }
+    | { readonly kind: "topic"; readonly topic: PathTopic }
+    | null;
+}
+
+const sameTitle = (title: string) => title.trim().replace(/\s+/g, " ").toLowerCase();
+
+/**
+ * The session's one path: the goal's topics, the current one opened into its steps. The tutor
+ * often names a step after a topic; such a step is that topic, so it is not listed twice and its
+ * checks set the topic's state. The place counts topics as Home does, from the session's own topic.
+ */
+export function sessionPath(
+  state: Pick<
+    LearningThreadState,
+    "plan" | "questions" | "problems" | "currentNodeId" | "topic"
+  > | null,
+  notebook: Pick<LearningNotebook, "outline" | "lessons" | "topicReviews"> | null,
+): SessionPath {
+  const outline = notebook?.outline.topics ?? [];
+  const plan = state?.plan ?? null;
+  const planSteps =
+    state === null || plan === null
+      ? []
+      : mapSteps(
+          plan,
+          planNodeMastery(state.questions, state.problems, plan.since),
+          state.currentNodeId,
+        );
+  const currentId = outline.find((topic) => topic.id === state?.topic?.id)?.id ?? null;
+  const topicOfTitle = new Map(outline.map((topic) => [sameTitle(topic.title), topic.id]));
+  const checked = new Map<string, MapStepState>();
+  const own: Array<MapStep> = [];
+  for (const step of planSteps) {
+    const topicId = topicOfTitle.get(sameTitle(step.title));
+    if (topicId === undefined) own.push(step);
+    else if (step.state !== "new") checked.set(topicId, step.state);
+  }
+  // A plan made for an earlier topic says nothing about this one's steps.
+  const steps =
+    currentId !== null && plan?.topicId !== undefined && plan.topicId !== currentId ? [] : own;
+
+  const started = new Set(notebook?.lessons.map((lesson) => lesson.topicId));
+  const reviews = new Map(notebook?.topicReviews.map((review) => [review.topicId, review]));
+  let nextGiven = false;
+  const topics = outline.map((topic): PathTopic => {
+    const current = topic.id === currentId;
+    const freshness = topicFreshness(reviews.get(topic.id));
+    const recorded: PathState =
+      topic.status !== "todo"
+        ? freshness === "due" || freshness === "fading"
+          ? "fading"
+          : "solid"
+        : current || started.has(topic.id)
+          ? "met"
+          : "new";
+    const shown = checked.get(topic.id);
+    // What this session's checks showed outranks the record, except a bare prediction.
+    const state = shown === undefined || (shown === "met" && recorded !== "new") ? recorded : shown;
+    const next = !nextGiven && !current && state === "new";
+    if (next) nextGiven = true;
+    return { id: topic.id, title: topic.title, state, current, next, steps: current ? steps : [] };
+  });
+
+  const stepIndex = steps.findIndex((step) => step.current);
+  const currentTopic = topics.find((topic) => topic.current);
+  return {
+    topics,
+    steps: currentTopic === undefined ? steps : [],
+    place:
+      topicPlace(outline, currentId) ??
+      (stepIndex < 0 ? null : { kind: "step", place: stepIndex + 1, total: steps.length }),
+    here:
+      stepIndex >= 0
+        ? { kind: "step", step: steps[stepIndex]!, index: stepIndex }
+        : currentTopic === undefined
+          ? null
+          : { kind: "topic", topic: currentTopic },
+  };
 }

@@ -103,6 +103,14 @@ export const ChatHeader = memo(function ChatHeader({
   const topic = useLearningThread(isServerThread && notebook ? activeThreadRef : null)?.topic;
   // A lesson started from a topic is titled after it; the crumb would repeat the title.
   const lessonTopic = topic && topic.title !== activeThreadTitle ? topic : null;
+  // A goal's first session is titled after the goal. Naming both would say it twice, so the
+  // session then goes by its topic, or by its title alone beside the goal's mark.
+  const titleRepeatsGoal =
+    activeProjectName !== undefined &&
+    activeProjectName.trim().toLowerCase() === activeThreadTitle.trim().toLowerCase();
+  const topicCrumb = titleRepeatsGoal ? null : lessonTopic;
+  const shownTitle = titleRepeatsGoal && lessonTopic ? lessonTopic.title : activeThreadTitle;
+  const goalNamed = !titleRepeatsGoal || lessonTopic !== null;
   const openNotebook = () => {
     if (notebook === null) return;
     void navigate({
@@ -332,9 +340,11 @@ export const ChatHeader = memo(function ChatHeader({
                   }
                 >
                   <ProjectFavicon project={activeProject} className="size-3.5" />
-                  <WorkspaceBreadcrumbText className="max-w-40">
-                    {activeProjectName}
-                  </WorkspaceBreadcrumbText>
+                  {goalNamed ? (
+                    <WorkspaceBreadcrumbText className="max-w-40">
+                      {activeProjectName}
+                    </WorkspaceBreadcrumbText>
+                  ) : null}
                 </TooltipTrigger>
                 <TooltipPopup side="top">
                   {notebook
@@ -343,22 +353,24 @@ export const ChatHeader = memo(function ChatHeader({
                 </TooltipPopup>
               </Tooltip>
             </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator>
-              <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
-            </WorkspaceBreadcrumbSeparator>
+            {goalNamed ? (
+              <WorkspaceBreadcrumbSeparator>
+                <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+              </WorkspaceBreadcrumbSeparator>
+            ) : null}
           </>
         ) : null}
-        {lessonTopic ? (
+        {topicCrumb ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
               <button
                 type="button"
-                aria-label={`Topic: ${lessonTopic.title}. Open goal`}
+                aria-label={`Topic: ${topicCrumb.title}. Open goal`}
                 onClick={openNotebook}
                 className={CRUMB_BUTTON_CLASS_NAME}
               >
                 <WorkspaceBreadcrumbText className="max-w-40">
-                  {lessonTopic.title}
+                  {topicCrumb.title}
                 </WorkspaceBreadcrumbText>
               </button>
             </WorkspaceBreadcrumbItem>
@@ -439,8 +451,8 @@ export const ChatHeader = memo(function ChatHeader({
                   />
                 }
               >
-                <h2 className="min-w-0 font-display" dir={textDirection(activeThreadTitle)}>
-                  <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
+                <h2 className="min-w-0 font-display" dir={textDirection(shownTitle)}>
+                  <WorkspaceBreadcrumbText>{shownTitle}</WorkspaceBreadcrumbText>
                 </h2>
                 <ChevronDownIcon
                   aria-hidden
@@ -448,7 +460,7 @@ export const ChatHeader = memo(function ChatHeader({
                   className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100"
                 />
               </TooltipTrigger>
-              <TooltipPopup side="top">{activeThreadTitle}</TooltipPopup>
+              <TooltipPopup side="top">{shownTitle}</TooltipPopup>
             </Tooltip>
           ) : (
             <Tooltip>
@@ -478,7 +490,13 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      {isServerThread ? <LessonProgress threadRef={activeThreadRef} onWrapUp={onWrapUp} /> : null}
+      {isServerThread ? (
+        <LessonProgress
+          threadRef={activeThreadRef}
+          projectId={notebook?.id ?? null}
+          onWrapUp={onWrapUp}
+        />
+      ) : null}
     </div>
   );
 });
