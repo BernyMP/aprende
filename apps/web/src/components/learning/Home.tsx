@@ -46,7 +46,12 @@ import {
   weekRhythm,
 } from "./today.logic";
 import { TutorReadiness, tutorCanStart, useTutorReadiness } from "./TutorReadiness";
-import { type GoalStart, useStartEnvironmentId, useStartGoal } from "./useNewNotebook";
+import {
+  type GoalStart,
+  START_SOMETHING_NEW_EVENT,
+  useStartEnvironmentId,
+  useStartGoal,
+} from "./useNewNotebook";
 import { MapNotice, useMapNotice } from "./MapNotice";
 import { useNotebook } from "./useNotebook";
 import { useStartLesson } from "./useStartLesson";
@@ -57,6 +62,13 @@ const SECTION_HEADING_CLASS = "font-semibold font-ui text-kicker text-muted-fore
 const HAD_GOALS_KEY = "aprende:home:had-goals";
 
 const goalKey = (project: EnvironmentProject) => `${project.environmentId}:${project.id}`;
+
+/** Nothing holds focus and no dialog is up: a key pressed now is meant for the page. */
+const focusIsOnPage = () =>
+  (document.activeElement === null || document.activeElement === document.body) &&
+  document.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"]') === null;
+
+const focusStartInput = () => window.dispatchEvent(new Event(START_SOMETHING_NEW_EVENT));
 
 /** The clock's minute is UTC; Date reads it back in the learner's own zone. */
 const useToday = () => new Date(`${useNowMinute()}:00Z`);
@@ -102,6 +114,26 @@ export function Home(props: {
   const showToday =
     hasGoals ||
     (!props.bootstrapped && readLocalStorageValue(HAD_GOALS_KEY, false, Schema.Boolean));
+
+  // A cold launch can mount Home before it can take focus, which leaves focus on the page.
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- moves DOM focus to the input once this launch's sessions have loaded
+  useEffect(() => {
+    if (props.bootstrapped && focusIsOnPage()) focusStartInput();
+  }, [props.bootstrapped]);
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- listens on the window so Enter continues even while nothing on Home holds focus
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.defaultPrevented || event.repeat || event.isComposing)
+        return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !focusIsOnPage())
+        return;
+      event.preventDefault();
+      if (continueRef.current === null) focusStartInput();
+      else continueRef.current.click();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const start = async (goal: GoalStart) => {
     if (starting) return;
