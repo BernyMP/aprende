@@ -13,7 +13,9 @@ const within = (rect: DOMRect, box: Pick<DOMRect, "top" | "bottom">) =>
  * so focus never scrolls the conversation to reach a card.
  */
 function waitingCardControl(threadId: string): HTMLElement | null {
-  const card = document.querySelector<HTMLElement>(`[data-waiting-card="${CSS.escape(threadId)}"]`);
+  const card = [
+    ...document.querySelectorAll<HTMLElement>(`[data-waiting-card="${CSS.escape(threadId)}"]`),
+  ].find((element) => element.checkVisibility());
   const control = [...(card?.querySelectorAll<HTMLElement>(ANSWER_CONTROL) ?? [])].find(
     (element) => element.tabIndex >= 0,
   );
@@ -108,3 +110,23 @@ export const waitingCardProps = (threadId: string) => ({
   ref: (form: HTMLFormElement | null) =>
     form === null ? undefined : observeResize(form, () => takeOfferedFocus(threadId)),
 });
+
+const FOREIGN_CONTROL =
+  'button, a[href], summary, [role="button"], [role="tab"], [role="menuitem"]';
+
+/**
+ * Whether a window-level shortcut belongs to the exercise rendered at `root`: the exercise is on
+ * screen, no dialog outside it holds the key, and the key does not activate a control elsewhere.
+ */
+export function exerciseOwnsKey(event: globalThis.KeyboardEvent, root: HTMLElement | null) {
+  if (event.defaultPrevented || root === null || !root.isConnected) return false;
+  if (!root.checkVisibility()) return false;
+  const target = event.target instanceof Element ? event.target : null;
+  const dialog =
+    target?.closest('[role="dialog"], [role="alertdialog"], dialog') ??
+    document.querySelector('[aria-modal="true"]');
+  if (dialog !== null && !dialog.contains(root)) return false;
+  if (target !== null && !root.contains(target) && target.closest(FOREIGN_CONTROL) !== null)
+    return false;
+  return true;
+}

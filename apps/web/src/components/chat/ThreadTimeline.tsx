@@ -114,7 +114,6 @@ export function ThreadTimeline({
             timelineProps.awaitingUser != null || !!timelineProps.pendingApprovals?.length
           }
           citationKey={timelineProps.citationRequest?.key ?? null}
-          inset={timelineProps.contentInsetEndAdjustment}
           markdownCwd={timelineProps.markdownCwd}
           onImageExpand={timelineProps.onImageExpand}
           onSendAppMessage={timelineProps.onSendAppMessage}

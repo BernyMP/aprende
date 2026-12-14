@@ -7,7 +7,6 @@ import {
   RunId,
   learningAnswerMessageHeader,
   learningSolutionMessageHeader,
-  type LearningFieldGuide,
   type LearningPlan,
   type LearningProblemView,
   type LearningQuestionView,
@@ -166,26 +165,6 @@ const openSequence: LearningSequenceView = {
   completedAt: null,
 };
 
-const fieldGuide: LearningFieldGuide = {
-  id: "guide-1",
-  threadId: threadRefA.threadId,
-  projectId: null,
-  topicId: null,
-  title: "Span and linear combinations",
-  summary: "Every linear combination scales and adds basis directions.",
-  invariants: ["Scaling a single nonzero vector stays on its line."],
-  traps: [
-    {
-      mistake: "Assuming two vectors always span a plane.",
-      fix: "Check whether one vector is a scalar multiple of the other.",
-    },
-  ],
-  labAttachmentId: null,
-  labTitle: null,
-  labHeight: null,
-  updatedAt: at,
-};
-
 function makeThreadState(
   threadId: ThreadId,
   patch: Partial<LearningThreadState> = {},
@@ -335,7 +314,7 @@ it("waits for the producing run, then starts the framed question at the top with
   await expect.element(screen.getByRole("radio").first()).toHaveAttribute("aria-checked", "false");
 });
 
-it("keeps an answer draft through path, guide, help and interruptions until the answer is recorded", async () => {
+it("keeps an answer draft through history, help and interruptions until the answer is recorded", async () => {
   const recall = {
     ...openQuestion,
     purpose: "check" as const,
@@ -346,7 +325,6 @@ it("keeps an answer draft through path, guide, help and interruptions until the 
     questions: [answeredCheck, recall],
     plan: samplePlan,
     currentNodeId: "n2",
-    fieldGuide,
   });
   setup([
     [threadRefA, state],
@@ -381,10 +359,10 @@ it("keeps an answer draft through path, guide, help and interruptions until the 
   await expect.element(answer).toHaveValue("Another draft");
   await screen.rerender(workspace(threadRefA, entries));
   await expect.element(answer).toHaveValue("My draft");
-  await userEvent.click(screen.getByRole("button", { name: "Path · 1/2" }));
-  await expect.element(screen.getByText("Vectors")).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Field guide" }));
-  await expect.element(screen.getByText(fieldGuide.title)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "History" }));
+  await expect
+    .element(screen.getByRole("button", { name: "Return to current step" }))
+    .toBeVisible();
   const current = screen.getByRole("button", { name: "Current step" });
   await userEvent.click(current);
   await expect.element(answer).toHaveValue("My draft");
@@ -546,8 +524,8 @@ it("keeps the submitted work and its verdict together even when the answer prece
   expect(screen.container.querySelectorAll("[data-problem]")).toHaveLength(1);
 });
 
-it("suspends sequence shortcuts outside the step and restores each thread's own view", async () => {
-  const state = makeThreadState(threadRefA.threadId, { sequences: [openSequence], fieldGuide });
+it("gives sequence shortcuts only to the visible step and restores each thread's own view", async () => {
+  const state = makeThreadState(threadRefA.threadId, { sequences: [openSequence] });
   setup([
     [threadRefA, state],
     [threadRefB, makeThreadState(threadRefB.threadId, { problems: [openProblem] })],
@@ -555,19 +533,31 @@ it("suspends sequence shortcuts outside the step and restores each thread's own 
   expect(waitingCard(state)).toBe("question");
   const sequence = [{ ...card, tool: "run_sequence", recordId: openSequence.id }] as const;
   await using screen = await render(workspace(threadRefA, sequence));
-  const guide = screen.getByRole("button", { name: "Field guide" });
-  await userEvent.click(guide);
+  const history = screen.getByRole("button", { name: "History" });
+  await userEvent.click(history);
   await userEvent.keyboard("1");
   await userEvent.click(screen.getByRole("button", { name: "Current step" }));
+  expect(screen.container.querySelectorAll("[aria-label^='Sequence:']")).toHaveLength(1);
+  // A dialog over the step keeps its keys.
+  const dialog = document.createElement("div");
+  dialog.setAttribute("role", "dialog");
+  dialog.tabIndex = -1;
+  document.body.append(dialog);
+  dialog.focus();
+  await userEvent.keyboard("1");
+  dialog.remove();
+  expect(screen.container.textContent).not.toContain("One vector only spans a line.");
   await userEvent.keyboard("2");
   await expect.element(screen.getByText("One vector only spans a line.")).toBeVisible();
-  await userEvent.click(guide);
+  await userEvent.click(history);
   await screen.rerender(
     workspace(threadRefB, [{ ...card, tool: "pose_problem", recordId: openProblem.id }]),
   );
   await expect.element(screen.getByText(openProblem.statement)).toBeVisible();
   await screen.rerender(workspace(threadRefA, sequence));
-  await expect.element(screen.getByText(fieldGuide.title)).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Return to current step" }))
+    .toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Current step" }));
   await expect.element(screen.getByText("One vector only spans a line.")).toBeVisible();
 });

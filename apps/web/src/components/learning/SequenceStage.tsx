@@ -18,6 +18,7 @@ import { Textarea } from "../ui/textarea";
 import { Kicker, MissMark, SHEET_CLASS, Tick } from "./Folio";
 import { lessonDrafts } from "./lessonDraft";
 import { LabelMarkdown } from "./QuestionCard";
+import { exerciseOwnsKey } from "./waitingCardFocus";
 
 const emptySequence = {
   currentIndex: 0,
@@ -142,6 +143,7 @@ function OpenSequence(props: {
   const twoMissBreak = consecutiveMisses >= 2;
   const [submitting, setSubmitting] = useState(false);
   const beatStartedAt = useRef(0);
+  const rootRef = useRef<HTMLElement>(null);
 
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- the tutor's duration excludes time in other lessons or hidden views
   useLayoutEffect(() => {
@@ -288,6 +290,7 @@ function OpenSequence(props: {
     if (!keyboardActive) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+      if (!exerciseOwnsKey(event, rootRef.current)) return;
       if (isEditableElement(event.target) || isEditableElement(document.activeElement)) return;
       if (currentResult !== null) {
         if (event.key === "Enter" && !twoMissBreak) {
@@ -339,6 +342,7 @@ function OpenSequence(props: {
 
   return (
     <section
+      ref={rootRef}
       className={cn(SHEET_CLASS, "flex flex-col gap-4 px-5 py-4 text-sm sm:px-6 sm:py-5")}
       aria-label={`Sequence: ${sequence.title}`}
     >
