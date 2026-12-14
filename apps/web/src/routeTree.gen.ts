@@ -18,6 +18,7 @@ import { Route as ChatUsageRouteImport } from './routes/_chat.usage'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
 import { Route as ChatNewRouteImport } from './routes/_chat.new'
 import { Route as ChatKnowledgeRouteImport } from './routes/_chat.knowledge'
+import { Route as ChatHistoryRouteImport } from './routes/_chat.history'
 import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
 import { Route as ChatSettingsTutorRouteImport } from './routes/_chat.settings.tutor'
 import { Route as ChatSettingsThreadsRouteImport } from './routes/_chat.settings.threads'
@@ -76,6 +77,11 @@ const ChatNewRoute = ChatNewRouteImport.update({
 const ChatKnowledgeRoute = ChatKnowledgeRouteImport.update({
   id: '/knowledge',
   path: '/knowledge',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatHistoryRoute = ChatHistoryRouteImport.update({
+  id: '/history',
+  path: '/history',
   getParentRoute: () => ChatRoute,
 } as any)
 const ThreadsEnvironmentIdThreadIdRoute =
@@ -162,6 +168,7 @@ export interface FileRoutesByFullPath {
   '/': typeof ChatIndexRoute
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
+  '/history': typeof ChatHistoryRoute
   '/knowledge': typeof ChatKnowledgeRoute
   '/new': typeof ChatNewRoute
   '/settings': typeof ChatSettingsRouteWithChildren
@@ -186,6 +193,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
+  '/history': typeof ChatHistoryRoute
   '/knowledge': typeof ChatKnowledgeRoute
   '/new': typeof ChatNewRoute
   '/settings': typeof ChatSettingsRouteWithChildren
@@ -213,6 +221,7 @@ export interface FileRoutesById {
   '/_chat': typeof ChatRouteWithChildren
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
+  '/_chat/history': typeof ChatHistoryRoute
   '/_chat/knowledge': typeof ChatKnowledgeRoute
   '/_chat/new': typeof ChatNewRoute
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
@@ -241,6 +250,7 @@ export interface FileRouteTypes {
     | '/'
     | '/pair'
     | '/welcome'
+    | '/history'
     | '/knowledge'
     | '/new'
     | '/settings'
@@ -265,6 +275,7 @@ export interface FileRouteTypes {
   to:
     | '/pair'
     | '/welcome'
+    | '/history'
     | '/knowledge'
     | '/new'
     | '/settings'
@@ -291,6 +302,7 @@ export interface FileRouteTypes {
     | '/_chat'
     | '/pair'
     | '/welcome'
+    | '/_chat/history'
     | '/_chat/knowledge'
     | '/_chat/new'
     | '/_chat/settings'
@@ -385,6 +397,13 @@ declare module '@tanstack/react-router' {
       path: '/knowledge'
       fullPath: '/knowledge'
       preLoaderRoute: typeof ChatKnowledgeRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/history': {
+      id: '/_chat/history'
+      path: '/history'
+      fullPath: '/history'
+      preLoaderRoute: typeof ChatHistoryRouteImport
       parentRoute: typeof ChatRoute
     }
     '/threads/$environmentId/$threadId': {
@@ -528,6 +547,7 @@ const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(
 )
 
 interface ChatRouteChildren {
+  ChatHistoryRoute: typeof ChatHistoryRoute
   ChatKnowledgeRoute: typeof ChatKnowledgeRoute
   ChatNewRoute: typeof ChatNewRoute
   ChatSettingsRoute: typeof ChatSettingsRouteWithChildren
@@ -539,6 +559,7 @@ interface ChatRouteChildren {
 }
 
 const ChatRouteChildren: ChatRouteChildren = {
+  ChatHistoryRoute: ChatHistoryRoute,
   ChatKnowledgeRoute: ChatKnowledgeRoute,
   ChatNewRoute: ChatNewRoute,
   ChatSettingsRoute: ChatSettingsRouteWithChildren,

@@ -8,11 +8,7 @@ import {
   assistantCitationFromLocation,
   assistantCitationNavigation,
 } from "../../lib/assistantCitationNavigation";
-import {
-  startMainAppLocationTracking,
-  useCloseAppModal,
-  useNavigateToMainApp,
-} from "./mainAppLocation";
+import { startMainAppLocationTracking, useCloseAppModal } from "./mainAppLocation";
 
 const THREAD_PATH = "/environment-one/thread-one";
 
@@ -30,14 +26,11 @@ const citation: AssistantCitation = {
 
 function ReturnControls() {
   const closeAppModal = useCloseAppModal();
-  const navigateToMainApp = useNavigateToMainApp();
+
   return (
     <>
       <button type="button" onClick={() => void closeAppModal()}>
         Close modal
-      </button>
-      <button type="button" onClick={() => void navigateToMainApp()}>
-        Back to app
       </button>
     </>
   );
@@ -67,11 +60,6 @@ describe("main app return location", () => {
     };
 
     const closingSettings = await returnLocation("/settings", "Close modal");
-    const sidebarBack = await returnLocation("/knowledge", "Back to app");
-
-    expect({ closingSettings, sidebarBack }).toEqual({
-      closingSettings: THREAD_PATH,
-      sidebarBack: THREAD_PATH,
-    });
+    expect(closingSettings).toBe(THREAD_PATH);
   });
 });

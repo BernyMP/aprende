@@ -40,33 +40,10 @@ function readHostSystemLocale(): string | null {
 
 const timestampLocale = resolveTimestampLocale(readHostSystemLocale());
 
-const WEEKDAY_INDEXES = [0, 1, 2, 3, 4, 5, 6] as const;
-type WeekdayIndex = (typeof WEEKDAY_INDEXES)[number];
-
-type LocaleWithWeekInfo = Intl.Locale & {
-  readonly weekInfo?: { readonly firstDay: number };
-  getWeekInfo?: () => { readonly firstDay: number };
-};
-
-/**
- * First weekday of a locale as a `Date#getDay` index (0 is Sunday), or
- * `undefined` when the runtime has no week data, so callers keep their own
- * default.
- */
-function resolveWeekStartsOn(locale: string | undefined): WeekdayIndex | undefined {
-  try {
-    const resolved: LocaleWithWeekInfo = new Intl.Locale(
-      locale ?? Intl.DateTimeFormat().resolvedOptions().locale,
-    );
-    // Week info counts Monday as 1 and Sunday as 7.
-    const firstDay = resolved.getWeekInfo?.().firstDay ?? resolved.weekInfo?.firstDay;
-    return firstDay === undefined ? undefined : WEEKDAY_INDEXES[firstDay % 7];
-  } catch {
-    return undefined;
-  }
+function parseTimestampDate(isoDate: string): Date | null {
+  const date = new Date(isoDate);
+  return Number.isNaN(date.getTime()) ? null : date;
 }
-
-export const weekStartsOn = resolveWeekStartsOn(timestampLocale);
 
 const timestampFormatterCache = new Map<string, Intl.DateTimeFormat>();
 
@@ -87,11 +64,6 @@ function getTimestampFormatter(
   });
   timestampFormatterCache.set(cacheKey, formatter);
   return formatter;
-}
-
-export function parseTimestampDate(isoDate: string): Date | null {
-  const date = new Date(isoDate);
-  return Number.isNaN(date.getTime()) ? null : date;
 }
 
 // Deliberately not the host locale: the tooltip's ordinal suffix and

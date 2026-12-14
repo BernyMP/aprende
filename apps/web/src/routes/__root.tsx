@@ -15,7 +15,6 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
-import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { DevReplayHost } from "../components/DevReplayHost";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
@@ -140,7 +139,6 @@ function RootRouteBranch() {
   if (pathname === "/welcome") {
     return (
       <>
-        <CustomSnoozeDialogHost />
         <CommandPalette>
           <AppSidebarLayout>
             <Outlet />
@@ -176,7 +174,6 @@ function RootRouteBranch() {
         <SnapShotCoordinator />
         <ReopenClosedViewShortcut />
         <ConfirmDialogHost />
-        <CustomSnoozeDialogHost />
         {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
         {primaryEnvironmentAuthenticated ? <WelcomeProjectExpander /> : null}
         {appShell}

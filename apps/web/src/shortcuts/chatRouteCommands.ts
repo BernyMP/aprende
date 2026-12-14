@@ -2,7 +2,6 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { requestWorkspaceFocus } from "../lib/workspaceFocus";
-import { useThreadSelectionStore } from "../threadSelectionStore";
 import { type CommandHandler, registerCommands } from "./dispatcher";
 
 export async function focusStart(router: AnyRouter) {
@@ -26,13 +25,6 @@ export function installChatRouteCommands(router: AnyRouter) {
         router.state.matches.some((match) => match.routeId === "/_chat") &&
         !router.state.matches.some((match) => isAppModalPage(match.pathname)) &&
         !isCommandPaletteOpen(),
-      onKeyDown: (event) => {
-        if (event.key !== "Escape") return false;
-        const selection = useThreadSelectionStore.getState();
-        if (selection.selectedThreadKeys.size === 0) return false;
-        event.preventDefault();
-        selection.clearSelection();
-      },
     },
   );
 }
