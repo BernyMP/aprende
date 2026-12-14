@@ -1,64 +1,16 @@
-# Keybindings
+# Keyboard shortcuts
 
-Customize shortcuts in **Settings → Keybindings** on web and desktop, shown with
-[developer options](./learning.md#developer-options) on. That page also lists the command IDs and
-defaults available in your version. File search (`mod+p`, `mod+shift+f`), **Copy lesson**
-(`mod+shift+c`) and new lesson in the current notebook (`mod+shift+n`) work only with developer
-options on.
+See **Settings → About → Keyboard shortcuts** for common shortcuts on this machine.
+`mod` means Command on macOS and Ctrl on Windows and Linux.
+
+Press `mod+k` to search goals, sessions, messages and ideas. Use the arrow keys and
+Enter to choose a result, or Escape to close search.
 
 ## Composer controls
 
-In **Settings → General → Send shortcut**, choose whether Enter sends, requires
-`mod+Enter` for multiline prompts, or always requires `mod+Enter`. `Shift+Enter`
-inserts a new line. This applies to the composer at desktop widths.
-
-While the agent runs, sending steers it. Use `mod+Enter` to queue one message
-instead, even when the send shortcut requires a modifier. `mod+Alt+Enter` sends, keeps that thread running in the
-background, and opens a fresh new-thread composer. In a new thread, `mod+Enter`
-does the same. Change these shortcuts in **Settings → Keybindings** under
-**Composer: Opposite Queue or Steer Action**, **Composer: Start in Background**,
-or **Composer: Send and Start New Thread**. These bindings take priority over the
-send shortcut. Click the send button to steer.
-
-When a thread has queued messages, `mod+Shift+Enter` sends the first one as a steer
-while a turn is running, or as a new turn when the thread is stopped. Change it under
-**Queue: Send First Queued Message** in Keybindings.
-
-Use `mod+shift+m` to choose a model and `mod+shift+h` to choose a host.
-To step a new thread to the next machine instead of opening the menu, bind
-**Composer: Cycle Host** in Keybindings. It has no default shortcut.
-Use `mod+shift+e` for effort.
-
-To change effort one step without opening the picker, bind
-**Composer: Increase Effort** and **Composer: Decrease Effort** in Keybindings.
-Both are unbound by default. Increase wraps from the highest level to the
-lowest, and decrease wraps from the lowest level to the highest.
-
-In the model picker, press Left in an empty search field or Shift+Tab to reach
-the provider list. Use Up/Down to move and Enter to choose. Right returns to
-model search. Right at the end of the search moves to the highlighted model's effort
-levels, and Left comes back. Choosing a model keeps the picker open on its effort. `mod+shift+up` and `mod+shift+down` switch providers directly and clear the
-search. These provider shortcuts can also be changed in Settings.
-
-These shortcuts run inside the focused web or desktop client. `mod` uses Command
-on macOS and Ctrl on Windows and Linux, including GNOME, KDE Plasma, Niri, and
-Hyprland. If a custom desktop shortcut takes the same keys, choose another binding
-in Settings.
-
-## iPad
-
-With a hardware keyboard, use `Cmd+1` through `Cmd+9` to open the first nine
-displayed threads. The shortcuts follow the current list filters and order.
-`Cmd+K` opens the command palette to search commands, projects, and threads.
-Use the arrow keys and Return to choose a result, or `Cmd+1` through `Cmd+9` to
-choose directly. Escape or `Cmd+K` closes the palette. Start a search with `>`
-to show only actions.
-
-In a new thread, `Cmd+Shift+H` moves the draft to the next machine.
-
-In the composer, Return sends and `Shift+Return` inserts a new line. `Cmd+Return`
-also sends. To make Return insert a new line instead, change the Return key
-behavior in Settings → Keyboard.
+Enter sends a message and Shift+Enter inserts a new line. You can adjust this with
+**Settings → General → Send shortcut** when [developer options](./learning.md#developer-options)
+are enabled. During a turn, press `mod+Shift+Enter` to send the first queued message.
 
 ## Edit the configuration file
 
@@ -137,11 +89,10 @@ a shortcut.
 ## Commands with special behavior
 
 `thread.stop` interrupts the running turn in the focused thread. It has no default
-shortcut; assign one in **Settings → Keybindings**.
+shortcut. Assign one in the configuration file.
 
 `thread.undo` (`mod+z` by default) reverses the actions shown in the notice at the
-bottom left of the window, such as finishing a quick question, archive, or discarding a
-draft. Consecutive
+bottom left of the window, such as archiving a session. Consecutive
 actions of the same kind undo together. The notice remains available for five
 seconds after the latest action. Right after an action, the shortcut works even
 in a text field such as the composer. Once you type or press another key, the
@@ -150,10 +101,7 @@ field gets its own undo back. Terminals and a practice canvas you are drawing on
 `navigation.back` (`mod+[` by default) and `navigation.forward` (`mod+]`) move
 through the pages you have visited, like a browser's back and forward buttons.
 
-`chat.new` may ask you to choose a project when there is more than one.
-`chat.newLocal` skips that chooser. Both use your
-[new-thread defaults](./thread-sidebar.md#start-a-thread). `chat.newWithoutProject`
-(`mod+alt+n`) starts a thread [without a project](./thread-sidebar.md#start-without-a-project).
+`chat.new`, `chat.newLocal` and `chat.newWithoutProject` focus the start box on the home page.
 
 ## Reserved shortcuts
 

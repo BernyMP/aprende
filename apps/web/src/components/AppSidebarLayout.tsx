@@ -1,15 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import * as Schema from "effect/Schema";
-import {
-  useEffect,
-  useState,
-  useSyncExternalStore,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import { useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation, useRouter, type AnyRouter } from "@tanstack/react-router";
 
-import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
+import { moveWorkspaceFocus } from "../lib/workspaceFocus";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { isElectron } from "../env";
 import {
@@ -17,17 +10,11 @@ import {
   threadUndoClaimsShortcut,
   undoLatestThreadAction,
 } from "../hooks/showThreadUndoNotice";
-import { getLocalStorageItem, removeLocalStorageItem } from "../hooks/useLocalStorage";
-import {
-  isRichTextBoldShortcut,
-  resolveShortcutCommand,
-  shortcutLabelForCommand,
-} from "../keybindings";
+import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { cn, isMacPlatform } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { useClientSettings, useEnvironmentIdentificationMode } from "../hooks/useSettings";
 import {
   PanelAnimationSuppressionProvider,
   usePanelAnimationSettings,
@@ -36,43 +23,15 @@ import {
 import { AppLogo } from "./AppMark";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
-import ThreadSidebar from "./Sidebar";
-import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import { SidebarThreadUndoNotice } from "./sidebar/SidebarThreadUndoNotice";
-import type { SidebarRouteReveal } from "./sidebar/routeReveal";
-import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
-import {
-  clampThreadSidebarWidth,
-  resolveInitialThreadSidebarWidth,
-  resolveThreadSidebarMaximumWidth,
-  resolveThreadSidebarMinimumWidth,
-  THREAD_MAIN_CONTENT_MIN_WIDTH,
-  THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-} from "./threadSidebarWidth";
-import {
-  Sidebar,
-  SidebarProvider,
-  SidebarRail,
-  SidebarTrigger,
-  useSidebar,
-  useSidebarVisibility,
-} from "./ui/sidebar";
+import { SidebarProvider } from "./ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { WORKSPACE_CHROME_CONTROLS_CLASS } from "../workspaceTitlebar";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
-
-function subscribeToViewportWidth(onChange: () => void): () => void {
-  window.addEventListener("resize", onChange);
-  return () => window.removeEventListener("resize", onChange);
-}
-
-function readViewportWidth(): number {
-  return window.innerWidth;
-}
 
 // Cache the synchronous fullscreen IPC read until subscription.
 let windowFullscreenSnapshot: boolean | null = null;
@@ -111,27 +70,11 @@ function readWindowFullscreen(): boolean {
   return windowFullscreenSnapshot;
 }
 
-function readInitialThreadSidebarWidth(): number {
-  try {
-    return resolveInitialThreadSidebarWidth(
-      getLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY, Schema.Finite),
-      window.innerWidth,
-    );
-  } catch (error) {
-    console.error("Could not read persisted thread sidebar width.", error);
-    return resolveInitialThreadSidebarWidth(null, window.innerWidth);
-  }
-}
-
-function readUsagePageOpen(router: AnyRouter) {
-  return router.state.location.pathname === "/usage";
-}
-
 function isKeybindingCaptureTarget(event: KeyboardEvent) {
   return event.target instanceof HTMLElement && event.target.closest("[data-keybinding-capture]");
 }
 
-export function registerNavigationHistoryCommands(router: AnyRouter): () => void {
+function registerNavigationHistoryCommands(): () => void {
   return registerCommands(
     {
       "navigation.back": (event) => {
@@ -147,7 +90,6 @@ export function registerNavigationHistoryCommands(router: AnyRouter): () => void
     },
     {
       when: (event) => !isKeybindingCaptureTarget(event),
-      context: () => ({ usagePageOpen: readUsagePageOpen(router) }),
     },
   );
 }
@@ -181,13 +123,10 @@ const MODIFIER_KEYS = new Set(["Alt", "Control", "Meta", "Shift"]);
 // hold must survive whatever that re-renders.
 let heldUndoKey: string | null = null;
 
-// Undoes the thread actions in the sidebar's notice. Settings and Usage own
+// Undoes the thread actions in the sidebar's notice. Settings owns
 // mod+z while open. Captured so mod+z reaches it before the composer's own
 // undo handler consumes the key.
-function registerThreadUndoCommands(
-  router: AnyRouter,
-  readSidebarVisible: () => boolean,
-): () => void {
+function registerThreadUndoCommands(router: AnyRouter): () => void {
   const threadSidebarShown = () => !isAppModalPage(router.state.location.pathname);
   const unregister = registerCommands(
     {},
@@ -210,10 +149,7 @@ function registerThreadUndoCommands(
           appAtomRegistry.get(primaryServerKeybindingsAtom),
           {
             context: {
-              // A collapsed sidebar hides the notice, so text fields keep their own undo.
-              editableFocus:
-                isEditableFocused(event.target) &&
-                !(readSidebarVisible() && threadUndoClaimsShortcut()),
+              editableFocus: isEditableFocused(event.target) && !threadUndoClaimsShortcut(),
               modelPickerOpen: isModelPickerOpen(),
             },
           },
@@ -243,21 +179,10 @@ function registerThreadUndoCommands(
 }
 
 /** Keyboard and menu commands that live as long as the app shell. */
-function registerAppShellCommands(
-  router: AnyRouter,
-  shellElement: Element,
-  hasSidebar: boolean,
-): () => void {
-  // The provider mirrors the visibility it renders onto its wrapper, so the
-  // committed state is readable when a key arrives. Without a sidebar, the undo
-  // notice floats over every page, so mod+z is claimed as beside an open sidebar.
-  const readSidebarVisible = () =>
-    !hasSidebar ||
-    shellElement.closest('[data-slot="sidebar-wrapper"]')?.getAttribute("data-sidebar-state") ===
-      "expanded";
+function registerAppShellCommands(router: AnyRouter): () => void {
   const disposers = [
-    registerThreadUndoCommands(router, readSidebarVisible),
-    registerNavigationHistoryCommands(router),
+    registerThreadUndoCommands(router),
+    registerNavigationHistoryCommands(),
     registerWorkspaceFocusCommands(),
     registerMenuAction("open-settings", () => {
       if (!/^\/settings(\/|$)/.test(router.state.location.pathname))
@@ -269,97 +194,6 @@ function registerAppShellCommands(
   };
 }
 
-function SidebarControl() {
-  const router = useRouter();
-  const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { toggleSidebar, isMobile, mobileSheetMounted } = useSidebar();
-  const isSidebarVisible = useSidebarVisibility();
-  const environmentIdentificationMode = useEnvironmentIdentificationMode();
-  const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
-  const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
-    context: { usagePageOpen },
-  });
-
-  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- window keydown listener that toggles the sidebar on its shortcut
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
-      if (
-        event.target instanceof HTMLElement &&
-        event.target.closest("[data-keybinding-capture]")
-      ) {
-        return;
-      }
-      if (
-        isRichTextBoldShortcut(event, window.getSelection()) &&
-        event.target instanceof HTMLElement &&
-        event.target.closest('[data-composer-rich-text="true"]')
-      ) {
-        // The rich-text composer claims Mod+B only to bold selected text;
-        // the toggle stays available everywhere else.
-        return;
-      }
-      if (
-        resolveShortcutCommand(event, keybindings, { context: { usagePageOpen } }) !==
-        "sidebar.toggle"
-      )
-        return;
-
-      event.preventDefault();
-      event.stopPropagation();
-      toggleSidebar();
-    };
-
-    window.addEventListener("keydown", onKeyDown, true);
-    const unsubscribe = window.desktopBridge?.onMenuAction((action) => {
-      if (action === "sidebar.toggle") toggleSidebar();
-    });
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
-      unsubscribe?.();
-    };
-  }, [keybindings, toggleSidebar, usagePageOpen]);
-
-  // The control lives as long as the shell, so it carries the shell's commands. Created
-  // once so re-renders never re-register them.
-  const [appShellCommandsRef] = useState(
-    () => (node: HTMLDivElement | null) =>
-      node === null ? undefined : registerAppShellCommands(router, node, true),
-  );
-
-  return (
-    <div
-      ref={appShellCommandsRef}
-      className={cn(
-        "pointer-events-none fixed left-[var(--workspace-controls-left)] top-[var(--workspace-controls-top)] z-50 ml-px flex h-[var(--workspace-topbar-height)] items-center",
-        WORKSPACE_CHROME_CONTROLS_CLASS,
-        isMobile && mobileSheetMounted && "hidden",
-      )}
-      data-sidebar-control=""
-    >
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <SidebarTrigger
-              variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
-              className={cn(
-                "pointer-events-auto",
-                isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
-              )}
-              aria-label="Toggle main sidebar"
-            />
-          }
-        />
-        <TooltipPopup side="bottom">
-          Toggle main sidebar{shortcutLabel ? ` (${shortcutLabel})` : ""}
-        </TooltipPopup>
-      </Tooltip>
-    </div>
-  );
-}
-
-/** With no sidebar, the corner control leads home in place of the sidebar toggle. */
 function HomeControl() {
   const router = useRouter();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -367,7 +201,7 @@ function HomeControl() {
   // Created once so re-renders never re-register the shell's commands.
   const [appShellCommandsRef] = useState(
     () => (node: HTMLDivElement | null) =>
-      node === null ? undefined : registerAppShellCommands(router, node, false),
+      node === null ? undefined : registerAppShellCommands(router),
   );
 
   return (
@@ -383,48 +217,26 @@ function HomeControl() {
           render={
             <Link
               to="/"
-              aria-label="Notebooks"
+              aria-label="Today"
               className="pointer-events-auto flex size-[var(--workspace-titlebar-control-size)] items-center justify-center rounded-md outline-hidden ring-ring [-webkit-app-region:no-drag] hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
             />
           }
         >
           <AppLogo aria-hidden className="size-4" />
         </TooltipTrigger>
-        <TooltipPopup side="bottom">
-          Notebooks{shortcutLabel ? ` (${shortcutLabel})` : ""}
-        </TooltipPopup>
+        <TooltipPopup side="bottom">Today{shortcutLabel ? ` (${shortcutLabel})` : ""}</TooltipPopup>
       </Tooltip>
     </div>
   );
 }
 
 export function AppSidebarLayout({ children }: { children: ReactNode }) {
-  const lessonListEnabled = useClientSettings((settings) => settings.sidebarLessonListEnabled);
-  const sidebarArea = workspaceAreaProps("sidebar", 0, "Lessons");
-  const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
-    observedKey: null,
-    pendingKey: null,
-  }));
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   const pathname = useLocation({ select: (location) => location.pathname });
   const panelAnimationsSuppressed = usePanelNavigationSuppression(pathname);
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
-  const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
-  // A clamped drag may not change width, so viewport changes need a separate subscription.
-  const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
-  const [brandWidth, setBrandWidth] = useState(0);
-  const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(brandWidth);
-  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
-  const resetSidebarWidth = () => {
-    try {
-      removeLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY);
-    } catch (error) {
-      console.error("Could not clear persisted thread sidebar width.", error);
-    }
-    setSidebarWidth(resolveInitialThreadSidebarWidth(null, viewportWidth));
-  };
   const isWindowFullscreen = useSyncExternalStore(
     subscribeToWindowFullscreen,
     readWindowFullscreen,
@@ -435,7 +247,6 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
       : {}
   ) as CSSProperties;
   const sidebarProviderStyle = {
-    "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
   } as CSSProperties;
@@ -446,48 +257,15 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         defaultOpen
-        forceCollapsed={!lessonListEnabled}
+        forceCollapsed
         style={sidebarProviderStyle}
       >
-        {lessonListEnabled ? (
-          <>
-            <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
-            <Sidebar
-              side="left"
-              collapsible="offcanvas"
-              data-app-sidebar=""
-              {...sidebarArea}
-              role="navigation"
-              aria-label="Lessons"
-              resizable={{
-                maxWidth: sidebarMaximumWidth,
-                minWidth: sidebarMinimumWidth,
-                shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
-                  nextWidth <= currentWidth ||
-                  wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
-                storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-                onResize: setSidebarWidth,
-              }}
-              style={windowControlsInsetStyle}
-            >
-              <ThreadSidebar routeReveal={sidebarRouteReveal} />
-              <SidebarRail onDoubleClick={resetSidebarWidth} />
-            </Sidebar>
-          </>
-        ) : null}
         {children}
         <BackgroundThreadAnnouncer />
-        {lessonListEnabled ? (
-          <SidebarControl />
-        ) : (
-          <>
-            <HomeControl />
-            {/* The sidebar footer held this notice; without one it floats, so it shows on any page. */}
-            <ul className="fixed bottom-3 left-4 z-40 flex w-44 items-center rounded-md border bg-popover px-2.5 py-0.5 shadow-sm [&:not(:has(li))]:hidden">
-              <SidebarThreadUndoNotice />
-            </ul>
-          </>
-        )}
+        <HomeControl />
+        <ul className="fixed bottom-3 left-4 z-40 flex w-44 items-center rounded-md border bg-popover px-2.5 py-0.5 shadow-sm [&:not(:has(li))]:hidden">
+          <SidebarThreadUndoNotice />
+        </ul>
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>

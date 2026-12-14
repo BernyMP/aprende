@@ -1,26 +1,21 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, normalizeSearchText } from "~/lib/utils";
-import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@aprende/contracts";
-import { DEFAULT_KEYBINDINGS } from "@aprende/shared/keybindings";
 import * as Schema from "effect/Schema";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
-import { commandLabel, isRetiredKeybindingCommand } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
   | "/settings/tutor"
   | "/settings/projects"
   | "/settings/general"
-  | "/settings/diagnostics"
   | "/settings/appearance"
-  | "/settings/keybindings"
   | "/settings/snap-shot"
   | "/settings/providers"
   | "/settings/threads"
   | "/settings/about"
-  | "/settings/archived";
+  | "/settings/data";
 
 export type SettingsSearchScope =
   | "environment"
@@ -53,16 +48,14 @@ export interface SettingsSearchAvailability {
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/tutor": "Tutor",
-  "/settings/diagnostics": "Diagnostics",
   "/settings/projects": "Notebooks",
   "/settings/general": "General",
   "/settings/appearance": "Appearance",
-  "/settings/keybindings": "Keybindings",
   "/settings/snap-shot": "SnapShots",
   "/settings/providers": "Providers",
   "/settings/threads": "Lessons",
   "/settings/about": "About",
-  "/settings/archived": "Archive",
+  "/settings/data": "Your data",
 };
 
 /** Sidebar order. A group without a heading is set apart by space alone. */
@@ -72,58 +65,37 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
 }> = [
   {
     heading: null,
-    paths: ["/settings/tutor", "/settings/providers", "/settings/threads", "/settings/projects"],
+    paths: ["/settings/tutor", "/settings/appearance", "/settings/data", "/settings/about"],
   },
   {
-    heading: "App",
-    paths: ["/settings/general", "/settings/appearance", "/settings/keybindings"],
-  },
-  {
-    heading: null,
-    paths: ["/settings/about", "/settings/archived"],
+    heading: "Developer options",
+    paths: [
+      "/settings/providers",
+      "/settings/threads",
+      "/settings/projects",
+      "/settings/general",
+      "/settings/snap-shot",
+    ],
   },
 ];
 
-// The rest of Settings shows with developer options on; its pages stay routable either way.
-const LEARNER_SETTINGS_PATHS: ReadonlySet<SettingsPath> = new Set([
-  "/settings/tutor",
-  "/settings/appearance",
-  "/settings/about",
-]);
-
 export function settingsNavGroups(developerMode: boolean): typeof SETTINGS_NAV_GROUPS {
-  if (developerMode) return SETTINGS_NAV_GROUPS;
-  return SETTINGS_NAV_GROUPS.map((group) => ({
+  return SETTINGS_NAV_GROUPS.filter((group) => !group.heading || developerMode).map((group) => ({
     ...group,
-    paths: group.paths.filter((path) => LEARNER_SETTINGS_PATHS.has(path)),
-  })).filter((group) => group.paths.length > 0);
+    paths: group.paths.filter((path) => path !== "/settings/snap-shot" || isElectron),
+  }));
 }
 
-export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
-  return `keybinding-${command}` as const;
+export function isDeveloperSettingsPath(pathname: string) {
+  return SETTINGS_NAV_GROUPS.some(
+    (group) => group.heading && group.paths.some((path) => path === pathname),
+  );
 }
-
-const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.filter(
-  (command) => !isRetiredKeybindingCommand(command),
-)
-  .toSorted((left, right) => commandLabel(left).localeCompare(commandLabel(right)))
-  .map((command) => {
-    const defaultKeys = DEFAULT_KEYBINDINGS.filter((binding) => binding.command === command).map(
-      (binding) => binding.key,
-    );
-    return {
-      id: keybindingSearchAnchorId(command),
-      title: commandLabel(command),
-      to: "/settings/keybindings" as const,
-      searchTerms: [command, ...defaultKeys],
-      secondary: true,
-      ...(defaultKeys.length === 0 ? { targetId: "keybindings" } : {}),
-    };
-  });
 
 export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "learner-profile",
+    developerOnly: true,
     title: "About you",
     to: "/settings/tutor",
     searchTerms: [
@@ -132,12 +104,14 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "tutor-prompt",
+    developerOnly: true,
     title: "Tutor prompt",
     to: "/settings/tutor",
     searchTerms: ["system prompt instructions teaching method tutor"],
   },
   {
     id: "project-defaults",
+    developerOnly: true,
     title: "Notebook defaults and overrides",
     to: "/settings/tutor",
     scope: "project-defaults",
@@ -151,6 +125,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "default-model",
+    developerOnly: true,
     title: "Default model",
     to: "/settings/tutor",
     scope: "project-defaults",
@@ -233,18 +208,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["long lines code blocks diffs file previews"],
   },
   {
-    id: "lesson-list",
-    title: "Lesson list",
-    to: "/settings/general",
-    searchTerms: ["sidebar threads lessons pin snooze settle notebooks advanced"],
-  },
-  {
-    id: "project-order",
-    title: "Notebook order",
-    to: "/settings/general",
-    searchTerms: ["sort projects project sidebar manual created recent"],
-  },
-  {
     id: "compact-idle-threads",
     title: "Compact idle threads",
     to: "/settings/providers",
@@ -280,13 +243,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Send shortcut",
     to: "/settings/general",
     searchTerms: ["enter return command ctrl multiline prompt new line composer"],
-  },
-  {
-    id: "add-project-starts-in",
-    title: "Add folder starts in",
-    to: "/settings/threads",
-    scope: "environment-defaults",
-    searchTerms: ["add project notebook base directory folder browser path home"],
   },
   {
     id: "import-agent-history",
@@ -334,27 +290,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["telemetry analytics usage data tracking legal opt out"],
   },
   {
-    id: "telemetry-export",
-    title: "OpenTelemetry export",
-    to: "/settings/diagnostics",
-    targetId: "telemetry-export",
-    scope: "environment",
-    searchTerms: ["OTel OTLP telemetry export endpoints logs traces metrics Grafana"],
-  },
-  {
-    id: "diagnostics",
-    title: "Diagnostics",
-    to: "/settings/about",
-    searchTerms: ["logs traces processes resource history failures spans cpu memory"],
-    developerOnly: true,
-  },
-  {
     id: "developer-options",
     title: "Developer options",
     to: "/settings/about",
-    searchTerms: [
-      "advanced settings work log file commands providers keybindings archive diagnostics model picker",
-    ],
+    searchTerms: ["advanced settings providers models prompt capture"],
   },
   {
     id: "credits",
@@ -367,13 +306,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Open source licenses",
     to: "/settings/about",
   },
-  {
-    id: "keybindings",
-    title: "Keybindings",
-    to: "/settings/keybindings",
-    searchTerms: ["keyboard shortcuts hotkeys commands bindings json"],
-  },
-  ...KEYBINDING_SEARCH_ITEMS,
   {
     id: "snap-shot-enabled",
     title: "SnapShots",
@@ -429,9 +361,21 @@ export const SETTINGS_SEARCH_ITEMS = [
     providerSettingsOnly: true,
   },
   {
+    id: "storage",
+    title: "Location and export",
+    to: "/settings/data",
+    searchTerms: ["local download learning history json"],
+  },
+  {
+    id: "materials",
+    title: "Study materials",
+    to: "/settings/data",
+    searchTerms: ["import folder path files"],
+  },
+  {
     id: "archive",
-    title: "Archived lessons",
-    to: "/settings/archived",
+    title: "Archived sessions",
+    to: "/settings/data",
     searchTerms: ["threads restore reopen deleted history projects notebooks"],
   },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
@@ -442,16 +386,14 @@ const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id,
 
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
   "/settings/tutor": null,
-  "/settings/diagnostics": "environment",
   "/settings/projects": "project",
   "/settings/general": null,
   "/settings/appearance": null,
   "/settings/snap-shot": null,
-  "/settings/keybindings": null,
   "/settings/providers": null,
   "/settings/threads": null,
   "/settings/about": null,
-  "/settings/archived": "project-defaults",
+  "/settings/data": null,
 };
 
 export function getSettingsSearchTargetScope(targetId: string) {
@@ -500,7 +442,6 @@ export function searchableSetting(id: SettingsSearchItemId): {
   return { id: anchorId, title };
 }
 
-/** Detail pages (Diagnostics, SnapShots) stay routable but are not offered in search. */
 export function filterAvailableSettingsSearchItems(
   availability: SettingsSearchAvailability,
 ): ReadonlyArray<SettingsSearchItem> {
@@ -517,7 +458,7 @@ export function filterAvailableSettingsSearchItems(
 }
 
 /** The settings that exist on this platform and app channel. */
-export function settingsForThisPlatform(
+function settingsForThisPlatform(
   items: ReadonlyArray<SettingsSearchItem>,
 ): ReadonlyArray<SettingsSearchItem> {
   const platform = typeof navigator === "undefined" ? "" : navigator.platform;

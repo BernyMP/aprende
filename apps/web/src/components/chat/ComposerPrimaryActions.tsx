@@ -250,7 +250,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
                 if (canOperateThread) onImplementPlanInNewThread();
               }}
             >
-              Implement in a new thread
+              Implement in a new session
             </MenuItem>
           </MenuPopup>
         </Menu>

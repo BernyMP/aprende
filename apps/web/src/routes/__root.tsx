@@ -15,7 +15,6 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
-import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { DevReplayHost } from "../components/DevReplayHost";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
@@ -31,7 +30,7 @@ import { StandalonePage, StandalonePageHeader } from "../components/ui/standalon
 import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
 import { isElectron } from "../env";
 import { cn } from "../lib/utils";
-import { useClientSettings } from "../hooks/useSettings";
+import { getClientSettings, useClientSettings } from "../hooks/useSettings";
 import {
   deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKeyFromPath,
@@ -76,6 +75,7 @@ export const Route = createRootRoute({
     if (
       authGateState.status === "authenticated" &&
       getDesktopSnapShotBridge() &&
+      getClientSettings().developerMode &&
       shouldResumeSnapShotSetupOnStartup() &&
       location.pathname !== "/settings/snap-shot"
     ) {
@@ -140,7 +140,6 @@ function RootRouteBranch() {
   if (pathname === "/welcome") {
     return (
       <>
-        <CustomSnoozeDialogHost />
         <CommandPalette>
           <AppSidebarLayout>
             <Outlet />
@@ -176,7 +175,6 @@ function RootRouteBranch() {
         <SnapShotCoordinator />
         <ReopenClosedViewShortcut />
         <ConfirmDialogHost />
-        <CustomSnoozeDialogHost />
         {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
         {primaryEnvironmentAuthenticated ? <WelcomeProjectExpander /> : null}
         {appShell}

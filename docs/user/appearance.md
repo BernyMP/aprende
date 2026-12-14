@@ -5,10 +5,9 @@ espresso ink, and quiet colour only where it means something: green for a right 
 miss, never red. Open **Settings → Appearance** to follow the system appearance or stay in light or
 dark mode. The choice is saved separately on each device or browser.
 
-Use **Change appearance** in the command palette to choose System, Light, or Dark without leaving
-chat. **Cmd+Option+Shift+A** on macOS or **Ctrl+Alt+Shift+A** on Windows/Linux cycles through those
-modes. Customize the shortcut under **Settings → Keybindings**, which appears with
-[developer options](./learning.md#developer-options) on.
+**Cmd+Option+Shift+A** on macOS or **Ctrl+Alt+Shift+A** on Windows/Linux cycles through
+System, Light and Dark. [Customize the shortcut](./keybindings.md#edit-the-configuration-file)
+on the machine running aprende.
 
 ## Math
 

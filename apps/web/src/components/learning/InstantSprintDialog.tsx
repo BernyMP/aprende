@@ -7,7 +7,7 @@ import type {
   ProjectId,
 } from "@aprende/contracts";
 import { AlertTriangleIcon, CheckIcon, SparklesIcon, ZapIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { serverEnvironment } from "../../state/server";
@@ -109,30 +109,31 @@ function InstantSprintBody(props: {
   const [lastBoostNote, setLastBoostNote] = useState<string | null>(null);
   const [repairing, setRepairing] = useState(false);
 
-  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- loads the latest FIRe sprint on dialog mount
-  useEffect(() => {
-    let active = true;
-    void buildSprint({
+  const loadReview = useEffectEvent(() =>
+    buildSprint({
       environmentId: props.environmentId,
       input: {
         ...(props.projectId !== undefined ? { projectId: props.projectId } : {}),
-        ...(props.propositionIds !== undefined && props.propositionIds.length > 0
-          ? { propositionIds: [...props.propositionIds] }
-          : {}),
+        ...(props.propositionIds?.length ? { propositionIds: [...props.propositionIds] } : {}),
       },
-    }).then((result) => {
+    }),
+  );
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- the dialog key defines one review, independent of grade-triggered refreshes
+  useEffect(() => {
+    let active = true;
+    void loadReview().then((result) => {
       if (!active) return;
       setLoading(false);
       if (result._tag === "Success") {
         setSprint(result.value);
       } else {
-        setError("Could not load your frontier sprint.");
+        setError("Could not load your review.");
       }
     });
     return () => {
       active = false;
     };
-  }, [buildSprint, props.environmentId, props.projectId, props.propositionIds]);
+  }, []);
 
   const cards = sprint?.cards ?? [];
   const totalCards = cards.length;
@@ -156,9 +157,7 @@ function InstantSprintBody(props: {
       if (premiseCount > 0) {
         setRefreshedCount((previous) => previous + premiseCount);
         setLastBoostNote(
-          premiseCount === 1
-            ? "FIRe refreshed 1 underlying premise"
-            : `FIRe refreshed ${premiseCount} underlying premises`,
+          premiseCount === 1 ? "Reviewed 1 related idea" : `Reviewed ${premiseCount} related ideas`,
         );
       }
     });
@@ -213,13 +212,13 @@ function InstantSprintBody(props: {
       <DialogHeader>
         <div className="flex items-center gap-2">
           <ZapIcon className="size-4 text-info" aria-hidden />
-          <Kicker>Quick sprint · 0ms</Kicker>
+          <Kicker>Quick review</Kicker>
         </div>
         <DialogTitle>{props.title}</DialogTitle>
         {sprint !== null && totalCards > 0 ? (
           <DialogDescription>
             {sprint.coveredByFrontier > 0
-              ? `${totalCards} frontier ${totalCards === 1 ? "check" : "checks"} covering ${sprint.totalDue} due ideas`
+              ? `${totalCards} ${totalCards === 1 ? "check" : "checks"} covering ${sprint.totalDue} due ideas`
               : `${totalCards} ${totalCards === 1 ? "idea" : "ideas"} ready for instant recall`}
           </DialogDescription>
         ) : null}
@@ -227,7 +226,7 @@ function InstantSprintBody(props: {
 
       <DialogPanel>
         {loading ? (
-          <p className="text-muted-foreground text-sm">Loading frontier cards…</p>
+          <p className="text-muted-foreground text-sm">Loading your review…</p>
         ) : error !== null ? (
           <p className="text-destructive text-sm">{error}</p>
         ) : totalCards === 0 ? (
@@ -244,16 +243,16 @@ function InstantSprintBody(props: {
                 <CheckIcon className="size-4" aria-hidden />
               </span>
               <div className="flex flex-col">
-                <span className="font-medium text-foreground text-base">Sprint complete</span>
+                <span className="font-medium text-foreground text-base">Review complete</span>
                 <span className="text-muted-foreground text-xs">
                   {solidCount} of {graded.length} recalled cleanly
-                  {refreshedCount > 0 ? ` · +${refreshedCount} underlying premises boosted` : ""}
+                  {refreshedCount > 0 ? ` · ${refreshedCount} related ideas reviewed` : ""}
                 </span>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               <div className="rounded-xl border border-border bg-muted/30 px-3.5 py-2.5">
-                <p className="text-muted-foreground text-xs">Ideas kept sharp</p>
+                <p className="text-muted-foreground text-xs">Ideas reviewed</p>
                 <p className="font-semibold text-foreground text-lg">{totalIdeasRefreshed}</p>
               </div>
               <div className="rounded-xl border border-border bg-muted/30 px-3.5 py-2.5">
@@ -288,7 +287,7 @@ function InstantSprintBody(props: {
               ) : null}
             </div>
 
-            <div className="flex gap-1" role="group" aria-label="Sprint progress">
+            <div className="flex gap-1" role="group" aria-label="Review progress">
               {cards.map((entry, entryIndex) => {
                 const past = graded[entryIndex];
                 const state =
@@ -321,13 +320,14 @@ function InstantSprintBody(props: {
               <div className="flex flex-wrap items-center gap-1.5">
                 {card.coversCount > 0 ? (
                   <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/50 px-2 py-0.5 text-muted-foreground text-xs">
-                    Refreshes +{card.coversCount} {card.coversCount === 1 ? "premise" : "premises"}
+                    Also reviews {card.coversCount} related{" "}
+                    {card.coversCount === 1 ? "idea" : "ideas"}
                   </span>
                 ) : null}
                 {card.fragilePremiseNames.length > 0 ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-warning text-xs">
                     <AlertTriangleIcon className="size-3" aria-hidden />
-                    Shaky foundation: {card.fragilePremiseNames.slice(0, 2).join(", ")}
+                    Worth revisiting: {card.fragilePremiseNames.slice(0, 2).join(", ")}
                   </span>
                 ) : null}
               </div>
@@ -372,9 +372,7 @@ function InstantSprintBody(props: {
                     </Button>
                   ))}
                 </div>
-                <p className="text-muted-foreground text-xs">
-                  Press 1 to 4 for instant grading and automatic FIRe refresh.
-                </p>
+                <p className="text-muted-foreground text-xs">Press 1 to 4 to rate your recall.</p>
               </div>
             )}
           </div>

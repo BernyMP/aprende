@@ -1,36 +1,32 @@
 import {
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
   LEARNING_REVIEW_BATCH_SIZE,
   type EnvironmentId,
   type LearningKnowledgeView,
   type LearningProposition,
   type LearningReview,
-  type ProjectId,
 } from "@aprende/contracts";
 import type { AtomCommandResult } from "@aprende/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
+import { groupBy } from "effect/Array";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import {
-  AlertTriangleIcon,
-  CompassIcon,
-  EllipsisIcon,
-  ListIcon,
-  NetworkIcon,
-  SparklesIcon,
-  ZapIcon,
-} from "lucide-react";
+import { EllipsisIcon, ZapIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import { isElectron } from "~/env";
+import { useDeveloperMode } from "~/hooks/useSettings";
+import { useEnvironmentScope } from "~/state/session";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useEnvironmentQuery } from "~/state/query";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { useEnvironments } from "~/state/environments";
 import { useProjects } from "~/state/entities";
 
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import {
@@ -50,29 +46,30 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SidebarInset } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { goalTitle } from "@aprende/client-runtime/state/projects";
+import { sessionTitle } from "@aprende/client-runtime/state/models";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import {
   defaultKeepId,
   defaultPracticeProjectId,
   dueForReview,
   frontierDueForReview,
-  knowledgeSubject,
   propositionMatches,
   taughtInSubject,
   type PracticeKind,
 } from "./knowledge.logic";
 import { InstantSprintDialog } from "./InstantSprintDialog";
-import { KnowledgeAtlas } from "./KnowledgeAtlas";
 import { reportNotebookResult } from "./useNotebook";
 import { usePracticeSession } from "./usePracticeSession";
 
 export type KnowledgeSearch = {
-  readonly view?: "due" | "deleted";
-  readonly subject?: string;
-  readonly layout?: "atlas" | "list";
+  readonly idea?: string | undefined;
+  readonly environment?: string;
+  readonly view?: "due" | "deleted" | undefined;
+  readonly subject?: string | undefined;
 };
 
-const ALL_SUBJECTS = "all";
+const OTHER_IDEAS = "other";
 const propositionElementId = (id: string) => `knowledge-${id}`;
 const DUE_TOGGLE_ID = "knowledge-due-toggle";
 const DELETED_TOGGLE_ID = "knowledge-deleted-toggle";
@@ -90,24 +87,54 @@ const quoted = (names: ReadonlyArray<string>) => {
 };
 
 export function KnowledgePage(props: KnowledgeSearch) {
-  const environmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const primary = useAtomValue(primaryEnvironmentIdAtom);
+  const { environments } = useEnvironments();
+  const environmentId =
+    props.environment === undefined
+      ? primary
+      : (environments.find((e) => e.environmentId === props.environment)?.environmentId ?? null);
+  const canReview = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const query = useEnvironmentQuery(
-    environmentId === null
+    environmentId === null || !canRead
       ? null
       : serverEnvironment.learningKnowledge({ environmentId, input: {} }),
   );
-  useLiveRefresh(environmentId === null ? null : query.refresh, { key: "knowledge" });
+  useLiveRefresh(environmentId === null || !canRead ? null : query.refresh, { key: "knowledge" });
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
         <WorkspacePageHeader electron={isElectron} className="border-b border-border">
-          <span className="text-sm font-medium text-foreground">Knowledge</span>
+          <span className="text-sm font-medium text-foreground">
+            <Link to="/" className="text-muted-foreground hover:underline">
+              Today
+            </Link>
+            <span aria-hidden> / </span>
+            {props.view === "due" ? "Quick review" : "Ideas"}
+          </span>
         </WorkspacePageHeader>
-        {environmentId !== null && query.data !== null ? (
-          <KnowledgeList environmentId={environmentId} knowledge={query.data} search={props} />
+        {environmentId === null || !canRead ? (
+          <p className="px-6 py-4 text-sm text-muted-foreground">
+            Connect to a machine with access to these ideas.
+          </p>
+        ) : query.data !== null ? (
+          <KnowledgeList
+            key={JSON.stringify([environmentId, props.idea])}
+            environmentId={environmentId}
+            knowledge={query.data}
+            search={props}
+            canReview={canReview}
+          />
         ) : (
-          <p className="px-6 py-4 text-muted-foreground text-sm">{query.error ?? "Loading…"}</p>
+          <p className="px-6 py-4 text-muted-foreground text-sm">
+            {query.error ?? "Loading…"}{" "}
+            {query.error ? (
+              <Button size="sm" variant="outline" onClick={query.refresh}>
+                Retry
+              </Button>
+            ) : null}
+          </p>
         )}
       </div>
     </SidebarInset>
@@ -206,22 +233,31 @@ export function KnowledgeList(props: {
   readonly environmentId: EnvironmentId;
   readonly knowledge: LearningKnowledgeView;
   readonly search: KnowledgeSearch;
+  readonly canReview: boolean;
 }) {
   const { propositions, chains, sessions, reviews, merged, deleted } = props.knowledge;
   const navigate = useNavigate();
   const snooze = useAtomCommand(serverEnvironment.snoozeReview, { label: "change review" });
   const ideas = useIdeaCommands(props.environmentId);
-  const startPractice = usePracticeSession();
+  const developerMode = useDeveloperMode();
+  const canSnooze = useAtomValue(
+    serverEnvironment.snoozeReview.permissionAtom(props.environmentId),
+  );
+  const [review, setReview] = useState<{
+    ids: readonly string[];
+    project: EnvironmentProject | undefined;
+  } | null>(null);
   const projects = useProjects().filter(
     (project) => project.environmentId === props.environmentId && !project.archivedAt,
   );
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(
+    () => propositions.find((p) => p.id === props.search.idea)?.name ?? "",
+  );
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [revealed, setRevealed] = useState<string | null>(null);
   const [merging, setMerging] = useState<ReadonlyArray<LearningProposition> | null>(null);
-  const [atlasPracticing, setAtlasPracticing] = useState(false);
 
-  if (propositions.length === 0 && deleted.length === 0) {
+  if (review === null && propositions.length === 0 && (!developerMode || deleted.length === 0)) {
     return (
       <Empty className="flex-1">
         <EmptyHeader>
@@ -235,61 +271,59 @@ export function KnowledgeList(props: {
     );
   }
 
-  const view = props.search.view ?? "all";
-  const layout = view === "deleted" ? "list" : (props.search.layout ?? "list");
+  const view =
+    props.search.view === "deleted" && !developerMode ? "all" : (props.search.view ?? "all");
   const sessionsById = new Map(sessions.map((session) => [session.threadId, session]));
   const reviewsById = new Map(reviews.map((review) => [review.propositionId, review]));
-  const allDue = dueForReview(propositions, reviews);
+  const chainsByIdea = groupBy(chains, (chain) => chain.conclusion);
+  const mergedByIdea = groupBy(merged, (entry) => entry.into);
   const propositionsById = new Map(propositions.map((entry) => [entry.id, entry]));
-  const includedByPropositionId = new Map<
-    string,
-    Array<{ readonly id: string; readonly name: string }>
-  >();
-  for (const entry of merged) {
-    const list = includedByPropositionId.get(entry.into);
-    if (list === undefined) includedByPropositionId.set(entry.into, [entry]);
-    else list.push(entry);
+  const sources = new Set(propositions.flatMap((idea) => idea.sourceThreadIds));
+  const projectsById = new Map(projects.map((project) => [project.id, project]));
+  const subjects = new Map<string, string>();
+  for (const session of sessions) {
+    if (!sources.has(session.threadId) || subjects.has(session.projectId)) continue;
+    const project = projectsById.get(session.projectId);
+    subjects.set(session.projectId, project ? goalTitle(project) : sessionTitle(session.title));
   }
-  const subjects = projects.filter((project) =>
-    propositions.some((proposition) => taughtInSubject(proposition, project.id, sessions)),
+  if (propositions.some((idea) => taughtInSubject(idea, null, sessionsById)))
+    subjects.set(OTHER_IDEAS, "Other ideas");
+  const requested = props.search.idea ? propositionsById.get(props.search.idea) : undefined;
+  const initial = requested
+    ? [requested]
+    : view === "due"
+      ? dueForReview(propositions, reviews)
+      : propositions;
+  const subject =
+    props.search.subject && subjects.has(props.search.subject)
+      ? props.search.subject
+      : (defaultPracticeProjectId(initial, sessions) ??
+        (initial.length ? OTHER_IDEAS : (subjects.keys().next().value ?? OTHER_IDEAS)));
+  const project = projects.find((item) => item.id === subject);
+  const subjectPropositions = propositions.filter((idea) =>
+    taughtInSubject(idea, subject === OTHER_IDEAS ? null : subject, sessionsById),
   );
-  const subject = subjects.length > 1 ? knowledgeSubject(props.search.subject, subjects) : null;
-  const subjectPropositions =
-    subject === null
-      ? propositions
-      : propositions.filter((proposition) => taughtInSubject(proposition, subject, sessions));
-  const due = allDue.filter((proposition) => taughtInSubject(proposition, subject, sessions));
-  const frontier = frontierDueForReview(subjectPropositions, reviews);
-  const coveredCount =
-    frontier.length > 0 && frontier.length < due.length ? due.length - frontier.length : 0;
-  const visible = (view === "due" ? allDue : propositions).filter(
-    (proposition) =>
-      proposition.id === revealed ||
-      (propositionMatches(proposition, search) && taughtInSubject(proposition, subject, sessions)),
+  const due = dueForReview(subjectPropositions, reviews);
+  const reviewBatch = frontierDueForReview(subjectPropositions, reviews).slice(
+    0,
+    LEARNING_REVIEW_BATCH_SIZE,
   );
+  const visible = (view === "due" ? due : subjectPropositions).filter((idea) =>
+    propositionMatches(idea, search),
+  );
+  const revealedIdea = revealed === null ? undefined : propositionsById.get(revealed);
+  if (revealedIdea && !visible.includes(revealedIdea)) visible.unshift(revealedIdea);
 
   const go = (next: KnowledgeSearch) => {
     setRevealed(null);
     void navigate({ to: "/knowledge", search: next, replace: true });
   };
-  const setView = (next: KnowledgeSearch["view"]) =>
-    go({
-      ...(next === undefined ? {} : { view: next }),
-      ...(props.search.subject === undefined ? {} : { subject: props.search.subject }),
-      ...(next !== "deleted" && props.search.layout === "atlas" ? { layout: "atlas" } : {}),
-    });
-  const setSubject = (next: string) =>
-    go({
-      ...(props.search.view === undefined ? {} : { view: props.search.view }),
-      ...(next === ALL_SUBJECTS ? {} : { subject: next }),
-      ...(props.search.layout === "atlas" ? { layout: "atlas" } : {}),
-    });
-  const setLayout = (next: "atlas" | "list") =>
-    go({
-      ...(props.search.view === undefined ? {} : { view: props.search.view }),
-      ...(props.search.subject === undefined ? {} : { subject: props.search.subject }),
-      ...(next === "atlas" ? { layout: "atlas" } : {}),
-    });
+  const setView = (view: KnowledgeSearch["view"]) => go({ ...props.search, view });
+  const setSubject = (subject: string) => {
+    setSelected(new Set());
+    setSearch("");
+    go({ ...props.search, subject, idea: undefined });
+  };
 
   const toggle = (id: string, checked: boolean) =>
     setSelected((current) => {
@@ -310,40 +344,12 @@ export function KnowledgeList(props: {
   };
 
   const selection = propositions.filter((proposition) => selected.has(proposition.id));
-  const reviewPool = coveredCount > 0 ? frontier : due;
-  const reviewBatch = reviewPool.slice(0, LEARNING_REVIEW_BATCH_SIZE);
-  const reviewBarLabel =
-    coveredCount > 0
-      ? frontier.length > reviewBatch.length
-        ? `${reviewBatch.length} of ${frontier.length} frontier checks (covering ${due.length} due ideas)`
-        : frontier.length === 1
-          ? `1 frontier check covers all ${due.length} due ideas`
-          : `${frontier.length} frontier checks cover all ${due.length} due ideas`
-      : due.length === 1
-        ? "1 idea is due for review"
-        : due.length > reviewBatch.length
-          ? `${due.length} ideas are due; review the ${reviewBatch.length} you are most likely to forget`
-          : `${due.length} ideas are due for review`;
-  const reviewProjectId =
-    projects.find((project) => project.id === subject)?.id ??
-    defaultPracticeProjectId(reviewBatch, sessions);
-
+  const reviewBarLabel = due.length === 1 ? "1 idea due" : `${due.length} ideas due`;
   const changeSnooze = (propositionId: string, days: number | null) =>
     void snooze({
       environmentId: props.environmentId,
       input: { propositionIds: [propositionId], days },
     });
-
-  const practiceFromAtlas = async (targets: ReadonlyArray<LearningProposition>) => {
-    const project =
-      projects.find((candidate) => candidate.id === subject) ??
-      projects.find((candidate) => candidate.id === defaultPracticeProjectId(targets, sessions)) ??
-      projects[0];
-    if (project === undefined || targets.length === 0) return;
-    setAtlasPracticing(true);
-    await startPractice(project, targets, "practice");
-    setAtlasPracticing(false);
-  };
 
   const deleteIdea = async (proposition: LearningProposition) => {
     const at = visible.findIndex((entry) => entry.id === proposition.id);
@@ -380,7 +386,7 @@ export function KnowledgeList(props: {
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 sm:px-6">
         <Input
-          aria-label="Search knowledge"
+          aria-label="Search ideas"
           className="max-w-sm flex-1 basis-48"
           placeholder="Search what you've learned"
           size="sm"
@@ -391,29 +397,26 @@ export function KnowledgeList(props: {
             setRevealed(null);
           }}
         />
-        {subjects.length > 1 && view !== "deleted" ? (
+        {subjects.size > 1 && view !== "deleted" ? (
           <Select
-            value={subject ?? ALL_SUBJECTS}
+            value={subject}
             onValueChange={(value) => {
               if (value !== null) setSubject(value);
             }}
           >
-            <SelectTrigger aria-label="Subject" className="w-44" size="sm">
-              <SelectValue>
-                {subject === null
-                  ? "All subjects"
-                  : subjects.find((project) => project.id === subject)?.title}
-              </SelectValue>
+            <SelectTrigger aria-label="Goal" className="w-44" size="sm">
+              <SelectValue>{subjects.get(subject)}</SelectValue>
             </SelectTrigger>
             <SelectPopup>
-              <SelectItem value={ALL_SUBJECTS}>All subjects</SelectItem>
-              {subjects.map((project) => (
-                <SelectItem key={project.id} value={project.id}>
-                  {project.title}
+              {Array.from(subjects, ([id, title]) => (
+                <SelectItem key={id} value={id}>
+                  {title}
                 </SelectItem>
               ))}
             </SelectPopup>
           </Select>
+        ) : view !== "deleted" ? (
+          <span className="truncate text-sm">{subjects.get(subject)}</span>
         ) : null}
         <Button
           id={DUE_TOGGLE_ID}
@@ -424,7 +427,7 @@ export function KnowledgeList(props: {
         >
           Due for review ({due.length})
         </Button>
-        {deleted.length > 0 || view === "deleted" ? (
+        {developerMode && (deleted.length > 0 || view === "deleted") ? (
           <Button
             id={DELETED_TOGGLE_ID}
             size="sm"
@@ -439,40 +442,13 @@ export function KnowledgeList(props: {
             Deleted ({deleted.length})
           </Button>
         ) : null}
-        {view === "deleted" ? null : (
-          <div
-            role="group"
-            aria-label="Knowledge layout"
-            className="ml-auto inline-flex items-center gap-1"
-          >
-            <Button
-              size="sm"
-              variant={layout === "list" ? "secondary" : "outline"}
-              aria-pressed={layout === "list"}
-              onClick={() => setLayout("list")}
-            >
-              <ListIcon aria-hidden />
-              List
-            </Button>
-            <Button
-              size="sm"
-              variant={layout === "atlas" ? "secondary" : "outline"}
-              aria-pressed={layout === "atlas"}
-              onClick={() => setLayout("atlas")}
-            >
-              <NetworkIcon aria-hidden />
-              Atlas
-            </Button>
-          </div>
-        )}
       </div>
-      {view === "deleted" ? null : selection.length > 0 ? (
+      {view === "deleted" ? null : developerMode && selection.length > 0 ? (
         <PracticeBar
           kind="practice"
           label={`${selection.length} selected`}
           selection={selection}
-          projects={projects}
-          defaultProjectId={defaultPracticeProjectId(selection, sessions)}
+          project={project}
           onDone={() => setSelected(new Set())}
         >
           {selection.length > 1 && ideas.can.merge ? (
@@ -486,109 +462,104 @@ export function KnowledgeList(props: {
             </Button>
           ) : null}
         </PracticeBar>
-      ) : reviewBatch.length > 0 ? (
+      ) : props.canReview && reviewBatch.length > 0 ? (
         <PracticeBar
           kind="review"
-          environmentId={props.environmentId}
+          onReview={(project) => setReview({ ids: reviewBatch.map((idea) => idea.id), project })}
           label={reviewBarLabel}
           selection={reviewBatch}
-          projects={projects}
-          defaultProjectId={reviewProjectId}
-          onDone={() => setView(undefined)}
+          project={project}
         />
       ) : null}
-      {view !== "deleted" && layout === "atlas" && visible.length > 0 ? (
-        <KnowledgeAtlas
+      {review ? (
+        <InstantSprintDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setReview(null);
+          }}
           environmentId={props.environmentId}
-          propositions={visible}
-          allPropositionsById={propositionsById}
-          chains={chains}
-          reviewsById={reviewsById}
-          sessionsById={sessionsById}
-          includedByPropositionId={includedByPropositionId}
-          onPractice={(targets) => void practiceFromAtlas(targets)}
-          practicing={atlasPracticing}
-          canPractice={projects.length > 0}
-          onSnooze={changeSnooze}
-          busy={ideas.busy}
-          onEdit={
-            ideas.can.edit ? (idea, name, statement) => ideas.edit(idea, name, statement) : null
-          }
-          onDelete={ideas.can.delete ? (idea) => void deleteIdea(idea) : null}
-          onUnmerge={ideas.can.unmerge ? (id, keptId) => void unmergeIdea(id, keptId) : null}
+          project={review.project}
+          propositionIds={review.ids}
+          title={review.project ? goalTitle(review.project) : "Review your ideas"}
         />
-      ) : (
-        <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-          {view === "deleted" ? (
-            deletedMatching.length === 0 ? (
-              <p className="px-6 py-4 text-muted-foreground text-sm">
-                {deleted.length === 0 ? "No deleted ideas." : "No deleted ideas match."}
-              </p>
-            ) : (
-              <ul className="mx-auto flex max-w-3xl flex-col divide-y divide-border px-4 sm:px-6">
-                {deletedMatching.map((idea) => (
-                  <li key={idea.id} className="flex flex-col gap-1 py-4 text-sm">
-                    <span className="font-medium text-foreground">{idea.name}</span>
-                    <p className="text-foreground/90">{idea.statement}</p>
-                    <p className="flex flex-wrap items-center gap-x-2 text-muted-foreground text-xs">
-                      <span>Deleted {shortDate(idea.deletedAt)}</span>
-                      {ideas.can.restore ? (
-                        <Button
-                          size="xs"
-                          variant="ghost-muted"
-                          aria-label={`Restore ${idea.name}`}
-                          disabled={ideas.busy}
-                          onClick={() => void restoreIdea(idea.id)}
-                        >
-                          Restore
-                        </Button>
-                      ) : null}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            )
-          ) : visible.length === 0 ? (
+      ) : null}
+      <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
+        {view === "deleted" ? (
+          deletedMatching.length === 0 ? (
             <p className="px-6 py-4 text-muted-foreground text-sm">
-              {view === "due" && due.length === 0
-                ? "Nothing is due for review. Ideas come back here as their review date arrives."
-                : propositions.length === 0
-                  ? "No ideas left. Deleted ones can be restored."
-                  : "No ideas match."}
+              {deleted.length === 0 ? "No deleted ideas." : "No deleted ideas match."}
             </p>
           ) : (
             <ul className="mx-auto flex max-w-3xl flex-col divide-y divide-border px-4 sm:px-6">
-              {visible.map((proposition) => (
-                <PropositionRow
-                  key={proposition.id}
-                  environmentId={props.environmentId}
-                  proposition={proposition}
-                  chains={chains.filter((chain) => chain.conclusion === proposition.id)}
-                  propositionsById={propositionsById}
-                  sessionsById={sessionsById}
-                  review={reviewsById.get(proposition.id)}
-                  included={merged.filter((entry) => entry.into === proposition.id)}
-                  onSnooze={(days) => changeSnooze(proposition.id, days)}
-                  checked={selected.has(proposition.id)}
-                  onCheckedChange={(checked) => toggle(proposition.id, checked)}
-                  onReveal={reveal}
-                  busy={ideas.busy}
-                  onEdit={
-                    ideas.can.edit
-                      ? (name, statement) => ideas.edit(proposition, name, statement)
-                      : null
-                  }
-                  onDelete={ideas.can.delete ? () => void deleteIdea(proposition) : null}
-                  onUnmerge={
-                    ideas.can.unmerge ? (id) => void unmergeIdea(id, proposition.id) : null
-                  }
-                />
+              {deletedMatching.map((idea) => (
+                <li key={idea.id} className="flex flex-col gap-1 py-4 text-sm">
+                  <span className="font-medium text-foreground">{idea.name}</span>
+                  <p className="text-foreground/90">{idea.statement}</p>
+                  <p className="flex flex-wrap items-center gap-x-2 text-muted-foreground text-xs">
+                    <span>Deleted {shortDate(idea.deletedAt)}</span>
+                    {ideas.can.restore ? (
+                      <Button
+                        size="xs"
+                        variant="ghost-muted"
+                        aria-label={`Restore ${idea.name}`}
+                        disabled={ideas.busy}
+                        onClick={() => void restoreIdea(idea.id)}
+                      >
+                        Restore
+                      </Button>
+                    ) : null}
+                  </p>
+                </li>
               ))}
             </ul>
-          )}
-        </div>
-      )}
-      {merging === null ? null : (
+          )
+        ) : visible.length === 0 ? (
+          <p className="px-6 py-4 text-muted-foreground text-sm">
+            {view === "due" && due.length === 0
+              ? "Nothing is due for review. Ideas come back here as their review date arrives."
+              : propositions.length === 0
+                ? "No ideas left. Deleted ones can be restored."
+                : "No ideas match."}
+          </p>
+        ) : (
+          <ul className="mx-auto flex max-w-3xl flex-col divide-y divide-border px-4 sm:px-6">
+            {visible.map((proposition) => (
+              <PropositionRow
+                key={proposition.id}
+                environmentId={props.environmentId}
+                proposition={proposition}
+                chains={chainsByIdea[proposition.id] ?? []}
+                propositionsById={propositionsById}
+                sessionsById={sessionsById}
+                review={reviewsById.get(proposition.id)}
+                included={mergedByIdea[proposition.id] ?? []}
+                canManage={developerMode && props.canReview}
+                onSnooze={
+                  developerMode && canSnooze ? (days) => changeSnooze(proposition.id, days) : null
+                }
+                checked={selected.has(proposition.id)}
+                onCheckedChange={(checked) => toggle(proposition.id, checked)}
+                onReveal={reveal}
+                busy={ideas.busy}
+                onEdit={
+                  developerMode && ideas.can.edit
+                    ? (name, statement) => ideas.edit(proposition, name, statement)
+                    : null
+                }
+                onDelete={
+                  developerMode && ideas.can.delete ? () => void deleteIdea(proposition) : null
+                }
+                onUnmerge={
+                  developerMode && ideas.can.unmerge
+                    ? (id) => void unmergeIdea(id, proposition.id)
+                    : null
+                }
+              />
+            ))}
+          </ul>
+        )}
+      </div>
+      {!developerMode || merging === null ? null : (
         <MergeDialog
           ideas={merging}
           busy={ideas.busy}
@@ -601,6 +572,7 @@ export function KnowledgeList(props: {
 }
 
 export function PropositionRow(props: {
+  readonly canManage: boolean;
   readonly environmentId: EnvironmentId;
   readonly proposition: LearningProposition;
   readonly chains: LearningKnowledgeView["chains"];
@@ -608,7 +580,7 @@ export function PropositionRow(props: {
   readonly sessionsById: ReadonlyMap<string, LearningKnowledgeView["sessions"][number]>;
   readonly review: LearningReview | undefined;
   readonly included: ReadonlyArray<{ readonly id: string; readonly name: string }>;
-  readonly onSnooze: (days: number | null) => void;
+  readonly onSnooze: ((days: number | null) => void) | null;
   readonly checked: boolean;
   readonly onCheckedChange: (checked: boolean) => void;
   readonly onReveal: (id: string) => void;
@@ -636,12 +608,14 @@ export function PropositionRow(props: {
       tabIndex={-1}
       className="flex gap-3 py-4 outline-none focus-visible:bg-accent/40"
     >
-      <Checkbox
-        aria-label={`Select ${proposition.name}`}
-        className="mt-0.5"
-        checked={props.checked}
-        onCheckedChange={(checked) => props.onCheckedChange(checked)}
-      />
+      {props.canManage ? (
+        <Checkbox
+          aria-label={`Select ${proposition.name}`}
+          className="mt-0.5"
+          checked={props.checked}
+          onCheckedChange={(checked) => props.onCheckedChange(checked)}
+        />
+      ) : null}
       <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
         {editing && onEdit !== null ? (
           <IdeaForm
@@ -657,11 +631,6 @@ export function PropositionRow(props: {
           <>
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-medium break-words text-foreground">{proposition.name}</span>
-              {props.review?.isFrontier ? (
-                <Badge size="sm" variant="accent">
-                  Frontier
-                </Badge>
-              ) : null}
             </div>
             <p className="break-words text-foreground/90">{proposition.statement}</p>
           </>
@@ -683,7 +652,7 @@ export function PropositionRow(props: {
             ))}
           </p>
         ))}
-        {props.included.length > 0 ? (
+        {props.canManage && props.included.length > 0 ? (
           <p className="flex flex-wrap items-center gap-x-1 text-muted-foreground text-xs">
             <span>Includes:</span>
             {props.included.map((idea, index) => (
@@ -719,7 +688,7 @@ export function PropositionRow(props: {
                   to="/$environmentId/$threadId"
                   params={{ environmentId: props.environmentId, threadId: session.threadId }}
                 >
-                  {session.title}
+                  {sessionTitle(session.title)}
                 </Link>
               </span>
             ))}
@@ -884,13 +853,10 @@ function MergeDialog(props: {
 
 function ReviewStatus(props: {
   readonly review: LearningReview;
-  readonly onSnooze: (days: number | null) => void;
+  readonly onSnooze: ((days: number | null) => void) | null;
 }) {
   const { review } = props;
   const snoozed = review.snoozedUntil !== null && !review.due;
-  const implicitBoosts = review.implicitBoosts ?? 0;
-  const fragileCount = review.fragilePremiseIds?.length ?? 0;
-  const coversCount = review.isFrontier ? (review.coversCount ?? 0) : 0;
   return (
     <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs">
       <span className={review.due ? "font-medium text-foreground" : undefined}>
@@ -900,32 +866,12 @@ function ReviewStatus(props: {
             ? `Snoozed until ${shortDate(review.dueAt)}`
             : `Next review ${shortDate(review.dueAt)}`}
       </span>
-      {coversCount > 0 ? (
-        <span className="inline-flex items-center gap-1 text-primary">
-          <CompassIcon aria-hidden className="size-3" />
-          {coversCount === 1 ? "Covers 1 due foundation" : `Covers ${coversCount} due foundations`}
-        </span>
-      ) : null}
-      {implicitBoosts > 0 ? (
-        <span className="inline-flex items-center gap-1 text-correct">
-          <SparklesIcon aria-hidden className="size-3" />
-          {implicitBoosts === 1
-            ? "Reinforced via derived ideas"
-            : `Reinforced via derived ideas (${implicitBoosts}×)`}
-        </span>
-      ) : null}
-      {fragileCount > 0 ? (
-        <span className="inline-flex items-center gap-1 text-warning">
-          <AlertTriangleIcon aria-hidden className="size-3" />
-          {fragileCount === 1 ? "Shaky foundation" : `Shaky foundation (${fragileCount})`}
-        </span>
-      ) : null}
-      {review.due ? (
-        <Button size="xs" variant="ghost-muted" onClick={() => props.onSnooze(SNOOZE_DAYS)}>
+      {!props.onSnooze ? null : review.due ? (
+        <Button size="xs" variant="ghost-muted" onClick={() => props.onSnooze?.(SNOOZE_DAYS)}>
           Snooze a week
         </Button>
       ) : snoozed ? (
-        <Button size="xs" variant="ghost-muted" onClick={() => props.onSnooze(null)}>
+        <Button size="xs" variant="ghost-muted" onClick={() => props.onSnooze?.(null)}>
           Unsnooze
         </Button>
       ) : null}
@@ -935,82 +881,38 @@ function ReviewStatus(props: {
 
 function PracticeBar(props: {
   readonly kind: PracticeKind;
-  readonly environmentId?: EnvironmentId;
+  readonly onReview?: (project: EnvironmentProject | undefined) => void;
   readonly label: string;
   readonly selection: ReadonlyArray<LearningProposition>;
-  readonly projects: ReadonlyArray<EnvironmentProject>;
-  readonly defaultProjectId: ProjectId | null;
-  readonly onDone: () => void;
+  readonly project: EnvironmentProject | undefined;
+  readonly onDone?: () => void;
   readonly children?: ReactNode;
 }) {
-  const [chosenProjectId, setProjectId] = useState<ProjectId | null>(null);
   const [starting, setStarting] = useState(false);
-  const [sprintOpen, setSprintOpen] = useState(false);
   const startPractice = usePracticeSession();
-  const project =
-    props.projects.find((candidate) => candidate.id === chosenProjectId) ??
-    props.projects.find((candidate) => candidate.id === props.defaultProjectId) ??
-    props.projects[0];
-  const projectId = project?.id ?? null;
-
+  const { project } = props;
   const practice = async () => {
     if (project === undefined) return;
     setStarting(true);
     const started = await startPractice(project, props.selection, props.kind);
     setStarting(false);
-    if (started) props.onDone();
+    if (started) props.onDone?.();
   };
 
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/40 px-4 py-2 sm:px-6">
       <span className="text-sm">{props.label}</span>
-      {props.projects.length > 1 ? (
-        <Select
-          value={projectId ?? ""}
-          onValueChange={(value) => {
-            if (value) setProjectId(value as ProjectId);
-          }}
-        >
-          <SelectTrigger aria-label="Practice in subject" className="w-44" size="sm">
-            <SelectValue>{project?.title ?? "Pick a subject"}</SelectValue>
-          </SelectTrigger>
-          <SelectPopup>
-            {props.projects.map((candidate) => (
-              <SelectItem key={candidate.id} value={candidate.id}>
-                {candidate.title}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
+      {props.onReview ? (
+        <Button size="sm" disabled={starting} onClick={() => props.onReview?.(project)}>
+          <ZapIcon aria-hidden />
+          Quick review
+        </Button>
       ) : null}
-      {props.kind === "review" && props.environmentId !== undefined ? (
-        <>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={starting}
-            onClick={() => setSprintOpen(true)}
-          >
-            <ZapIcon aria-hidden />
-            Quick sprint
-          </Button>
-          <InstantSprintDialog
-            open={sprintOpen}
-            onOpenChange={setSprintOpen}
-            environmentId={props.environmentId}
-            project={project}
-            propositionIds={props.selection.map((item) => item.id)}
-            title={project !== undefined ? `${project.title} sprint` : "Frontier sprint"}
-          />
-        </>
+      {project ? (
+        <Button size="sm" disabled={starting} onClick={() => void practice()}>
+          {starting ? "Starting…" : props.kind === "review" ? "Review with tutor" : "Practice"}
+        </Button>
       ) : null}
-      <Button
-        size="sm"
-        disabled={starting || project === undefined}
-        onClick={() => void practice()}
-      >
-        {starting ? "Starting…" : props.kind === "review" ? "Review" : "Practice"}
-      </Button>
       {props.children}
       {props.kind === "practice" ? (
         <Button size="sm" variant="ghost" disabled={starting} onClick={props.onDone}>

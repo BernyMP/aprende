@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { shortcutLabelForCommand } from "../../keybindings";
+import { primaryServerKeybindingsAtom } from "../../state/server";
 import { NotificationSettings } from "./NotificationSettings";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
@@ -13,12 +15,10 @@ import {
   ProviderDriverKind,
   type ProviderInstanceId,
 } from "@aprende/contracts";
-import { DEFAULT_UNIFIED_SETTINGS, SidebarProjectSortOrder } from "@aprende/contracts/settings";
+import { DEFAULT_UNIFIED_SETTINGS } from "@aprende/contracts/settings";
 import { desktopUpdateChannelOf } from "@aprende/shared/cliRelease";
 import { createModelSelection } from "@aprende/shared/model";
-import { resolvePastedPath } from "@aprende/shared/path";
 import * as Equal from "effect/Equal";
-import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
@@ -57,7 +57,6 @@ import { isMacPlatform } from "../../lib/utils";
 import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { Button } from "../ui/button";
-import { DraftInput } from "../ui/draft-input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -81,13 +80,6 @@ import { canUpdateServer } from "../ServerUpdateAction";
 import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
 import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
-
-const SIDEBAR_PROJECT_SORT_ORDER_LABELS: Record<SidebarProjectSortOrder, string> = {
-  updated_at: "Last user message",
-  created_at: "Created at",
-  manual: "Manual",
-};
-const isSidebarProjectSortOrder = Schema.is(SidebarProjectSortOrder);
 
 const TIMESTAMP_FORMAT_LABELS = {
   locale: "System default",
@@ -412,21 +404,6 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
       ? ["In-app notifications"]
       : []),
-    ...(settings.sidebarProjectGroupingMode !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode
-      ? ["Notebook grouping"]
-      : []),
-    ...(settings.sidebarProjectSortOrder !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder
-      ? ["Notebook order"]
-      : []),
-    ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
-      ? ["Working section"]
-      : []),
-    ...(settings.sidebarLessonListEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarLessonListEnabled
-      ? ["Lesson list"]
-      : []),
-    ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
-      ? ["Auto-settle inactive lessons"]
-      : []),
     ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
       ? ["Resume after usage limits"]
       : []),
@@ -462,12 +439,6 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? ["Continue lessons after restarts"]
       : []),
     ...(isBackgroundActivityDirty ? ["Background activity"] : []),
-    ...(settings.addProjectBaseDirectory !== DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory
-      ? ["Add folder starts in"]
-      : []),
-    ...(settings.confirmThreadUnpin !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin
-      ? ["Unpin confirmation"]
-      : []),
     ...(settings.confirmThreadArchive !== DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive
       ? ["Archive confirmation"]
       : []),
@@ -486,10 +457,6 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? ["Storage cleanup"]
       : []),
     ...(settings.planModeEnabled !== DEFAULT_UNIFIED_SETTINGS.planModeEnabled ? ["Plan mode"] : []),
-    ...(settings.boringSidebarEnabled !== DEFAULT_UNIFIED_SETTINGS.boringSidebarEnabled ||
-    settings.boringSidebarMultilineRows !== DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows
-      ? ["Boring sidebar"]
-      : []),
     ...(settings.threadTitleInstructions !== DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions
       ? ["Lesson title instructions"]
       : []),
@@ -533,11 +500,6 @@ export function useSettingsRestore(onRestored?: () => void) {
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
-      sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
-      sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
-      sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
-      sidebarLessonListEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarLessonListEnabled,
-      sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
@@ -547,18 +509,14 @@ export function useSettingsRestore(onRestored?: () => void) {
       backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
       backgroundActivityProfile: DEFAULT_UNIFIED_SETTINGS.backgroundActivityProfile,
       providerHealthRefreshInterval: DEFAULT_UNIFIED_SETTINGS.providerHealthRefreshInterval,
-      addProjectBaseDirectory: DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory,
       confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
-      confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
       confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
       threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
       fallbackModelSelection: DEFAULT_UNIFIED_SETTINGS.fallbackModelSelection,
       storageCleanup: DEFAULT_UNIFIED_SETTINGS.storageCleanup,
       planModeEnabled: DEFAULT_UNIFIED_SETTINGS.planModeEnabled,
-      boringSidebarEnabled: DEFAULT_UNIFIED_SETTINGS.boringSidebarEnabled,
-      boringSidebarMultilineRows: DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows,
       fontFamilySans: DEFAULT_UNIFIED_SETTINGS.fontFamilySans,
       fontFamilyComposer: DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer,
       fontFamilyCode: DEFAULT_UNIFIED_SETTINGS.fontFamilyCode,
@@ -600,75 +558,6 @@ export function GeneralSettingsPanel() {
               onCheckedChange={(checked) => updateSettings({ inAppNotificationsEnabled: checked })}
               aria-label="In-app notifications"
             />
-          }
-        />
-      </SettingsSection>
-
-      <SettingsSection id="sidebar" title="Sidebar">
-        <SettingsRow
-          {...searchableSetting("lesson-list")}
-          description="Show a sidebar that lists every lesson, with pin, snooze and settle. When off, aprende has no sidebar and your notebooks keep track of the lessons."
-          resetAction={
-            settings.sidebarLessonListEnabled !==
-            DEFAULT_UNIFIED_SETTINGS.sidebarLessonListEnabled ? (
-              <SettingResetButton
-                label="lesson list"
-                onClick={() =>
-                  updateSettings({
-                    sidebarLessonListEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarLessonListEnabled,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Switch
-              checked={settings.sidebarLessonListEnabled}
-              onCheckedChange={(checked) =>
-                updateSettings({ sidebarLessonListEnabled: Boolean(checked) })
-              }
-              aria-label="Lesson list"
-            />
-          }
-        />
-        <SettingsRow
-          {...searchableSetting("project-order")}
-          description="Order of notebooks in notebook pickers and the command palette."
-          resetAction={
-            settings.sidebarProjectSortOrder !==
-            DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder ? (
-              <SettingResetButton
-                label="project order"
-                onClick={() =>
-                  updateSettings({
-                    sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Select
-              value={settings.sidebarProjectSortOrder}
-              onValueChange={(value) => {
-                if (isSidebarProjectSortOrder(value)) {
-                  updateSettings({ sidebarProjectSortOrder: value });
-                }
-              }}
-            >
-              <SelectTrigger size="sm" className="w-full sm:w-44" aria-label="Notebook order">
-                <SelectValue>
-                  {SIDEBAR_PROJECT_SORT_ORDER_LABELS[settings.sidebarProjectSortOrder]}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {SidebarProjectSortOrder.literals.map((sortOrder) => (
-                  <SelectItem hideIndicator key={sortOrder} value={sortOrder}>
-                    {SIDEBAR_PROJECT_SORT_ORDER_LABELS[sortOrder]}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
           }
         />
       </SettingsSection>
@@ -935,7 +824,6 @@ export function ThreadsSettingsPanel() {
     settings,
     textGenerationModelInstanceEntries,
   );
-  const mixedAddProjectBaseDirectory = useScopedSettingsMixed(["addProjectBaseDirectory"]);
   const mixedTextGenerationModel = useScopedSettingsMixed(["textGenerationModelSelection"]);
 
   return (
@@ -1046,37 +934,6 @@ export function ThreadsSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="new-projects" title="Existing folders">
-        <SettingsRow
-          serverScoped
-          settingKeys={["addProjectBaseDirectory"]}
-          {...searchableSetting("add-project-starts-in")}
-          description='Where browsing starts when you add an existing folder as a notebook. Leave empty to use "~/".'
-          resetAction={
-            settings.addProjectBaseDirectory !==
-            DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory ? (
-              <SettingResetButton
-                label="add project base directory"
-                onClick={() =>
-                  updateSettings({
-                    addProjectBaseDirectory: DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <DraftInput
-              size="sm"
-              className="w-full sm:w-72"
-              value={mixedAddProjectBaseDirectory ? "" : settings.addProjectBaseDirectory}
-              onCommit={(next) => updateSettings({ addProjectBaseDirectory: next })}
-              normalizeDraft={resolvePastedPath}
-              placeholder={mixedAddProjectBaseDirectory ? "Mixed" : "~/"}
-              spellCheck={false}
-              aria-label="Add project base directory"
-            />
-          }
-        />
         <ExistingFoldersImport
           environmentIds={connectedEnvironments.map((connected) => connected.environmentId)}
         />
@@ -1124,28 +981,24 @@ export function AboutSettingsPanel() {
         )}
         <SettingsRow
           {...searchableSetting("developer-options")}
-          description="Show advanced settings, the work log, the model picker and file commands."
+          description="Show provider, model, tutor prompt, screen capture and project settings."
           control={
             <Switch
               checked={settings.developerMode}
-              onCheckedChange={(checked) => updateSettings({ developerMode: Boolean(checked) })}
+              onCheckedChange={(checked) =>
+                updateSettings(
+                  checked
+                    ? { developerMode: true }
+                    : { developerMode: false, snapShotEnabled: false },
+                )
+              }
               aria-label="Developer options"
             />
           }
         />
-        {settings.developerMode ? (
-          <SettingsRow
-            {...searchableSetting("diagnostics")}
-            description="Inspect processes, resource use, and logs."
-            control={
-              <Button render={<Link to="/settings/diagnostics" />} size="sm" variant="outline">
-                View diagnostics
-              </Button>
-            }
-          />
-        ) : null}
       </SettingsSection>
 
+      <ShortcutReference />
       <SettingsSection id="legal" title="Legal">
         <SettingsRow
           {...searchableSetting("credits")}
@@ -1194,5 +1047,26 @@ export function AboutSettingsPanel() {
         />
       </SettingsSection>
     </SettingsPageContainer>
+  );
+}
+
+function ShortcutReference() {
+  const bindings = useAtomValue(primaryServerKeybindingsAtom);
+  return (
+    <SettingsSection id="shortcuts" title="Keyboard shortcuts">
+      {(
+        [
+          ["Search", "commandPalette.toggle"],
+          ["Today", "notebooks.open"],
+          ["Quick review", "knowledge.review"],
+          ["Change appearance", "appearance.cycle"],
+        ] as const
+      ).map(([title, command]) => {
+        const label = shortcutLabelForCommand(bindings, command);
+        return label ? (
+          <SettingsRow key={command} title={title} control={<kbd>{label}</kbd>} />
+        ) : null;
+      })}
+    </SettingsSection>
   );
 }

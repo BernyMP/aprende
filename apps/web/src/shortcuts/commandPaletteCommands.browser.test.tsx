@@ -57,14 +57,14 @@ describe("openCommandPalette", () => {
     setup();
     await using screen = await render(null, { router: "/pair" });
 
-    openCommandPalette({ open: "new-thread-in" });
+    openCommandPalette({ query: "algebra" });
     await screen.rerender(<MountedPalette />);
-    expect(useCommandPaletteStore.getState()).toMatchObject({ open: false, openIntent: null });
+    expect(useCommandPaletteStore.getState()).toMatchObject({ open: false, query: "" });
 
-    openCommandPalette({ open: "new-thread-in" });
+    openCommandPalette({ query: "algebra" });
     expect(useCommandPaletteStore.getState()).toMatchObject({
       open: true,
-      openIntent: { kind: "new-thread-in" },
+      query: "algebra",
     });
   });
 });
