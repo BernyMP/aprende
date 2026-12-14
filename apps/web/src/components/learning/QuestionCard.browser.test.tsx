@@ -2,7 +2,7 @@ import "~/index.css";
 
 import { EnvironmentId, ThreadId, type LearningQuestionView } from "@aprende/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 
@@ -422,7 +422,7 @@ it("shows an answered sketch as a picture, beside the words", async () => {
   await expect.element(screen.getByRole("button", { name: "Sketch" })).not.toBeInTheDocument();
 });
 
-it("picks a choice with its letter or number and answers with Enter", async () => {
+it("takes the keys as it arrives, leaves them to a question being typed, and answers with Enter", async () => {
   const { command } = setup();
   const choice: LearningQuestionView = {
     ...question,
@@ -432,27 +432,37 @@ it("picks a choice with its letter or number and answers with Enter", async () =
     prompt: "Which line logs first?",
     options: ["The first", "The second", "The third"],
   };
-  await using screen = await render(card(choice));
-  const options = screen.getByRole("radio");
-  // The empty composer keeps every key: a side question may start with a letter or a number.
   const composer = document.createElement("div");
   composer.dataset.testid = "composer-editor";
   composer.contentEditable = "true";
+  composer.style.minHeight = "2rem";
   document.body.append(composer);
   using _composer = { [Symbol.dispose]: () => composer.remove() };
-  composer.focus();
-  await userEvent.keyboard("a");
-  expect(composer.textContent).toBe("a");
-  composer.textContent = "";
-  await userEvent.keyboard("3");
-  expect(composer.textContent).toBe("3");
-  await expect.element(options.nth(2)).toHaveAttribute("aria-checked", "false");
-  composer.textContent = "";
-  composer.blur();
+  // The keys hint is for screens wide enough to have a keyboard.
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(1024, 768);
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+  await using screen = await render(card(choice));
+  const options = screen.getByRole("radio");
+  const keysHint = screen.getByText("Press A–C to choose, Enter to answer.");
+  // Nothing is being typed as the card arrives, so it has the keyboard and says so.
+  await expect.element(options.nth(0)).toHaveFocus();
+  await expect.element(keysHint).toBeVisible();
   await userEvent.keyboard("3");
   await expect.element(options.nth(2)).toHaveAttribute("aria-checked", "true");
   await expect.element(options.nth(2)).toHaveFocus();
-  expect(composer.textContent).toBe("");
+  // A side question started in the composer keeps every key: it may start with a letter or a number.
+  await userEvent.click(composer);
+  await userEvent.keyboard("2x");
+  expect(composer.textContent).toBe("2x");
+  await expect.element(options.nth(1)).toHaveAttribute("aria-checked", "false");
+  await expect.element(keysHint).not.toBeVisible();
+  // The next card arrives mid-question: focus and keys stay with the question.
+  await screen.rerender(card({ ...choice, id: "q-keys-next" }));
+  await userEvent.keyboard("a");
+  expect(composer.textContent).toBe("2xa");
+  await expect.element(options.nth(0)).toHaveAttribute("aria-checked", "false");
+  composer.textContent = "";
   await userEvent.click(options.nth(0));
   await userEvent.keyboard("c");
   await expect.element(options.nth(2)).toHaveAttribute("aria-checked", "true");
@@ -469,7 +479,7 @@ it("picks a choice with its letter or number and answers with Enter", async () =
   await vi.waitFor(() =>
     expect(command).toHaveBeenCalledWith(
       expect.objectContaining({
-        input: expect.objectContaining({ questionId: "q-keys", selectedOptions: [1] }),
+        input: expect.objectContaining({ questionId: "q-keys-next", selectedOptions: [1] }),
       }),
     ),
   );

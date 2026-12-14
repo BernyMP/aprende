@@ -27,6 +27,7 @@ import { HomeHeaderActions, TutorStateLabel } from "./learning/HomeChrome";
 import { lastStudiedLabel } from "./learning/today.logic";
 import { isSidebarHiddenThread } from "./Sidebar.logic";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
+import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { SidebarInset } from "./ui/sidebar";
@@ -149,7 +150,7 @@ export function HistoryPage({ archivedOnly }: { archivedOnly: boolean }) {
             );
             return (
               <section key={key}>
-                <h2 className="mb-2 font-semibold font-ui text-foreground">
+                <h2 className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold font-ui text-foreground">
                   {project === undefined ? (
                     (goals.get(key) ?? "Other sessions")
                   ) : (
@@ -162,7 +163,13 @@ export function HistoryPage({ archivedOnly }: { archivedOnly: boolean }) {
                     </Link>
                   )}
                   {environments.length > 1 && env ? (
-                    <span className="text-sm text-muted-foreground"> · {env.label}</span>
+                    <span className="text-sm text-muted-foreground">· {env.label}</span>
+                  ) : null}
+                  {/* Its sessions stay listed; the goal's page is where it is restored. */}
+                  {project?.archivedAt != null ? (
+                    <Badge variant="secondary" size="sm">
+                      Archived goal
+                    </Badge>
                   ) : null}
                 </h2>
                 <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">

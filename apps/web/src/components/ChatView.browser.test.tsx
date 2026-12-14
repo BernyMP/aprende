@@ -207,7 +207,8 @@ it("returning to the window focuses the waiting card, or the composer when it ho
 
 it.each([
   { learner: "has done nothing", focus: "the card" },
-  { learner: "pressed a key that types nothing", focus: "the composer" },
+  // A card that arrives while nothing is being typed has the keys its hint names.
+  { learner: "pressed a key that types nothing", focus: "the card" },
   { learner: "left a draft earlier", focus: "the composer" },
 ] as const)(
   "a card that scrolls into view after a lesson opens gives first focus to $focus when the learner $learner",

@@ -10,7 +10,7 @@ import { cn } from "~/lib/utils";
 export type AnswerOptionState = "neutral" | "picked" | "right" | "miss";
 
 const answerOptionVariants = cva(
-  "flex min-h-13 w-full items-center gap-3 rounded-lg border-[1.5px] py-2 ps-2.5 pe-3.5 text-left font-medium text-[0.9375rem] text-foreground outline-none transition-[border-color,background-color] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none",
+  "@container/option flex min-h-13 w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border-[1.5px] py-2 ps-2.5 pe-3.5 text-left font-medium text-[0.9375rem] text-foreground outline-none transition-[border-color,background-color] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none",
   {
     variants: {
       state: {
@@ -80,7 +80,8 @@ export function AnswerOption({
       {outcome ? (
         <span
           className={cn(
-            "ms-auto inline-flex shrink-0 items-center gap-1 font-bold text-[0.71875rem] tracking-[0.06em] uppercase",
+            // On a narrow card the word goes under the answer, so a long one keeps its width.
+            "ms-auto inline-flex shrink-0 items-center gap-1 font-bold text-[0.71875rem] tracking-[0.06em] uppercase @max-[22rem]/option:ms-0 @max-[22rem]/option:basis-full @max-[22rem]/option:ps-10",
             outcome.className,
           )}
         >

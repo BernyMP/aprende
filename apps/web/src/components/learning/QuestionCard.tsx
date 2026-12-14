@@ -6,9 +6,8 @@ import type {
 } from "@aprende/contracts";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { PencilLineIcon } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
 
-import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { projectEnvironment } from "~/state/projects";
@@ -33,8 +32,8 @@ import {
 import { answerKeyIndex, OPTION_MARKDOWN_PLUGINS } from "./QuestionCard.logic";
 import { SendFailure, useSendFailure } from "./SendFailure";
 import { checkSketchDrawn, handInSketch } from "./sketchHandIn";
-import { TaskPrompt, SubmitKeys } from "./TaskPrompt";
-import { exerciseTakesPickKey, waitingCardProps } from "./waitingCardFocus";
+import { PickKeysHint, TaskPrompt, SubmitKeys } from "./TaskPrompt";
+import { useArrivingCardFocus, waitingCardProps } from "./waitingCardFocus";
 
 const PURPOSE_LABEL: Record<LearningQuestionView["purpose"], string> = {
   goal: "About your goal",
@@ -50,7 +49,7 @@ const optionLabel = (index: number) => String.fromCharCode(65 + index);
 const revealPending = new Set<string>();
 
 const OPTION_ROW =
-  "flex w-full items-start gap-3 rounded-lg border px-3.5 py-3 text-left text-base leading-relaxed";
+  "@container/option flex w-full flex-wrap items-start gap-x-3 gap-y-1 rounded-lg border px-3.5 py-3 text-left text-base leading-relaxed";
 
 /** The letter on an option, as a keycap. */
 function Keycap(props: { readonly children: ReactNode; readonly className?: string }) {
@@ -256,36 +255,18 @@ function OpenQuestion(props: {
   const ready =
     question.format === "choice" ? selected.length > 0 : text.trim().length > 0 || drawn === true;
 
-  const formRef = useRef<HTMLFormElement | null>(null);
   const cardProps = waitingCardProps(props.threadRef.threadId);
-  const optionCount = question.format === "choice" ? question.options.length : 0;
-  const pickOption = useStableCallback((index: number) => {
-    toggle(index);
-    formRef.current?.querySelectorAll<HTMLElement>("[data-option]")[index]?.focus();
-  });
-  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- subscribes to window keydown so a pick key pressed outside the options, such as from the empty composer, still picks
-  useEffect(() => {
-    if (optionCount === 0 || pending) return;
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      const form = formRef.current;
-      if (event.target instanceof Node && form?.contains(event.target)) return;
-      if (!exerciseTakesPickKey(event, form)) return;
-      const index = answerKeyIndex(event.key, optionCount);
-      if (index === null) return;
-      event.preventDefault();
-      pickOption(index);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [optionCount, pending, pickOption]);
+  useArrivingCardFocus(props.threadRef.threadId, question.id);
 
-  // A–D or 1–4 picks an option and Enter answers, while focus is on the options.
-  const onOptionKey = (event: KeyboardEvent<HTMLDivElement>) => {
+  // A–D or 1–4 picks an option from anywhere in the form; Enter on a picked option answers.
+  const onFormKey = (event: KeyboardEvent<HTMLFormElement>) => {
+    cardProps.onKeyDown(event);
+    if (question.format !== "choice" || event.defaultPrevented) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || pending) return;
     if (event.key === "Enter") {
-      // Enter on an unpicked option picks it, as a click would.
       const option = (event.target as HTMLElement).closest("[data-option]");
-      if (option !== null && option.getAttribute("aria-checked") !== "true") return;
+      // Enter on an unpicked option picks it, as a click would.
+      if (option === null || option.getAttribute("aria-checked") !== "true") return;
       event.preventDefault();
       // The options unmount once answered; keep focus on this card so the reveal is read next.
       const card = event.currentTarget.closest("section");
@@ -304,12 +285,9 @@ function OpenQuestion(props: {
 
   return (
     <form
-      className="mt-4 flex flex-col gap-3"
+      className="group/answer mt-4 flex flex-col gap-3"
       {...cardProps}
-      ref={(form: HTMLFormElement | null) => {
-        formRef.current = form;
-        return cardProps.ref(form);
-      }}
+      onKeyDown={onFormKey}
       onSubmit={(event) => {
         event.preventDefault();
         void submit(false);
@@ -320,7 +298,6 @@ function OpenQuestion(props: {
           className="flex flex-col gap-2.5"
           role={question.allowMultiple ? "group" : "radiogroup"}
           aria-label="Answer choices"
-          onKeyDown={onOptionKey}
         >
           {question.options.map((option, index) => {
             const checked = selected.includes(index);
@@ -341,10 +318,10 @@ function OpenQuestion(props: {
           })}
           <p className="text-muted-foreground text-xs">
             {question.allowMultiple ? "Pick every option that applies. " : ""}
-            <span className="max-sm:hidden">
+            <PickKeysHint>
               Press {optionLabel(0)}–{optionLabel(question.options.length - 1)} to choose, Enter to
               answer.
-            </span>
+            </PickKeysHint>
           </p>
         </div>
       ) : (
@@ -491,19 +468,15 @@ function AnsweredQuestion(props: {
                 <span className="min-w-0 flex-1 pt-0.5">
                   <LabelMarkdown text={option} />
                 </span>
-                {chosen ? (
-                  <span
-                    className={cn(
-                      "mt-0.5 shrink-0 font-semibold font-ui text-xs",
-                      missed ? "text-wrong-pick" : "text-muted-foreground",
-                    )}
-                  >
-                    {missed ? "Your guess" : "Your pick"}
-                  </span>
-                ) : null}
-                {correct ? (
-                  <span className="mt-0.5 shrink-0 font-semibold font-ui text-correct text-xs">
-                    Right
+                {chosen || correct ? (
+                  // On a narrow card the words go under the answer, so a long one keeps its width.
+                  <span className="mt-0.5 flex shrink-0 gap-3 font-semibold font-ui text-xs @max-[22rem]/option:basis-full @max-[22rem]/option:ps-9">
+                    {chosen ? (
+                      <span className={missed ? "text-wrong-pick" : "text-muted-foreground"}>
+                        {missed ? "Your guess" : "Your pick"}
+                      </span>
+                    ) : null}
+                    {correct ? <span className="text-correct">Right</span> : null}
                   </span>
                 ) : null}
               </li>

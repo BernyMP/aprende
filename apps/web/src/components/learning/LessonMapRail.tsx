@@ -30,7 +30,8 @@ export function LessonMapRail(props: {
   const notice = useMapNotice(props.threadRef.environmentId, notebook);
   const { topics, steps, here } = path;
   if (topics.length === 0 && steps.length === 0 && notice === null) return null;
-  const goal = state?.assessment?.goal ?? notebook?.goal.goalText ?? null;
+  // The goal's own sentence first: the session's reading of it lands later and would reword it.
+  const goal = notebook?.goal.goalText ?? state?.assessment?.goal ?? null;
   const notes = state?.fieldGuide?.invariants.slice(0, 3) ?? [];
   const hereStepId = here?.kind === "step" ? here.step.id : null;
 

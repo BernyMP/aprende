@@ -23,6 +23,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Kicker } from "./Folio";
+import { reviewSummary } from "./knowledge.logic";
 import { usePracticeSession } from "./usePracticeSession";
 
 export interface InstantSprintDialogProps {
@@ -103,7 +104,7 @@ function InstantSprintBody(props: {
   const [index, setIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [graded, setGraded] = useState<ReadonlyArray<GradedEntry>>([]);
-  const [refreshedCount, setRefreshedCount] = useState(0);
+  const [relatedIds, setRelatedIds] = useState<ReadonlyArray<string>>([]);
   const [lastBoostNote, setLastBoostNote] = useState<string | null>(null);
   const [repairing, setRepairing] = useState(false);
 
@@ -151,9 +152,10 @@ function InstantSprintBody(props: {
       input: { propositionId: currentCard.propositionId, grade },
     }).then((result) => {
       if (result._tag !== "Success") return;
-      const premiseCount = result.value.refreshedPremises.length;
+      const premises = result.value.refreshedPremises;
+      const premiseCount = premises.length;
       if (premiseCount > 0) {
-        setRefreshedCount((previous) => previous + premiseCount);
+        setRelatedIds((previous) => [...previous, ...premises.map((entry) => entry.propositionId)]);
         setLastBoostNote(
           premiseCount === 1 ? "Reviewed 1 related idea" : `Reviewed ${premiseCount} related ideas`,
         );
@@ -192,10 +194,10 @@ function InstantSprintBody(props: {
       statement: entry.card.statement,
     }));
 
-  const solidCount = graded.filter(
-    (entry) => entry.grade === "solid" || entry.grade === "instant",
-  ).length;
-  const totalIdeasRefreshed = solidCount + refreshedCount;
+  const summary = reviewSummary(
+    graded.map((entry) => ({ propositionId: entry.card.propositionId, grade: entry.grade })),
+    relatedIds,
+  );
 
   const repairWithTutor = async () => {
     if (props.project === undefined || needsRepair.length === 0) return;
@@ -243,19 +245,21 @@ function InstantSprintBody(props: {
               <div className="flex flex-col">
                 <span className="font-medium text-foreground text-base">Review complete</span>
                 <span className="text-muted-foreground text-xs">
-                  {solidCount} of {graded.length} recalled cleanly
-                  {refreshedCount > 0 ? ` · ${refreshedCount} related ideas reviewed` : ""}
+                  {summary.clean} of {summary.recalled} recalled cleanly
+                  {summary.related > 0
+                    ? ` · ${summary.related} related ${summary.related === 1 ? "idea" : "ideas"} reviewed`
+                    : ""}
                 </span>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               <div className="rounded-xl border border-border bg-muted/30 px-3.5 py-2.5">
                 <p className="text-muted-foreground text-xs">Ideas reviewed</p>
-                <p className="font-semibold text-foreground text-lg">{totalIdeasRefreshed}</p>
+                <p className="font-semibold text-foreground text-lg">{summary.reviewed}</p>
               </div>
               <div className="rounded-xl border border-border bg-muted/30 px-3.5 py-2.5">
                 <p className="text-muted-foreground text-xs">Needs repair</p>
-                <p className="font-semibold text-foreground text-lg">{needsRepair.length}</p>
+                <p className="font-semibold text-foreground text-lg">{summary.needsRepair}</p>
               </div>
             </div>
             {needsRepair.length > 0 ? (

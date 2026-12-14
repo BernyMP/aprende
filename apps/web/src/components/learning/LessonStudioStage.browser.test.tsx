@@ -604,6 +604,8 @@ it("gives sequence shortcuts only to the visible step and keeps its place across
   await expect.element(screen.getByText("One vector only spans a line.")).toBeVisible();
   await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByText("Can two parallel vectors span a plane?")).toBeVisible();
+  // The next question takes focus as the first did, so its keys keep working.
+  await expect.element(screen.getByRole("radio").first()).toHaveFocus();
   await userEvent.click(history);
   await screen.rerender(
     workspace(threadRefB, [{ ...card, tool: "pose_problem", recordId: openProblem.id }]),
