@@ -1,7 +1,8 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { cn } from "../lib/utils";
 import { WORKSPACE_CHROME_STRIP_CLASS } from "../workspaceTitlebar";
-import { Outlet, createFileRoute, redirect, useLocation } from "@tanstack/react-router";
+import { useClientSettingsHydrationStatus, useDeveloperMode } from "~/hooks/useSettings";
+import { Navigate, Outlet, createFileRoute, redirect, useLocation } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { RotateCcwIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
@@ -22,6 +23,7 @@ import {
   validateSettingsRouteSearch,
 } from "../components/settings/settingsScopeNavigation";
 import {
+  isDeveloperSettingsPath,
   getSettingsSearchTargetScope,
   isSettingsSearchScopeAvailable,
 } from "../components/settings/settingsSearch";
@@ -129,9 +131,14 @@ function SettingsRouteLayout() {
   const rawSearch = Route.useSearch();
   const navigate = Route.useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const developerMode = useDeveloperMode();
+  const hydration = useClientSettingsHydrationStatus();
+  if (!developerMode && isDeveloperSettingsPath(pathname)) {
+    return hydration === "pending" ? null : <Navigate to="/settings/tutor" replace />;
+  }
   return (
     <SettingsScopeProvider
-      search={rawSearch}
+      search={developerMode ? rawSearch : {}}
       singleEnvironment={pathname === "/settings/providers"}
       onChange={(next) => {
         // Send every axis so retain middleware recognizes "all" as an explicit target.

@@ -76,8 +76,6 @@ export function MaterialFolder() {
         title: "Could not open the folder",
         description: error instanceof Error ? error.message : "Try again.",
       });
-    } finally {
-      setBusy(false);
     }
   };
   return (
@@ -86,7 +84,7 @@ export function MaterialFolder() {
         className="flex flex-col gap-2 p-3"
         onSubmit={(e) => {
           e.preventDefault();
-          void open();
+          if (!busy) void open().finally(() => setBusy(false));
         }}
       >
         <label htmlFor="material-path" className="text-sm">

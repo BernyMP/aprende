@@ -15,7 +15,7 @@ export type SettingsPath =
   | "/settings/providers"
   | "/settings/threads"
   | "/settings/about"
-  | "/settings/archived";
+  | "/settings/data";
 
 export type SettingsSearchScope =
   | "environment"
@@ -55,7 +55,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/providers": "Providers",
   "/settings/threads": "Lessons",
   "/settings/about": "About",
-  "/settings/archived": "Archive",
+  "/settings/data": "Your data",
 };
 
 /** Sidebar order. A group without a heading is set apart by space alone. */
@@ -65,36 +65,37 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
 }> = [
   {
     heading: null,
-    paths: ["/settings/tutor", "/settings/providers", "/settings/threads", "/settings/projects"],
+    paths: ["/settings/tutor", "/settings/appearance", "/settings/data", "/settings/about"],
   },
   {
-    heading: "App",
-    paths: ["/settings/general", "/settings/appearance"],
-  },
-  {
-    heading: null,
-    paths: ["/settings/about", "/settings/archived"],
+    heading: "Developer options",
+    paths: [
+      "/settings/providers",
+      "/settings/threads",
+      "/settings/projects",
+      "/settings/general",
+      "/settings/snap-shot",
+    ],
   },
 ];
 
-// The rest of Settings shows with developer options on; its pages stay routable either way.
-const LEARNER_SETTINGS_PATHS: ReadonlySet<SettingsPath> = new Set([
-  "/settings/tutor",
-  "/settings/appearance",
-  "/settings/about",
-]);
-
 export function settingsNavGroups(developerMode: boolean): typeof SETTINGS_NAV_GROUPS {
-  if (developerMode) return SETTINGS_NAV_GROUPS;
-  return SETTINGS_NAV_GROUPS.map((group) => ({
+  return SETTINGS_NAV_GROUPS.filter((group) => !group.heading || developerMode).map((group) => ({
     ...group,
-    paths: group.paths.filter((path) => LEARNER_SETTINGS_PATHS.has(path)),
-  })).filter((group) => group.paths.length > 0);
+    paths: group.paths.filter((path) => path !== "/settings/snap-shot" || isElectron),
+  }));
+}
+
+export function isDeveloperSettingsPath(pathname: string) {
+  return SETTINGS_NAV_GROUPS.some(
+    (group) => group.heading && group.paths.some((path) => path === pathname),
+  );
 }
 
 export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "learner-profile",
+    developerOnly: true,
     title: "About you",
     to: "/settings/tutor",
     searchTerms: [
@@ -103,12 +104,14 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "tutor-prompt",
+    developerOnly: true,
     title: "Tutor prompt",
     to: "/settings/tutor",
     searchTerms: ["system prompt instructions teaching method tutor"],
   },
   {
     id: "project-defaults",
+    developerOnly: true,
     title: "Notebook defaults and overrides",
     to: "/settings/tutor",
     scope: "project-defaults",
@@ -122,6 +125,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "default-model",
+    developerOnly: true,
     title: "Default model",
     to: "/settings/tutor",
     scope: "project-defaults",
@@ -204,12 +208,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["long lines code blocks diffs file previews"],
   },
   {
-    id: "project-order",
-    title: "Notebook order",
-    to: "/settings/general",
-    searchTerms: ["sort projects project sidebar manual created recent"],
-  },
-  {
     id: "compact-idle-threads",
     title: "Compact idle threads",
     to: "/settings/providers",
@@ -245,13 +243,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Send shortcut",
     to: "/settings/general",
     searchTerms: ["enter return command ctrl multiline prompt new line composer"],
-  },
-  {
-    id: "add-project-starts-in",
-    title: "Add folder starts in",
-    to: "/settings/threads",
-    scope: "environment-defaults",
-    searchTerms: ["add project notebook base directory folder browser path home"],
   },
   {
     id: "import-agent-history",
@@ -302,7 +293,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "developer-options",
     title: "Developer options",
     to: "/settings/about",
-    searchTerms: ["advanced settings work log file commands providers archive model picker"],
+    searchTerms: ["advanced settings providers models prompt capture"],
   },
   {
     id: "credits",
@@ -370,9 +361,21 @@ export const SETTINGS_SEARCH_ITEMS = [
     providerSettingsOnly: true,
   },
   {
+    id: "storage",
+    title: "Location and export",
+    to: "/settings/data",
+    searchTerms: ["local download learning history json"],
+  },
+  {
+    id: "materials",
+    title: "Study materials",
+    to: "/settings/data",
+    searchTerms: ["import folder path files"],
+  },
+  {
     id: "archive",
-    title: "Archived lessons",
-    to: "/settings/archived",
+    title: "Archived sessions",
+    to: "/settings/data",
     searchTerms: ["threads restore reopen deleted history projects notebooks"],
   },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
@@ -390,7 +393,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/providers": null,
   "/settings/threads": null,
   "/settings/about": null,
-  "/settings/archived": "project-defaults",
+  "/settings/data": null,
 };
 
 export function getSettingsSearchTargetScope(targetId: string) {
@@ -439,7 +442,6 @@ export function searchableSetting(id: SettingsSearchItemId): {
   return { id: anchorId, title };
 }
 
-/** Detail pages (SnapShots) stay routable but are not offered in search. */
 export function filterAvailableSettingsSearchItems(
   availability: SettingsSearchAvailability,
 ): ReadonlyArray<SettingsSearchItem> {

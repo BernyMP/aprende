@@ -89,7 +89,7 @@ describe("searchSettings", () => {
       }).map((item) => item.id);
     expect(ids(false)).not.toContain("provider-health-check-interval");
     expect(ids(true)).toContain("provider-health-check-interval");
-    // Detail pages are not offered in search.
+    // Screen capture is desktop only.
     expect(ids(true)).not.toContain("snap-shot-enabled");
   });
 
@@ -98,13 +98,19 @@ describe("searchSettings", () => {
       filterAvailableSettingsSearchItems({ hasProviderSettingsEnvironment: true, developerMode });
     const learnerPages = new Set(items(false).map((item) => item.to));
     expect(learnerPages).toEqual(
-      new Set(["/settings/tutor", "/settings/appearance", "/settings/about"]),
+      new Set(["/settings/tutor", "/settings/appearance", "/settings/data", "/settings/about"]),
     );
     const learnerIds = items(false).map((item) => item.id);
-    expect(learnerIds).toContain("default-model");
+    expect(learnerIds).toContain("archive");
     expect(learnerIds).toContain("developer-options");
     const developerIds = items(true).map((item) => item.id);
-    for (const id of ["composer-rich-text", "archive", "providers"]) {
+    for (const id of [
+      "composer-rich-text",
+      "default-model",
+      "tutor-prompt",
+      "project-defaults",
+      "providers",
+    ]) {
       expect(developerIds).toContain(id);
       expect(learnerIds).not.toContain(id);
     }

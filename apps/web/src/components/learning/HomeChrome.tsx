@@ -20,6 +20,7 @@ import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { useUiStateStore } from "~/uiStateStore";
 
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
+import { useDeveloperMode } from "~/hooks/useSettings";
 import { SidebarProviderUpdatePill } from "../sidebar/SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "../sidebar/SidebarUpdatePill";
 import { Button } from "../ui/button";
@@ -88,9 +89,10 @@ export function HomeHeaderActions() {
 
 /** App and provider updates, which the sidebar footer used to hold. */
 export function HomeStatusBar() {
+  const developerMode = useDeveloperMode();
   return (
     <footer className="mx-auto flex w-full max-w-4xl shrink-0 flex-col gap-2 px-4 sm:px-6 [&:has(li,button,[role=alert])]:pb-3">
-      <SidebarProviderUpdatePill />
+      {developerMode ? <SidebarProviderUpdatePill /> : null}
       <SidebarUpdateArchitectureWarning />
       <ul className="flex min-w-0 items-center gap-1">
         <SidebarUpdatePill />

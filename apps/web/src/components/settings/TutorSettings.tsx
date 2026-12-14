@@ -17,12 +17,14 @@ import { useState } from "react";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import {
   useEnvironmentSettings,
+  useDeveloperMode,
+  useUpdateEnvironmentSettings,
   usePersistEnvironmentProviderInstanceMutation,
 } from "~/hooks/useSettings";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { formatProviderDriverKindLabel } from "../../providerModels";
-import { useEnvironmentProviders } from "../../state/environments";
+import { useEnvironment, useEnvironmentProviders } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -38,7 +40,12 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
-import { MaterialFolder } from "./MaterialFolder";
+import { getDefaultProviderInstanceModel } from "~/providerInstances";
+import {
+  getOnboardingProviderState,
+  selectOnboardingProvidersByDriver,
+  resolveOnboardingProviderLoginCommand,
+} from "~/onboarding/providerReadiness.logic";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
@@ -82,14 +89,26 @@ const CHOICES: {
 
 export function TutorSettingsPanel() {
   const environmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const developerMode = useDeveloperMode();
+  return (
+    <SettingsPageContainer>
+      {environmentId === null ? (
+        <p>Connect to your machine to check your tutor.</p>
+      ) : (
+        <TutorAppSection environmentId={environmentId} />
+      )}
+      {developerMode ? <AdvancedTutorSettings environmentId={environmentId} /> : null}
+    </SettingsPageContainer>
+  );
+}
+
+function AdvancedTutorSettings({ environmentId }: { environmentId: EnvironmentId | null }) {
   const query = useEnvironmentQuery(
     environmentId === null ? null : serverEnvironment.tutorPrompt({ environmentId, input: {} }),
   );
   return (
-    <SettingsPageContainer>
+    <>
       <ProjectDefaultsSettings />
-      {environmentId === null ? null : <TutorAppSection environmentId={environmentId} />}
-      <MaterialFolder />
       <LearnerProfileSection environmentId={environmentId} />
       <FoldedSettingsSection
         id="tutor-prompt"
@@ -115,7 +134,7 @@ export function TutorSettingsPanel() {
           )}
         </div>
       </FoldedSettingsSection>
-    </SettingsPageContainer>
+    </>
   );
 }
 
@@ -137,8 +156,7 @@ function LearnerProfileSection(props: { readonly environmentId: EnvironmentId | 
   return (
     <SettingsSection title="About you" id="learner-profile">
       <p className="px-3 py-3 text-muted-foreground text-sm sm:px-4">
-        The tutor asks for either of the first two that is not set in your next session. Changes
-        apply to sessions started or resumed after you change them.
+        Changes apply to sessions started or resumed after you change them.
       </p>
       {profile === undefined ? (
         <p className="px-3 text-muted-foreground text-sm sm:px-4">{query.error ?? "Loading…"}</p>
@@ -312,8 +330,34 @@ function TutorAppSection(props: { readonly environmentId: EnvironmentId }) {
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const persist = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const managedPolicy = useManagedPolicy(environmentId);
-  const tutors = providers.filter((provider) => BINARY_PATH_DRIVERS.has(provider.driver));
-  if (tutors.length === 0) return null;
+  const serverConfig = useEnvironment(environmentId)?.serverConfig;
+  const update = useUpdateEnvironmentSettings(environmentId);
+  const selected = settings.defaultModelSelection?.instanceId;
+  const current = providers.find((provider) => provider.instanceId === selected);
+  const byDriver = selectOnboardingProvidersByDriver(providers);
+  if (current) byDriver.set(current.driver, current);
+  const tutors = Array.from(byDriver.values()).filter((provider) =>
+    BINARY_PATH_DRIVERS.has(provider.driver),
+  );
+  if (tutors.length === 0)
+    return <p className="text-sm text-muted-foreground">Waiting for Claude Code or Codex…</p>;
+  const choose = (next: string | null) => {
+    if (!next || next === selected || !canWrite) return;
+
+    if (next === "automatic") {
+      update({ defaultModelSelection: null });
+      return;
+    }
+    const provider = tutors.find((item) => item.instanceId === next);
+    if (
+      !provider ||
+      getOnboardingProviderState(provider) !== "ready" ||
+      !isManagedDriverAllowed(managedPolicy, provider.driver)
+    )
+      return;
+    const model = getDefaultProviderInstanceModel(providers, provider.instanceId);
+    if (model) update({ defaultModelSelection: { instanceId: provider.instanceId, model } });
+  };
 
   const instanceOf = (provider: ServerProvider) =>
     settings.providerInstances?.[provider.instanceId] ?? { driver: provider.driver };
@@ -346,6 +390,39 @@ function TutorAppSection(props: { readonly environmentId: EnvironmentId }) {
 
   return (
     <SettingsSection id="tutor-app" title="Tutor app">
+      <SettingsRow
+        title="Use for new sessions"
+        description="Automatic chooses an available tutor using your own login."
+        settingKeys={["defaultModelSelection"]}
+        control={
+          <Select value={selected ?? "automatic"} onValueChange={choose} disabled={!canWrite}>
+            <SelectTrigger size="sm" className="w-full sm:w-56" aria-label="Tutor for new sessions">
+              <SelectValue>
+                {current
+                  ? formatProviderDriverKindLabel(current.driver)
+                  : selected
+                    ? "Unavailable"
+                    : "Automatic"}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              <SelectItem value="automatic">Automatic</SelectItem>
+              {tutors.map((provider) => (
+                <SelectItem
+                  key={provider.instanceId}
+                  value={provider.instanceId}
+                  disabled={
+                    getOnboardingProviderState(provider) !== "ready" ||
+                    !isManagedDriverAllowed(managedPolicy, provider.driver)
+                  }
+                >
+                  {formatProviderDriverKindLabel(provider.driver)}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        }
+      />
       {tutors.map((provider) => {
         const name = provider.displayName?.trim() || formatProviderDriverKindLabel(provider.driver);
         const config = settings.providerInstances?.[provider.instanceId]?.config;
@@ -360,11 +437,31 @@ function TutorAppSection(props: { readonly environmentId: EnvironmentId }) {
             key={provider.instanceId}
             title={name}
             description={
-              !provider.enabled
-                ? "Off, so the tutor cannot use it."
-                : provider.status === "ready"
-                  ? `Ready${provider.version ? `, version ${provider.version}` : ""}.`
-                  : getProviderStatusMessage(provider)
+              !provider.enabled ? (
+                "Off, so the tutor cannot use it."
+              ) : !provider.installed ? (
+                "Enter the full path if the app is installed but cannot be found."
+              ) : provider.auth.status === "unauthenticated" && serverConfig ? (
+                <>
+                  Sign in from your terminal with{" "}
+                  <code>
+                    {resolveOnboardingProviderLoginCommand(
+                      provider,
+                      serverConfig.settings,
+                      serverConfig.environment.platform.os,
+                    )}
+                  </code>
+                  .
+                </>
+              ) : provider.status === "ready" ? (
+                provider.auth.status === "authenticated" ? (
+                  "Signed in and ready."
+                ) : (
+                  "Ready. Login status unknown."
+                )
+              ) : (
+                getProviderStatusMessage(provider)
+              )
             }
             control={
               !provider.enabled ? (
