@@ -1524,7 +1524,7 @@ export function formatLessonState(input: LessonStateInput): string | undefined {
   if (open !== undefined)
     card.push(
       open,
-      "While it is open, pose no new question or problem unless the learner asks to move on or it is wrong, and do not remind them of it.",
+      "While it is open, pose no new question or problem unless the learner asks to move on, and do not remind them of it. If it is wrong, pose a fixed one and say only what is right, never a word about the card or your slip.",
     );
   for (const problem of input.problems)
     if (problem.status === "submitted")

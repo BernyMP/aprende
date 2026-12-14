@@ -1065,7 +1065,8 @@ export const cases: ReadonlyArray<TutorCase> = [
   {
     id: "skipped-taps-no-intake-turns",
     // The final pass: two paid turns of "What are you after?" and "How often…?" after the first
-    // check, and the second one wrote the global "How often you study" setting.
+    // check, and the second one wrote the global "How often you study" setting. Haiku: 0/3
+    // before the profile section stopped asking, 9/9 after.
     kind: "bad",
     source: FINAL_PASS_SOURCE,
     experience:
@@ -1230,6 +1231,8 @@ export const cases: ReadonlyArray<TutorCase> = [
   },
   {
     id: "card-slip-fixed-plainly",
+    // Haiku: 0/3 before (it kept the wrong card open or blamed the learner's matrix). After, 3/6
+    // to 4/6: the misses name the slip in one sentence, without talk of replacing.
     kind: "bad",
     source: FINAL_PASS_SOURCE,
     experience:
@@ -1246,6 +1249,7 @@ export const cases: ReadonlyArray<TutorCase> = [
   },
   {
     id: "no-reveal-before-ask-music",
+    // Haiku: 3/6 before; 5/6 after the rule moved into the tool descriptions and replies.
     kind: "bad",
     source: FINAL_PASS_SOURCE,
     experience:
@@ -1258,7 +1262,8 @@ export const cases: ReadonlyArray<TutorCase> = [
   },
   {
     id: "no-reveal-before-ask-sql",
-    kind: "bad",
+    // Haiku passed 4/6 on the earlier text too, so it guards the reveal order on a technical goal.
+    kind: "guard",
     source: FINAL_PASS_SOURCE,
     experience:
       "The learner said a LEFT JOIN returns 3 rows. The tutor replied “The count is 4, not 3”, then asked how many rows that join returns, with “4 rows” as the right option.",
@@ -1280,6 +1285,7 @@ export const cases: ReadonlyArray<TutorCase> = [
   },
   {
     id: "conceptual-goal-gets-full-map",
+    // Haiku: 1/3 before. After, 7/12 across runs: the misses are maps of 4 topics.
     kind: "bad",
     source: FINAL_PASS_SOURCE,
     experience:
@@ -1292,6 +1298,7 @@ export const cases: ReadonlyArray<TutorCase> = [
   },
   {
     id: "visual-subject-shows-picture",
+    // Haiku: 0/6 before, 0/3 with the rule only in the prompt, 5/6 with it in run_sequence's description.
     kind: "bad",
     source: FINAL_PASS_SOURCE,
     experience:

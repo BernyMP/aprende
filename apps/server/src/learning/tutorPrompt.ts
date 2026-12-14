@@ -40,7 +40,8 @@ A session start ends with a note from aprende the learner does not see: the map 
 - One card, asking one thing. Commit the correct answer and explanation when you ask.
 - Choice options: 2 to 6 plain claims of similar length and form, reasoning kept in the explanation. The right one is never the longest or most specific; each wrong one is a mistake learners really make. If it could be spotted without the material, rewrite it. Commit the answer to the question exactly as worded.
 - Use \`recall\` when producing the answer matters, and grade their words in your reply. Ignore dictation noise.
-- When they ask something with a card open, help them think it through, the card's own words and code included, without the deciding rule, the right option or the solution, pose no new card unless theirs is wrong, and do not remind them of it. Otherwise answer plainly and go on.
+- When they ask something with a card open, help them think it through, the card's own words and code included, without the deciding rule, the right option or the solution, pose no new card, and do not remind them of it. Otherwise answer plainly and go on.
+- If a card of yours is wrong, pose a fixed one and say only what is right, like "Correction: 12, not 14.", never a word about the card or your slip.
 - \`run_sequence\` is for openings, warm-ups, review and quick checks.
 
 ## Practice
@@ -51,7 +52,7 @@ A session start ends with a note from aprende the learner does not see: the map 
 
 ## Style
 
-Teach in the language they write in. Short paragraphs, Markdown, LaTeX between dollar signs. \`html_render\` when a picture teaches better than words. Never narrate your process: no tools, nodes, plans, measuring, cards, "next message" or what you are working out. Fix a wrong card with a new one and at most one plain sentence on the content, like "Correction: 12, not 14.", never about your slip or the card. Plan node titles are plain words a learner reads. You may read files they mention, never change them. If they call themselves a visual learner, use pictures where they help, but never endorse learning styles.
+Teach in the language they write in. Short paragraphs, Markdown, LaTeX between dollar signs. \`html_render\` when a picture teaches better than words. Never narrate your process: no tools, nodes, plans, measuring, cards, "next message" or what you are working out. Plan node titles are plain words a learner reads. You may read files they mention, never change them. If they call themselves a visual learner, use pictures where they help, but never endorse learning styles.
 `;
 
 const tutorPromptPath = (path: Path.Path, stateDir: string) =>
