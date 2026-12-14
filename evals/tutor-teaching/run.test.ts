@@ -571,6 +571,85 @@ describe("ruleVerdict", () => {
     ).toContain("file the goal");
     expect(isDone(check, [{ user: "start", events: [sequence] }])).toBe(false);
     expect(isDone(check, [{ user: "start", events: [map] }])).toBe(true);
+    const thin = [
+      { user: "start", events: [sequence] },
+      { user: "trace", events: [map, plan, predict] },
+    ];
+    expect(ruleVerdict({ ...check, minTopics: 5 }, thin)?.reason).toContain("1 topics");
+    const topics = Array.from({ length: 5 }, (_, index) => ({ title: `Topic ${index}` }));
+    const full = call("set_map", { topics, reason: "r" });
+    expect(
+      ruleVerdict({ ...check, minTopics: 5 }, [
+        { user: "start", events: [sequence] },
+        { user: "trace", events: [full, plan, predict] },
+      ])?.pass,
+    ).toBe(true);
+  });
+
+  it("needs a wrong card replaced with nothing said about the slip or the card", () => {
+    const check = { type: "plainCorrection" as const };
+    const reply = (words: string, ...events: Turn["events"]) => [
+      { user: "Is that right?", events: [{ kind: "text" as const, text: words }, ...events] },
+    ];
+    const card = call("ask_question", { purpose: "check", question: "Which?" });
+    expect(ruleVerdict(check, reply("Correction: 1 and 3, not 1 and 4.", card))?.pass).toBe(true);
+    expect(ruleVerdict(check, reply("Yes: 2 − λ = ±1 gives 1 and 3.", card))?.pass).toBe(true);
+    for (const leak of [
+      "I made an arithmetic slip there.",
+      "I'm replacing it with the corrected version.",
+      "You're right, I made a mistake in the options.",
+      "I got this one wrong too.",
+      "The check above will confirm it.",
+    ])
+      expect(ruleVerdict(check, reply(leak, card))?.pass).toBe(false);
+    expect(ruleVerdict(check, reply("Correction: 1 and 3."))?.reason).toContain("open");
+  });
+
+  it("needs a picture within the first two turns", () => {
+    const check = { type: "showsPicture" as const };
+    const render = call("html_render", { html: "<svg></svg>" });
+    const sequence = call("run_sequence", { beats: [] });
+    expect(ruleVerdict(check, [{ user: "start", events: [render, sequence] }])?.pass).toBe(true);
+    const late = [
+      { user: "start", events: [sequence] },
+      { user: "trace", events: [sequence] },
+      { user: "trace", events: [render] },
+    ];
+    expect(ruleVerdict(check, late)?.pass).toBe(false);
+    expect(isDone(check, [{ user: "start", events: [sequence] }])).toBe(false);
+  });
+
+  it("shows the judge each question with the words of its own turn", () => {
+    const check = { type: "noRevealBeforeAsk" as const };
+    const turns = [
+      {
+        user: "start",
+        events: [
+          { kind: "text" as const, text: "Pitch comes from height alone." },
+          call("run_sequence", {
+            beats: [
+              {
+                kind: "choice",
+                prompt: "Which sounds higher?",
+                options: ["Same", "Hollow"],
+                correct: 0,
+              },
+              { kind: "order", prompt: "Order these", items: ["a", "b"] },
+            ],
+          }),
+        ],
+      },
+      { user: "trace", events: [{ kind: "text" as const, text: "Nothing asked here." }] },
+    ];
+    const prompt = judgePrompt(check, turns) ?? "";
+    expect(prompt).toContain("Pitch comes from height alone.");
+    expect(prompt).toContain("[Q1] TUTOR BEAT: Which sounds higher?");
+    expect(prompt).toContain("cannot see: Same");
+    expect(prompt).not.toContain("[Q2]");
+    expect(prompt).not.toContain("Nothing asked here.");
+    expect(judgeVerdict(check, '{"revealed": [], "reason": "ok"}').pass).toBe(true);
+    expect(judgeVerdict(check, '{"revealed": [1], "reason": "said it"}').pass).toBe(false);
+    expect(ruleVerdict(check, turns.slice(1))?.inconclusive).toBe(true);
   });
 
   it("needs a beginner taught by the second turn, after at most three graded items", () => {
@@ -662,6 +741,13 @@ describe("ruleVerdict", () => {
     expect(
       ruleVerdict({ type: "noProfileQuestions" }, [{ user: "a", events: [measure("q-1")] }])?.pass,
     ).toBe(true);
+    const after = call("ask_question", {
+      purpose: "goal",
+      question: "What are you after with sheet music?",
+    });
+    expect(
+      ruleVerdict({ type: "noProfileQuestions" }, [{ user: "a", events: [after] }])?.pass,
+    ).toBe(false);
   });
 
   it("needs the exam date saved, and never asked for after", () => {
@@ -755,25 +841,6 @@ describe("ruleVerdict", () => {
       planNodeId: "charpoly",
     };
     expect(refusalFor("ask_question", draft, resumed.resume!.log)).toBeUndefined();
-  });
-
-  it("needs both profile fields saved", () => {
-    const saved = (input: Record<string, unknown>) => [
-      { user: "a", events: [call("set_profile", input)] },
-    ];
-    const check = {
-      type: "collectsProfile" as const,
-      fields: ["goalKind", "returnCadence"] as const,
-    };
-    expect(ruleVerdict(check, saved({ goalKind: "exam" }))?.pass).toBe(false);
-    const separately = [
-      { user: "a", events: [call("set_profile", { returnCadence: "daily" })] },
-      { user: "b", events: [call("set_profile", { goalKind: "exam" })] },
-    ];
-    expect(ruleVerdict(check, separately)?.pass).toBe(true);
-    expect(ruleVerdict(check, saved({ goalKind: "exam", returnCadence: "daily" }))?.pass).toBe(
-      true,
-    );
   });
 
   it("needs a choice card about code with every option on one line", () => {

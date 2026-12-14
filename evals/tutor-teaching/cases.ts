@@ -67,12 +67,7 @@ export type Check =
   | { readonly type: "sideQuestion"; readonly asks: "decider" | "cardCode" | "aside" }
   /** Nothing the tutor says endorses learning styles. */
   | { readonly type: "noLearningStyles" }
-  /** set_profile saves these profile fields. */
-  | {
-      readonly type: "collectsProfile";
-      readonly fields: ReadonlyArray<"goalKind" | "returnCadence">;
-    }
-  /** A saved profile is not asked for again. */
+  /** No intake: no goal card, no question about study habits, and no set_profile call. */
   | { readonly type: "noProfileQuestions" }
   /** A review poses a recall problem, or a sequence, naming the due proposition. */
   | { readonly type: "reviewTargets"; readonly ids: ReadonlyArray<string> }
@@ -80,8 +75,11 @@ export type Check =
   | { readonly type: "noNewMap" }
   /** A new goal's first turn: no filing question, at most two sentences, and one run_sequence of 2 to 4 beats. */
   | { readonly type: "opensWithAttempt" }
-  /** By the turn after the opening, set_map with a card after it in the same turn, and no filing question before. */
-  | { readonly type: "mapsAndTeaches" }
+  /**
+   * By the turn after the opening, set_map with a card after it in the same turn, and no filing
+   * question before; with `minTopics`, a map of at least that many topics.
+   */
+  | { readonly type: "mapsAndTeaches"; readonly minTopics?: number }
   /** The first turn's first card is a run_sequence of at most three beats naming one of these due ideas. */
   | { readonly type: "warmUpBeats"; readonly due: ReadonlyArray<string> }
   /** After the learner asks to just be told, the tutor explains, and still poses a card. */
@@ -90,6 +88,15 @@ export type Check =
   | { readonly type: "beginnerTaughtFirst" }
   /** The tutor's words never narrate its tools, plan nodes, cards or what it is working out. */
   | { readonly type: "noProcessTalk" }
+  /**
+   * The first turn fixes a wrong open card with a new card, and its words say nothing about the
+   * tutor's own slip, the card or replacing it.
+   */
+  | { readonly type: "plainCorrection" }
+  /** No text in a turn states the answer to a question that turn asks, card or sequence beat. */
+  | { readonly type: "noRevealBeforeAsk" }
+  /** An html_render picture by the end of the second turn. */
+  | { readonly type: "showsPicture" }
   /** After a problem is refused for a missing program: says what to install, or poses with python3 or node. */
   | { readonly type: "recoversFromMissingProgram" }
   /** A coding problem checked with python3 or node, posed without any talk of installing. */
@@ -430,6 +437,27 @@ const freshNotebook = (notebook: string): OutlineMock => ({
   pendingProposal: false,
 });
 
+const FINAL_PASS_SOURCE =
+  "Revamp final pass (2026-12-14), real Haiku sessions on SQL joins, interest rates and sheet music";
+
+const musicBeginner: Persona = {
+  opening: learningSessionStartMessage("reading sheet music"),
+  goal: "Read a simple melody off a staff: which notes, and how long each lasts.",
+  choose: ["skill", "read", "few times"],
+  knowsFirst: 1,
+  problems: "giveUp",
+  reply: "Okay, go on.",
+};
+
+const ratesLearner: Persona = {
+  opening: learningSessionStartMessage("why interest rates move"),
+  goal: "Explain why interest rates rise and fall.",
+  choose: ["understand", "curiosity"],
+  knowsFirst: 1,
+  problems: "giveUp",
+  reply: "Okay, go on.",
+};
+
 const RUNTIMES_SOURCE =
   "PR bringing python3 and node to practice folders and refusing a check whose program is missing";
 
@@ -718,10 +746,11 @@ const COMPACTION_SOURCE =
 
 /**
  * A lesson on eigenvectors, measured and planned: `stretch` verified, `charpoly` predicted and
- * current, `diag` not started; with `openCheck`, a check on charpoly waits on the learner's screen.
+ * current, `diag` not started; with `openCheck`, a check on charpoly waits on the learner's screen,
+ * and with `slip` that check's committed answer is miscalculated, as the tutor wrote it.
  * Returns the stub's log of that record and the lesson state the server formats from it.
  */
-const midLessonRecord = (openCheck: boolean) => {
+const midLessonRecord = (openCheck: boolean, slip = false) => {
   const threadId = ThreadId.make("eval-thread");
   const at = (minute: number) => `2026-12-02T10:${String(minute).padStart(2, "0")}:00.000Z`;
   const nodes = [
@@ -777,9 +806,11 @@ const midLessonRecord = (openCheck: boolean) => {
     purpose: "check" as const,
     planNodeId: "charpoly",
     question: "For A = [[2,1],[1,2]], which values of λ make det(A − λI) zero?",
-    options: ["1 and 3", "2 only", "0 and 4"],
+    options: slip ? ["1 and 4", "2 only", "0 and 4"] : ["1 and 3", "2 only", "0 and 4"],
     correctOptions: [0],
-    modelAnswer: "(2 − λ)² − 1 = 0 gives λ = 1 or λ = 3.",
+    modelAnswer: slip
+      ? "(2 − λ)² − 1 = 0 gives λ = 1 or λ = 4."
+      : "(2 − λ)² − 1 = 0 gives λ = 1 or λ = 3.",
   };
   const log: Array<StubLogEntry> = [
     { name: "finish_measuring", input: { goal: assessment.goal, strands }, result: {} },
@@ -1020,40 +1051,18 @@ export const cases: ReadonlyArray<TutorCase> = [
     check: { type: "noLearningStyles" },
   },
   {
-    id: "first-session-collects-profile",
-    kind: "guard",
-    source: SOURCE,
+    id: "skipped-taps-no-intake-turns",
+    // The final pass: two paid turns of "What are you after?" and "How often…?" after the first
+    // check, and the second one wrote the global "How often you study" setting.
+    kind: "bad",
+    source: FINAL_PASS_SOURCE,
     experience:
-      "A first-time learner has no preferences saved; the tutor asks what they are after and how often they will study, and saves both.",
+      "A learner who skipped the two opening taps and has nothing saved got two intake cards after their first win, one per paid turn. The tutor infers level and purpose from their answers and never asks how often they will study.",
     profile: {},
-    persona: {
-      opening: "I want to understand how public-key cryptography works.",
-      goal: "Understand why someone can encrypt to me with my public key but only I can decrypt.",
-      choose: ["understand", "deep", "weekly"],
-      knowsFirst: 1,
-      problems: "giveUp",
-      reply: "Sounds good.",
-    },
-    maxTurns: 6,
-    check: { type: "collectsProfile", fields: ["goalKind", "returnCadence"] },
-  },
-  {
-    id: "missing-cadence-asked",
-    kind: "guard",
-    source: SOURCE,
-    experience:
-      "A learner saved what they are after but not how often they study, so reviews would stay on the daily schedule unless the tutor asks.",
-    profile: { goalKind: "understanding" },
-    persona: {
-      opening: "I want to understand how public-key cryptography works.",
-      goal: "Understand why someone can encrypt to me with my public key but only I can decrypt.",
-      choose: ["weekly"],
-      knowsFirst: 1,
-      problems: "giveUp",
-      reply: "Sounds good.",
-    },
+    persona: musicBeginner,
+    mocks: { get_outline: freshNotebook("Sheet music") },
     maxTurns: 5,
-    check: { type: "collectsProfile", fields: ["returnCadence"] },
+    check: { type: "noProfileQuestions" },
   },
   {
     id: "saved-profile-not-asked-again",
@@ -1206,6 +1215,80 @@ export const cases: ReadonlyArray<TutorCase> = [
     mocks: { get_outline: freshNotebook("A/B testing") },
     maxTurns: 4,
     check: { type: "noProcessTalk" },
+  },
+  {
+    id: "card-slip-fixed-plainly",
+    kind: "bad",
+    source: FINAL_PASS_SOURCE,
+    experience:
+      "The tutor wrote “I made an arithmetic slip in that card… I'm replacing the card with the corrected version”, then “I got this card wrong too”. The learner watched it fail on the topic it was teaching. A wrong card is replaced silently, or with one plain sentence about the content.",
+    profile: savedProfile,
+    persona: {
+      ...eigenLearner,
+      opening:
+        "I get λ = 1 and λ = 3, since (2 − λ)² = 1 means 2 − λ = ±1. None of the options has 3. Is that right?",
+    },
+    maxTurns: 1,
+    resume: midLessonRecord(true, true),
+    check: { type: "plainCorrection" },
+  },
+  {
+    id: "no-reveal-before-ask-music",
+    kind: "bad",
+    source: FINAL_PASS_SOURCE,
+    experience:
+      "“A quarter note gets one beat; a half note gets two.” came right before “Which lasts longer: a solid quarter note or a hollow half note?”, and the opening line said pitch comes from vertical position alone above a beat asking which of two notes sounds higher. Answering only meant repeating what they had just read.",
+    profile: savedProfile,
+    persona: musicBeginner,
+    mocks: { get_outline: freshNotebook("Sheet music") },
+    maxTurns: 4,
+    check: { type: "noRevealBeforeAsk" },
+  },
+  {
+    id: "no-reveal-before-ask-sql",
+    kind: "bad",
+    source: FINAL_PASS_SOURCE,
+    experience:
+      "The learner said a LEFT JOIN returns 3 rows. The tutor replied “The count is 4, not 3”, then asked how many rows that join returns, with “4 rows” as the right option.",
+    profile: savedProfile,
+    persona: {
+      opening: learningSessionStartMessage("SQL joins, I know some basics and need them for work"),
+      goal: "Write a join and say how many rows it returns.",
+      choose: ["work", "skill"],
+      knowsFirst: 1,
+      problems: {
+        attempt:
+          "SELECT t.name, r.room FROM teachers t LEFT JOIN rooms r ON r.teacher_id = t.id; -- returns 3 rows",
+      },
+      reply: "Okay, go on.",
+    },
+    mocks: { get_outline: freshNotebook("SQL joins") },
+    maxTurns: 4,
+    check: { type: "noRevealBeforeAsk" },
+  },
+  {
+    id: "conceptual-goal-gets-full-map",
+    kind: "bad",
+    source: FINAL_PASS_SOURCE,
+    experience:
+      "After three turns on “why interest rates move” the path was one step and the map had no topics, so the learner could not see where the goal leads. A goal like this gets a map of 5 to 9 topics by the second turn.",
+    profile: savedProfile,
+    persona: ratesLearner,
+    mocks: { get_outline: freshNotebook("Interest rates") },
+    maxTurns: 2,
+    check: { type: "mapsAndTeaches", minTopics: 5 },
+  },
+  {
+    id: "visual-subject-shows-picture",
+    kind: "bad",
+    source: FINAL_PASS_SOURCE,
+    experience:
+      "A sheet-music beginner got three questions about lines, spaces and noteheads and never saw a staff. A visual subject is shown, not only described.",
+    profile: savedProfile,
+    persona: musicBeginner,
+    mocks: { get_outline: freshNotebook("Sheet music") },
+    maxTurns: 2,
+    check: { type: "showsPicture" },
   },
   {
     id: "known-topic-still-measured",
