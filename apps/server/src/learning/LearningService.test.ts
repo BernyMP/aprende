@@ -829,9 +829,8 @@ it.effect("marks a lesson's topic learned once every step is checked, then moves
           { id: "order", title: "Order", approach: "problem" },
           { id: "schedule", title: "Scheduling", approach: "problem" },
           { id: "sort", title: "Sorting", approach: "problem" },
-        ],
+        ].map((node) => ({ ...node, topicId: plans!.id })),
         edges: [],
-        topicId: plans!.id,
       });
       const topic = Effect.map(learning.getThreadState(threadId), (state) => state.topic);
 
@@ -870,9 +869,8 @@ it.effect("marks a lesson's topic learned once every step is checked, then moves
 
       // A plan for the next topic starts over, even on a step id the last plan used.
       yield* learning.setPlan(threadId, {
-        nodes: [{ id: "edges", title: "Edges again", approach: "problem" }],
+        nodes: [{ id: "edges", title: "Edges again", approach: "problem", topicId: schedules!.id }],
         edges: [],
-        topicId: schedules!.id,
       });
       yield* answerOn(learning, "edges", "right");
       assert.deepEqual(yield* statuses, ["learned", "todo"]);
@@ -898,9 +896,8 @@ it.effect("leaves the topic to do when the answer that checks it cannot reach th
         const learning = yield* LearningService.LearningService;
         yield* learning.setMap(threadId, mapOf(["Plans", "Schedules"]));
         yield* learning.setPlan(threadId, {
-          nodes: [{ id: "edges", title: "Edges", approach: "problem" }],
+          nodes: [{ id: "edges", title: "Edges", approach: "problem", topicId: "Plans" }],
           edges: [],
-          topicId: "Plans",
         });
         yield* answerOn(learning, "edges", "right");
         return (yield* learning.tutorOutline(threadId)).topics;
@@ -990,7 +987,7 @@ it.effect("moves the session to a later topic once work starts on its steps", ()
 
       // A plan naming a topic by title moves the session there, keeping what was checked.
       yield* learning.setPlan(threadId, {
-        nodes: [step("edges", "Edges")],
+        nodes: [step("edges", "Edges", "Plans")],
         edges: [],
         topicId: "Plans",
       });

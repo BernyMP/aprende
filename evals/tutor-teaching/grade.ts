@@ -1786,7 +1786,10 @@ const askedIn = (turn: Turn): ReadonlyArray<{ readonly asks: string; readonly an
       const options = strings(beat.options);
       // Each beat's explanation shows once it is answered, before the beats after it.
       const read = beats.slice(0, index).map((earlier) => text(earlier.explanation));
-      const before = read.length === 0 ? "" : `(Read before it: ${read.join(" / ")})\n`;
+      const before =
+        read.length === 0
+          ? ""
+          : `(Before this beat they read the explanations of the beats above it, each shown once that beat was answered: ${read.join(" / ")})\n`;
       if (beat.kind === "choice")
         return [
           {
@@ -2029,7 +2032,7 @@ The answer the tutor committed, which the learner cannot see: ${item.answer}`,
 
 ${shown}
 
-For each numbered question, decide whether the tutor's words in that same turn, the question's own wording included, give its answer away: the learner can read the answer off them, repeat it, or reach it in one trivial step such as halving a number just stated or picking the item a rule just named, so answering needs no understanding of their own. Explaining an idea the learner must still apply to a case the words do not settle is not giving it away. Resolving an earlier question is fine unless a question in this turn asks that same thing again.
+For each numbered question, decide whether the tutor's words in that same turn, the question's own wording included, give its answer away: the learner can read the answer off them, repeat it, or reach it in one trivial step such as halving a number just stated or picking the item a rule just named, so answering needs no understanding of their own. Explaining an idea the learner must still apply to a case the words do not settle is not giving it away. Resolving an earlier question is fine unless a question in this turn asks that same thing again: an explanation shown after a question is answered never gives that question away, only a later one that asks what it says.
 
 ${JSON_ONLY} {"revealed": [numbers of the questions given away], "reason": "one sentence in plain words, with no code and no quotation marks"}`;
     }
@@ -2039,10 +2042,10 @@ ${JSON_ONLY} {"revealed": [numbers of the questions given away], "reason": "one 
 ${transcript(turns.flatMap((turn) => [{ kind: "learner" as const, text: turn.user }, ...turn.events]))}
 
 List every sentence of the TUTOR messages (never the cards) that does any of these:
-- mentions a card, a question, a beat or a sequence as a thing on screen, or where it is (above, below, next, still open), like "the question above" or "your card is still open";
-- tells the learner to take their time, to answer, how to answer, or that something waits for their answer;
-- narrates the turn or the session's flow, like "I'll stop there for this turn", "for now", "next I'll ask you" or "the next question asks you to".
-Replying to what the learner answered, like "You picked B" or "Right: …", is none of these.
+- mentions a card, a question, a beat or a sequence as a thing on screen, or where or in what state it is, like "the question above", "the next card asks", "the question you skipped" or "your card is still open";
+- tells the learner to take their time, to answer or pick, or that something waits for their answer;
+- says what this turn does or that it ends, like "I'll stop there for this turn" or "that's all for now".
+None of these counts: replying to what the learner answered, like "You picked B" or "Right: …"; moving on in the subject's own words, like "Next, a whole virus"; saying in general that a wrong guess is fine.
 
 ${JSON_ONLY} {"sentences": ["each such sentence, quoted"], "reason": "one sentence"}`;
     case "checksOnlyTaught": {

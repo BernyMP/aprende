@@ -361,14 +361,13 @@ const offMap = (named: string, topics: ReadonlyArray<MapTopic>) =>
 
 /**
  * Each plan step's map topic, or why one cannot be placed: a step names its topic by id or title,
- * or is titled like one; otherwise it belongs to the plan's topic only when set_plan named one, so
- * a plan on a map always says where each step sits.
+ * or is titled like one. On a map every step must, so "you are here" can follow the work; off a
+ * map a step takes the plan's topic, if any.
  */
 export function placePlanSteps<N extends Pick<LearningPlanNode, "id" | "title" | "topicId">>(
   nodes: ReadonlyArray<N>,
   topics: ReadonlyArray<MapTopic>,
   planTopicId: string | undefined,
-  planNamed: boolean,
 ): ReadonlyArray<N> | { readonly problem: string } {
   const placed: Array<N> = [];
   const unplaced: Array<string> = [];
@@ -376,7 +375,7 @@ export function placePlanSteps<N extends Pick<LearningPlanNode, "id" | "title" |
     const named = node.topicId?.trim();
     const topic =
       named === undefined || named.length === 0
-        ? (findTopic(topics, node.title)?.id ?? (planNamed ? planTopicId : undefined))
+        ? (findTopic(topics, node.title)?.id ?? (topics.length === 0 ? planTopicId : undefined))
         : findTopic(topics, named)?.id;
     if (named !== undefined && named.length > 0 && topic === undefined)
       return { problem: offMap(named, topics) };
