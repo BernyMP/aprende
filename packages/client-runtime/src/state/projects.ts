@@ -105,8 +105,19 @@ export function findProjectByPath<T extends { workspaceRoot?: string; cwd?: stri
 /** What the learner sees for the scratch project; its stored title stays "No project". */
 export const SCRATCH_PROJECT_LABEL = "Quick questions";
 
-export function goalTitle(project: { readonly isScratch?: boolean; readonly title: string }) {
-  if (project.isScratch || project.title === "No project") return SCRATCH_PROJECT_LABEL;
+/** The scratch project, including one that an older database left without its flag. */
+export function isQuickQuestionsProject(project: {
+  readonly isScratch?: boolean | undefined;
+  readonly title: string;
+}) {
+  return project.isScratch === true || project.title === "No project";
+}
+
+export function goalTitle(project: {
+  readonly isScratch?: boolean | undefined;
+  readonly title: string;
+}) {
+  if (isQuickQuestionsProject(project)) return SCRATCH_PROJECT_LABEL;
   return project.title === NEW_NOTEBOOK_TITLE ? "Untitled goal" : project.title;
 }
 

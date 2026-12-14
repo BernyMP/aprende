@@ -1,4 +1,5 @@
 import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/models";
+import { isQuickQuestionsProject } from "@aprende/client-runtime/state/projects";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { HostedEmptyState } from "../components/HostedEmptyState";
@@ -32,11 +33,11 @@ function IndexLanding() {
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
 
   const goals = projects.filter(
-    (project) => project.archivedAt == null && project.isScratch !== true,
+    (project) => project.archivedAt == null && !isQuickQuestionsProject(project),
   );
   const questionProjects = new Set(
     projects
-      .filter((project) => project.isScratch === true)
+      .filter(isQuickQuestionsProject)
       .map((project) => `${project.environmentId}:${project.id}`),
   );
   const questions = listedQuickQuestions(visibleThreads, (thread) =>

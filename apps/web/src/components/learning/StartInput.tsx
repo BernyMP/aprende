@@ -4,7 +4,10 @@ import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
 
 import { resolveDroppedFolderPath } from "../chat/folderDrop";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { InputGroup, InputGroupAddon } from "../ui/input-group";
+import { Kbd } from "../ui/kbd";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EXAMPLE_GOALS } from "./goalStart.logic";
 import { START_SOMETHING_NEW_EVENT } from "./useNewNotebook";
@@ -49,11 +52,7 @@ export function StartInput(props: {
   return (
     <div className="flex w-full flex-col gap-3">
       <form
-        className={cn(
-          "flex w-full items-end gap-2 border bg-card text-card-foreground shadow-sheet transition-[border-color,box-shadow] duration-150 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/24 focus-within:ring-inset",
-          hero ? "rounded-3xl p-3 pl-5" : "rounded-2xl p-2 pl-4",
-          dragging && "border-info ring-2 ring-info/24 ring-inset",
-        )}
+        className={cn("w-full rounded-2xl", dragging && "ring-4 ring-accent")}
         onSubmit={(event) => {
           event.preventDefault();
           submit();
@@ -76,100 +75,102 @@ export function StartInput(props: {
           inputRef.current?.focus();
         }}
       >
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
-          <textarea
-            ref={inputRef}
-            rows={1}
-            autoFocus={props.autoFocus}
-            aria-labelledby={props.labelledBy}
-            aria-label={
-              props.labelledBy === undefined ? "What do you want to understand?" : undefined
-            }
-            aria-describedby={hintId}
-            className={cn(
-              "field-sizing-content max-h-40 w-full resize-none bg-transparent text-foreground outline-none placeholder:text-muted-foreground/70",
-              hero ? "py-2 text-xl leading-snug" : "py-1.5 text-base",
-            )}
-            placeholder={
-              hero
-                ? "How do neural networks actually learn"
-                : "Something new? Say what you want to understand"
-            }
-            value={value}
-            onChange={(event) => props.onValueChange(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter" || event.shiftKey) return;
-              // Enter that commits an IME composition is not a submit.
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-              event.preventDefault();
-              submit();
-            }}
-          />
-          {sources.length === 0 ? null : (
-            <ul aria-label="Your material" className="flex flex-wrap gap-1.5 pb-1">
-              {sources.map((source) => (
-                <li
-                  key={source}
-                  className="flex min-w-0 items-center gap-1 rounded-full border bg-background py-0.5 pr-0.5 pl-2.5 text-muted-foreground text-xs"
-                >
-                  <PaperclipIcon aria-hidden className="size-3 shrink-0" />
-                  <Tooltip>
-                    <TooltipTrigger render={<span className="truncate" />}>
-                      {fileName(source)}
-                    </TooltipTrigger>
-                    <TooltipPopup>{source}</TooltipPopup>
-                  </Tooltip>
-                  <Button
-                    type="button"
-                    size="icon-micro"
-                    variant="ghost-muted"
-                    aria-label={`Remove ${fileName(source)}`}
-                    onClick={() =>
-                      setSources((current) => current.filter((entry) => entry !== source))
-                    }
+        <InputGroup variant="ask">
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <textarea
+              ref={inputRef}
+              rows={1}
+              autoFocus={props.autoFocus}
+              aria-labelledby={props.labelledBy}
+              aria-label={
+                props.labelledBy === undefined ? "What do you want to understand?" : undefined
+              }
+              aria-describedby={hintId}
+              className="field-sizing-content max-h-40 w-full bg-transparent text-foreground outline-none placeholder:text-muted-foreground/70"
+              placeholder={
+                hero
+                  ? "How do neural networks actually learn"
+                  : "Something new? Say what you want to understand"
+              }
+              value={value}
+              onChange={(event) => props.onValueChange(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" || event.shiftKey) return;
+                // Enter that commits an IME composition is not a submit.
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                event.preventDefault();
+                submit();
+              }}
+            />
+            {sources.length === 0 ? null : (
+              <ul aria-label="Your material" className="flex flex-wrap gap-1.5 pb-1">
+                {sources.map((source) => (
+                  <li
+                    key={source}
+                    className="flex min-w-0 items-center gap-1 rounded-full border bg-background py-0.5 pr-0.5 pl-2.5 text-muted-foreground text-xs"
                   >
-                    <XIcon />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-        {hero ? (
-          <Button type="submit" size="hero" variant="press" disabled={value.trim() === ""}>
-            Start
-            <span aria-hidden>↵</span>
-          </Button>
-        ) : (
-          <Button
-            type="submit"
-            size="icon"
-            variant="press"
-            aria-label="Start"
-            disabled={value.trim() === ""}
-          >
-            <ArrowRightIcon />
-          </Button>
-        )}
+                    <PaperclipIcon aria-hidden className="size-3 shrink-0" />
+                    <Tooltip>
+                      <TooltipTrigger render={<span className="truncate" />}>
+                        {fileName(source)}
+                      </TooltipTrigger>
+                      <TooltipPopup>{source}</TooltipPopup>
+                    </Tooltip>
+                    <Button
+                      type="button"
+                      size="icon-micro"
+                      variant="ghost-muted"
+                      aria-label={`Remove ${fileName(source)}`}
+                      onClick={() =>
+                        setSources((current) => current.filter((entry) => entry !== source))
+                      }
+                    >
+                      <XIcon />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <InputGroupAddon align="inline-end">
+            {hero ? (
+              <Button type="submit" size="hero" disabled={value.trim() === ""}>
+                Start
+                <Kbd aria-hidden>↵</Kbd>
+              </Button>
+            ) : (
+              // On Today the marigold step is Continue, so starting something new stays neutral.
+              <Button
+                type="submit"
+                size="icon-lg"
+                variant="press-outline"
+                aria-label="Start"
+                disabled={value.trim() === ""}
+              >
+                <ArrowRightIcon />
+              </Button>
+            )}
+          </InputGroupAddon>
+        </InputGroup>
       </form>
       {hero ? (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-muted-foreground text-sm">Or try</span>
+            <span className="me-1 font-semibold text-muted-foreground text-sm">Or try</span>
             <ul aria-label="Examples" className="contents">
               {EXAMPLE_GOALS.map((example) => (
                 <li key={example}>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
+                  <Badge
+                    variant="chip"
+                    size="chip"
+                    render={<button type="button" />}
                     onClick={() => {
                       props.onValueChange(example);
                       inputRef.current?.focus();
                     }}
                   >
                     {example}
-                  </Button>
+                  </Badge>
                 </li>
               ))}
             </ul>

@@ -98,13 +98,16 @@ const TUTOR_STATE: Record<TutorState, { readonly label: string; readonly dotClas
 };
 
 /**
- * What the tutor is doing in these lessons, for a learner who is not looking at them: the most
+ * What the tutor is doing in these sessions, for a learner who is not looking at them: the most
  * urgent state among them, or nothing when none needs a look.
  */
 export function TutorStateLabel(props: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly className?: string;
+  /** On the añil card, where muted ink and an añil dot would both disappear. */
+  readonly tone?: "inverse";
 }) {
+  const inverse = props.tone === "inverse";
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const state = resolveSidebarFolderDot(
     props.threads.map((thread) => ({
@@ -119,11 +122,18 @@ export function TutorStateLabel(props: {
   return (
     <span
       className={cn(
-        "flex shrink-0 items-center gap-1.5 text-muted-foreground text-xs",
+        "flex shrink-0 items-center gap-1.5 text-xs",
+        inverse ? "text-white/80" : "text-muted-foreground",
         props.className,
       )}
     >
-      <span aria-hidden className={cn("size-1.5 rounded-full", TUTOR_STATE[state].dotClassName)} />
+      <span
+        aria-hidden
+        className={cn(
+          "size-1.5 rounded-full",
+          inverse ? "bg-white" : TUTOR_STATE[state].dotClassName,
+        )}
+      />
       {TUTOR_STATE[state].label}
     </span>
   );
