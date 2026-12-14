@@ -31,6 +31,7 @@ import {
   writeSketch,
 } from "./practiceCanvasSketch";
 import { answerKeyIndex, OPTION_MARKDOWN_PLUGINS } from "./QuestionCard.logic";
+import { SendFailure, useSendFailure } from "./SendFailure";
 import { checkSketchDrawn, handInSketch } from "./sketchHandIn";
 import { TaskPrompt, SubmitKeys } from "./TaskPrompt";
 import { exerciseTakesPickKey, waitingCardProps } from "./waitingCardFocus";
@@ -150,6 +151,7 @@ function OpenQuestion(props: {
   const answer = useAtomCommand(serverEnvironment.answerLearningQuestion, {
     label: "answer question",
   });
+  const send = useSendFailure<{ readonly dontKnow: boolean }>();
   const answerWithSketch = useAtomCommand(serverEnvironment.answerLearningQuestion, {
     label: "answer with your sketch",
     reportFailure: false,
@@ -234,16 +236,18 @@ function OpenQuestion(props: {
       if (drawnNow === true || (drawnNow === null && sketchCanvasOpen(question.id)))
         return submitSketch(sketch);
     }
-    const result = await answer({
-      environmentId: props.threadRef.environmentId,
-      input: {
-        threadId: props.threadRef.threadId,
-        questionId: question.id,
-        selectedOptions: dontKnow ? [] : selected,
-        dontKnow,
-        ...(question.format === "recall" && !dontKnow ? { text } : {}),
-      },
-    });
+    const result = await send.attempt({ dontKnow }, () =>
+      answer({
+        environmentId: props.threadRef.environmentId,
+        input: {
+          threadId: props.threadRef.threadId,
+          questionId: question.id,
+          selectedOptions: dontKnow ? [] : selected,
+          dontKnow,
+          ...(question.format === "recall" && !dontKnow ? { text } : {}),
+        },
+      }),
+    );
     if (result._tag === "Failure") setPending(false);
     else setDraft(emptyAnswer);
     return result._tag !== "Failure";
@@ -392,6 +396,10 @@ function OpenQuestion(props: {
           <span className="text-muted-foreground text-xs">Your sketch goes with your answer.</span>
         ) : null}
       </div>
+      <SendFailure
+        failed={pending ? null : send.failed}
+        onRetry={(sent) => void submit(sent.dontKnow)}
+      />
       {sketchError !== null ? (
         <p role="alert" className="text-destructive text-sm">
           {sketchError}
