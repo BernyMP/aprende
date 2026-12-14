@@ -6,8 +6,9 @@ import type {
 } from "@aprende/contracts";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { PencilLineIcon } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { projectEnvironment } from "~/state/projects";
@@ -31,7 +32,7 @@ import {
 import { answerKeyIndex, OPTION_MARKDOWN_PLUGINS } from "./QuestionCard.logic";
 import { checkSketchDrawn, handInSketch } from "./sketchHandIn";
 import { TaskPrompt, SubmitKeys } from "./TaskPrompt";
-import { waitingCardProps } from "./waitingCardFocus";
+import { exerciseTakesPickKey, waitingCardProps } from "./waitingCardFocus";
 
 const PURPOSE_LABEL: Record<LearningQuestionView["purpose"], string> = {
   goal: "About your goal",
@@ -250,6 +251,29 @@ function OpenQuestion(props: {
   const ready =
     question.format === "choice" ? selected.length > 0 : text.trim().length > 0 || drawn === true;
 
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const cardProps = waitingCardProps(props.threadRef.threadId);
+  const optionCount = question.format === "choice" ? question.options.length : 0;
+  const pickOption = useStableCallback((index: number) => {
+    toggle(index);
+    formRef.current?.querySelectorAll<HTMLElement>("[data-option]")[index]?.focus();
+  });
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- subscribes to window keydown so a pick key pressed outside the options, such as from the empty composer, still picks
+  useEffect(() => {
+    if (optionCount === 0 || pending) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      const form = formRef.current;
+      if (event.target instanceof Node && form?.contains(event.target)) return;
+      if (!exerciseTakesPickKey(event, form)) return;
+      const index = answerKeyIndex(event.key, optionCount);
+      if (index === null) return;
+      event.preventDefault();
+      pickOption(index);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [optionCount, pending, pickOption]);
+
   // A–D or 1–4 picks an option and Enter answers, while focus is on the options.
   const onOptionKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || pending) return;
@@ -276,7 +300,11 @@ function OpenQuestion(props: {
   return (
     <form
       className="mt-4 flex flex-col gap-3"
-      {...waitingCardProps(props.threadRef.threadId)}
+      {...cardProps}
+      ref={(form: HTMLFormElement | null) => {
+        formRef.current = form;
+        return cardProps.ref(form);
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         void submit(false);

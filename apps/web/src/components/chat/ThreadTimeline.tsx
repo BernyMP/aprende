@@ -105,6 +105,7 @@ export function ThreadTimeline({
         <LessonStudioStage
           threadRef={lessonThreadRef}
           attachPageScroll={attachPageScroll}
+          inset={timelineProps.contentInsetEndAdjustment}
           entries={orderedEntries}
           busy={unsettledRunId !== null || timelineProps.isWorking || detailLoading}
           footer={timelineProps.footer}

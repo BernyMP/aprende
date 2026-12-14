@@ -434,6 +434,21 @@ it("picks a choice with its letter or number and answers with Enter", async () =
   };
   await using screen = await render(card(choice));
   const options = screen.getByRole("radio");
+  // From the empty composer a digit picks; a letter starts a side question.
+  const composer = document.createElement("div");
+  composer.dataset.testid = "composer-editor";
+  composer.contentEditable = "true";
+  document.body.append(composer);
+  using _composer = { [Symbol.dispose]: () => composer.remove() };
+  composer.focus();
+  await userEvent.keyboard("a");
+  expect(composer.textContent).toBe("a");
+  await expect.element(options.nth(0)).toHaveAttribute("aria-checked", "false");
+  composer.textContent = "";
+  await userEvent.keyboard("3");
+  await expect.element(options.nth(2)).toHaveAttribute("aria-checked", "true");
+  await expect.element(options.nth(2)).toHaveFocus();
+  expect(composer.textContent).toBe("");
   await userEvent.click(options.nth(0));
   await userEvent.keyboard("c");
   await expect.element(options.nth(2)).toHaveAttribute("aria-checked", "true");

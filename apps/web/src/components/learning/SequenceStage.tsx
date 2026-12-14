@@ -18,7 +18,7 @@ import { Textarea } from "../ui/textarea";
 import { Kicker, MissMark, SHEET_CLASS, Tick } from "./Folio";
 import { lessonDrafts } from "./lessonDraft";
 import { LabelMarkdown } from "./QuestionCard";
-import { claimFirstFocusOnLayout, exerciseOwnsKey } from "./waitingCardFocus";
+import { claimFirstFocusOnLayout, exerciseTakesPickKey } from "./waitingCardFocus";
 
 const emptySequence = {
   currentIndex: 0,
@@ -42,12 +42,6 @@ const initialOrderFor = (beat: LearningSequenceBeatView | undefined): ReadonlyAr
   beat?.kind === "order" ? beat.items.map((_, index) => index) : [];
 
 const OPTION_ROW = "flex w-full items-start gap-3 rounded-2xl border px-3.5 py-3 text-left text-sm";
-
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  return target.closest("textarea, input, select, [contenteditable]") !== null;
-}
 
 type SegmentStatus = "passed" | "missed" | "current" | "ahead";
 
@@ -294,9 +288,7 @@ function OpenSequence(props: {
   useEffect(() => {
     if (!keyboardActive) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
-      if (!exerciseOwnsKey(event, rootRef.current)) return;
-      if (isEditableElement(event.target) || isEditableElement(document.activeElement)) return;
+      if (!exerciseTakesPickKey(event, rootRef.current)) return;
       if (currentResult !== null) {
         if (event.key === "Enter" && !twoMissBreak) {
           event.preventDefault();

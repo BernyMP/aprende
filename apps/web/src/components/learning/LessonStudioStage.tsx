@@ -31,6 +31,8 @@ interface StageProps extends StepContentProps {
   readonly citationKey: string | null;
   readonly children: ReactNode;
   readonly attachPageScroll: ((node: HTMLElement) => () => void) | undefined;
+  /** Height of the composer that overlays the bottom of the stage. */
+  readonly inset: number;
 }
 
 interface Selection {
@@ -50,6 +52,7 @@ export function LessonStudioStage({
   findOpen,
   awaitingUser,
   citationKey,
+  inset,
   ...content
 }: StageProps) {
   const { threadRef, markdownCwd, onImageExpand } = content;
@@ -161,11 +164,11 @@ export function LessonStudioStage({
       data-workspace-focus-default
       aria-label="Current step"
       className="messages-timeline-scroll scrollbar-gutter-both min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      style={{ scrollPaddingBottom: "1rem" }}
+      style={{ scrollPaddingBottom: `calc(${inset}px + 1rem)` }}
     >
       <div
         className="chat-content-lane flex flex-col gap-6 px-1 pt-5 sm:pt-9"
-        style={{ paddingBottom: "1.5rem" }}
+        style={{ paddingBottom: `calc(${inset}px + 1.5rem)` }}
       >
         {contents}
       </div>

@@ -120,7 +120,7 @@ const FOREIGN_CONTROL =
  * Whether a window-level shortcut belongs to the exercise rendered at `root`: the exercise is on
  * screen, no dialog outside it holds the key, and the key does not activate a control elsewhere.
  */
-export function exerciseOwnsKey(event: globalThis.KeyboardEvent, root: HTMLElement | null) {
+function exerciseOwnsKey(event: globalThis.KeyboardEvent, root: HTMLElement | null) {
   if (event.defaultPrevented || root === null || !root.isConnected) return false;
   if (!root.checkVisibility()) return false;
   const target = event.target instanceof Element ? event.target : null;
@@ -131,4 +131,22 @@ export function exerciseOwnsKey(event: globalThis.KeyboardEvent, root: HTMLEleme
   if (target !== null && !root.contains(target) && target.closest(FOREIGN_CONTROL) !== null)
     return false;
   return true;
+}
+
+const isEditable = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable ||
+    target.closest("textarea, input, select, [contenteditable]") !== null);
+
+/**
+ * Whether a pick key belongs to the exercise at `root`. Focus on an empty composer gives up
+ * digits only, so a side question can still start with a letter; other text fields keep every key.
+ */
+export function exerciseTakesPickKey(event: globalThis.KeyboardEvent, root: HTMLElement | null) {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || event.isComposing)
+    return false;
+  if (!exerciseOwnsKey(event, root)) return false;
+  const active = document.activeElement;
+  if (isEmptyComposerFocused(active)) return /^[1-9]$/.test(event.key);
+  return !isEditable(event.target) && !isEditable(active);
 }
