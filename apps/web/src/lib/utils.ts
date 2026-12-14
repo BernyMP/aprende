@@ -17,6 +17,7 @@ const twMerge = extendTailwindMerge({
         "5xs",
         "kicker",
         "reading",
+        "prompt",
         "display-sm",
         "display-md",
         "display-lg",

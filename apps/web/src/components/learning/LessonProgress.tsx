@@ -1,8 +1,8 @@
 import { planNodeMastery, type ScopedThreadRef } from "@aprende/contracts";
 
 import { Button } from "../ui/button";
+import { MasteryTile } from "../ui/mastery-tile";
 import { mapSteps } from "./lessonMap.logic";
-import { StepTile } from "./StepTile";
 import { useLearningThread } from "./useLearningThread";
 
 /** The lesson's place on its path, one tile per step, and the honest way out of it. */
@@ -28,11 +28,7 @@ export function LessonProgress(props: {
         <>
           <span aria-hidden className="hidden items-center gap-1 md:flex">
             {steps.map((step) => (
-              <StepTile
-                key={step.id}
-                level={step.current ? "now" : step.state}
-                className="size-3.5"
-              />
+              <MasteryTile key={step.id} level={step.current ? "now" : step.state} />
             ))}
           </span>
           <span className="font-medium tabular-nums whitespace-nowrap">

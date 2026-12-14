@@ -80,7 +80,7 @@ function StepMessage({
       {text ? (
         <ChatMarkdown
           text={text}
-          className="text-base leading-relaxed"
+          className="text-reading"
           cwd={markdownCwd}
           threadRef={threadRef}
           isStreaming={message.streaming}

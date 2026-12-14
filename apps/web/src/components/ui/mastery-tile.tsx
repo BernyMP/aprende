@@ -40,7 +40,14 @@ export function masteryLevelForPlanNode(
 const masteryTileVariants = cva(
   "inline-block shrink-0 bg-mastery-0 transition-[background-color] duration-200 motion-reduce:transition-none",
   {
-    defaultVariants: { size: "sm", ring: false },
+    defaultVariants: { size: "sm", ring: false, tone: "default" },
+    compoundVariants: [
+      { tone: "inverse", level: "new", className: "bg-white/16" },
+      { tone: "inverse", level: "met", className: "bg-white/40 bg-none" },
+      { tone: "inverse", level: "growing", className: "bg-white/60 bg-none" },
+      { tone: "inverse", level: ["solid", "mastered"], className: "bg-white bg-none" },
+      { tone: "inverse", ring: true, className: "ring-offset-logo" },
+    ],
     variants: {
       level: {
         new: null,
@@ -60,6 +67,8 @@ const masteryTileVariants = cva(
         // Fills its column, for a legend or a single idea shown large.
         fill: "aspect-square w-full rounded-[22.5%]",
       },
+      // inverse: on the añil card the scale is white on indigo, and only Now keeps its colour.
+      tone: { default: null, inverse: null },
       // Marks the learner's place in a strip of tiles.
       ring: {
         true: "ring-[1.5px] ring-mastery-now ring-offset-2 ring-offset-card",
@@ -77,7 +86,7 @@ interface MasteryTileProps extends Omit<VariantProps<typeof masteryTileVariants>
 }
 
 /** One idea's mastery as a tile: New, Met, Growing, Solid, Mastered, Now or Needs repair. */
-export function MasteryTile({ level, size, ring, idea, className }: MasteryTileProps) {
+export function MasteryTile({ level, size, ring, tone, idea, className }: MasteryTileProps) {
   const label = MASTERY_LABELS[level];
   return (
     <span
@@ -85,7 +94,7 @@ export function MasteryTile({ level, size, ring, idea, className }: MasteryTileP
       aria-label={idea === undefined ? label : `${idea}: ${label}`}
       data-level={level}
       data-slot="mastery-tile"
-      className={cn(masteryTileVariants({ level, size, ring }), className)}
+      className={cn(masteryTileVariants({ level, size, ring, tone }), className)}
     />
   );
 }

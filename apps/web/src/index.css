@@ -275,7 +275,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-mastery-repair: var(--mastery-repair);
   /* Type scale: a tracked kicker over Gabarito display steps. */
   --text-reading: 1.0625rem;
-  --text-reading--line-height: 1.6;
+  --text-reading--line-height: 1.65;
+  --text-prompt: 1.3125rem;
+  --text-prompt--line-height: 1.35;
+  --text-prompt--font-weight: 550;
   --text-kicker: 0.71875rem;
   --text-kicker--line-height: 1.3;
   --text-kicker--letter-spacing: 0.09em;
@@ -447,6 +450,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 /* Display headings: Gabarito at 700. An <em> inside one is the single word that
    matters, set upright in the emphasis colour (Gabarito has no italic). */
+/* The app icon's own añil, for the one card that carries the next step. It keeps its
+   colour in both themes, as the icon does. */
+@utility surface-anil {
+  background: linear-gradient(180deg, var(--logo-top), var(--logo-deep));
+  color: #fff;
+  box-shadow: 0 18px 36px -20px rgb(35 37 148 / 0.7);
+}
+
 @utility type-display {
   font-family: var(--font-display);
   font-weight: 700;
@@ -1138,6 +1149,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --primary-foreground: var(--color-white);
   /* The app icon's colours, the same in light and dark like the icon itself. */
   --logo: #2a2ca8;
+  --logo-top: #3336be;
+  --logo-deep: #232594;
   --logo-foreground: #ffffff;
   --logo-spark: #ffb01f;
   --secondary: var(--color-zinc-50);
@@ -2663,6 +2676,14 @@ kbd {
 
 .composer-tiptap li[data-checked] > div > p {
   margin: 0;
+}
+
+/* One marigold step per screen. While a card waits for an answer its button is that step,
+   so the composer's send control becomes a neutral key. */
+[data-chat-composer-surface][data-card-waits] {
+  --message-action: var(--secondary);
+  --message-action-foreground: var(--foreground);
+  --message-action-hover: var(--accent);
 }
 
 @layer utilities {

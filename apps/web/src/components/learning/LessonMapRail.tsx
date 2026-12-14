@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
+import { MasteryTile, type MasteryLevel } from "../ui/mastery-tile";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Kicker } from "./Folio";
 import {
@@ -17,11 +18,10 @@ import {
 } from "./lessonMap.logic";
 import { MapNotice, useMapNotice } from "./MapNotice";
 import { READING_TYPE } from "./readingType";
-import { StepTile, type StepTileLevel } from "./StepTile";
 import { useLearningThread } from "./useLearningThread";
 import { useNotebook } from "./useNotebook";
 
-const TOPIC_TILE: Record<MapTopicState, StepTileLevel> = {
+const TOPIC_TILE: Record<MapTopicState, MasteryLevel> = {
   solid: "solid",
   fading: "growing",
   learning: "met",
@@ -30,8 +30,8 @@ const TOPIC_TILE: Record<MapTopicState, StepTileLevel> = {
 };
 
 /**
- * The learner's path beside the lesson: the goal, this lesson's steps on the mastery scale, then
- * the notebook's topics. A narrow window folds it into a button so it never covers the step.
+ * The learner's path beside the session: the goal, this session's steps on the mastery scale, then
+ * the goal's topics. A narrow window folds it into a button so it never covers the step.
  */
 export function LessonMapRail(props: {
   readonly threadRef: ScopedThreadRef;
@@ -72,19 +72,19 @@ export function LessonMapRail(props: {
       {notice === null ? null : <MapNotice key={notice.key} notice={notice} />}
       {steps.length > 0 ? <StepList steps={steps} /> : null}
       {topics.length > 0 ? (
-        <section aria-label="Notebook" className="flex flex-col gap-2">
+        <section aria-label="Topics" className="flex flex-col gap-2">
           <Kicker as="h2">
-            Notebook · {solid} of {topics.length} solid
+            Topics · {solid} of {topics.length} solid
           </Kicker>
           <TopicList topics={topics} />
         </section>
       ) : null}
       {notes.length > 0 ? (
         <section
-          aria-label="Field notes"
+          aria-label="Takeaways"
           className="mt-auto flex flex-col gap-1.5 rounded-2xl border border-border/70 bg-background px-4 py-3"
         >
-          <Kicker as="h2">Field notes</Kicker>
+          <Kicker as="h2">Takeaways</Kicker>
           <ul className={cn("flex flex-col gap-1.5 text-muted-foreground text-xs", READING_TYPE)}>
             {notes.map((note) => (
               <li key={note} className="leading-relaxed">
@@ -139,7 +139,7 @@ export function LessonMapRail(props: {
 }
 
 function PathRow(props: {
-  readonly tile: StepTileLevel;
+  readonly tile: MasteryLevel;
   readonly title: string;
   readonly note: string | null;
   readonly here: boolean;
@@ -158,14 +158,20 @@ function PathRow(props: {
             : "text-foreground",
       )}
     >
-      <StepTile level={props.tile} className="mt-0.5" />
+      <span className="mt-0.5 flex">
+        <MasteryTile level={props.tile} size="md" />
+      </span>
       <span className="flex min-w-0 flex-col leading-snug wrap-anywhere">
         {props.title}
         {props.note ? (
           <small
             className={cn(
               "text-xs",
-              props.repair ? "font-medium text-wrong-pick" : "font-normal text-muted-foreground",
+              props.repair
+                ? "font-medium text-wrong-pick"
+                : props.here
+                  ? "font-semibold text-spark-ink"
+                  : "font-normal text-muted-foreground",
             )}
           >
             {props.note}
@@ -208,7 +214,7 @@ function TopicList(props: { readonly topics: ReadonlyArray<MapTopic> }) {
           key={topic.id}
           tile={TOPIC_TILE[topic.state]}
           title={topic.title}
-          note={topic.current ? "This lesson" : MAP_TOPIC_STATE_LABEL[topic.state]}
+          note={topic.current ? "In this session" : MAP_TOPIC_STATE_LABEL[topic.state]}
           here={false}
           muted={topic.state === "ahead"}
           repair={false}

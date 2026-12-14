@@ -12,6 +12,7 @@ import { cn } from "~/lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
+import { AnswerOption } from "../ui/answer-option";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Textarea } from "../ui/textarea";
@@ -86,9 +87,9 @@ function BeatVerdict(props: { readonly passed: boolean }) {
       )}
       <p className="type-display text-display-sm text-foreground">
         {props.passed ? (
-          <span className="text-correct italic">Right.</span>
+          <span className="text-correct">Right.</span>
         ) : (
-          <span className="text-wrong-pick italic">Not quite.</span>
+          <span className="text-wrong-pick">Not quite.</span>
         )}
       </p>
     </div>
@@ -363,7 +364,11 @@ function OpenSequence(props: {
       </header>
 
       <div className="flex flex-col gap-3">
-        <ChatMarkdown text={beat.prompt} cwd={props.markdownCwd} />
+        <ChatMarkdown
+          text={beat.prompt}
+          cwd={props.markdownCwd}
+          className="text-foreground text-pretty text-prompt"
+        />
 
         {beat.kind === "choice" ? (
           <div className="flex flex-col gap-2">
@@ -374,62 +379,18 @@ function OpenSequence(props: {
                 const isCorrect = index === beat.correct;
                 const missed = graded && picked && !isCorrect;
                 return (
-                  <button
+                  <AnswerOption
                     // oxlint-disable-next-line react/no-array-index-key -- choice options never reorder during a beat
                     key={index}
-                    type="button"
                     role="radio"
                     aria-checked={picked}
                     disabled={graded || submitting}
                     onClick={() => handleChoicePick(index)}
-                    className={cn(
-                      OPTION_ROW,
-                      "outline-none transition-[translate,box-shadow,background-color,border-color] duration-100 ease-folio focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                      !graded &&
-                        "cursor-pointer bg-card shadow-lip hover:bg-accent active:translate-y-0.5 active:shadow-lip-pressed motion-reduce:active:translate-y-0",
-                      graded && isCorrect && "border-correct/45 bg-correct-surface",
-                      missed && "border-wrong-pick/45 bg-wrong-pick-surface",
-                      graded && !isCorrect && !missed && "border-transparent text-muted-foreground",
-                    )}
+                    state={!graded ? "neutral" : isCorrect ? "right" : missed ? "miss" : "neutral"}
+                    keycap={optionLabel(index)}
                   >
-                    <span
-                      aria-hidden
-                      className={cn(
-                        "flex size-6 shrink-0 items-center justify-center rounded-lg border font-semibold font-ui text-xs tabular-nums",
-                        graded && isCorrect
-                          ? "border-correct/45 bg-card text-correct"
-                          : missed
-                            ? "border-wrong-pick/45 bg-card text-wrong-pick"
-                            : "bg-background text-muted-foreground",
-                      )}
-                    >
-                      {graded && isCorrect ? (
-                        <Tick className="size-3.5" draw />
-                      ) : missed ? (
-                        <MissMark className="size-3.5" />
-                      ) : (
-                        optionLabel(index)
-                      )}
-                    </span>
-                    <span className="min-w-0 flex-1 pt-0.5">
-                      <LabelMarkdown text={option} />
-                    </span>
-                    {graded && picked ? (
-                      <span
-                        className={cn(
-                          "mt-0.5 shrink-0 font-semibold font-ui text-xs",
-                          missed ? "text-wrong-pick" : "text-correct",
-                        )}
-                      >
-                        Your pick
-                      </span>
-                    ) : null}
-                    {graded && isCorrect && !picked ? (
-                      <span className="mt-0.5 shrink-0 font-semibold font-ui text-correct text-xs">
-                        Correct
-                      </span>
-                    ) : null}
-                  </button>
+                    <LabelMarkdown text={option} />
+                  </AnswerOption>
                 );
               })}
             </div>
@@ -597,7 +558,7 @@ function OpenSequence(props: {
                     </span>
                   ) : wrongPick ? (
                     <span className="mt-0.5 shrink-0 font-semibold font-ui text-wrong-pick text-xs">
-                      Your pick
+                      Your guess
                     </span>
                   ) : null}
                 </button>

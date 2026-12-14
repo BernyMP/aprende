@@ -14,8 +14,9 @@ const answerOptionVariants = cva(
   {
     variants: {
       state: {
-        neutral: "cursor-pointer border-border-strong bg-card hover:border-border-control",
-        picked: "cursor-pointer border-primary bg-accent",
+        neutral:
+          "border-border-strong bg-card enabled:cursor-pointer enabled:hover:border-border-control disabled:text-muted-foreground",
+        picked: "border-primary bg-accent enabled:cursor-pointer",
         right: "border-correct-solid bg-correct-surface",
         miss: "border-wrong-pick-solid bg-wrong-pick-surface",
       },

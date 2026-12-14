@@ -3037,6 +3037,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             data-lesson-help={
               cardWaits && !isComposerCollapsedMobile && !showComposerTopDrawer ? "" : undefined
             }
+            data-card-waits={cardWaits ? "" : undefined}
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
             className={cn(
               "rounded-2xl transition-[background-color,opacity] duration-200",

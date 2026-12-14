@@ -18,6 +18,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { Button } from "../ui/button";
+import { AnswerOption } from "../ui/answer-option";
 import { Textarea } from "../ui/textarea";
 import { enterDelay, Kicker, MissMark, SHEET_CLASS, Tick } from "./Folio";
 import { lessonDrafts } from "./lessonDraft";
@@ -48,7 +49,7 @@ const optionLabel = (index: number) => String.fromCharCode(65 + index);
 const revealPending = new Set<string>();
 
 const OPTION_ROW =
-  "flex w-full items-start gap-3 rounded-xl border px-3.5 py-3 text-left text-base leading-relaxed";
+  "flex w-full items-start gap-3 rounded-lg border px-3.5 py-3 text-left text-base leading-relaxed";
 
 /** The letter on an option, as a keycap. */
 function Keycap(props: { readonly children: ReactNode; readonly className?: string }) {
@@ -320,35 +321,18 @@ function OpenQuestion(props: {
           {question.options.map((option, index) => {
             const checked = selected.includes(index);
             return (
-              <button
+              <AnswerOption
                 key={option}
-                type="button"
                 data-option
                 role={question.allowMultiple ? "checkbox" : "radio"}
                 aria-checked={checked}
                 aria-keyshortcuts={`${optionLabel(index)} ${index + 1}`}
                 onClick={() => toggle(index)}
-                className={cn(
-                  OPTION_ROW,
-                  "outline-none transition-[translate,background-color,border-color] duration-100 ease-folio focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:translate-y-px motion-reduce:active:translate-y-0",
-                  checked
-                    ? "border-info/65 bg-info/10"
-                    : "border-border/85 bg-background/50 hover:border-foreground/25 hover:bg-accent/55",
-                )}
+                state={checked ? "picked" : "neutral"}
+                keycap={optionLabel(index)}
               >
-                <Keycap
-                  className={
-                    checked
-                      ? "border-logo bg-logo text-logo-foreground"
-                      : "bg-background text-muted-foreground"
-                  }
-                >
-                  {optionLabel(index)}
-                </Keycap>
-                <span className="min-w-0 pt-0.5">
-                  <LabelMarkdown text={option} />
-                </span>
-              </button>
+                <LabelMarkdown text={option} />
+              </AnswerOption>
             );
           })}
           <p className="text-muted-foreground text-xs">
@@ -448,10 +432,10 @@ function AnsweredQuestion(props: {
             {answer.dontKnow ? (
               "You said you don't know yet."
             ) : answer.correct ? (
-              <span className="text-correct italic">Exactly right.</span>
+              <span className="text-correct">Exactly right.</span>
             ) : (
               <>
-                <span className="text-wrong-pick italic">Not quite,</span> and that’s useful.
+                <span className="text-wrong-pick">Not quite,</span> and that’s useful.
               </>
             )}
           </p>
@@ -469,9 +453,9 @@ function AnsweredQuestion(props: {
                 className={cn(
                   OPTION_ROW,
                   correct
-                    ? "border-correct/45 bg-correct-surface"
+                    ? "border-correct-solid bg-correct-surface"
                     : missed
-                      ? "border-wrong-pick/45 bg-wrong-pick-surface"
+                      ? "border-wrong-pick-solid bg-wrong-pick-surface"
                       : chosen
                         ? "bg-card"
                         : "border-transparent text-muted-foreground",
@@ -506,12 +490,12 @@ function AnsweredQuestion(props: {
                       missed ? "text-wrong-pick" : "text-muted-foreground",
                     )}
                   >
-                    Your answer
+                    {missed ? "Your guess" : "Your pick"}
                   </span>
                 ) : null}
                 {correct ? (
                   <span className="mt-0.5 shrink-0 font-semibold font-ui text-correct text-xs">
-                    Correct
+                    Right
                   </span>
                 ) : null}
               </li>

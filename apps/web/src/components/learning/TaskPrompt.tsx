@@ -28,7 +28,7 @@ export function TaskPrompt(props: {
       <ChatMarkdown
         text={props.prompt}
         cwd={props.cwd}
-        className={cn(props.active && "text-reading text-foreground text-pretty")}
+        className={cn(props.active && "text-foreground text-pretty text-prompt")}
       />
     </header>
   );
