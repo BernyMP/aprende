@@ -25,8 +25,8 @@ export const LEARN_TOOL_MESSAGES = {
     "The learner sees this plan now. A worked node's check or problem waits until the learner answers its predict.",
   set_map:
     "The learner sees the change now, with an Undo. Do not describe the map; go on teaching.",
-  set_map_done:
-    "The learner sees the map now. Every topic on it is learned: check the goal itself with a new case.",
+  set_map_shown: "The learner sees the map now, with an Undo.",
+  set_map_done: "Every topic on it is learned: check the goal itself with a new case.",
   set_map_kept: "Saved. The map is unchanged.",
   set_map_same: "That is the map already there, so nothing changed.",
   set_map_ids: "To revise the map, send it whole and give each topic you keep its id.",
@@ -49,18 +49,18 @@ export const setMapMessage = (result: {
 }) => {
   const date = result.dateNote === undefined ? "" : ` ${result.dateNote}`;
   if (result.lessonTopic === undefined) return `${LEARN_TOOL_MESSAGES.set_map_kept}${date}`;
+  // The map goes before what to do next, so the instruction is the last thing the tutor reads.
   const map =
     result.topics === undefined
       ? ""
-      : `\n\n${mapLines(result.topics, result.lessonTopic?.id ?? null).join("\n")}\n${LEARN_TOOL_MESSAGES.set_map_ids}`;
-  if (result.lessonTopic === null) return `${LEARN_TOOL_MESSAGES.set_map_done}${date}${map}`;
+      : `\n\n${mapLines(result.topics, result.lessonTopic?.id ?? null).join("\n")}\n${LEARN_TOOL_MESSAGES.set_map_ids}\n\n`;
+  if (result.lessonTopic === null)
+    return `${LEARN_TOOL_MESSAGES.set_map_shown}${date}${map || " "}${LEARN_TOOL_MESSAGES.set_map_done}`;
   const topic = `This session teaches “${result.lessonTopic.title}” [${result.lessonTopic.id}].`;
-  const lead = result.unchanged
-    ? `${LEARN_TOOL_MESSAGES.set_map_same}${date} ${topic}`
-    : result.first
-      ? `The learner sees the map now, with an Undo.${date} ${topic} In this same turn, without describing the map: set_plan for this topic, resolve your opening prediction, and start its first step with a card.`
-      : `${LEARN_TOOL_MESSAGES.set_map}${date} ${topic}`;
-  return `${lead}${map}`;
+  if (result.unchanged) return `${LEARN_TOOL_MESSAGES.set_map_same}${date}${map || " "}${topic}`;
+  return result.first
+    ? `${LEARN_TOOL_MESSAGES.set_map_shown}${date}${map || " "}${topic} In this same turn, without describing the map: set_plan for this topic, resolve your opening prediction, and start its first step with a card.`
+    : `${LEARN_TOOL_MESSAGES.set_map}${date}${map || " "}${topic}`;
 };
 
 /** What set_profile answers: where each part went, and what stayed as the learner set it. */
