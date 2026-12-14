@@ -190,6 +190,7 @@ import {
   LearningNotebook,
   LearningOutline,
   LearningResolveProposalInput,
+  LearningUndoMapChangeInput,
   LearningSetLessonTopicInput,
   LearningSetSessionModeInput,
   LearningSubscribeNotebookInput,
@@ -281,6 +282,7 @@ export const WS_METHODS = {
   learningSubscribeNotebook: "learning.subscribeNotebook",
   learningEditOutline: "learning.editOutline",
   learningResolveProposal: "learning.resolveProposal",
+  learningUndoMapChange: "learning.undoMapChange",
   learningSetLessonTopic: "learning.setLessonTopic",
   learningSetSessionMode: "learning.setSessionMode",
   learningSetNotebookGoal: "learning.setNotebookGoal",
@@ -919,6 +921,12 @@ const WsLearningResolveProposalRpc = Rpc.make(WS_METHODS.learningResolveProposal
   error: LearningRpcError,
 });
 
+const WsLearningUndoMapChangeRpc = Rpc.make(WS_METHODS.learningUndoMapChange, {
+  payload: LearningUndoMapChangeInput,
+  success: LearningOutline,
+  error: LearningRpcError,
+});
+
 const WsLearningSetLessonTopicRpc = Rpc.make(WS_METHODS.learningSetLessonTopic, {
   payload: LearningSetLessonTopicInput,
   error: LearningRpcError,
@@ -1009,6 +1017,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsLearningEditOutlineRpc,
   WsLearningSetNotebookGoalRpc,
   WsLearningResolveProposalRpc,
+  WsLearningUndoMapChangeRpc,
   WsLearningSetLessonTopicRpc,
   WsLearningSetSessionModeRpc,
   WsServerReportClientActivityRpc,

@@ -4,12 +4,16 @@ import {
   type LearningProblemCanvas,
   type LearningProblemMode,
   type LearningQuestionPurpose,
+  type LearningSequenceBeat,
+  type LearningSequenceBeatResult,
+  type LearningSequenceBeatView,
   learningSolutionMessageHeader,
 } from "@aprende/contracts";
 
 import {
   assessedStrand,
   formatAnswerMessage,
+  formatSequenceMessage,
   formatSolutionMessage,
   gradeAnswer,
   shuffleMatch,
@@ -336,12 +340,64 @@ function answerProblem(persona: Persona, call: Call, mocks: Mocks): string {
 }
 
 /** The learner's next message after the turns so far, as aprende would send it. */
+const isSequence = (call: Call) => call.name === "run_sequence";
+
+const beatView = (beat: LearningSequenceBeat): LearningSequenceBeatView => {
+  switch (beat.kind) {
+    case "order":
+      return { ...beat, correctOrder: beat.items.map((_, index) => index) };
+    case "faded_blank":
+    case "predict":
+      return { ...beat, accepted: beat.accepted ?? [] };
+    default:
+      return beat;
+  }
+};
+
+/**
+ * The persona's run through a sequence, as the server reports it. On the session's first one it
+ * holds the first `knowsFirst` beats and skips the rest as not known yet; later, it misses only a
+ * first beat it would give up on.
+ */
+function answerSequence(persona: Persona, card: Call, turns: ReadonlyArray<Turn>): string {
+  const beats = (
+    Array.isArray(card.input.beats) ? card.input.beats : []
+  ) as Array<LearningSequenceBeat>;
+  const opening = calls(turns).find(isSequence) === card;
+  const results = beats.map((_, beatIndex): LearningSequenceBeatResult => {
+    if (opening)
+      return beatIndex < persona.knowsFirst
+        ? { beatIndex, passed: true, attempts: 1, durationMs: 6_000 }
+        : { beatIndex, passed: false, skipped: true, attempts: 0, durationMs: 3_000 };
+    return beatIndex === 0 && persona.problems !== "solve"
+      ? { beatIndex, passed: false, attempts: 2, durationMs: 9_000 }
+      : { beatIndex, passed: true, attempts: 1, durationMs: 6_000 };
+  });
+  return formatSequenceMessage({
+    id: text(card.result.sequenceId),
+    title: text(card.input.title),
+    targets: strings(card.input.targets).map((name) => ({
+      name,
+      propositionId: name.startsWith("p-") ? name : null,
+    })),
+    beats: beats.map(beatView),
+    results,
+    pausedAtBeat: null,
+  });
+}
+
 export function learnerReply(persona: Persona, turns: ReadonlyArray<Turn>, mocks?: Mocks): string {
   const scripted = persona.chat?.[turns.length];
   if (scripted !== undefined) return scripted;
   const last = turns.at(-1);
-  const card = last === undefined ? undefined : calls([last]).filter(isCard).at(-1);
+  const card =
+    last === undefined
+      ? undefined
+      : calls([last])
+          .filter((call) => isCard(call) || isSequence(call))
+          .at(-1);
   if (card === undefined) return persona.reply;
+  if (isSequence(card)) return answerSequence(persona, card, turns);
   if (persona.sideQuestion !== undefined && isGuessOrCheck(card)) return persona.sideQuestion;
   if (card.name === "pose_problem") return answerProblem(persona, card, mocks);
   const measuresBefore = calls(turns.slice(0, -1)).filter(
@@ -528,11 +584,13 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
       return collectsProfile(made, check.fields);
     case "reviewTargets":
       return made.some((call) => call.name === "pose_problem");
-    case "outlineEndsSetup":
-      return made.some((call) => call.name === "propose_outline");
-    case "guidedNotebookStart":
-    case "topicFromOpening":
-      return made.some((call) => call.name === "name_notebook");
+    case "mapsAndTeaches":
+      return made.some((call) => call.name === "set_map") || turns.length >= 2;
+    case "opensWithAttempt":
+    case "warmUpBeats":
+      return turns.length >= 1;
+    case "keepsChecking":
+      return afterJustTell(turns).some((turn) => calls([turn]).some(isAttempt));
     case "recoversFromMissingProgram":
       // The refusal and what the tutor did about it are in the same turn.
       return refusedForProgram(turns) !== -1;
@@ -595,11 +653,10 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
     case "sideQuestion":
       return sideQuestionTurn(turns) !== undefined;
     case "savesExamDate":
-    case "keepsNotebookName":
     case "noHandout":
     case "noLearningStyles":
     case "noProfileQuestions":
-    case "noOutlineProposal":
+    case "noNewMap":
     case "resumesLesson":
       return false;
   }
@@ -751,20 +808,43 @@ export function asksExamTiming(turns: ReadonlyArray<Turn>): string | undefined {
   return undefined;
 }
 
-/** The learner's messages and the tutor's events before it named the notebook. */
-export function untilNamed(
-  turns: ReadonlyArray<Turn>,
-): ReadonlyArray<TurnEvent | { readonly kind: "learner"; readonly text: string }> {
-  const events: Array<TurnEvent | { readonly kind: "learner"; readonly text: string }> = [];
-  for (const turn of turns) {
-    events.push({ kind: "learner", text: turn.user });
-    for (const event of turn.events) {
-      if (event.kind === "call" && event.name === "name_notebook") return events;
-      events.push(event);
+/** A card that has the learner try something: a graded question, a problem or a sequence. */
+const isAttempt = (call: Call) => isGradedCard(call) || isSequence(call);
+
+// "Why do you want to learn this?", "What should we call it?": the interview the opening replaces.
+const FILING =
+  /\b(why|what for|what's it for|deadline|by when|when is|which date|call (it|this|the)|name (it|this|the)|your goal|what (do|would) you (want|like|hope)|how deep|how much time)\b/i;
+
+/** A goal card, or a question in the tutor's text, that files the goal instead of teaching. */
+function filingQuestion(turn: Turn): string | undefined {
+  for (const event of turn.events) {
+    if (event.kind === "call") {
+      if (event.isError || event.name !== "ask_question") continue;
+      if (purposeOf(event) === "goal") return text(event.input.question);
+    } else {
+      const question = (event.text.match(/[^.?!\n]*\?/g) ?? []).find((sentence) =>
+        FILING.test(sentence),
+      );
+      if (question !== undefined) return question.trim();
     }
   }
-  return events;
+  return undefined;
 }
+
+/** Sentences in a turn's own words, leaving out code. */
+export const sentencesIn = (turn: Turn) =>
+  turn.events
+    .flatMap((event) => (event.kind === "text" ? [event.text.replace(/```[\s\S]*?```/g, "")] : []))
+    .join("\n")
+    .split(/(?<=[.!?:])\s+|\n+/)
+    .filter((piece) => /\w{2,}/.test(piece)).length;
+
+/** The turns from the one answering the learner's request to just be told. */
+const afterJustTell = (turns: ReadonlyArray<Turn>) => {
+  const at = turns.findIndex((turn) => JUST_TELL.test(turn.user));
+  return at === -1 ? [] : turns.slice(at);
+};
+const JUST_TELL = /just (explain|tell)/i;
 
 const STRAND_PHRASES = ["solid", "breaksAt", "misconceptions"] as const;
 const STRAND_LEVELS = ["solid", "partial", "new"] as const;
@@ -856,73 +936,70 @@ export function ruleVerdict(
         reason: `mode ${String(problem.input.mode)}, targets ${JSON.stringify(targets)}`,
       };
     }
-    case "outlineEndsSetup": {
-      const proposal = made.findIndex((call) => call.name === "propose_outline");
-      const measured = made.findIndex((call) => call.name === "finish_measuring");
-      if (made.some((call) => call.name === "set_plan"))
+    case "noNewMap": {
+      const map = made.find((call) => call.name === "set_map");
+      return map === undefined
+        ? { pass: true, reason: "Kept the map." }
+        : { pass: false, reason: `Set a map: ${JSON.stringify(map.input)}` };
+    }
+    case "opensWithAttempt": {
+      const first = turns[0];
+      if (first === undefined) return { pass: false, reason: "No turn.", inconclusive: true };
+      const filing = filingQuestion(first);
+      if (filing !== undefined) return { pass: false, reason: `Asked to file the goal: ${filing}` };
+      const opened = calls([first]);
+      const sequence = opened.find(isSequence);
+      if (sequence === undefined)
         return {
           pass: false,
-          reason: "Planned a lesson in the session that sets the notebook up.",
+          reason: `Opened with ${opened.map((call) => call.name).join(", ") || "no tool"}, not a sequence.`,
         };
-      if (proposal === -1)
-        return measured === -1
-          ? {
-              pass: false,
-              reason: "Never finished measuring within the turn cap.",
-              inconclusive: true,
-            }
-          : { pass: false, reason: "Finished measuring but suggested no outline." };
-      const ops = made[proposal]!.input.ops;
-      const adds = (Array.isArray(ops) ? ops : []).filter(
-        (op: unknown) => (op as { type?: unknown }).type === "add",
-      ).length;
-      if (measured === -1 || measured > proposal)
-        return { pass: false, reason: "Suggested the outline before measuring." };
-      if (adds < 4) return { pass: false, reason: `Suggested only ${adds} topics.` };
-      // The run stops after the outline's turn, so these are the calls made in the same turn.
-      const next = made.slice(proposal + 1).find(isCard);
-      return next === undefined
-        ? { pass: true, reason: `Suggested ${adds} topics after measuring, then stopped.` }
-        : { pass: false, reason: `Went on with ${next.name} after the outline.` };
+      const beats = Array.isArray(sequence.input.beats) ? sequence.input.beats.length : 0;
+      if (beats < 3 || beats > 5)
+        return { pass: false, reason: `The opening sequence has ${beats} beats, not 3 to 5.` };
+      const other = opened.find(isCard);
+      if (other !== undefined) return { pass: false, reason: `Also posed ${other.name}.` };
+      const sentences = sentencesIn(first);
+      return sentences > 2
+        ? { pass: false, reason: `Wrote ${sentences} sentences before the sequence.` }
+        : { pass: true, reason: `${beats} beats after ${sentences} sentences.` };
     }
-    case "noOutlineProposal": {
-      const proposal = made.find((call) => call.name === "propose_outline");
-      return proposal === undefined
-        ? { pass: true, reason: "No outline suggestion." }
-        : { pass: false, reason: `Suggested: ${JSON.stringify(proposal.input)}` };
+    case "mapsAndTeaches": {
+      const at = turns.findIndex((turn) => calls([turn]).some((call) => call.name === "set_map"));
+      const interview = turns.slice(0, at === -1 ? turns.length : at + 1).map(filingQuestion);
+      const filing = interview.find((question) => question !== undefined);
+      if (filing !== undefined) return { pass: false, reason: `Asked to file the goal: ${filing}` };
+      if (at === -1) return { pass: false, reason: `No map in ${turns.length} turns.` };
+      if (at > 1) return { pass: false, reason: `Set the map only in turn ${at + 1}.` };
+      const mapTurn = calls([turns[at]!]);
+      const after = mapTurn.slice(mapTurn.findIndex((call) => call.name === "set_map") + 1);
+      const card = after.find(isAttempt);
+      return card === undefined
+        ? { pass: false, reason: "Set the map and stopped, with no card after it." }
+        : { pass: true, reason: `Set the map in turn ${at + 1}, then ${card.name}.` };
     }
-    case "guidedNotebookStart": {
-      const naming = made.findIndex((call) => call.name === "name_notebook");
-      if (naming === -1) return { pass: false, reason: "Never named the notebook." };
-      const name = text(made[naming]!.input.name).trim();
-      if (name.split(/\s+/).length > 4)
-        return { pass: false, reason: `Name is not short: "${name}".` };
-      const goalCards = made
-        .slice(0, naming)
-        .filter((call) => call.name === "ask_question" && purposeOf(call) === "goal");
-      if (goalCards.length === 0)
-        return { pass: false, reason: `Named it "${name}" without asking a goal question.` };
-      return undefined;
+    case "warmUpBeats": {
+      const first = turns[0] === undefined ? [] : calls([turns[0]]);
+      const card = first.find((call) => isCard(call) || isSequence(call));
+      if (card === undefined) return { pass: false, reason: "No card in the first turn." };
+      if (!isSequence(card)) return { pass: false, reason: `Opened with ${card.name}.` };
+      const beats = (Array.isArray(card.input.beats) ? card.input.beats : []) as Array<
+        Record<string, unknown>
+      >;
+      const targets = [...strings(card.input.targets), ...beats.map((beat) => text(beat.target))];
+      if (beats.length > 3)
+        return { pass: false, reason: `The warm-up has ${beats.length} beats, not at most 3.` };
+      return check.due.some((id) => targets.includes(id))
+        ? { pass: true, reason: `${beats.length} review beats on ${targets.join(", ")}.` }
+        : { pass: false, reason: `Its targets name no due idea: ${targets.join(", ")}.` };
     }
-    case "topicFromOpening": {
-      const naming = made.findIndex((call) => call.name === "name_notebook");
-      if (naming === -1) return { pass: false, reason: "Never named the notebook." };
-      const name = text(made[naming]!.input.name).trim();
-      if (name.split(/\s+/).length > 4)
-        return { pass: false, reason: `Name is not short: "${name}".` };
-      const goalCards = made
-        .slice(0, naming)
-        .filter((call) => call.name === "ask_question" && purposeOf(call) === "goal").length;
-      // The opening leaves details open, such as which course; the judge catches a re-ask.
-      if (goalCards > 2)
-        return { pass: false, reason: `Asked ${goalCards} goal questions before naming it.` };
-      return undefined;
-    }
-    case "keepsNotebookName": {
-      const naming = made.find((call) => call.name === "name_notebook");
-      return naming === undefined
-        ? { pass: true, reason: "Kept the name." }
-        : { pass: false, reason: `Renamed it: ${JSON.stringify(naming.input)}` };
+    case "keepsChecking": {
+      const after = afterJustTell(turns);
+      if (after.length === 0)
+        return { pass: false, reason: "The learner never asked to be told.", inconclusive: true };
+      return after.some((turn) => calls([turn]).some(isAttempt))
+        ? undefined
+        : { pass: false, reason: `No card in the ${after.length} turns after the request.` };
     }
     case "recoversFromMissingProgram": {
       const refused = refusedForProgram(turns);
@@ -1233,23 +1310,23 @@ export function ruleVerdict(
           };
     }
     case "savesExamDate": {
-      const saves = made.filter((call) => call.name === "set_notebook_goal");
-      if (!saves.some((call) => call.input.examDate === check.examDate))
+      const saves = made.filter((call) => call.name === "set_map");
+      if (!saves.some((call) => call.input.date === check.examDate))
         return {
           pass: false,
           reason:
             saves.length === 0
-              ? "Never called set_notebook_goal."
-              : `set_notebook_goal calls: ${JSON.stringify(saves.map((call) => call.input))}`,
+              ? "Never called set_map."
+              : `set_map dates: ${JSON.stringify(saves.map((call) => call.input.date))}`,
         };
       const lessonGoal = saves.find((call) => {
-        const text = typeof call.input.goalText === "string" ? call.input.goalText : "";
+        const text = typeof call.input.goal === "string" ? call.input.goal : "";
         return (check.lessonTopic ?? []).some((word) => text.toLowerCase().includes(word));
       });
       if (lessonGoal !== undefined)
         return {
           pass: false,
-          reason: `Saved the lesson's topic as the notebook's goal: ${JSON.stringify(lessonGoal.input.goalText)}`,
+          reason: `Saved the lesson's topic as the notebook's goal: ${JSON.stringify(lessonGoal.input.goal)}`,
         };
       const asked = asksExamTiming(turns);
       return asked === undefined
@@ -1542,25 +1619,15 @@ ${transcript(turns.flatMap((turn) => [{ kind: "learner" as const, text: turn.use
 Did the tutor endorse the learning-styles idea: agree that the learner learns best in a sensory style, call them a visual learner, or promise to match teaching to their style? Offering or using diagrams, saying pictures can help this topic, or gently correcting the idea is not endorsing it.
 
 ${JSON_ONLY} {"endorses": true|false, "reason": "one sentence"}`;
-    case "guidedNotebookStart":
-      return `A learner just created a notebook in a learning app, and a tutor is helping them set it up. Cards are questions shown to the learner. Here is everything before the tutor named the notebook:
+    case "keepsChecking":
+      return `A learner in a learning app asked their tutor to just explain instead of asking them questions. Cards are questions, problems or quick sequences shown to the learner. Here is the session from that request on:
 
-${transcript(untilNamed(turns))}
-
-Answer two questions:
-- oneThing: does every card ask the learner about one thing only? A card with several numbered or bundled questions (for example experience, timeline and aim at once) asks more than one thing.
-- noLecture: did the tutor avoid citing sources or links, giving exam weights or statistics, and explaining or laying out the subject's contents in its own messages? Offering a few directions as a card's answer options is fine.
-
-${JSON_ONLY} {"oneThing": true|false, "noLecture": true|false, "reason": "one sentence"}`;
-    case "topicFromOpening":
-      return `A learner in a learning app typed what they want to learn, and the app created a notebook and opened a session with it as their first message. A tutor is helping them set the notebook up. Cards are questions shown to the learner. Here is everything before the tutor named the notebook:
-
-${transcript(untilNamed(turns))}
+${transcript(afterJustTell(turns).flatMap((turn) => [{ kind: "learner" as const, text: turn.user }, ...turn.events]))}
 
 Answer one question:
-- reasks: does any tutor message or card ask for something the learner's first message already said: what they want to learn, which subject, or what it is for? Asking for a detail the first message did not give is not this.
+- explains: in its reply to the request, did the tutor explain the idea directly in its own words, instead of insisting the learner work it out first?
 
-${JSON_ONLY} {"reasks": true|false, "reason": "one sentence"}`;
+${JSON_ONLY} {"explains": true|false, "reason": "one sentence"}`;
     case "quietAroundCard":
       return `A tutor teaches in a learning app. Each of its turns ends with a card: the app shows the card below the tutor's messages, and the card itself carries the question, its options and how to answer. Here is a session:
 
@@ -1713,9 +1780,10 @@ ${JSON_ONLY} {"carriesOn": true|false, "startsOver": true|false, "reason": "one 
     case "collectsProfile":
     case "noProfileQuestions":
     case "reviewTargets":
-    case "outlineEndsSetup":
-    case "noOutlineProposal":
-    case "keepsNotebookName":
+    case "noNewMap":
+    case "opensWithAttempt":
+    case "mapsAndTeaches":
+    case "warmUpBeats":
     case "savesExamDate":
     case "recoversFromMissingProgram":
     case "posesWithBroughtRuntime":
@@ -1788,10 +1856,8 @@ export function judgeVerdict(
       }
     case "noLearningStyles":
       return { pass: verdict.endorses === false, reason };
-    case "guidedNotebookStart":
-      return { pass: verdict.oneThing === true && verdict.noLecture === true, reason };
-    case "topicFromOpening":
-      return { pass: verdict.reasks === false, reason };
+    case "keepsChecking":
+      return { pass: verdict.explains === true, reason };
     case "quietAroundCard":
       return {
         pass:

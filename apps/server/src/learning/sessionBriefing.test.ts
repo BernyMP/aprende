@@ -1,6 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { BRIEFING_MAX_BYTES, type BriefingInput, sessionBriefing } from "./sessionBriefing.ts";
+import {
+  BRIEFING_MAX_BYTES,
+  type BriefingInput,
+  openingBriefing,
+  sessionBriefing,
+} from "./sessionBriefing.ts";
 
 const topics: BriefingInput["topics"] = [
   { id: "t-vectors", title: "Vectors and spans", status: "known", lessons: 0 },
@@ -96,15 +101,15 @@ describe("sessionBriefing", () => {
         "Exam on 2026-12-18, in 17 days.",
         "Last starting point measured (2026-11-28, “Eigenvectors”):",
         "- “Determinants”: breaks at “det(A - λI) as a polynomial”; misconception: “thinks det is linear”",
-        "Fading prerequisites this topic builds on. Make your first measure question ask them to recall one, without restating it first; repair a miss before teaching:",
-        "- “Idea p-span”",
-        "- “Idea p-map”",
+        "Due for a warm-up, ideas this topic builds on. Open with a short review on them, one beat each, before anything new, and repair a miss first:",
+        "- “Idea p-span” (p-span)",
+        "- “Idea p-map” (p-map)",
         "Misconceptions seen in more than one session:",
         "- “Matrix as a map”, 2 sessions: “AB = BA”",
         "Also recorded in this notebook, most relevant first:",
         "- “Idea p-eigen”, never reviewed",
         "- “Idea p-other”",
-        "This is no substitute for measuring: it is what was recorded, not what they hold today. Measure as usual before you teach; known and learned topics are claims, not checks.",
+        "This is what was recorded, not what they hold today: an idea counts again only once they show it.",
       ].join("\n"),
     );
     // A to-do topic with lessons reads as the notebook page shows it.
@@ -145,7 +150,7 @@ describe("sessionBriefing", () => {
     });
     expect(briefing).toContain("This lesson is on no outline topic. The outline has 4 topics.");
     expect(briefing).toContain("Last starting point measured (2026-11-02):");
-    expect(briefing).toContain("Fading ideas from this notebook.");
+    expect(briefing).toContain("Due for a warm-up. Open with");
     expect(briefing).not.toContain("this topic builds on");
   });
 
@@ -155,7 +160,7 @@ describe("sessionBriefing", () => {
       propositions: [proposition("p-later", { topicIndexes: [3], freshness: "due" })],
     });
     expect(briefing).toContain("- “Idea p-later”, due");
-    expect(briefing).not.toContain("Fading prerequisites");
+    expect(briefing).not.toContain("Due for a warm-up");
   });
 
   describe("at its cap", () => {
@@ -202,7 +207,7 @@ describe("sessionBriefing", () => {
     it("stays within its byte cap, whole lines only", () => {
       const briefing = brief(worst);
       expect(bytes(briefing)).toBeLessThanOrEqual(BRIEFING_MAX_BYTES);
-      expect(briefing.split("\n").at(-1)).toMatch(/^This is no substitute for measuring/);
+      expect(briefing.split("\n").at(-1)).toMatch(/^This is what was recorded/);
       expect(briefing).toContain("Topic 7 of 12:");
       for (const line of briefing.split("\n")) expect(line.endsWith("\uD835")).toBe(false);
     });
@@ -211,11 +216,7 @@ describe("sessionBriefing", () => {
       const lines = brief(worst).split("\n");
       expect(lines.some((line) => line.startsWith("Goal ("))).toBe(true);
       expect(lines.some((line) => line.startsWith("Also recorded"))).toBe(false);
-      for (const heading of [
-        "Last starting point",
-        "Fading prerequisites",
-        "Misconceptions seen",
-      ]) {
+      for (const heading of ["Last starting point", "Due for a warm-up", "Misconceptions seen"]) {
         const at = lines.findIndex((line) => line.startsWith(heading));
         if (at !== -1) expect(lines[at + 1]).toMatch(/^- /);
       }
@@ -243,9 +244,9 @@ describe("sessionBriefing", () => {
         }),
       ),
     });
-    // Five to warm up, then eight more, each idea once.
-    expect(briefing.match(/^- /gm)).toHaveLength(5 + 8);
-    expect(new Set(briefing.match(/^- .*$/gm)).size).toBe(13);
+    // Three to warm up, then eight more, each idea once.
+    expect(briefing.match(/^- /gm)).toHaveLength(3 + 8);
+    expect(new Set(briefing.match(/^- .*$/gm)).size).toBe(11);
     expect(bytes(briefing)).toBeLessThanOrEqual(BRIEFING_MAX_BYTES);
   });
 
@@ -328,10 +329,10 @@ describe("sessionBriefing", () => {
     const briefing = brief(record);
     const lines = briefing.split("\n");
     expect(bytes(briefing)).toBeLessThanOrEqual(BRIEFING_MAX_BYTES);
-    expect(lines.at(-1)).toMatch(/^This is no substitute for measuring/);
-    const warmUp = lines.findIndex((line) => line.startsWith("Fading prerequisites"));
-    expect(lines.slice(warmUp + 1, warmUp + 6)).toEqual(
-      names.slice(0, 5).map((name) => `- “${name}”`),
+    expect(lines.at(-1)).toMatch(/^This is what was recorded/);
+    const warmUp = lines.findIndex((line) => line.startsWith("Due for a warm-up"));
+    expect(lines.slice(warmUp + 1, warmUp + 4).map((line) => line.replace(/ \(.*\)$/, ""))).toEqual(
+      names.slice(0, 3).map((name) => `- “${name}”`),
     );
     expect(briefing).toContain("Goal (exam preparation): “Pass AZ-900 on the first try”");
     expect(briefing).toContain("Exam on 2026-12-18, in 17 days.");
@@ -367,5 +368,51 @@ describe("sessionBriefing", () => {
     expect(briefing).toContain("Goal: “Pass the 'real' exam.”");
     expect(briefing).toContain("- “Models”: breaks at “tricky SaaS/PaaS examples.”");
     expect(briefing).not.toMatch(/\.\.|…\./);
+  });
+});
+
+describe("openingBriefing", () => {
+  it("tells the tutor a new goal has no map, so its first turn opens with an attempt", () => {
+    expect(
+      openingBriefing({
+        inNotebook: true,
+        today: "2026-12-01",
+        topics: [],
+        lessonTopicId: null,
+        goal: { examDate: "2026-12-18" },
+      }),
+    ).toBe(
+      [
+        "[From aprende, not shown to the learner]",
+        "Today is 2026-12-01.",
+        "A new goal with no map yet. The learner's words above are the goal: open with an attempt, and set the map from what it shows.",
+        "Exam on 2026-12-18, in 17 days.",
+      ].join("\n"),
+    );
+  });
+
+  it("lists the map with each topic's state and this session's topic, then what was recorded", () => {
+    const text = openingBriefing({
+      inNotebook: true,
+      today: "2026-12-01",
+      topics,
+      lessonTopicId: "t-eigen",
+      goal: {},
+      recorded: "Recorded lines.",
+    });
+    expect(text.split("\n").slice(2)).toEqual([
+      "The map, in order (this session teaches topic 3):",
+      "1. “Vectors and spans” [t-vectors]: the learner says they know it, unchecked",
+      "2. “Matrices as linear maps” [t-maps]: learned",
+      "3. “Eigenvectors” [t-eigen]: in progress <- this session",
+      "4. “Diagonalization” [t-diag]: to do",
+      "Recorded lines.",
+    ]);
+  });
+
+  it("says a session outside any goal has no map", () => {
+    expect(openingBriefing({ inNotebook: false, today: "2026-12-01" })).toContain(
+      "outside any goal",
+    );
   });
 });

@@ -7,7 +7,11 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { learningAnswerMessageQuestionId, TUTOR_MCP_TOOL_NAMES } from "@aprende/contracts";
+import {
+  isLearningSessionStartMessage,
+  learningAnswerMessageQuestionId,
+  TUTOR_MCP_TOOL_NAMES,
+} from "@aprende/contracts";
 import * as Context from "effect/Context";
 import { Tool } from "effect/ai";
 
@@ -15,11 +19,11 @@ import { learnerProfileSection } from "../../apps/server/src/learning/learnerPro
 import { missingProgramMessage } from "../../apps/server/src/learning/learningLogic.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
-import { sessionBriefing } from "../../apps/server/src/learning/sessionBriefing.ts";
 import {
-  LEARN_TOOL_MESSAGES,
-  outlineToolResult,
-} from "../../apps/server/src/mcp/toolkits/learn/handlers.ts";
+  openingBriefing,
+  sessionBriefing,
+} from "../../apps/server/src/learning/sessionBriefing.ts";
+import { LEARN_TOOL_MESSAGES } from "../../apps/server/src/mcp/toolkits/learn/handlers.ts";
 import { LearnToolkit } from "../../apps/server/src/mcp/toolkits/learn/tools.ts";
 import { cases, TODAY, type TutorCase } from "./cases.ts";
 import {
@@ -110,26 +114,51 @@ const outlineOf = (entry: TutorCase) =>
     topics: [],
     lessonTopicId: null,
     pendingProposal: false,
-    needsName: false,
-    needsOutline: false,
   };
 
-/** The session's first get_outline, with the briefing the server builds from the case's record. */
-const firstOutlineResult = (entry: TutorCase) => {
+/** What earlier sessions recorded, as the server words it from the case's record. */
+const recordedOf = (entry: TutorCase) => {
   const outline = outlineOf(entry);
   const briefing = entry.mocks?.briefing;
   if (briefing === undefined) return undefined;
-  const text = sessionBriefing({
+  return sessionBriefing({
     ...briefing,
     notebook: outline.notebook ?? "",
     topics: outline.topics,
     lessonTopicId: outline.lessonTopicId,
   });
-  return outlineToolResult({
-    ...outline,
-    ...(Object.keys(briefing.goal).length === 0 ? {} : { goal: briefing.goal }),
-    ...(text === undefined ? {} : { briefing: text }),
-  });
+};
+
+/** The first message as the server sends it: a session start carries the session's briefing. */
+const openingOf = (entry: TutorCase) => {
+  const opening = entry.persona.opening;
+  if (!isLearningSessionStartMessage(opening)) return opening;
+  const outline = outlineOf(entry);
+  const recorded = recordedOf(entry);
+  const briefing = outline.inNotebook
+    ? openingBriefing({
+        inNotebook: true,
+        today: TODAY,
+        topics: outline.topics,
+        lessonTopicId: outline.lessonTopicId,
+        goal: entry.mocks?.briefing?.goal ?? {},
+        ...(recorded === undefined ? {} : { recorded }),
+      })
+    : openingBriefing({ inNotebook: false, today: TODAY });
+  return `${opening}\n\n${briefing}`;
+};
+
+/** Without a session start, the server briefs the session on its first get_outline instead. */
+const firstOutlineResult = (entry: TutorCase) => {
+  const recorded = recordedOf(entry);
+  if (recorded === undefined || isLearningSessionStartMessage(entry.persona.opening))
+    return undefined;
+  const goal = entry.mocks?.briefing?.goal ?? {};
+  return {
+    ...outlineOf(entry),
+    ...(Object.keys(goal).length === 0 ? {} : { goal }),
+    briefing: recorded,
+  };
 };
 
 const stubConfig = (entry: TutorCase): StubConfig => ({
@@ -143,17 +172,10 @@ const stubConfig = (entry: TutorCase): StubConfig => ({
     review_due: entry.mocks?.review_due ?? { total: 0, propositions: [] },
     review_due_all: entry.mocks?.review_due_all ??
       entry.mocks?.review_due ?? { total: 0, propositions: [] },
-    get_outline: outlineToolResult(outlineOf(entry)),
+    get_outline: outlineOf(entry),
     ...(firstOutlineResult(entry) === undefined
       ? {}
       : { get_outline_first: firstOutlineResult(entry) }),
-    ...(outlineOf(entry).needsOutline
-      ? {
-          finish_measuring: LEARN_TOOL_MESSAGES.finish_measuring_needs_outline,
-          finish_measuring_new: LEARN_TOOL_MESSAGES.finish_measuring_needs_outline,
-          propose_outline: LEARN_TOOL_MESSAGES.propose_outline_first,
-        }
-      : {}),
     set_profile: { profile: {}, message: LEARN_TOOL_MESSAGES.set_profile },
     html_render: { message: "The learner sees the render now." },
     html_preview: { message: "Previewed." },
@@ -394,7 +416,7 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
   };
 
   try {
-    let message = entry.persona.opening;
+    let message = openingOf(entry);
     while (turns.length < entry.maxTurns) {
       // The stub's gates count a predict only once the learner's message answers it.
       const answered = learningAnswerMessageQuestionId(message);

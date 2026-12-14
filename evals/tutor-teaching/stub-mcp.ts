@@ -7,9 +7,10 @@
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 
+import { savedExamNote } from "../../apps/server/src/learning/notebookGoals.ts";
 import {
-  notebookGoalSavedMessage,
   poseProblemMessage,
+  setMapMessage,
 } from "../../apps/server/src/mcp/toolkits/learn/handlers.ts";
 import {
   decodeToolInput,
@@ -87,14 +88,26 @@ const resultFor = (
     return { problemId: `prob-${number}`, message: poseProblemMessage(note) };
   if (name === "set_plan")
     return { version: 1, message: config.results[variantOf(name, input, log)] };
-  if (name === "set_notebook_goal") {
-    const fields = input as Record<string, unknown>;
+  if (name === "run_sequence")
+    return { sequenceId: `seq-${number}`, message: config.results[name] };
+  if (name === "set_map") {
+    // As the server answers: the session moves to the first topic the map leaves to do.
+    const mapped = (config.results.get_outline as { topics?: ReadonlyArray<unknown> }).topics;
+    const first =
+      (mapped ?? []).length === 0 &&
+      !log.some((entry) => "name" in entry && entry.name === "set_map" && !entry.refused);
+    const topics = listed(input, "topics");
+    const at = topics.findIndex((topic) => topic.held !== true);
+    const date = (input as Record<string, unknown>).date;
     return {
-      goal: Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null)),
-      message: notebookGoalSavedMessage(
-        typeof fields.examDate === "string" ? fields.examDate : undefined,
-        config.today,
-      ),
+      message: setMapMessage({
+        first,
+        lessonTopic:
+          at === -1
+            ? null
+            : { id: String(topics[at]!.id ?? `t-map-${at + 1}`), title: String(topics[at]!.title) },
+        ...(typeof date === "string" ? { dateNote: savedExamNote(date, config.today) } : {}),
+      }),
     };
   }
   const canned = config.results[variantOf(name, input, log)];

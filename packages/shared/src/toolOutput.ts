@@ -1,6 +1,7 @@
 import {
   isProviderSendTurnSupportedImageMimeType,
   LEARNING_TOOL_NAMES,
+  RETIRED_LEARNING_TOOL_NAMES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type LearningToolName,
 } from "@aprende/contracts";
@@ -219,7 +220,7 @@ export function learningToolFromToolItem(item: {
   readonly output?: unknown;
 }): { readonly tool: LearningToolName; readonly recordId: string | null } | undefined {
   const id = resolveT3McpToolId(item.toolName);
-  const tool = LEARNING_TOOL_NAMES.find((name) => name === id);
+  const tool = [...LEARNING_TOOL_NAMES, ...RETIRED_LEARNING_TOOL_NAMES].find((name) => name === id);
   if (tool === undefined) return undefined;
   const output = compactDynamicToolOutput(item.output);
   return {

@@ -1191,18 +1191,9 @@ describe("session modes", () => {
     "review_due",
     "set_profile",
     "get_outline",
-    "propose_outline",
-    "mark_topic_learned",
-    "name_notebook",
-    "set_notebook_goal",
+    "set_map",
   ];
-  const lessonOnly = [
-    "finish_measuring",
-    "set_plan",
-    "propose_outline",
-    "mark_topic_learned",
-    "name_notebook",
-  ];
+  const lessonOnly = ["finish_measuring", "set_plan", "set_map"];
 
   it("lets a lesson use every learn tool", () => {
     for (const tool of learnTools) expect(sessionToolProblem("lesson", tool)).toBeUndefined();
@@ -1229,8 +1220,8 @@ describe("session modes", () => {
     expect(sessionToolProblem("drill", "set_plan")).toBe(
       "This session is a rapid drill on ideas the learner already holds: it has no assessment or plan, and does not change the notebook's name, outline or learned topics, so set_plan is not available. Keep drilling with check questions and problems.",
     );
-    expect(sessionToolProblem("teachback", "name_notebook")).toBe(
-      "This session is a teach-back, where the learner explains ideas they already hold: it has no assessment or plan, and does not change the notebook's name, outline or learned topics, so name_notebook is not available. Keep asking them to explain, and check what they say.",
+    expect(sessionToolProblem("teachback", "set_map")).toBe(
+      "This session is a teach-back, where the learner explains ideas they already hold: it has no assessment or plan, and does not change the notebook's name, outline or learned topics, so set_map is not available. Keep asking them to explain, and check what they say.",
     );
   });
 });
@@ -1369,7 +1360,7 @@ describe("formatLessonState", () => {
       [
         "[Lesson state]",
         "The conversation before this point was compacted. This is where this session stands, from the app's record.",
-        "Mode: drill. This mode refuses finish_measuring, set_plan, propose_outline, mark_topic_learned, name_notebook.",
+        "Mode: drill. This mode refuses finish_measuring, set_plan, set_map.",
       ].join("\n"),
     );
   });
