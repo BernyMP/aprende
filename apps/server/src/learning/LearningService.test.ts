@@ -857,8 +857,72 @@ it.effect("marks a lesson's topic learned once every step is checked, then moves
       // The session goes on to the next topic, and the tutor hears so with the answer.
       assert.deepEqual(yield* topic, schedules);
       assert.include((yield* Ref.get(sent)).at(-1), "“Schedules”");
+      const statuses = Effect.map(learning.tutorOutline(threadId), (view) =>
+        view.topics.map((entry) => entry.status),
+      );
+
+      // The finished topic's plan is not the next topic's, so more answers on it settle nothing.
+      yield* answerOn(learning, "edges", "dontKnow", "predict");
+      assert.deepEqual(yield* statuses, ["learned", "todo"]);
+
+      // A plan for the next topic starts over, even on a step id the last plan used.
+      yield* learning.setPlan(threadId, {
+        nodes: [{ id: "edges", title: "Edges again", approach: "problem" }],
+        edges: [],
+      });
+      yield* answerOn(learning, "edges", "right");
+      assert.deepEqual(yield* statuses, ["learned", "todo"]);
+      yield* answerOn(learning, "edges", "right");
+      assert.deepEqual(yield* statuses, ["learned", "learned"]);
     }).pipe(Effect.provide(makeLayer(sent)));
   }),
+);
+
+it.effect("leaves the topic to do when the answer that checks it cannot reach the tutor", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+      const database = Layer.succeedContext(
+        yield* Layer.build(SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer))),
+      );
+      const statuses = Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        const view = yield* learning.tutorOutline(threadId);
+        return [view.topics.map((entry) => entry.status), view.lessonTopicId] as const;
+      });
+      const [first] = yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        yield* learning.setMap(threadId, mapOf(["Plans", "Schedules"]));
+        yield* learning.setPlan(threadId, {
+          nodes: [{ id: "edges", title: "Edges", approach: "problem" }],
+          edges: [],
+        });
+        yield* answerOn(learning, "edges", "right");
+        return (yield* learning.tutorOutline(threadId)).topics;
+      }).pipe(Effect.provide(makeLayer(sent, { database })));
+
+      yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(answerOn(learning, "edges", "right"))));
+        assert.equal((yield* learning.getThreadState(threadId)).questions.at(-1)?.status, "open");
+        assert.deepEqual(yield* statuses, [["todo", "todo"], first!.id]);
+      }).pipe(Effect.provide(makeLayer(sent, { database, sendFails: true })));
+
+      // Answered again once the tutor can hear it, the topic settles then.
+      yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        const open = (yield* learning.getThreadState(threadId)).questions.at(-1)!;
+        yield* learning.answer({
+          threadId,
+          questionId: open.id,
+          selectedOptions: [open.options.indexOf("A must come before B")],
+          dontKnow: false,
+        });
+        assert.deepEqual((yield* statuses)[0], ["learned", "todo"]);
+        assert.include((yield* Ref.get(sent)).at(-1), "“Plans” is checked");
+      }).pipe(Effect.provide(makeLayer(sent, { database })));
+    }),
+  ),
 );
 
 it.effect("needs a worked node in a plan over new ground", () =>
@@ -2453,6 +2517,46 @@ it.effect("applies the tutor's map at once and lets the learner undo its latest 
         ),
       );
 
+      // Undo takes the session back to its topic from before the change, and the tutor hears of
+      // the undo once, with its next message, so it does not make the change again.
+      const replaced = yield* learning.setMap(threadId, {
+        topics: [{ title: "Spans" }, { title: "Bases" }],
+        reason: "Start from spans.",
+      });
+      assert.equal(replaced.lessonTopic?.title, "Spans");
+      yield* learning.undoMapChange({ projectId, changedAt: (yield* changeNow)!.changedAt });
+      assert.equal((yield* learning.getThreadState(threadId)).topic?.id, matrices!.id);
+      const undone = yield* learning.takeTurnNote(threadId);
+      assert.include(undone, "Start from spans.");
+      assert.include(undone, `[${matrices!.id}]: to do <- this session`);
+      assert.isUndefined(yield* learning.takeTurnNote(threadId));
+
+      // A topic resent by its title, as a tutor that never saw the ids would, keeps its status
+      // and its sessions; the reply lists the ids to keep next time.
+      const byTitle = yield* learning.setMap(
+        threadId,
+        mapOf(["Vectors", "Matrices", "Bridge", "Eigenvectors"], "A bridge first."),
+      );
+      assert.deepEqual(yield* topicsNow, [
+        ["Vectors", "learned"],
+        ["Matrices", "todo"],
+        ["Bridge", "todo"],
+        ["Eigenvectors", "todo"],
+      ]);
+      assert.equal(byTitle.lessonTopic?.id, matrices!.id);
+      assert.deepEqual(
+        byTitle.topics?.map((entry) => entry.id),
+        (yield* learning.tutorOutline(threadId)).topics.map((entry) => entry.id),
+      );
+      // Sent again unchanged, as a retried call is, it leaves the change to undo as it was.
+      const bridged = yield* changeNow;
+      const again = yield* learning.setMap(
+        threadId,
+        mapOf(["Vectors", "Matrices", "Bridge", "Eigenvectors"], "Retried."),
+      );
+      assert.isTrue(again.unchanged);
+      assert.deepEqual(yield* changeNow, bridged);
+
       // The learner's own edit ends the undo, so undoing never throws their edit away.
       yield* learning.setMap(threadId, {
         topics: [{ id: vectors!.id, title: "Vectors" }, { title: "Matrices" }],
@@ -3781,7 +3885,13 @@ it.effect(
           (yield* Ref.get(sent)).at(-1)!,
           'Sequence "Widening rapid check": completed (2/2 passed).',
         );
-        // The next trace carries the pace over the session's beats so far.
+        // The next trace carries the pace over the beats since the plan began, not the
+        // placement before it.
+        yield* TestClock.adjust("1 second");
+        yield* learning.setPlan(threadId, {
+          nodes: [{ id: "widen", title: "Widening", approach: "problem" }],
+          edges: [],
+        });
         const next = yield* learning.poseSequence(threadId, {
           title: "Widening again",
           targets: [cId],
@@ -3800,6 +3910,13 @@ it.effect(
               correct: 0,
               explanation: "let widens again.",
             },
+            {
+              kind: "choice",
+              prompt: "And `const z = y`?",
+              options: ["string", "'hi'"],
+              correct: 0,
+              explanation: "y is already a string.",
+            },
           ],
         });
         yield* learning.submitSequence({
@@ -3808,11 +3925,12 @@ it.effect(
           results: [
             { beatIndex: 0, passed: true, attempts: 1, durationMs: 900 },
             { beatIndex: 1, passed: true, attempts: 1, durationMs: 1100 },
+            { beatIndex: 2, passed: true, attempts: 1, durationMs: 1000 },
           ],
         });
         assert.include(
           (yield* Ref.get(sent)).at(-1)!,
-          "Pace: 4 of the last 4 beats right on the first try (aim for 80 to 90%). 4 clean in a row",
+          "Pace: 3 of the last 3 beats right on the first try (aim for 80 to 90%). 3 clean in a row",
         );
 
         const afterKnowledge = yield* learning.getKnowledge();

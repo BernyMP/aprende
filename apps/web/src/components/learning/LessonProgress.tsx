@@ -15,7 +15,11 @@ export function LessonProgress(props: {
   const steps =
     state.plan === null
       ? []
-      : mapSteps(state.plan, planNodeMastery(state.questions, state.problems), state.currentNodeId);
+      : mapSteps(
+          state.plan,
+          planNodeMastery(state.questions, state.problems, state.plan.since),
+          state.currentNodeId,
+        );
   const started = state.questions.length > 0 || state.problems.length > 0;
   if (steps.length === 0 && !started) return null;
   const here = steps.findIndex((step) => step.current);

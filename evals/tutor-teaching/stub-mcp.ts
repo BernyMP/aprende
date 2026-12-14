@@ -7,6 +7,8 @@
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 
+import type { LearningOutlineTopic } from "@aprende/contracts";
+
 import { draftMapTopics } from "../../apps/server/src/learning/learningLogic.ts";
 import { savedExamNote } from "../../apps/server/src/learning/notebookGoals.ts";
 import {
@@ -116,23 +118,19 @@ const resultFor = (
       (mapped ?? []).length === 0 &&
       !log.some((entry) => "name" in entry && entry.name === "set_map" && !entry.refused);
     const kept = !Array.isArray((input as Record<string, unknown>).topics);
-    const topics = listed(input, "topics");
-    const at = topics.findIndex((topic) => topic.held !== true);
+    let fresh = 0;
+    const drafted = draftMapTopics(
+      (config.results.get_outline as { topics?: ReadonlyArray<LearningOutlineTopic> }).topics ?? [],
+      listed(input, "topics") as Array<{ title: string }>,
+      () => `t-map-${++fresh}`,
+    );
+    const topics = "topics" in drafted ? drafted.topics : [];
+    const at = topics.findIndex((topic) => topic.status === "todo");
     const date = (input as Record<string, unknown>).date;
     return {
       message: setMapMessage({
         first: first && !kept,
-        ...(kept
-          ? {}
-          : {
-              lessonTopic:
-                at === -1
-                  ? null
-                  : {
-                      id: String(topics[at]!.id ?? `t-map-${at + 1}`),
-                      title: String(topics[at]!.title),
-                    },
-            }),
+        ...(kept ? {} : { lessonTopic: topics[at] ?? null, topics }),
         ...(typeof date === "string" ? { dateNote: savedExamNote(date, config.today) } : {}),
       }),
     };

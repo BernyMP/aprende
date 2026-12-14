@@ -3,6 +3,7 @@ import {
   isEmptyNotebookGoal,
   type LearnerGoalKind,
   type LearningNotebookGoal,
+  type LearningOutlineTopic,
   type LearningProblemConclusion,
   type LearningProblemTarget,
   type LearningStrand,
@@ -276,9 +277,7 @@ function propositionSections(input: BriefingInput) {
       fading.length === 0
         ? []
         : [
-            hasTopic
-              ? "Due for a warm-up, ideas this topic builds on. Open with a short review on them, one beat each, before anything new, and repair a miss first:"
-              : "Due for a warm-up. Open with a short review on them, one beat each, before anything new, and repair a miss first:",
+            `${hasTopic ? "Due for a warm-up, ideas this topic builds on." : "Due for a warm-up."} Open with a short review on ${fading.length === 1 ? "it, two beats" : "them, one beat each"}, before anything new, and repair a miss first:`,
             ...fading.map(
               (proposition) => `- ${quote(proposition.name, CLIP.name)} (${proposition.id})`,
             ),
@@ -397,19 +396,47 @@ export function openingBriefing(
     lines.push(...goalLines(input));
     return lines.join("\n");
   }
-  const here = input.topics.findIndex((topic) => topic.id === input.lessonTopicId);
-  lines.push(
-    here === -1
-      ? "The map, in order (this session is on no topic yet):"
-      : `The map, in order (this session teaches topic ${here + 1}):`,
-    ...input.topics.map(
-      (topic, index) =>
-        `${index + 1}. ${quote(topic.title, CLIP.listTitle)} [${topic.id}]: ${
-          topic.status === "todo" && topic.lessons > 0 ? "in progress" : TOPIC_STATE[topic.status]
-        }${index === here ? " <- this session" : ""}`,
-    ),
-  );
+  lines.push(...mapLines(input.topics, input.lessonTopicId));
   if (input.recorded === undefined) lines.push(...goalLines(input));
   else lines.push(input.recorded);
   return lines.join("\n");
+}
+
+/** The map as the tutor reads it, with the ids that keep each topic when it revises the map. */
+export function mapLines(
+  topics: ReadonlyArray<
+    Pick<LearningOutlineTopic, "id" | "title" | "status"> & { readonly lessons?: number }
+  >,
+  lessonTopicId: string | null,
+): ReadonlyArray<string> {
+  const here = topics.findIndex((topic) => topic.id === lessonTopicId);
+  return [
+    here === -1
+      ? "The map, in order (this session is on no topic yet):"
+      : `The map, in order (this session teaches topic ${here + 1}):`,
+    ...topics.map(
+      (topic, index) =>
+        `${index + 1}. ${quote(topic.title, CLIP.listTitle)} [${topic.id}]: ${
+          topic.status === "todo" && (topic.lessons ?? 0) > 0
+            ? "in progress"
+            : TOPIC_STATE[topic.status]
+        }${index === here ? " <- this session" : ""}`,
+    ),
+  ];
+}
+
+/** Tells the tutor, with its next message, that the learner undid its map change. */
+export function mapUndoneNote(input: {
+  readonly reason: string;
+  readonly topics: Parameters<typeof mapLines>[0];
+  readonly lessonTopicId: string | null;
+}): string {
+  return [
+    "[From aprende, not shown to the learner]",
+    `The learner undid your last map change (${quote(input.reason, CLIP.phrase)}).`,
+    ...(input.topics.length === 0
+      ? ["The map is empty again."]
+      : mapLines(input.topics, input.lessonTopicId)),
+    "Build on this map, and do not make that change again unless the learner asks for it.",
+  ].join("\n");
 }

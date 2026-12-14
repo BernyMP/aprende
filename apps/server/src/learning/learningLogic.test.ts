@@ -1715,6 +1715,24 @@ describe("draftMapTopics", () => {
     });
   });
 
+  it("keeps a topic resent by its title without an id, unless another topic names its id", () => {
+    next = 0;
+    expect(draftMapTopics(current, [{ title: "vectors" }, { title: "Bases" }], newId)).toEqual({
+      topics: [
+        { id: "t-1", title: "vectors", summary: "Their own note", status: "learned" },
+        { id: "t-new-1", title: "Bases", status: "todo" },
+      ],
+    });
+    expect(
+      draftMapTopics(current, [{ title: "Vectors" }, { id: "t-1", title: "Arrows" }], newId),
+    ).toEqual({
+      topics: [
+        { id: "t-new-2", title: "Vectors", status: "todo" },
+        { id: "t-1", title: "Arrows", summary: "Their own note", status: "learned" },
+      ],
+    });
+  });
+
   it.each([
     [[], "at least one topic"],
     [[{ title: "   " }], "needs a title"],

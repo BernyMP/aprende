@@ -117,6 +117,10 @@ export const LearningPlan = Schema.Struct({
   edges: Schema.Array(LearningPlanEdge),
   version: Schema.Int,
   updatedAt: IsoDateTime,
+  /** The notebook topic the plan teaches; plans saved before this carry none. */
+  topicId: Schema.optional(Schema.String),
+  /** When the plan began for its topic; only work answered since counts toward its steps. */
+  since: Schema.optional(IsoDateTime),
 });
 export type LearningPlan = typeof LearningPlan.Type;
 
@@ -543,16 +547,19 @@ export function predictedPlanNodes(questions: ReadonlyArray<MasteryQuestion>): R
  * Each plan node's mastery from its checks and problems, in the order they were answered. One
  * right choice right after the teaching could be recognition, so a node is verified by a solved
  * problem or a second graded pass with no failure between; a graded failure starts the count
- * over. Nodes with nothing answered are absent, so `ahead`.
+ * over. Nodes with nothing answered are absent, so `ahead`. Given `since`, earlier work is left out.
  */
 export function planNodeMastery(
   questions: ReadonlyArray<MasteryQuestion>,
   problems: ReadonlyArray<MasteryProblem>,
+  since?: string,
 ): ReadonlyMap<string, LearningPlanNodeMastery> {
   type Result = "solved" | "pass" | "fail" | "recall" | "recallUnknown";
   const results = new Map<string, Array<{ readonly at: string; readonly result: Result }>>();
-  const add = (nodeId: string, at: string, result: Result) =>
-    results.set(nodeId, [...(results.get(nodeId) ?? []), { at, result }]);
+  const add = (nodeId: string, at: string, result: Result) => {
+    if (since === undefined || at >= since)
+      results.set(nodeId, [...(results.get(nodeId) ?? []), { at, result }]);
+  };
   for (const question of questions) {
     const { answer, planNodeId } = question;
     if (planNodeId === null || question.status !== "answered" || answer === null) continue;
@@ -588,8 +595,10 @@ export function planNodeMastery(
         state = "shaky";
         gradedFailed = true;
         passes = 0;
-      } else if (result === "recallUnknown") state = "shaky";
-      else if (!gradedFailed && state !== "verified") state = "answered";
+      } else if (result === "recallUnknown") {
+        state = "shaky";
+        passes = 0;
+      } else if (!gradedFailed && state !== "verified") state = "answered";
     }
     mastery.set(nodeId, state);
   }

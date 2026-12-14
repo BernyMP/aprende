@@ -112,6 +112,11 @@ describe("planNodeMastery", () => {
       "shaky",
       () => [choice(true), recall(true)],
     ],
+    [
+      "a right check, a recall they did not know, then a right check",
+      "answered",
+      () => [choice(true), recall(true), choice(true)],
+    ],
     ["a solved problem", "verified", () => [problem("solved")]],
     ["a partial problem", "shaky", () => [problem("partial")]],
     ["a missed problem", "shaky", () => [problem("missed")]],
@@ -151,6 +156,9 @@ describe("planNodeMastery", () => {
     const late = choice(true);
     expect(planNodeMastery([early], [missed]).get("n")).toBe("shaky");
     expect(planNodeMastery([late], [missed]).get("n")).toBe("answered");
+    // Work from before the plan began, such as an earlier topic's plan reusing the id, is left out.
+    expect(planNodeMastery([early, late], []).get("n")).toBe("verified");
+    expect(planNodeMastery([early, late], [], late.answer!.answeredAt).get("n")).toBe("answered");
   });
 
   it("keeps each plan node apart", () => {
