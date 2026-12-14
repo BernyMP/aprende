@@ -115,16 +115,24 @@ const resultFor = (
     const first =
       (mapped ?? []).length === 0 &&
       !log.some((entry) => "name" in entry && entry.name === "set_map" && !entry.refused);
+    const kept = !Array.isArray((input as Record<string, unknown>).topics);
     const topics = listed(input, "topics");
     const at = topics.findIndex((topic) => topic.held !== true);
     const date = (input as Record<string, unknown>).date;
     return {
       message: setMapMessage({
-        first,
-        lessonTopic:
-          at === -1
-            ? null
-            : { id: String(topics[at]!.id ?? `t-map-${at + 1}`), title: String(topics[at]!.title) },
+        first: first && !kept,
+        ...(kept
+          ? {}
+          : {
+              lessonTopic:
+                at === -1
+                  ? null
+                  : {
+                      id: String(topics[at]!.id ?? `t-map-${at + 1}`),
+                      title: String(topics[at]!.title),
+                    },
+            }),
         ...(typeof date === "string" ? { dateNote: savedExamNote(date, config.today) } : {}),
       }),
     };
@@ -142,6 +150,7 @@ const mapRefusal = (input: Readonly<Record<string, unknown>>) => {
   if (outline.inNotebook !== true) return "This session is not in a notebook, so it has no map.";
   if (typeof input.reason !== "string" || input.reason.trim().length === 0)
     return "Say in one sentence what the map changes.";
+  if (!Array.isArray(input.topics)) return undefined;
   const drafted = draftMapTopics(
     outline.topics ?? [],
     listed(input, "topics") as Array<{ title: string }>,

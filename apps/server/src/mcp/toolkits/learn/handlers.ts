@@ -26,6 +26,7 @@ export const LEARN_TOOL_MESSAGES = {
     "The learner sees the change now, with an Undo. Do not describe the map; go on teaching.",
   set_map_done:
     "The learner sees the map now. Every topic on it is learned: check the goal itself with a new case.",
+  set_map_kept: "Saved. The map is unchanged.",
   set_profile:
     "Saved. It applies from the next session; follow it from now on, and do not ask for these again.",
   set_profile_on_notebook:
@@ -35,10 +36,11 @@ export const LEARN_TOOL_MESSAGES = {
 /** What set_map answers: the topic this session now teaches, and on a first map, how to go on. */
 export const setMapMessage = (result: {
   readonly first: boolean;
-  readonly lessonTopic: { readonly id: string; readonly title: string } | null;
+  readonly lessonTopic?: { readonly id: string; readonly title: string } | null;
   readonly dateNote?: string;
 }) => {
   const date = result.dateNote === undefined ? "" : ` ${result.dateNote}`;
+  if (result.lessonTopic === undefined) return `${LEARN_TOOL_MESSAGES.set_map_kept}${date}`;
   if (result.lessonTopic === null) return `${LEARN_TOOL_MESSAGES.set_map_done}${date}`;
   const topic = `This session teaches “${result.lessonTopic.title}” [${result.lessonTopic.id}].`;
   return result.first

@@ -274,7 +274,8 @@ export interface MapDraft {
   readonly goal?: string | undefined;
   /** YYYY-MM-DD; null clears it. */
   readonly date?: string | null | undefined;
-  readonly topics: ReadonlyArray<MapTopicDraft>;
+  /** Left out, the map stays as it is and only the title, goal or date change. */
+  readonly topics?: ReadonlyArray<MapTopicDraft> | undefined;
   readonly reason: string;
 }
 
@@ -464,8 +465,8 @@ export class LearningService extends Context.Service<
     ) => Effect.Effect<
       {
         readonly first: boolean;
-        /** The topic this session teaches now, if any is left to do. */
-        readonly lessonTopic: LearningOutlineTopic | null;
+        /** The topic this session teaches now, if any is left to do; absent when the map was kept. */
+        readonly lessonTopic?: LearningOutlineTopic | null;
         /** Where a date the tutor saved stands from today. */
         readonly dateNote?: string;
       },
@@ -3124,7 +3125,8 @@ export const layer = Layer.effect(
           return yield* fail("This session is not in a notebook, so it has no map.");
         const reason = draft.reason.trim();
         if (reason.length === 0) return yield* fail("Say in one sentence what the map changes.");
-        const ids = yield* newTopicIds(draft.topics.length);
+        const drafts = draft.topics;
+        const ids = yield* newTopicIds(drafts?.length ?? 0);
         let nextId = 0;
         const changed = yield* Semaphore.withPermit(
           outlineLock,
@@ -3132,7 +3134,8 @@ export const layer = Layer.effect(
             const current = yield* readOutline(projectId).pipe(
               Effect.mapError(dbError("Could not read the outline.")),
             );
-            const drafted = draftMapTopics(current.topics, draft.topics, () => ids[nextId++]!);
+            if (drafts === undefined) return { outline: current, first: false, mapped: false };
+            const drafted = draftMapTopics(current.topics, drafts, () => ids[nextId++]!);
             if ("problem" in drafted) return yield* fail(drafted.problem);
             const changedAt = yield* nowIso;
             const outline: LearningOutline = {
@@ -3147,15 +3150,17 @@ export const layer = Layer.effect(
               first: current.topics.length === 0,
               changedAt,
             }).pipe(Effect.mapError(dbError("Could not save the map.")));
-            return { outline, first: current.topics.length === 0 };
+            return { outline, first: current.topics.length === 0, mapped: true };
           }),
         );
         // A suggestion made before this map would apply to topics it may no longer have.
-        const replaced = yield* sql<{ thread_id: string }>`
-          UPDATE learning_outline_proposals SET status = 'replaced'
-          WHERE project_id = ${projectId} AND status = 'pending'
-          RETURNING thread_id
-        `.pipe(Effect.mapError(dbError("Could not save the map.")));
+        const replaced = changed.mapped
+          ? yield* sql<{ thread_id: string }>`
+              UPDATE learning_outline_proposals SET status = 'replaced'
+              WHERE project_id = ${projectId} AND status = 'pending'
+              RETURNING thread_id
+            `.pipe(Effect.mapError(dbError("Could not save the map.")))
+          : [];
         if (draft.title !== undefined) yield* renameNotebook(projectId, draft.title, changed.first);
         const goalPatch = {
           ...(draft.goal?.trim() ? { goalText: draft.goal.trim() } : {}),
@@ -3165,14 +3170,16 @@ export const layer = Layer.effect(
           Object.keys(goalPatch).length > 0
             ? yield* setNotebookGoal({ projectId }, goalPatch)
             : undefined;
-        const lessonTopic = yield* followMap(threadId, projectId, changed.outline.topics);
+        const lessonTopic = changed.mapped
+          ? yield* followMap(threadId, projectId, changed.outline.topics)
+          : undefined;
         yield* notebookChanged(projectId, [
           threadId,
           ...replaced.map((row) => row.thread_id as ThreadId),
         ]);
         return {
           first: changed.first,
-          lessonTopic,
+          ...(lessonTopic === undefined ? {} : { lessonTopic }),
           ...(saved?.goal.examDate === undefined || typeof draft.date !== "string"
             ? {}
             : { dateNote: savedExamNote(saved.goal.examDate, saved.today) }),

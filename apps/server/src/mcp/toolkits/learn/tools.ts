@@ -451,7 +451,7 @@ const GetOutlineTool = Tool.make("get_outline", {
 
 const SetMapTool = Tool.make("set_map", {
   description:
-    "Set or revise the map from where the learner stands to their goal: topics in teaching order, foundations first. It applies at once and the learner can undo it. Send the whole map each time; a topic's id keeps it.",
+    "Set or revise the map from where the learner stands to their goal: topics in teaching order, foundations first. It applies at once and the learner can undo it. Send the whole map each time; a topic's id keeps it. Leave out topics to save only the title, goal or date.",
   parameters: Schema.Struct({
     title: Schema.optional(
       NotebookName.annotate({
@@ -468,20 +468,22 @@ const SetMapTool = Tool.make("set_map", {
         description: "A date they named for the goal, YYYY-MM-DD; null clears it.",
       }),
     ),
-    topics: Schema.Array(
-      Schema.Struct({
-        id: Schema.optional(
-          Schema.String.annotate({ description: "Its id from the map, to keep it." }),
-        ),
-        title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
-        summary: Schema.optional(Schema.String.check(Schema.isMaxLength(1_000))),
-        held: Schema.optional(
-          Schema.Boolean.annotate({
-            description: "true when their answers in this session show they already hold it.",
-          }),
-        ),
-      }),
-    ).annotate({ description: "5 to 9 topics; fewer for a small goal." }),
+    topics: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          id: Schema.optional(
+            Schema.String.annotate({ description: "Its id from the map, to keep it." }),
+          ),
+          title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+          summary: Schema.optional(Schema.String.check(Schema.isMaxLength(1_000))),
+          held: Schema.optional(
+            Schema.Boolean.annotate({
+              description: "true when their answers in this session show they already hold it.",
+            }),
+          ),
+        }),
+      ).annotate({ description: "5 to 9 topics; fewer for a small goal." }),
+    ),
     reason: Text.annotate({ description: "One sentence the learner reads: what changed and why." }),
   }),
   success: Schema.Struct({ message: Schema.String }),

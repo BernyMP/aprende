@@ -2384,12 +2384,9 @@ it.effect("applies the tutor's map at once and lets the learner undo its latest 
           { title: "Determinants" },
           { id: eigen!.id, title: "Eigenvectors" },
         ],
-        date: "2020-03-01",
         reason: "Determinants come before eigenvectors.",
       });
       assert.isFalse(second.first);
-      // A date saved with the map says where it stands from today, so a wrong year shows.
-      assert.include(second.dateNote, "Exam on 2020-03-01, in");
       assert.equal(second.lessonTopic?.id, matrices!.id);
       assert.deepEqual(yield* topicsNow, [
         ["Vectors", "learned"],
@@ -2399,6 +2396,14 @@ it.effect("applies the tutor's map at once and lets the learner undo its latest 
       ]);
       const change = yield* changeNow;
       assert.equal(change?.reason, "Determinants come before eigenvectors.");
+
+      // A date alone leaves the map, and the change the learner can undo, as they were.
+      const dated = yield* learning.setMap(threadId, { date: "2020-03-01", reason: "Exam date." });
+      // It says where the date stands from today, so a wrong year shows.
+      assert.include(dated.dateNote, "Exam on 2020-03-01, in");
+      assert.isUndefined(dated.lessonTopic);
+      assert.lengthOf(yield* topicsNow, 4);
+      assert.deepEqual(yield* changeNow, change);
 
       // Undo restores the map from before the change, once.
       const stale = yield* learning
