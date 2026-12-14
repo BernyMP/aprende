@@ -6,7 +6,7 @@ import {
 } from "@aprende/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { waitingCard, wrapUpFacts } from "./lesson.logic";
+import { cardTitle, waitingCard, wrapUpFacts } from "./lesson.logic";
 
 const threadId = ThreadId.make("thread-1");
 const at = "2026-12-01T10:00:00.000Z";
@@ -89,6 +89,22 @@ describe("waitingCard", () => {
     [[], [problem("submitted")], null],
   ] as const)("%#", (questions, problems, expected) => {
     expect(waitingCard({ questions, problems })).toBe(expected);
+  });
+});
+
+describe("cardTitle", () => {
+  it.each([
+    ["Window functions opening", "Window functions"],
+    ["Opening: How vaccines prepare the body", "How vaccines prepare the body"],
+    ["SQL joins - opening check", "SQL joins"],
+    ["Rates warm-up", "Rates"],
+    ["Rates \u2014 opening hook", "Rates"],
+    // The word as part of the subject stays.
+    ["Opening a bank account", "Opening a bank account"],
+    ["Chess opening principles", "Chess opening principles"],
+    ["Opening", "Opening"],
+  ])("shows %s as %s", (title, shown) => {
+    expect(cardTitle(title)).toBe(shown);
   });
 });
 

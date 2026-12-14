@@ -26,6 +26,20 @@ export function waitingCard(state: LessonCards | null): WaitingCard | null {
   return open === null ? null : open.tool === "pose_problem" ? "problem" : "question";
 }
 
+// The tutor prompt's names for a sequence's part in a session, which it sometimes titles one by.
+const ROLE = "(?:opening|warm-?up)(?:\\s+(?:hook|check|questions?))?";
+const ROLE_TAIL = new RegExp(`[\\s:,\\u2013\\u2014-]+${ROLE}$`, "i");
+const ROLE_HEAD = new RegExp(`^${ROLE}\\s*[:\\u2013\\u2014-]\\s*`, "i");
+
+/**
+ * A tutor-written card title as the learner reads it: "Window functions opening" is "Window
+ * functions". Only a label at either end goes, so "Opening a bank account" keeps its words.
+ */
+export function cardTitle(title: string): string {
+  const shown = title.replace(ROLE_TAIL, "").replace(ROLE_HEAD, "").trim();
+  return shown === "" ? title : shown;
+}
+
 export const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
