@@ -6,13 +6,14 @@ import { Kicker } from "./Folio";
 export function TaskPrompt(props: {
   readonly label: string;
   readonly active: boolean;
+  readonly compact?: boolean;
   readonly title?: string | undefined;
   readonly detail?: ReactNode;
   readonly prompt: string;
   readonly cwd: string | undefined;
 }) {
   return (
-    <header className="flex min-w-0 flex-col gap-3">
+    <header className={cn("flex min-w-0 flex-col gap-3", props.compact && "max-sm:gap-2")}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Kicker as="span" className={cn("flex items-center gap-2", props.active && "text-info")}>
           {props.active && (
@@ -28,7 +29,10 @@ export function TaskPrompt(props: {
       <ChatMarkdown
         text={props.prompt}
         cwd={props.cwd}
-        className={cn(props.active && "text-foreground text-pretty text-prompt")}
+        className={cn(
+          props.active && "text-foreground text-pretty text-prompt",
+          props.active && props.compact && "max-sm:text-lg max-sm:leading-snug",
+        )}
       />
     </header>
   );

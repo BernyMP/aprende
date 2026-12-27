@@ -6,7 +6,8 @@ import type {
 } from "@aprende/contracts";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { PencilLineIcon } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -83,6 +84,7 @@ export function LabelMarkdown(props: { readonly text: string }) {
 export function QuestionCard(props: {
   readonly question: LearningQuestionView;
   readonly reviewOnly?: boolean;
+  readonly choiceActions?: HTMLElement | null;
   readonly threadRef: ScopedThreadRef;
   readonly markdownCwd: string | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
@@ -94,9 +96,7 @@ export function QuestionCard(props: {
       className={cn(
         props.reviewOnly ? "pb-4" : cn(SHEET_CLASS, "p-4 sm:px-6 sm:py-5"),
         "outline-none",
-        question.status === "open" &&
-          question.format === "choice" &&
-          "max-sm:p-3 max-sm:[--text-prompt:1.125rem]",
+        question.status === "open" && question.format === "choice" && "max-sm:p-3",
         question.status === "skipped" && "opacity-60",
       )}
       tabIndex={-1}
@@ -105,11 +105,13 @@ export function QuestionCard(props: {
       <TaskPrompt
         label={question.status === "answered" ? "Your answer" : PURPOSE_LABEL[question.purpose]}
         active={question.status === "open"}
+        compact={question.format === "choice"}
         prompt={readableArithmetic(question.prompt)}
         cwd={props.markdownCwd}
       />
       {question.status === "open" ? (
         <OpenQuestion
+          choiceActions={props.choiceActions ?? null}
           question={question}
           threadRef={props.threadRef}
           markdownCwd={props.markdownCwd}
@@ -140,6 +142,7 @@ const sketchCanvasOpen = (questionId: string) =>
   );
 
 function OpenQuestion(props: {
+  readonly choiceActions: HTMLElement | null;
   readonly question: LearningQuestionView;
   readonly threadRef: ScopedThreadRef;
   readonly markdownCwd: string | undefined;
@@ -286,9 +289,69 @@ function OpenQuestion(props: {
     event.currentTarget.querySelectorAll<HTMLElement>("[data-option]")[index]?.focus();
   };
 
+  // The phone's action row lives between the scroll pane and the tutor. Link
+  // the native submit button to this form so taps and keyboard submits agree.
+  const formId = useId();
+  const host = question.format === "choice" ? props.choiceActions : null;
+  const controls = (
+    <div className={cn("flex flex-wrap items-center gap-2", host ? "py-2" : "pt-1")}>
+      <Button
+        variant="press"
+        size="xl"
+        className="min-w-28"
+        form={host ? formId : undefined}
+        type="submit"
+        aria-keyshortcuts="Control+Enter Meta+Enter"
+        disabled={!ready || pending}
+      >
+        {sendingSketch ? "Sending your sketch…" : "Answer"}
+      </Button>
+      {sketches ? (
+        <Button
+          type="button"
+          variant="press-outline"
+          disabled={canDraw === false}
+          onClick={() =>
+            useRightPanelStore.getState().openPracticeCanvas(props.threadRef, {
+              threadId: props.threadRef.threadId,
+              ...practiceCanvasTarget.question(question.id, question.prompt),
+            })
+          }
+        >
+          <PencilLineIcon />
+          Sketch
+        </Button>
+      ) : null}
+      {graded ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size={host ? "xl" : "default"}
+          disabled={pending}
+          onClick={() => void submit(true)}
+        >
+          I don't know yet
+        </Button>
+      ) : null}
+      {question.format === "recall" ? (
+        <SubmitKeys />
+      ) : host ? null : (
+        <span className="ms-auto text-xs text-muted-foreground">
+          <PickKeysHint>
+            {optionLabel(0)}–{optionLabel(question.options.length - 1)} to choose · Enter to answer
+          </PickKeysHint>
+        </span>
+      )}
+      {drawn === true ? (
+        <span className="text-muted-foreground text-xs">Your sketch goes with your answer.</span>
+      ) : null}
+    </div>
+  );
+
   return (
     <form
-      className="group/answer mt-4 flex flex-col gap-3"
+      id={formId}
+      className="group/answer mt-4 flex flex-col gap-3 max-sm:mt-3"
       {...cardProps}
       onKeyDown={onFormKey}
       onSubmit={(event) => {
@@ -308,7 +371,7 @@ function OpenQuestion(props: {
               <AnswerOption
                 key={option}
                 data-option
-                className="in-data-[current-step]:scroll-mb-20"
+                compact={!!host}
                 role={question.allowMultiple ? "checkbox" : "radio"}
                 aria-checked={checked}
                 aria-keyshortcuts={`${optionLabel(index)} ${index + 1}`}
@@ -333,65 +396,7 @@ function OpenQuestion(props: {
           onChange={(event) => setDraft({ selected, text: event.target.value })}
         />
       )}
-      {/* A long list can put both actions behind the tutor composer. Keep them
-          at the edge of the active step, leaving history and review in flow. */}
-      <div
-        className={cn(
-          "flex flex-wrap items-center gap-2 pt-1",
-          question.format === "choice" &&
-            "in-data-[current-step]:sticky in-data-[current-step]:bottom-0 in-data-[current-step]:z-10 in-data-[current-step]:-mb-2 in-data-[current-step]:bg-card in-data-[current-step]:py-2",
-        )}
-      >
-        <Button
-          variant="press"
-          size="xl"
-          className="min-w-28"
-          type="submit"
-          aria-keyshortcuts="Control+Enter Meta+Enter"
-          disabled={!ready || pending}
-        >
-          {sendingSketch ? "Sending your sketch…" : "Answer"}
-        </Button>
-        {sketches ? (
-          <Button
-            type="button"
-            variant="press-outline"
-            disabled={canDraw === false}
-            onClick={() =>
-              useRightPanelStore.getState().openPracticeCanvas(props.threadRef, {
-                threadId: props.threadRef.threadId,
-                ...practiceCanvasTarget.question(question.id, question.prompt),
-              })
-            }
-          >
-            <PencilLineIcon />
-            Sketch
-          </Button>
-        ) : null}
-        {graded ? (
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={pending}
-            onClick={() => void submit(true)}
-          >
-            I don't know yet
-          </Button>
-        ) : null}
-        {question.format === "recall" ? (
-          <SubmitKeys />
-        ) : (
-          <span className="ms-auto text-xs text-muted-foreground">
-            <PickKeysHint>
-              {optionLabel(0)}–{optionLabel(question.options.length - 1)} to choose · Enter to
-              answer
-            </PickKeysHint>
-          </span>
-        )}
-        {drawn === true ? (
-          <span className="text-muted-foreground text-xs">Your sketch goes with your answer.</span>
-        ) : null}
-      </div>
+      {host ? createPortal(controls, host) : controls}
       <SendFailure
         failed={pending ? null : send.failed}
         onRetry={(sent) => void submit(sent.dontKnow)}

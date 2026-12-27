@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { Activity, type ReactNode, useRef, useState } from "react";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -98,6 +99,8 @@ export function LessonStudioStage({
   );
   const [selections, setSelections] = useState<Record<string, Selection>>({});
   const [explanation, setExplanation] = useState<{ key: string; shown: boolean } | null>(null);
+  const narrow = useMediaQuery("max-sm");
+  const [choiceActions, setChoiceActions] = useState<HTMLDivElement | null>(null);
   const [overflowing, setOverflowing] = useState(false);
   const register = useChatCanvas()?.registerTimeline;
   const attachScroller = useStableCallback((node: HTMLDivElement | null) => {
@@ -590,7 +593,11 @@ export function LessonStudioStage({
                   {current.tool === "pose_problem" ? (
                     <ProblemCard {...cardProps} problem={current.card} onNextProblem={next} />
                   ) : current.tool === "ask_question" ? (
-                    <QuestionCard {...cardProps} question={current.card} />
+                    <QuestionCard
+                      {...cardProps}
+                      question={current.card}
+                      choiceActions={narrow ? choiceActions : null}
+                    />
                   ) : (
                     <SequenceStage
                       threadRef={threadRef}
@@ -611,6 +618,19 @@ export function LessonStudioStage({
                 submitted.card.id === current.card.id && <PracticeNext send={send} />}
             </>,
           )}
+          {narrow &&
+            waiting &&
+            current.tool === "ask_question" &&
+            current.card.format === "choice" && (
+              <div
+                ref={setChoiceActions}
+                data-question-bar
+                role="group"
+                aria-label="Answer controls"
+                inert={!!recording}
+                className="chat-composer-lane shrink-0"
+              />
+            )}
         </Activity>
       ) : null}
       {panel === "active" && (

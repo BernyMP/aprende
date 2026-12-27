@@ -50,6 +50,7 @@ const OUTCOME: Record<
 
 interface AnswerOptionProps extends Omit<React.ComponentProps<"button">, "type"> {
   readonly state?: AnswerOptionState;
+  readonly compact?: boolean;
   /** The key that picks this option, shown as a keycap: "A", "B", "1". */
   readonly keycap: string;
 }
@@ -57,6 +58,7 @@ interface AnswerOptionProps extends Omit<React.ComponentProps<"button">, "type">
 /** One answer to a question. Once checked (right or miss) it can no longer be pressed. */
 export function AnswerOption({
   state = "neutral",
+  compact,
   keycap,
   className,
   children,
@@ -64,20 +66,44 @@ export function AnswerOption({
   ...props
 }: AnswerOptionProps) {
   const outcome = state === "neutral" ? null : OUTCOME[state];
+  // Keep phone rows the same height as you switch answers. A check on the
+  // letter replaces the extra line, with the selected label still read aloud.
+  const checked = compact && state === "picked";
   return (
     <button
       type="button"
       data-slot="answer-option"
       data-state={state}
       disabled={disabled || state === "right" || state === "miss"}
-      className={cn(answerOptionVariants({ state }), className)}
+      className={cn(
+        answerOptionVariants({ state }),
+        compact && "gap-x-2 py-1.5 leading-snug",
+        className,
+      )}
       {...props}
     >
-      <span aria-hidden className={keycapVariants({ state })}>
+      <span aria-hidden className={cn(keycapVariants({ state }), checked && "relative")}>
         {keycap}
+        {checked && (
+          <svg
+            viewBox="0 0 16 16"
+            className="absolute -top-1.5 -end-1.5 size-3.5 rounded-full bg-primary text-primary-foreground ring-2 ring-accent"
+          >
+            <path
+              d="M3.5 8.5l3 3 6-7"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2.4}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        )}
       </span>
       <span className="min-w-0 flex-1">{children}</span>
-      {outcome ? (
+      {checked ? (
+        <span className="sr-only">{OUTCOME.picked.label}</span>
+      ) : outcome ? (
         <span
           className={cn(
             // On a narrow card the word goes under the answer, so a long one keeps its width.

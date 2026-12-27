@@ -346,18 +346,26 @@ it("keeps Answer and I don't know above the composer without hiding the selected
       bounds.left + bounds.width / 2,
       bounds.top + bounds.height / 2,
     );
-    return bounds.bottom <= panel.getBoundingClientRect().bottom && element.contains(center);
+    return element.contains(center);
   };
   expect(panel.scrollHeight).toBeGreaterThan(panel.clientHeight);
   expect(panel.scrollTop).toBe(0);
+  expect(panel.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    skip.getBoundingClientRect().top,
+  );
+  expect((answer as HTMLButtonElement).form).toBe(
+    screen.container.querySelector("[data-waiting-card]"),
+  );
   expect(canPress(skip)).toBe(true);
   const last = screen.getByRole("radio").last();
   last.element().scrollIntoView({ block: "end" });
+  const before = last.element().getBoundingClientRect().height;
   await userEvent.click(last);
   await expect.element(last).toHaveAttribute("aria-checked", "true");
   await vi.waitFor(() => {
+    expect(last.element().getBoundingClientRect().height).toBe(before);
     expect(last.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
-      answer.getBoundingClientRect().top,
+      panel.getBoundingClientRect().bottom,
     );
     expect(canPress(answer)).toBe(true);
     expect(canPress(skip)).toBe(true);
@@ -366,6 +374,14 @@ it("keeps Answer and I don't know above the composer without hiding the selected
   const first = screen.getByRole("radio").first();
   await expect.element(first).toHaveFocus();
   await vi.waitFor(() => expect(canPress(first.element())).toBe(true));
+  const onSubmit = vi.fn((event: SubmitEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  (answer as HTMLButtonElement).form!.addEventListener("submit", onSubmit, { once: true });
+  await userEvent.click(screen.getByRole("button", { name: "Answer", exact: true }));
+  expect(onSubmit).toHaveBeenCalledOnce();
+  expect(onSubmit.mock.calls[0]?.[0].submitter).toBe(answer);
 });
 
 it("opens a session on its waiting card: Current step, the card brought up and focused, its idea unnamed until answered", async () => {
