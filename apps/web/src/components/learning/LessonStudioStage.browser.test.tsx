@@ -6,6 +6,7 @@ import {
   MessageId,
   RunId,
   learningAnswerMessageHeader,
+  learningSessionStartMessage,
   learningSolutionMessageHeader,
   type LearningPlan,
   type LearningProblemView,
@@ -25,8 +26,7 @@ const mockState = vi.hoisted(() => ({
 }));
 
 vi.mock(import("./useLearningThread"), () => ({
-  useWaitingCard: () => null,
-  useWrapUpShown: () => false,
+  useInLesson: () => false,
   useLearningThreadQuery: (threadRef: ScopedThreadRef | null | undefined) => {
     const data = threadRef
       ? (mockState.threads.get(`${threadRef.environmentId}:${threadRef.threadId}`) ?? null)
@@ -225,7 +225,7 @@ function workspace(
     <div className="flex h-96 max-w-[40rem] flex-col">
       <ThreadTimeline
         lessonThreadRef={threadRef}
-        lessonProjectId={null}
+        lessonProject={null}
         wrapUp={null}
         threadDetailRef={null}
         entriesInput={{ optimisticMessages: [] }}
@@ -557,7 +557,10 @@ it("keeps the submitted work and its verdict together even when the answer prece
   );
   await expect.element(region.getByText("The factor is right.")).toBeVisible();
   await expect.element(region.getByText("Try another vector.")).toBeVisible();
-  await expect.element(region.getByRole("button", { name: "Next problem" })).toBeVisible();
+  const applied = region.getByRole("region", { name: "Applied independently" });
+  await expect.element(applied.getByRole("button", { name: "Try another" })).toBeVisible();
+  await userEvent.click(applied.getByText("See your solution"));
+  await expect.element(applied.getByText("Two copies")).toBeVisible();
   expect(screen.container.textContent).not.toContain(learningSolutionMessageHeader(openProblem.id));
   await screen.getByRole("button", { name: "History" }).click();
   await expect.element(screen.getByText("The factor is right.")).toBeVisible();
@@ -618,6 +621,78 @@ it("gives sequence shortcuts only to the visible step and keeps its place across
   await userEvent.click(screen.getByRole("button", { name: "Current step" }));
   await expect.element(screen.getByText("Can two parallel vectors span a plane?")).toBeVisible();
   await expect.element(screen.getByText(/Question 2 of 2/)).toBeVisible();
+});
+
+it("keeps one opening while the tutor streams, then shows one exercise", async () => {
+  setup([[threadRefA, makeThreadState(threadRefA.threadId)]]);
+  const start = message(learningSessionStartMessage("I want to understand vectors"), runId, "user");
+  const lead = message("A direction matters more than the length.");
+  await using screen = await render(
+    workspace(threadRefA, [start, lead], {
+      isWorking: true,
+      runningRunId: runId,
+    }),
+  );
+  await expect.element(screen.getByText("Preparing your first try…")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("[Session start]");
+  setup([[threadRefA, makeThreadState(threadRefA.threadId, { questions: [openQuestion] })]]);
+  await screen.rerender(workspace(threadRefA, [start, lead, card]));
+  await expect.element(screen.getByRole("radiogroup")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Preparing your first try");
+  expect(screen.container.querySelector('[aria-current="step"]')?.textContent).toBe("Understand");
+});
+
+it("restores the correction after a restart and keeps it available when a new situation arrives", async () => {
+  const answered = {
+    ...answeredCheck,
+    purpose: "measure" as const,
+    answer: { ...answeredCheck.answer!, selectedOptions: [1], correct: false },
+    reveal: { ...answeredCheck.reveal!, explanation: "Both coordinates must be zero." },
+  };
+  const state = makeThreadState(threadRefA.threadId, { questions: [answered] });
+  setup([[threadRefA, state]]);
+  const grade = RunId.make("grade");
+  const entries = [
+    { ...card, recordId: answered.id },
+    message(learningAnswerMessageHeader(answered.id), grade, "user"),
+    { ...card, id: "plan", tool: "set_plan", runId: grade, recordId: null } as const,
+    message("The origin has no displacement.", grade),
+  ];
+  const send = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+  await using screen = await render(workspace(threadRefA, entries, { onSendAppMessage: send }));
+  const active = screen.getByRole("region", { name: "Current step" });
+  await expect.element(active.getByText("Both coordinates must be zero.")).toBeVisible();
+  await expect.element(active.getByText("The origin has no displacement.")).toBeVisible();
+  await expect.element(active.getByText("(1, 0)")).toBeVisible();
+  const practice = active.getByRole("button", { name: "Try using it" });
+  await userEvent.click(practice);
+  await expect.element(active.getByRole("alert")).toMatchTextContent("Try again");
+  await userEvent.click(practice);
+  expect(send).toHaveBeenCalledTimes(2);
+  const next = RunId.make("practice");
+  await screen.rerender(
+    workspace(threadRefA, [...entries, message(send.mock.calls[1]![0], next, "user")], {
+      isWorking: true,
+      runningRunId: next,
+      onSendAppMessage: send,
+    }),
+  );
+  await expect.element(screen.getByText("Preparing a new situation…")).toBeVisible();
+  expect(screen.container.textContent).not.toContain(learningAnswerMessageHeader(answered.id));
+  setup([
+    [threadRefA, { ...state, problems: [{ ...openProblem, threadId: threadRefA.threadId }] }],
+  ]);
+  await screen.rerender(
+    workspace(threadRefA, [
+      ...entries,
+      { ...card, id: "apply", tool: "pose_problem", recordId: openProblem.id, runId: grade },
+    ]),
+  );
+  await expect.element(active.getByText(openProblem.statement)).toBeVisible();
+  expect(screen.container.querySelector('[aria-current="step"]')?.textContent).toBe("Apply");
+  await userEvent.click(active.getByText("Review your answer"));
+  await expect.element(active.getByText("Both coordinates must be zero.")).toBeVisible();
+  expect(screen.container.querySelectorAll("[data-waiting-card]")).toHaveLength(1);
 });
 
 it("VoiceThinkButton hides when unsupported, streams interim caption, and aborts on unmount", async () => {

@@ -9,6 +9,7 @@ import type {
 import { EnvironmentHttpCommonError, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@aprende/contracts";
 import type { EnvironmentHttpCommonError as EnvironmentHttpCommonErrorType } from "@aprende/contracts";
 import * as Effect from "effect/Effect";
+import * as Latch from "effect/Latch";
 import * as Schema from "effect/Schema";
 import { HttpClientError } from "effect/http";
 
@@ -132,6 +133,10 @@ type ServerAuthGateState =
       auth: AuthSessionState["auth"];
       errorMessage?: string;
     };
+
+// Once opened, this page may have a socket and scopes tied to the first verified cookie.
+const firstBrowserSession = Latch.makeUnsafe();
+export const awaitPrimaryBrowserSession = firstBrowserSession.await;
 
 let bootstrapPromise: Promise<ServerAuthGateState> | null = null;
 let resolvedAuthenticatedGateState: ServerAuthGateState | null = null;
@@ -328,7 +333,7 @@ async function bootstrapServerAuth(urlCredential: string | null): Promise<Server
   }
 }
 
-export async function submitServerAuthCredential(credential: string): Promise<void> {
+export async function submitServerAuthCredential(credential: string) {
   const trimmedCredential = credential.trim();
   if (!trimmedCredential) {
     throw new PrimaryEnvironmentPairingCredentialRequiredError({
@@ -342,7 +347,9 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
   resolvedAuthenticatedGateState = { status: "authenticated" };
   bootstrapPromise = null;
   explicitPairingRequested = false;
+  const firstSession = firstBrowserSession.openUnsafe();
   stripPairingTokenFromUrl();
+  return { reload: !firstSession || window.desktopBridge !== undefined };
 }
 
 export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGateState> {
@@ -384,6 +391,7 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
     .then((result) => {
       if (bootstrapPromise === nextPromise && result.status === "authenticated") {
         resolvedAuthenticatedGateState = result;
+        firstBrowserSession.openUnsafe();
       }
       return result;
     })
@@ -395,6 +403,7 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
 }
 
 export function __resetServerAuthBootstrapForTests() {
+  firstBrowserSession.closeUnsafe();
   bootstrapPromise = null;
   resolvedAuthenticatedGateState = null;
   explicitPairingRequested = false;

@@ -41,7 +41,11 @@ function PairRouteView() {
   return (
     <PairingRouteSurface
       auth={authGateState.auth}
-      onAuthenticated={() => {
+      onAuthenticated={({ reload }) => {
+        if (!reload) {
+          void router.navigate({ to: "/", replace: true });
+          return;
+        }
         // Recreate the connection so WebSocket and cached scopes use the new pairing cookie.
         router.history.replace("/");
         router.history.flush();

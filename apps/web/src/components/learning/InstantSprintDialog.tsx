@@ -7,11 +7,12 @@ import type {
   ProjectId,
 } from "@aprende/contracts";
 import { AlertTriangleIcon, CheckIcon, SparklesIcon, ZapIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { Textarea } from "../ui/textarea";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -94,7 +95,8 @@ function InstantSprintBody(props: {
     label: "build a quick review",
   });
   const gradeSprintCard = useAtomCommand(serverEnvironment.gradeLearningSprintCard, {
-    label: "check your answer",
+    label: "save your review",
+    reportFailure: false,
   });
   const startPractice = usePracticeSession();
 
@@ -103,6 +105,10 @@ function InstantSprintBody(props: {
   const [sprint, setSprint] = useState<LearningSprint | null>(null);
   const [index, setIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const grading = useRef(false);
   const [graded, setGraded] = useState<ReadonlyArray<GradedEntry>>([]);
   const [relatedIds, setRelatedIds] = useState<ReadonlyArray<string>>([]);
   const [lastBoostNote, setLastBoostNote] = useState<string | null>(null);
@@ -139,28 +145,40 @@ function InstantSprintBody(props: {
   const done = sprint !== null && !loading && (totalCards === 0 || index >= totalCards);
   const card = !done && index < totalCards ? cards[index] : undefined;
 
-  const submitGrade = (grade: LearningSprintGrade) => {
-    if (card === undefined) return;
-    const currentCard = card;
-    setGraded((previous) => [...previous, { card: currentCard, grade }]);
+  // Advance only after the grade has changed the learner's review schedule. Keep a rejected
+  // grade on this card with both answers visible so it can be retried without guessing again.
+  const submitGrade = async (grade: LearningSprintGrade) => {
+    if (!card || !revealed || grading.current) return;
+    grading.current = true;
+    setSaving(true);
+    setSaveFailed(false);
+    const result = await gradeSprintCard({
+      environmentId: props.environmentId,
+      input: { propositionId: card.propositionId, grade },
+    })
+      .catch(() => null)
+      .finally(() => {
+        grading.current = false;
+        setSaving(false);
+      });
+    if (result?._tag !== "Success") {
+      setSaveFailed(true);
+      return;
+    }
+    setGraded((previous) => [...previous, { card, grade }]);
+    setDraft("");
     setRevealed(false);
     setIndex((previous) => previous + 1);
-    setLastBoostNote(null);
-
-    void gradeSprintCard({
-      environmentId: props.environmentId,
-      input: { propositionId: currentCard.propositionId, grade },
-    }).then((result) => {
-      if (result._tag !== "Success") return;
-      const premises = result.value.refreshedPremises;
-      const premiseCount = premises.length;
-      if (premiseCount > 0) {
-        setRelatedIds((previous) => [...previous, ...premises.map((entry) => entry.propositionId)]);
-        setLastBoostNote(
-          premiseCount === 1 ? "Reviewed 1 related idea" : `Reviewed ${premiseCount} related ideas`,
-        );
-      }
-    });
+    const premises = result.value.refreshedPremises;
+    const count = premises.length;
+    setRelatedIds((previous) => [...previous, ...premises.map((entry) => entry.propositionId)]);
+    setLastBoostNote(
+      count === 0
+        ? null
+        : count === 1
+          ? "Reviewed 1 related idea"
+          : `Reviewed ${count} related ideas`,
+    );
   };
 
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- binds Space/Enter and 1-4 keyboard shortcuts while a sprint card is active
@@ -170,6 +188,11 @@ function InstantSprintBody(props: {
       if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
       if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
       if (!revealed) {
+        if (
+          event.target instanceof HTMLElement &&
+          event.target.closest("button:not([data-reveal])")
+        )
+          return;
         if (event.key === " " || event.key === "Enter") {
           event.preventDefault();
           setRevealed(true);
@@ -179,7 +202,7 @@ function InstantSprintBody(props: {
       const picked = GRADE_OPTIONS.find((option) => option.key === event.key);
       if (picked !== undefined) {
         event.preventDefault();
-        submitGrade(picked.grade);
+        void submitGrade(picked.grade);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -219,7 +242,7 @@ function InstantSprintBody(props: {
           <DialogDescription>
             {sprint.coveredByFrontier > 0
               ? `${totalCards} ${totalCards === 1 ? "check" : "checks"} covering ${sprint.totalDue} due ideas`
-              : `${totalCards} ${totalCards === 1 ? "idea" : "ideas"} ready for instant recall`}
+              : "Recall the idea first, then compare it with your notes."}
           </DialogDescription>
         ) : null}
       </DialogHeader>
@@ -231,10 +254,8 @@ function InstantSprintBody(props: {
           <p className="text-destructive text-sm">{error}</p>
         ) : totalCards === 0 ? (
           <div className="flex flex-col gap-2 py-2">
-            <p className="font-medium text-foreground text-sm">Everything here is sharp.</p>
-            <p className="text-muted-foreground text-sm">
-              No ideas are due for review right now. Come back when your next review window opens.
-            </p>
+            <p className="font-medium text-foreground text-sm">You’re up to date.</p>
+            <p className="text-muted-foreground text-sm">Your next review will appear on Home.</p>
           </div>
         ) : done ? (
           <div className="flex flex-col gap-4 py-1" data-sprint-complete="true">
@@ -245,7 +266,7 @@ function InstantSprintBody(props: {
               <div className="flex flex-col">
                 <span className="font-medium text-foreground text-base">Review complete</span>
                 <span className="text-muted-foreground text-xs">
-                  {summary.clean} of {summary.recalled} recalled cleanly
+                  {summary.clean} of {summary.recalled} you remembered
                   {summary.related > 0
                     ? ` · ${summary.related} related ${summary.related === 1 ? "idea" : "ideas"} reviewed`
                     : ""}
@@ -258,13 +279,13 @@ function InstantSprintBody(props: {
                 <p className="font-semibold text-foreground text-lg">{summary.reviewed}</p>
               </div>
               <div className="rounded-xl border border-border bg-muted/30 px-3.5 py-2.5">
-                <p className="text-muted-foreground text-xs">Needs repair</p>
+                <p className="text-muted-foreground text-xs">Worth practicing</p>
                 <p className="font-semibold text-foreground text-lg">{summary.needsRepair}</p>
               </div>
             </div>
             {needsRepair.length > 0 ? (
               <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-muted/20 px-3.5 py-3">
-                <Kicker>Flagged for repair</Kicker>
+                <Kicker>Try these again</Kicker>
                 <ul className="flex flex-col gap-1 text-sm">
                   {needsRepair.map((item) => (
                     <li key={item.id} className="text-foreground">
@@ -337,12 +358,30 @@ function InstantSprintBody(props: {
               <h3 className="type-display text-display-sm text-foreground">{card.name}</h3>
 
               {!revealed ? (
-                <p className="text-muted-foreground text-sm">
-                  Recall the core rule and why it holds, then reveal to check yourself.
-                </p>
+                <>
+                  <p className="text-muted-foreground text-sm">
+                    How does it work? Think of a time you’d use it.
+                  </p>
+                  <Textarea
+                    aria-label="Your explanation"
+                    size="lg"
+                    placeholder="Write it here, or say it out loud…"
+                    value={draft}
+                    onChange={(event) => setDraft(event.target.value)}
+                  />
+                </>
               ) : (
                 <div className="flex flex-col gap-2.5 border-t border-border/70 pt-3">
-                  <p className="text-foreground text-sm leading-relaxed">{card.statement}</p>
+                  {draft.trim() && (
+                    <>
+                      <Kicker>Your explanation</Kicker>
+                      <blockquote className="whitespace-pre-wrap wrap-anywhere text-sm">
+                        {draft.trim()}
+                      </blockquote>
+                    </>
+                  )}
+                  <Kicker className="text-info">From the lesson</Kicker>
+                  <p className="text-foreground text-base leading-relaxed">{card.statement}</p>
                   {card.coversNames.length > 0 ? (
                     <p className="text-muted-foreground text-xs">
                       Also refreshes: {card.coversNames.join(", ")}
@@ -354,27 +393,45 @@ function InstantSprintBody(props: {
 
             {!revealed ? (
               <div className="flex items-center justify-between gap-2">
-                <span className="text-muted-foreground text-xs">Press Space or Enter</span>
-                <Button autoFocus size="sm" onClick={() => setRevealed(true)}>
+                <span className="text-muted-foreground text-xs">
+                  {draft.trim() ? "Only your rating is saved." : "Space or Enter to reveal"}
+                </span>
+                <Button
+                  data-reveal
+                  autoFocus
+                  variant="press"
+                  size="lg"
+                  onClick={() => setRevealed(true)}
+                >
                   Reveal answer
                 </Button>
               </div>
             ) : (
               <div className="flex flex-col gap-2">
+                <p className="text-sm font-medium">How much came back to you?</p>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {GRADE_OPTIONS.map((option) => (
                     <Button
                       key={option.grade}
                       size="sm"
                       variant={option.variant}
-                      onClick={() => submitGrade(option.grade)}
+                      disabled={saving}
+                      onClick={() => void submitGrade(option.grade)}
                     >
                       <span className="font-mono text-xs opacity-70">{option.key}</span>
                       {option.label}
                     </Button>
                   ))}
                 </div>
-                <p className="text-muted-foreground text-xs">Press 1 to 4 to rate your recall.</p>
+                {saveFailed ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    Your rating didn’t save. Choose it again to retry.
+                  </p>
+                ) : (
+                  <p className="text-muted-foreground text-xs">
+                    {saving ? "Saving…" : "Your rating sets the next review."}
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -384,7 +441,7 @@ function InstantSprintBody(props: {
       <DialogFooter>
         {done && needsRepair.length > 0 && props.project !== undefined ? (
           <Button size="sm" disabled={repairing} onClick={() => void repairWithTutor()}>
-            {repairing ? "Starting…" : `Repair with tutor (${needsRepair.length})`}
+            {repairing ? "Starting…" : `Practice with tutor (${needsRepair.length})`}
           </Button>
         ) : null}
         <Button size="sm" variant={done ? "secondary" : "outline"} onClick={props.onClose}>

@@ -1,163 +1,235 @@
 import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
 import { goalTitle } from "@aprende/client-runtime/state/projects";
-import type { LearningNotebook, ScopedThreadRef } from "@aprende/contracts";
+import type { LearningProblemView, LearningThreadState, ScopedThreadRef } from "@aprende/contracts";
 import { Link } from "@tanstack/react-router";
+import { ArrowRightIcon, CalendarDaysIcon, CheckIcon, CopyIcon, RotateCcwIcon } from "lucide-react";
 import { useState } from "react";
-
 import { useThreadShells } from "~/state/entities";
 import { cn } from "~/lib/utils";
-
+import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
-import { Kicker, SHEET_CLASS, Tick } from "./Folio";
-import { shortDate, wrapUpFacts, type WrapUpFacts } from "./lesson.logic";
+import { Flight } from "./Flight";
+import { Kicker, SHEET_CLASS } from "./Folio";
+import {
+  applicationTitle,
+  nextReview,
+  openLessonCard,
+  shortDate,
+  takeawayText,
+} from "./lesson.logic";
 import { sessionPath } from "./lessonMap.logic";
 import { notebookLessons, notebookNextStep, type NotebookNextStep } from "./notebook.logic";
+import { SubmittedWork } from "./ProblemCard";
 import { useLearningThread } from "./useLearningThread";
 import { useNotebook } from "./useNotebook";
 import { useStartLesson } from "./useStartLesson";
 
-const WEEK_MS = 6 * 24 * 60 * 60 * 1000;
+const focusOnMount = (node: HTMLElement | null) => {
+  // A delayed verdict should never move focus out of a question the learner is typing.
+  if (!document.activeElement || document.activeElement === document.body)
+    node?.focus({ preventScroll: true });
+};
 
-function returnsLine(review: NonNullable<WrapUpFacts["nextReview"]>, now: number): string {
-  if (review.due) return "Now: a quick check on today's ideas";
-  const at = Date.parse(review.dueAt);
-  const when =
-    at - now < WEEK_MS
-      ? new Date(at).toLocaleDateString(undefined, { weekday: "long" })
-      : shortDate(review.dueAt);
-  return `${when}: a quick check on today's ideas`;
-}
-
-function todayLine(today: WrapUpFacts["today"]): string {
-  if (today.solid === 0 && today.repair === 0) return "Nothing checked yet";
-  const parts = [`${today.solid} solid`];
-  if (today.repair > 0) parts.push(`${today.repair} to repair`);
-  return parts.join(" · ");
-}
-
-// A stable ref: it runs when the button mounts and not on every render after.
-const focusOnMount = (node: HTMLElement | null) => node?.focus({ preventScroll: true });
-
-/**
- * What the session changed and what comes next, built here from the learning record: no tutor
- * turn is spent on it. It shows by itself once a topic is learned, and at once when the learner
- * asks to wrap up (`onKeepGoing` is then the way back to the open card).
- */
-export function SessionWrapUp(props: {
+interface SessionProps {
   readonly threadRef: ScopedThreadRef;
   readonly project: EnvironmentProject | null;
-  readonly onKeepGoing?: (() => void) | undefined;
-}) {
-  const asked = props.onKeepGoing !== undefined;
+}
+
+/** Pausing is always available, including before the tutor has created a plan. */
+export function SessionWrapUp(props: SessionProps & { readonly onKeepGoing: () => void }) {
   const state = useLearningThread(props.threadRef);
-  const notebook = useNotebook(
-    props.threadRef.environmentId,
-    props.project === null ? null : props.project.id,
-  );
-  const threads = useThreadShells();
-  // "Now" is when the learner first sees the wrap-up.
-  const [now] = useState(Date.now);
-  const facts = wrapUpFacts(state, asked);
-  if (facts === null) return null;
-  const project = props.project;
-  const next = project !== null && notebook !== null ? nextStep(project, notebook, threads) : null;
+  const notebook = useNotebook(props.threadRef.environmentId, props.project?.id ?? null);
   const path = sessionPath(state, notebook);
-  const solidTopics = path.topics.filter((topic) => topic.state === "solid").length;
-  const here =
-    path.here === null
-      ? null
-      : path.here.kind === "step"
-        ? path.here.step.title
-        : path.here.topic.title;
-  const nextTopic =
-    next?.kind === "start" || next?.kind === "resume" ? (next.topic?.title ?? null) : null;
-  const nextLine = facts.learned
-    ? nextTopic === null || facts.minutes === null
-      ? nextTopic
-      : `${nextTopic} (about ${facts.minutes} min)`
-    : here === null
-      ? null
-      : `Pick up at ${here}`;
-  const lines: Array<readonly [string, string]> = [["Today", todayLine(facts.today)]];
-  if (path.topics.length > 0)
-    lines.push(["Path", `${solidTopics} of ${path.topics.length} topics solid`]);
-  if (nextLine !== null) lines.push(["Next", nextLine]);
-  if (facts.nextReview !== null) lines.push(["Returns", returnsLine(facts.nextReview, now)]);
-  const title = facts.topicTitle ?? (project === null ? "This session" : goalTitle(project));
+  const pending = openLessonCard(state);
+  const here = path.here;
+  const title =
+    here?.kind === "step"
+      ? here.step.title
+      : (state?.topic?.title ?? (props.project ? goalTitle(props.project) : "This lesson"));
+  const last = state?.problems.findLast((item) => item.status === "concluded");
+  const task =
+    pending?.tool === "ask_question"
+      ? pending.card.prompt
+      : pending?.tool === "pose_problem"
+        ? pending.card.statement
+        : pending?.tool === "run_sequence"
+          ? pending.card.title
+          : null;
 
   return (
     <section
-      className={cn(
-        SHEET_CLASS,
-        "my-4 flex animate-enter flex-col gap-4 px-5 py-5 text-sm sm:px-6",
-      )}
-      aria-label={facts.learned ? "Topic learned" : "Wrap-up"}
+      aria-label="Wrap-up"
+      className={cn(SHEET_CLASS, "mx-auto my-4 flex max-w-2xl flex-col gap-5 p-5 sm:p-8")}
     >
-      <div className="flex items-center gap-3">
-        {facts.learned ? (
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-full border-2 border-correct/45 bg-correct-surface text-correct">
-            <Tick className="size-5" draw />
-          </span>
-        ) : null}
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <Kicker>{facts.learned ? "Topic learned" : "Wrapped up for now"}</Kicker>
-          <p className="type-display text-balance text-display-sm text-foreground">
-            <em>{title}</em>
-          </p>
-        </div>
-      </div>
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
-        {lines.map(([label, value]) => (
-          <div key={label} className="contents">
-            <dt className="text-muted-foreground">{label}</dt>
-            <dd>{value}</dd>
+      <Kicker className="text-info">Pause here</Kicker>
+      <h2 className="type-display text-display-md text-balance wrap-anywhere">{title}</h2>
+      {task ? (
+        <div className="flex flex-col gap-1.5 border-s-2 border-s-primary/40 ps-4">
+          <p className="font-semibold text-emphasis">Pick up here</p>
+          <div className="line-clamp-4">
+            <ChatMarkdown text={task} cwd={undefined} />
           </div>
-        ))}
-      </dl>
+        </div>
+      ) : last?.conclusion ? (
+        <ChatMarkdown text={last.conclusion.verdict} cwd={undefined} />
+      ) : null}
+      <p className="text-sm leading-relaxed text-muted-foreground">
+        You can return to this lesson from Home or History.
+      </p>
       <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          variant="press"
-          render={<Link to="/" />}
-          ref={asked ? focusOnMount : undefined}
-        >
-          Back to Today
+        <Button size="lg" variant="press" render={<Link to="/" />} ref={focusOnMount}>
+          Back home
         </Button>
-        {props.onKeepGoing !== undefined ? (
-          <Button size="sm" variant="press-outline" onClick={props.onKeepGoing}>
-            Keep going
-          </Button>
-        ) : project === null || next === null ? null : (
-          <KeepGoing project={project} step={next} />
-        )}
+        <Button size="lg" variant="ghost" onClick={props.onKeepGoing}>
+          Keep going
+        </Button>
       </div>
     </section>
   );
 }
 
-function nextStep(
-  project: EnvironmentProject,
-  notebook: LearningNotebook,
-  threads: ReturnType<typeof useThreadShells>,
-): NotebookNextStep {
-  const { lessons, topicOfLesson, startedTopicIds } = notebookLessons(threads, {
-    environmentId: project.environmentId,
-    projectId: project.id,
-    links: notebook.lessons,
-  });
-  return notebookNextStep({
-    topics: notebook.outline.topics,
-    hasProposal: notebook.proposal !== null,
-    lessons,
-    topicOfLesson,
-    startedTopicIds,
-  });
+export interface ApplicationProps extends SessionProps {
+  readonly state: LearningThreadState;
+  readonly problem: LearningProblemView;
+  readonly cue: string | null;
+  readonly markdownCwd: string | undefined;
+  readonly onPractice: (() => Promise<void>) | undefined;
 }
 
-/** After a learned topic: straight on to the next one, for the learner who has more in them. */
-function KeepGoing(props: {
+/** Only mounted for the actual, independent application at the end of a turn. The work and
+ * feedback come from the record and require no extra model call, even when reopened later. */
+export function ApplicationResult(props: ApplicationProps) {
+  const { problem, state, project, threadRef, markdownCwd } = props;
+  const notebook = useNotebook(threadRef.environmentId, project?.id ?? null);
+  const threads = useThreadShells();
+  const [copied, setCopied] = useState<"ready" | "done" | "failed">("ready");
+  const [practice, setPractice] = useState<"ready" | "starting" | "failed">("ready");
+  const title =
+    applicationTitle(state, problem) ?? (project ? goalTitle(project) : "Your solution");
+  const next =
+    project &&
+    notebook &&
+    notebookNextStep({
+      topics: notebook.outline.topics,
+      hasProposal: notebook.proposal !== null,
+      ...notebookLessons(threads, {
+        environmentId: project.environmentId,
+        projectId: project.id,
+        links: notebook.lessons,
+      }),
+    });
+  const review = nextReview(state.ideas);
+  const cue = props.cue ?? state.fieldGuide?.invariants[0] ?? null;
+  const again = async () => {
+    if (practice === "starting" || !props.onPractice) return;
+    setPractice("starting");
+    try {
+      await props.onPractice();
+    } catch {
+      setPractice("failed");
+    }
+  };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(takeawayText({ title, application: problem, cue }));
+      setCopied("done");
+    } catch {
+      setCopied("failed");
+    }
+  };
+  return (
+    <section
+      aria-label="Applied independently"
+      className={cn(SHEET_CLASS, "flex min-w-0 flex-col gap-3.5 p-4 sm:gap-5 sm:p-8")}
+    >
+      <div className="flex items-center justify-between gap-5">
+        <div className="flex min-w-0 flex-col gap-2">
+          <Kicker className="flex items-center gap-2 text-correct">
+            <CheckIcon aria-hidden className="size-4" strokeWidth={3} /> You did it on your own
+          </Kicker>
+          <h2 className="type-display text-display-sm text-balance wrap-anywhere sm:text-4xl">
+            {title}
+          </h2>
+        </div>
+        <Flight className="w-32 shrink-0 text-foreground max-sm:hidden" />
+      </div>
+      {problem.conclusion && (
+        <ChatMarkdown
+          text={problem.conclusion.verdict}
+          cwd={markdownCwd}
+          className="text-base leading-relaxed"
+        />
+      )}
+      {cue && cue.trim() !== problem.conclusion?.verdict.trim() && (
+        <div className="rounded-2xl bg-info/8 px-4 py-3">
+          <Kicker className="mb-1.5 text-info">Take it with you</Kicker>
+          <ChatMarkdown text={cue} cwd={markdownCwd} className="text-base leading-relaxed" />
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="lg" variant="press" render={<Link to="/" />} ref={focusOnMount}>
+          Back home
+        </Button>
+        {props.onPractice && (
+          <Button
+            size="lg"
+            variant="press-outline"
+            disabled={practice === "starting"}
+            onClick={() => void again()}
+          >
+            <RotateCcwIcon className="max-sm:hidden" aria-hidden />{" "}
+            {practice === "starting" ? "Starting…" : "Try another"}
+          </Button>
+        )}
+        {practice === "failed" && (
+          <p className="basis-full text-sm text-destructive" role="alert">
+            Couldn’t start another task. Try again.
+          </p>
+        )}
+      </div>
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 border-y border-border/65 py-2">
+        <details className="min-w-0 open:basis-full">
+          <summary className="cursor-pointer rounded py-2 text-sm font-semibold hover:underline">
+            See your solution
+          </summary>
+          <div className="flex min-w-0 flex-col gap-3 pt-2 pb-3 text-sm">
+            <ChatMarkdown text={problem.statement} cwd={markdownCwd} />
+            <SubmittedWork
+              problem={problem}
+              markdownCwd={markdownCwd}
+              environmentId={threadRef.environmentId}
+              onImageExpand={undefined}
+            />
+          </div>
+        </details>
+        <Button size="sm" variant="ghost-muted" onClick={() => void copy()}>
+          {copied === "done" ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
+          <span aria-live="polite">{copied === "done" ? "Copied" : "Copy takeaway"}</span>
+        </Button>
+        {copied === "failed" && (
+          <p role="alert" className="w-full text-sm text-destructive">
+            Clipboard unavailable. Select the text to copy it.
+          </p>
+        )}
+      </div>
+      {review && (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <CalendarDaysIcon className="size-4 shrink-0" aria-hidden />
+          {review.due ? "Ready for review" : `Next review · ${shortDate(review.dueAt)}`}
+          {review.name && <span className="truncate">· {review.name}</span>}
+        </p>
+      )}
+      {project && next && (
+        <NextLesson project={project} step={next} currentId={threadRef.threadId} />
+      )}
+    </section>
+  );
+}
+
+function NextLesson(props: {
   readonly project: EnvironmentProject;
   readonly step: NotebookNextStep;
+  readonly currentId: string;
 }) {
   const { project, step } = props;
   const startLesson = useStartLesson();
@@ -166,23 +238,24 @@ function KeepGoing(props: {
     return (
       <Button
         size="sm-multiline"
-        variant="press-outline"
+        className="max-w-full self-start text-start"
+        variant="ghost-muted"
         disabled={starting}
         onClick={async () => {
           setStarting(true);
-          await startLesson(project, step.topic);
-          setStarting(false);
+          await startLesson(project, step.topic).finally(() => setStarting(false));
         }}
       >
-        {starting ? "Starting…" : `Keep going: ${step.topic.title}`}
+        {starting ? "Starting…" : `Next · ${step.topic.title}`} <ArrowRightIcon aria-hidden />
       </Button>
     );
   }
-  if (step.kind === "resume" && step.topic !== null) {
+  if (step.kind === "resume" && step.topic && step.lesson.id !== props.currentId) {
     return (
       <Button
         size="sm-multiline"
-        variant="press-outline"
+        className="max-w-full self-start text-start"
+        variant="ghost-muted"
         render={
           <Link
             to="/$environmentId/$threadId"
@@ -190,7 +263,7 @@ function KeepGoing(props: {
           />
         }
       >
-        Keep going: {step.topic.title}
+        Continue · {step.topic.title} <ArrowRightIcon aria-hidden />
       </Button>
     );
   }

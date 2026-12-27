@@ -1,6 +1,5 @@
 import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/models";
 import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
-import type { LearningOutlineTopic } from "@aprende/contracts";
 import { goalTitle } from "@aprende/client-runtime/state/projects";
 import { Link } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
@@ -13,10 +12,11 @@ import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 
-import { AppMark } from "../AppMark";
+import { ArrowRightIcon, BookOpenIcon, CompassIcon, CheckIcon } from "lucide-react";
+import { Flight } from "./Flight";
+import { useLessonReturn } from "./useLessonReturn";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
-import { MasteryTile } from "../ui/mastery-tile";
 import { SidebarInset } from "../ui/sidebar";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Kicker, SHEET_CLASS } from "./Folio";
@@ -27,8 +27,8 @@ import {
   TutorStateLabel,
 } from "./HomeChrome";
 import { InstantSprintDialog } from "./InstantSprintDialog";
-import { notebookLessons } from "./notebook.logic";
-import { type OpeningSession, useOpeningSessionStore } from "./openingSession";
+import { notebookLessons, notebookNextStep, lastUsed } from "./notebook.logic";
+import { useOpeningSessionStore } from "./openingSession";
 import { OpeningTapsPanel } from "./OpeningTaps";
 import { StartInput } from "./StartInput";
 import {
@@ -37,13 +37,10 @@ import {
   goalHeadline,
   goalNext,
   goalNextLine,
-  goalOnToday,
   goalProgress,
   goalsByRecency,
   greeting,
   lastStudiedLabel,
-  lastUsed,
-  weekRhythm,
 } from "./today.logic";
 import { TutorReadiness, tutorCanStart, useTutorReadiness } from "./TutorReadiness";
 import {
@@ -96,6 +93,7 @@ export function Home(props: {
   const opening = useOpeningSessionStore((state) => state.opening);
   const today = useToday();
   const [words, setWords] = useState("");
+  const [material, setMaterial] = useState<ReadonlyArray<string>>([]);
   const [starting, setStarting] = useState(false);
   const [heldBack, setHeldBack] = useState(false);
   // A button or, to return to a session, a link: Enter on the empty input clicks either.
@@ -118,7 +116,8 @@ export function Home(props: {
   // A cold launch can mount Home before it can take focus, which leaves focus on the page.
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- moves DOM focus to the input once this launch's sessions have loaded
   useEffect(() => {
-    if (props.bootstrapped && focusIsOnPage()) focusStartInput();
+    if (props.bootstrapped && focusIsOnPage() && !window.matchMedia("(pointer: coarse)").matches)
+      focusStartInput();
   }, [props.bootstrapped]);
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- listens on the window so Enter continues even while nothing on Home holds focus
   useEffect(() => {
@@ -143,17 +142,21 @@ export function Home(props: {
     }
     setHeldBack(false);
     setStarting(true);
-    if (await startGoal(goal)) setWords("");
-    setStarting(false);
+    if (await startGoal(goal).finally(() => setStarting(false))) {
+      setWords("");
+      setMaterial([]);
+    }
   };
 
   const input = (hero: boolean) => (
     <StartInput
       value={words}
+      sources={material}
+      onSourcesChange={setMaterial}
       onValueChange={setWords}
       onStart={(goal) => void start(goal)}
       hero={hero}
-      autoFocus
+      autoFocus={!window.matchMedia("(pointer: coarse)").matches}
       acceptsFiles={startEnvironmentId !== null && startEnvironmentId === primaryEnvironmentId}
       {...(hero ? { labelledBy: headingId } : { onEmptyEnter: () => continueRef.current?.click() })}
     />
@@ -174,73 +177,78 @@ export function Home(props: {
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
-        <WorkspacePageHeader electron={isElectron}>
+        <WorkspacePageHeader electron={isElectron} className="bg-transparent!">
+          <span aria-hidden className="font-display text-prompt font-bold tracking-tight">
+            aprende
+          </span>
           <HomeHeaderActions />
         </WorkspacePageHeader>
         <div className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto">
           {starting && opening !== null ? (
-            <OpeningView opening={opening} />
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-5 pt-10">
+              <OpeningTapsPanel environmentId={opening.environmentId} threadId={opening.threadId} />
+            </div>
           ) : showToday ? (
-            <div className="mx-auto flex w-full max-w-4xl flex-col gap-8 px-4 py-10 sm:px-8 sm:py-12">
-              <h1 className="type-display text-display-md text-foreground">
-                {greeting(today.getHours())}
-              </h1>
-              <div className="flex flex-col gap-3">
-                {input(false)}
-                {heldBackNote}
+            <div className="mx-auto flex w-full max-w-[54rem] flex-col gap-6 px-5 py-8 sm:px-8 sm:py-12">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h1 className="type-display text-display-md text-foreground sm:text-display-lg">
+                  {greeting(today.getHours())}
+                </h1>
+                <Button variant="ghost-muted" render={<Link to="/knowledge" />}>
+                  <BookOpenIcon aria-hidden />
+                  My knowledge
+                </Button>
               </div>
-              {readiness.kind === "setup" ? (
-                <TutorReadiness environmentId={startEnvironmentId} />
-              ) : null}
               <TodayGoals
                 goals={goals}
                 sessionsOf={sessionsOf}
                 actionRef={continueRef}
-                tutorReady={readiness.kind !== "setup"}
+                tutorReady={tutorCanStart(readiness)}
                 onHeldBack={() => setHeldBack(true)}
               >
-                <div className="grid gap-4 sm:grid-cols-2 [&:not(:has(section))]:hidden">
-                  <DueCard goals={goals} />
-                  <WeekCard />
+                <div className="flex min-w-0 flex-col gap-3">
+                  {input(false)}
+                  {heldBackNote}
+                  {readiness.kind !== "ready" && (
+                    <TutorReadiness environmentId={startEnvironmentId} />
+                  )}
                 </div>
+                <DueCard goals={goals} />
               </TodayGoals>
               <HomeQuickQuestions
                 questions={props.questions}
                 headingClassName={SECTION_HEADING_CLASS}
               />
-              {readiness.kind === "setup" ? null : (
-                <TutorReadiness environmentId={startEnvironmentId} />
+              {readiness.kind === "ready" && (
+                <TutorReadiness className="self-center" environmentId={startEnvironmentId} />
               )}
             </div>
           ) : (
             <section
               aria-labelledby={headingId}
-              className="mx-auto my-auto grid w-full max-w-6xl gap-10 px-6 py-12 sm:px-10 lg:grid-cols-3"
+              className="mx-auto my-auto flex w-full max-w-[56rem] flex-col gap-7 px-5 py-8 sm:px-10 sm:py-12"
             >
-              <div className="flex min-w-0 flex-col justify-center gap-6 lg:col-span-2">
-                <Kicker>Your own tutor, on your own computer</Kicker>
-                <h1
-                  id={headingId}
-                  className="type-display animate-enter text-balance text-display-lg text-foreground sm:text-display-xl"
-                >
-                  What do you want to <em>understand</em>?
-                </h1>
-                <p className="max-w-prose text-lg text-muted-foreground text-pretty">
-                  Name anything hard. Your tutor opens with one quick guess to find where you are,
-                  then builds the path from there.
-                </p>
-                {input(true)}
-                {heldBackNote}
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                  <TutorReadiness environmentId={startEnvironmentId} />
-                  {readiness.kind === "setup" ? null : (
-                    <span className="text-muted-foreground text-xs">
-                      Runs on your own login. What you learn stays on your computer.
-                    </span>
-                  )}
+              <div className="relative flex items-center justify-between gap-6">
+                <div className="flex min-w-0 flex-col gap-4">
+                  <h1
+                    id={headingId}
+                    className="type-display text-display-md min-[390px]:text-4xl sm:text-display-lg md:text-display-xl text-foreground"
+                  >
+                    What do you want <br className="max-sm:hidden" />
+                    to <em>be able to do?</em>
+                  </h1>
+                  <p className="text-base leading-relaxed text-muted-foreground sm:text-lg">
+                    Try it, see how it works, then use it on your own.
+                  </p>
                 </div>
+                <Flight className="w-[32%] shrink-0 text-foreground max-sm:hidden" />
               </div>
-              <HowASessionMoves />
+              {input(true)}
+              {heldBackNote}
+              <TutorReadiness
+                environmentId={startEnvironmentId}
+                className={readiness.kind === "ready" ? "self-center" : ""}
+              />
             </section>
           )}
         </div>
@@ -250,55 +258,7 @@ export function Home(props: {
   );
 }
 
-const SESSION_MOVES = [
-  ["Guess first", "You predict before you're told."],
-  ["See why", "One step of reasoning at a time."],
-  ["Make it yours", "Explain it back. Repair what's shaky."],
-] as const;
-
-/** Beside the first question on a wide window: the mark, and how a session goes. */
-function HowASessionMoves() {
-  return (
-    <aside className="surface-anil relative flex min-h-96 flex-col justify-end gap-5 overflow-hidden rounded-3xl p-8 max-lg:hidden">
-      <AppMark aria-hidden className="absolute top-10 left-8 size-64 text-white/15" />
-      <Kicker className="relative text-white/70">How every session moves</Kicker>
-      <ol className="relative flex flex-col gap-4">
-        {SESSION_MOVES.map(([name, line]) => (
-          <li key={name} className="flex flex-col gap-0.5">
-            <span className="font-semibold font-ui text-lg">{name}</span>
-            <span className="text-sm text-white/80">{line}</span>
-          </li>
-        ))}
-      </ol>
-    </aside>
-  );
-}
-
-/** What shows the instant Enter is pressed, until the session itself can open. */
-function OpeningView(props: { readonly opening: OpeningSession }) {
-  const { opening } = props;
-  return (
-    <section
-      aria-labelledby="home-opening-title"
-      className="mx-auto my-auto flex w-full max-w-2xl flex-col gap-10 px-6 py-12 sm:px-10"
-    >
-      <div className="flex flex-col gap-3">
-        <h1
-          id="home-opening-title"
-          className="type-display text-balance text-display-lg text-foreground"
-        >
-          {opening.title}
-        </h1>
-        <p role="status" className="text-muted-foreground">
-          Building your path…
-        </p>
-      </div>
-      <OpeningTapsPanel environmentId={opening.environmentId} threadId={opening.threadId} />
-    </section>
-  );
-}
-
-const CARD_CLASS = cn(SHEET_CLASS, "flex min-w-0 flex-col gap-4 p-5");
+const CARD_CLASS = cn(SHEET_CLASS, "flex min-w-0 flex-col gap-3 p-5");
 const CARD_TITLE_CLASS = "font-semibold font-ui text-foreground text-lg text-balance";
 const CARD_FOOT_CLASS =
   "mt-auto flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-muted-foreground text-xs";
@@ -346,7 +306,7 @@ function DueCard(props: { readonly goals: ReadonlyArray<EnvironmentProject> }) {
         ))}
       </ul>
       <p className={CARD_FOOT_CLASS}>
-        Checking now moves them toward solid.
+        Try to explain each idea from memory.
         <Button size="sm" variant="outline" onClick={() => setReviewing(ideas)}>
           Review
         </Button>
@@ -366,46 +326,6 @@ function DueCard(props: { readonly goals: ReadonlyArray<EnvironmentProject> }) {
   );
 }
 
-/** Which of the last seven days had study. A plain fact, with no streak to keep. */
-function WeekCard() {
-  const study = useStudyToday(usePrimaryEnvironmentId());
-  const today = useToday();
-  if (study === null || study.studiedDays === 0) return null;
-  return (
-    <section aria-labelledby="home-week-title" className={CARD_CLASS}>
-      <Kicker id="home-week-title" as="h2">
-        This week
-      </Kicker>
-      <p className="flex items-baseline gap-2.5">
-        <span className="type-display text-display-md text-foreground tabular-nums">
-          {study.studiedDays}
-        </span>
-        <span className="text-muted-foreground text-sm">
-          {study.studiedDays === 1 ? "day" : "days"} studied, of the last 7
-        </span>
-      </p>
-      {study.studiedWeek === undefined ? null : (
-        <div aria-hidden className="flex gap-2.5">
-          {weekRhythm(study.studiedWeek, today).map((day, index) => (
-            <span
-              // oxlint-disable-next-line react/no-array-index-key -- seven fixed slots, one per day
-              key={index}
-              className={cn(
-                "flex flex-col items-center gap-1.5 text-muted-foreground text-xs leading-none",
-                day.today && "font-semibold text-foreground",
-              )}
-            >
-              <MasteryTile level={day.studied ? "mastered" : "new"} size="md" />
-              {day.weekday.charAt(0)}
-            </span>
-          ))}
-        </div>
-      )}
-      <p className={CARD_FOOT_CLASS}>No streak to protect.</p>
-    </section>
-  );
-}
-
 interface GoalProps {
   readonly project: EnvironmentProject;
   readonly sessions: ReadonlyArray<EnvironmentThreadShell>;
@@ -419,22 +339,21 @@ function useGoalState({ project, sessions }: GoalProps) {
   const topics = notebook?.outline.topics ?? [];
   const links = notebook?.lessons ?? [];
   const scope = { environmentId: project.environmentId, projectId: project.id, links };
-  const next = goalNext({ ...scope, topics, sessions });
-  const listed = notebookLessons(sessions, scope).lessons;
-  const studiedAt = listed.map(lastUsed).toSorted().at(-1);
+  const sessionsInGoal = notebookLessons(sessions, scope);
+  const listed = sessionsInGoal.lessons;
+  const suggested = notebookNextStep({
+    topics,
+    hasProposal: notebook?.proposal != null,
+    ...sessionsInGoal,
+  });
+  const next = goalNext(suggested);
+  const studiedAt = listed[0] && lastUsed(listed[0]);
   const progress = goalProgress(topics, notebook?.topicReviews ?? []);
   return {
     loaded: notebook !== null,
-    /** Known only once loaded: a goal with no path may not belong on Today. */
-    onToday:
-      notebook !== null &&
-      goalOnToday(
-        { hasMap: topics.length > 0 || notebook.proposal !== null, sessions },
-        today.getTime(),
-      ),
+    suggested,
     next,
     topics,
-    headline: goalHeadline(next, goalTitle(project), topics),
     line: goalNextLine(next, topics.length > 0),
     progress,
     fading:
@@ -461,14 +380,12 @@ interface TodayGoalsProps extends StartGuard {
   readonly children: ReactNode;
 }
 
-/**
- * Today's goals: the first one Today shows gets the Continue card and the rest get a card each.
- * Whether a goal is shown is known only once its path loads, so a goal that is not shown hands the
- * Continue card on.
- */
+/** A first exercise is real work, even before a map exists. Age never hides it. */
 function TodayGoals(props: TodayGoalsProps) {
   const [lead, ...rest] = props.goals;
-  return lead === undefined ? null : (
+  return lead === undefined ? (
+    props.children
+  ) : (
     <LeadGoal key={goalKey(lead)} {...props} project={lead} rest={rest} />
   );
 }
@@ -481,7 +398,6 @@ function LeadGoal(
 ) {
   const { project, rest } = props;
   const state = useGoalState({ project, sessions: props.sessionsOf(project) });
-  if (state.loaded && !state.onToday) return <TodayGoals {...props} goals={rest} />;
   return (
     <>
       <ContinueCard
@@ -501,7 +417,7 @@ function LeadGoal(
           <h2 id="home-learning-now" className={SECTION_HEADING_CLASS}>
             Also learning
           </h2>
-          <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <ul className="flex flex-col gap-3">
             {rest.map((other) => (
               <GoalCard
                 key={goalKey(other)}
@@ -518,7 +434,7 @@ function LeadGoal(
   );
 }
 
-/** The one big card: the next thing on the goal studied last. Enter starts it. */
+/** Subscribe only to the session at the front of Home. It holds the actual task to return to. */
 function ContinueCard(
   props: StartGuard & {
     readonly project: EnvironmentProject;
@@ -526,61 +442,111 @@ function ContinueCard(
     readonly actionRef: RefObject<HTMLElement | null>;
   },
 ) {
-  const { project, state } = props;
-  const { headline } = state;
-  const goalLink = (title: string) => (
-    <Link
-      className="underline-offset-4 hover:underline"
-      to="/notebook/$environmentId/$projectId"
-      params={{ environmentId: project.environmentId, projectId: project.id }}
-    >
-      {title}
-    </Link>
+  const { project, state, actionRef } = props;
+  const { step, pending, preview, lastResult, resultTitle } = useLessonReturn(
+    project.environmentId,
+    state.listed[0],
+    state.suggested,
   );
+  const next = goalNext(step);
+  const headline = goalHeadline(next, goalTitle(project), state.topics);
+  const destination = { environmentId: project.environmentId, projectId: project.id };
 
   return (
     <article
       aria-labelledby="home-continue-title"
-      className="surface-anil relative flex animate-enter flex-wrap items-center justify-between gap-x-8 gap-y-6 overflow-hidden rounded-3xl p-6 sm:px-8 sm:py-7"
+      className="relative flex min-w-0 flex-col gap-4 overflow-hidden rounded-3xl border border-border bg-card px-5 py-6 shadow-sheet sm:gap-5 sm:px-8 sm:py-7"
     >
-      <AppMark
-        mono
-        aria-hidden
-        className="pointer-events-none absolute -top-8 right-48 size-72 text-white/10 max-sm:hidden"
-      />
-      <div className="relative flex min-w-0 grow basis-64 flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <Kicker as="span" className="text-white/72">
-            {headline.kicker}
-          </Kicker>
-          <TutorStateLabel threads={state.listed} tone="inverse" />
-        </div>
-        <h2 id="home-continue-title" className="type-display text-balance text-display-md">
-          {headline.goal === null ? goalLink(headline.title) : headline.title}
-        </h2>
-        <p className="max-w-prose text-pretty text-sm text-white/80">
-          {!state.loaded ? (
-            " "
-          ) : headline.goal === null ? (
-            headline.detail
-          ) : (
-            <>
-              {goalLink(headline.goal)} · {headline.detail}
-            </>
-          )}
-          {state.fading ? " · Fading" : ""}
-        </p>
-        <TopicStrip topics={state.topics} next={state.next} inverse />
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <Kicker as="span" className="flex items-center gap-2 text-emphasis">
+          <CompassIcon aria-hidden className="size-4" />
+          {headline.kicker}
+        </Kicker>
+        <TutorStateLabel threads={state.listed} />
       </div>
-      <GoalAction
-        project={project}
-        next={state.next}
-        loaded={state.loaded}
-        hero
-        actionRef={props.actionRef}
-        tutorReady={props.tutorReady}
-        onHeldBack={props.onHeldBack}
-      />
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <h2
+          id="home-continue-title"
+          className="type-display text-display-md wrap-anywhere sm:text-4xl"
+        >
+          {headline.title}
+        </h2>
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          {headline.goal ? (
+            <>
+              <Link
+                className="underline-offset-4 hover:underline"
+                to="/notebook/$environmentId/$projectId"
+                params={destination}
+              >
+                {headline.goal}
+              </Link>{" "}
+              ·{" "}
+            </>
+          ) : null}
+          {state.loaded ? headline.detail : "Opening your work…"}
+          {state.fading ? " · Ready to review" : ""}
+        </p>
+      </div>
+      {preview && (
+        <div className="flex min-w-0 flex-col gap-1.5 border-s-2 border-s-primary/40 ps-4">
+          <span className="text-sm font-semibold text-emphasis">
+            {pending
+              ? pending.tool === "pose_problem" && pending.card.mode === "compose"
+                ? pending.card.hintsUsed > 0 || pending.card.match || pending.card.faded
+                  ? "Keep practicing"
+                  : "Try it on your own"
+                : "Your next question"
+              : "What you’ll practice"}
+          </span>
+          <p className="line-clamp-3 font-reading text-base leading-relaxed wrap-anywhere">
+            {preview}
+          </p>
+        </div>
+      )}
+      {lastResult && resultTitle && next.kind !== "open" && (
+        <Link
+          className="flex min-w-0 items-center gap-2 self-start rounded-md text-sm text-muted-foreground hover:text-foreground hover:underline"
+          to="/$environmentId/$threadId"
+          params={lastResult}
+        >
+          <CheckIcon aria-hidden className="size-4 shrink-0 text-correct" />
+          <span className="line-clamp-2">Last solution · {resultTitle}</span>
+        </Link>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+        {next.kind === "open" && lastResult ? (
+          <Button
+            size="hero"
+            variant="press"
+            render={<Link to="/$environmentId/$threadId" params={lastResult} />}
+            ref={(node) => {
+              actionRef.current = node;
+            }}
+          >
+            Revisit your solution
+          </Button>
+        ) : (
+          <GoalAction
+            project={project}
+            next={next}
+            loaded={state.loaded}
+            hero
+            actionRef={props.actionRef}
+            tutorReady={props.tutorReady}
+            onHeldBack={props.onHeldBack}
+          />
+        )}
+        {(next.kind !== "open" || lastResult) && (
+          <Link
+            className="flex items-center gap-2 rounded-lg px-2 py-2 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            to="/notebook/$environmentId/$projectId"
+            params={destination}
+          >
+            View goal <ArrowRightIcon aria-hidden className="size-4" />
+          </Link>
+        )}
+      </div>
     </article>
   );
 }
@@ -590,14 +556,14 @@ function GoalCard(props: GoalProps & StartGuard) {
   const { project } = props;
   const state = useGoalState(props);
   const { done, total } = state.progress;
-  if (!state.onToday) return null;
+  if (!state.loaded) return null;
   const facts = [
     total === 0 ? null : `${done} of ${total} topics`,
     state.studied,
-    state.fading ? "Fading" : null,
+    state.fading ? "Ready to review" : null,
   ].filter((fact) => fact !== null);
   return (
-    <li className={CARD_CLASS}>
+    <li className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-border/60 py-3">
       <div className="flex min-w-0 flex-col gap-1">
         <Link
           className="truncate font-semibold font-ui text-foreground underline-offset-2 hover:underline"
@@ -609,9 +575,8 @@ function GoalCard(props: GoalProps & StartGuard) {
         <span className="text-muted-foreground text-sm text-pretty">{state.line}</span>
         <TutorStateLabel threads={state.listed} />
       </div>
-      <TopicStrip topics={state.topics} next={state.next} />
       {state.notice === null ? null : <MapNotice key={state.notice.key} notice={state.notice} />}
-      <div className={CARD_FOOT_CLASS}>
+      <div className="flex min-w-0 flex-wrap items-center gap-3 text-xs text-muted-foreground">
         <span className="min-w-0 truncate">{facts.join(" · ")}</span>
         <span className="ml-auto flex">
           <GoalAction
@@ -624,36 +589,6 @@ function GoalCard(props: GoalProps & StartGuard) {
         </span>
       </div>
     </li>
-  );
-}
-
-/** One tile per topic, in path order: done, the one that is next, and not yet. */
-function TopicStrip(props: {
-  readonly topics: ReadonlyArray<LearningOutlineTopic>;
-  readonly next: GoalNext;
-  /** On the añil card. */
-  readonly inverse?: boolean;
-}) {
-  const { topics, next, inverse = false } = props;
-  if (topics.length === 0) return null;
-  const nextId = next.kind === "open" ? null : (next.topic?.id ?? null);
-  const done = topics.filter((topic) => topic.status !== "todo").length;
-  return (
-    <span
-      role="img"
-      aria-label={`${done} of ${topics.length} topics done`}
-      className={cn("flex flex-wrap gap-1", inverse && "mt-2")}
-    >
-      {topics.map((topic) => (
-        <MasteryTile
-          key={topic.id}
-          level={topic.status !== "todo" ? "solid" : topic.id === nextId ? "now" : "new"}
-          size={inverse ? "md" : "sm"}
-          tone={inverse ? "inverse" : "default"}
-          ring={inverse && topic.id === nextId}
-        />
-      ))}
-    </span>
   );
 }
 
@@ -732,8 +667,7 @@ function GoalAction(
           return;
         }
         setStarting(true);
-        await startLesson(project, next.topic);
-        setStarting(false);
+        await startLesson(project, next.topic).finally(() => setStarting(false));
       }}
     >
       {starting ? "Starting…" : "Continue"}

@@ -1,14 +1,20 @@
+import * as Environment from "@aprende/client-runtime/environment";
+import { PlatformConnectionSource } from "@aprende/client-runtime/platform";
 import {
+  EnvironmentId,
   EnvironmentAuthInvalidError,
   type AuthBrowserSessionResult,
   type AuthCreatePairingCredentialInput,
   type AuthSessionState,
   type DesktopBridge,
 } from "@aprende/contracts";
+import { it } from "@effect/vitest";
 import { createBrowserHistory } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
+import { afterEach, beforeEach, describe, expect, vi } from "vite-plus/test";
 
 import { installEnvironmentHttpTest } from "../test/environmentHttpTest";
 import { __setPrimaryHttpRunnerForTests } from "./lib/runtime";
@@ -214,7 +220,9 @@ describe("resolveInitialServerAuthGateState", () => {
 
       const token = takePairingTokenFromUrl();
       expect(token).toBe("replacement-token");
-      await submitServerAuthCredential(token!);
+      await expect(submitServerAuthCredential(token!)).resolves.toEqual({
+        reload: cached,
+      });
 
       expect(testApi.calls.browserSession).toEqual([{ credential: "replacement-token" }]);
       await expect(fetchSessionState()).resolves.toMatchObject({
@@ -225,6 +233,50 @@ describe("resolveInitialServerAuthGateState", () => {
         status: "authenticated",
       });
     },
+  );
+
+  it.effect("waits for a verified browser session before connecting on first pairing", () =>
+    Effect.gen(function* () {
+      const testApi = yield* Effect.promise(() =>
+        installAuthApi({
+          session: sequence(
+            unauthenticatedSession(LOOPBACK_AUTH),
+            authenticatedSession(LOOPBACK_AUTH),
+          ),
+          browserSession: () => Effect.succeed(browserSession(["orchestration:read"])),
+        }),
+      );
+      installTestBrowser("http://localhost/pair#token=first-token");
+      const { layer } = yield* Effect.promise(() => import("./connection/platform"));
+      vi.spyOn(Environment, "fetchRemoteEnvironmentDescriptor").mockReturnValue(
+        Effect.succeed({
+          environmentId: EnvironmentId.make("test-primary"),
+          label: "Test",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "1.0.0",
+          capabilities: { repositoryIdentity: true },
+        }),
+      );
+      const connection = yield* PlatformConnectionSource.PlatformConnectionSource.pipe(
+        Effect.flatMap((source) => Stream.runHead(source.registrations)),
+        Effect.provide(layer),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const auth = yield* Effect.promise(() => import("./environments/primary"));
+      const gate = yield* Effect.promise(auth.resolveInitialServerAuthGateState);
+      expect(gate.status).toBe("requires-auth");
+      expect(connection.pollUnsafe()).toBeUndefined();
+
+      const result = yield* Effect.promise(() =>
+        auth.submitServerAuthCredential(auth.takePairingTokenFromUrl()!),
+      );
+      expect(result.reload).toBe(false);
+      expect(testApi.calls.session).toBe(2);
+      expect(testApi.calls.browserSession).toEqual([{ credential: "first-token" }]);
+      expect(yield* Fiber.join(connection)).toMatchObject({
+        value: [{ target: { environmentId: "test-primary" } }],
+      });
+    }),
   );
 
   it.each([false, true])(

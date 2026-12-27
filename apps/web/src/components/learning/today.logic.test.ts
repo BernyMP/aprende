@@ -2,15 +2,14 @@ import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/model
 import { ThreadId } from "@aprende/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { notebookLessons, notebookNextStep } from "./notebook.logic";
 import {
   dueToday,
   goalHeadline,
   goalNext,
   goalNextLine,
-  goalOnToday,
   goalsByRecency,
   lastStudiedLabel,
-  weekRhythm,
 } from "./today.logic";
 
 const session = (id: string, usedAt: string | null, overrides: object = {}) =>
@@ -75,16 +74,20 @@ describe("goalNext", () => {
     sessions?: ReadonlyArray<EnvironmentThreadShell>;
     links?: Record<string, string>;
   }) => {
-    const step = goalNext({
-      environmentId: "env",
-      projectId: "goal",
-      topics: (input.topics ?? []) as never,
-      sessions: input.sessions ?? [],
-      links: Object.entries(input.links ?? {}).map(([threadId, topicId]) => ({
-        threadId,
-        topicId,
-      })) as never,
-    });
+    const step = goalNext(
+      notebookNextStep({
+        topics: (input.topics ?? []) as never,
+        hasProposal: false,
+        ...notebookLessons(input.sessions ?? [], {
+          environmentId: "env",
+          projectId: "goal",
+          links: Object.entries(input.links ?? {}).map(([threadId, topicId]) => ({
+            threadId,
+            topicId,
+          })) as never,
+        }),
+      }),
+    );
     return step.kind === "resume"
       ? `resume ${step.session.id} on ${step.topic?.id ?? "no topic"}`
       : step.kind === "start"
@@ -145,40 +148,6 @@ describe("goalNext", () => {
   });
 });
 
-describe("goalOnToday", () => {
-  const now = Date.parse("2026-12-13T12:00:00.000Z");
-  const yesterday = session("y", "2026-12-12T12:00:00.000Z");
-  const failed = (lastErrorClass: string | null) =>
-    session("f", "2026-12-12T12:00:00.000Z", { runtime: { status: "failed", lastErrorClass } });
-
-  it.each([
-    [
-      "a goal with a map, untouched for months",
-      true,
-      [session("o", "2026-06-01T09:00:00.000Z")],
-      true,
-    ],
-    ["a start from yesterday, map not drawn yet", false, [yesterday], true],
-    [
-      "a start the learner walked away from",
-      false,
-      [session("o", "2026-12-05T09:00:00.000Z")],
-      false,
-    ],
-    ["a start whose tutor could not run", false, [failed("provider_unavailable")], false],
-    ["a start waiting on usage to come back", false, [failed("usage_limit")], true],
-    ["a goal opened as a folder, nothing begun", false, [], true],
-    [
-      "a goal whose sessions were all archived",
-      false,
-      [session("a", "2026-06-01T09:00:00.000Z", { archivedAt: "2026-06-02T09:00:00.000Z" })],
-      true,
-    ],
-  ] as const)("%s", (_name, hasMap, sessions, expected) => {
-    expect(goalOnToday({ hasMap, sessions }, now)).toBe(expected);
-  });
-});
-
 describe("goalHeadline", () => {
   const topics = [topic("a", "learned"), topic("b"), topic("c")];
   const first = session("s", null);
@@ -201,13 +170,18 @@ describe("goalHeadline", () => {
         kicker: "Pick up where you left off",
         title: "Chess",
         goal: null,
-        detail: "Where you left off: your first steps.",
+        detail: "Your first lesson is waiting.",
       },
     ],
     [
       "nothing left to start",
       { kind: "open" },
-      { kicker: "Up to date", title: "Chess", goal: null, detail: "Every topic is done." },
+      {
+        kicker: "Path complete",
+        title: "Chess",
+        goal: null,
+        detail: "No more topics are planned.",
+      },
     ],
   ] as const)("%s", (_name, next, expected) => {
     expect(goalHeadline(next as never, "Chess", topics as never)).toEqual(expected);
@@ -215,7 +189,7 @@ describe("goalHeadline", () => {
 
   it("speaks of the path before a goal has one", () => {
     const resume = { kind: "resume", session: first, topic: null } as never;
-    expect(goalNextLine(resume, false)).toBe("Your first steps, and the path they build.");
+    expect(goalNextLine(resume, false)).toBe("Continue your first exercise.");
   });
 });
 
@@ -271,27 +245,5 @@ describe("lastStudiedLabel", () => {
     expect(lastStudiedLabel(at(12, 23), today)).toBe("Yesterday");
     expect(lastStudiedLabel(at(9, 9), today)).toBe("Wednesday");
     expect(lastStudiedLabel(at(2, 9), today)).toBe("Dec 2");
-  });
-});
-
-describe("weekRhythm", () => {
-  it("names each of the last seven days in the learner's own calendar, today last", () => {
-    // Sunday 13 December 2026, local time.
-    const days = weekRhythm([true, false, false, false, false, true, true], new Date(2026, 11, 13));
-    expect(days.map((day) => day.weekday)).toEqual([
-      "Mon",
-      "Tue",
-      "Wed",
-      "Thu",
-      "Fri",
-      "Sat",
-      "Sun",
-    ]);
-    expect(days.filter((day) => day.studied).map((day) => day.weekday)).toEqual([
-      "Mon",
-      "Sat",
-      "Sun",
-    ]);
-    expect(days.map((day) => day.today)).toEqual([false, false, false, false, false, false, true]);
   });
 });

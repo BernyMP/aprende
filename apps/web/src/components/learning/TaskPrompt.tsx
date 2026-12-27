@@ -53,9 +53,7 @@ export function PickKeysHint(props: { readonly children: ReactNode }) {
   return (
     <span className="max-sm:hidden [@media(pointer:coarse)]:hidden">
       <span className="hidden group-focus-within/answer:inline">{props.children}</span>
-      <span className="group-focus-within/answer:hidden">
-        Typing goes to your question below. Click an option to use its key.
-      </span>
+      <span className="group-focus-within/answer:hidden">Choose an option above</span>
     </span>
   );
 }

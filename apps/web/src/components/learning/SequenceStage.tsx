@@ -18,7 +18,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { Textarea } from "../ui/textarea";
 import { Kicker, MissMark, SHEET_CLASS, Tick } from "./Folio";
 import { cardTitle } from "./lesson.logic";
-import { lessonDrafts } from "./lessonDraft";
+import { attempts, emptySequence, useClearClosedDraft } from "./lessonDraft";
 import { LabelMarkdown } from "./QuestionCard";
 import { SendFailure, useSendFailure } from "./SendFailure";
 import {
@@ -26,20 +26,6 @@ import {
   exerciseTakesPickKey,
   useArrivingCardFocus,
 } from "./waitingCardFocus";
-
-const emptySequence = {
-  currentIndex: 0,
-  results: [] as readonly LearningSequenceBeatResult[],
-  consecutiveMisses: 0,
-  pauseComposerOpen: false,
-  pauseNote: "",
-  picked: null as number | null,
-  order: null as readonly number[] | null,
-  textDraft: "",
-  selfCheckPending: false,
-  elapsedMs: 0,
-};
-const attempts = lessonDrafts(emptySequence);
 
 const optionLabel = (index: number) => String.fromCharCode(65 + index);
 
@@ -119,6 +105,7 @@ export function SequenceStage(props: {
   readonly markdownCwd: string | undefined;
 }) {
   const { sequence } = props;
+  useClearClosedDraft(props.threadRef, "sequence", sequence);
   if (sequence.beats.length === 0) return null;
 
   if (sequence.status === "open") {
@@ -816,7 +803,7 @@ function OpenSequence(props: {
               variant="ghost"
               size="sm"
               disabled={submitting}
-              onClick={() => setDraft({ ...draft, pauseComposerOpen: false })}
+              onClick={() => setDraft({ ...draft, pauseComposerOpen: false, pauseNote: "" })}
             >
               Cancel
             </Button>

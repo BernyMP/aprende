@@ -217,14 +217,14 @@ function HomeControl() {
           render={
             <Link
               to="/"
-              aria-label="Today"
+              aria-label="Home"
               className="pointer-events-auto flex size-[var(--workspace-titlebar-control-size)] items-center justify-center rounded-md outline-hidden ring-ring [-webkit-app-region:no-drag] hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
             />
           }
         >
-          <AppLogo aria-hidden className="size-4" />
+          <AppLogo aria-hidden className="size-6" />
         </TooltipTrigger>
-        <TooltipPopup side="bottom">Today{shortcutLabel ? ` (${shortcutLabel})` : ""}</TooltipPopup>
+        <TooltipPopup side="bottom">Home{shortcutLabel ? ` (${shortcutLabel})` : ""}</TooltipPopup>
       </Tooltip>
     </div>
   );

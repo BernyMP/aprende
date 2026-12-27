@@ -1,10 +1,9 @@
 import {
-  planNodeMastery,
+  isIndependentApplication,
+  type LearningProblemView,
   type LearningThreadIdea,
   type LearningThreadState,
 } from "@aprende/contracts";
-
-import { planProgress } from "./PlanMap.logic";
 
 export type WaitingCard = "question" | "problem";
 
@@ -43,88 +42,56 @@ export function cardTitle(title: string): string {
 export const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
-export interface WrapUpFacts {
-  /** Null for a session with no topic of its own. */
-  readonly topicTitle: string | null;
-  /** The topic's checks all passed and nothing waits; false for a wrap-up the learner asked for early. */
-  readonly learned: boolean;
-  readonly ideas: ReadonlyArray<LearningThreadIdea>;
-  /** Choice checks; "I don't know" is missed. */
-  readonly checks: { readonly correct: number; readonly missed: number };
-  /** Recall checks, which the app does not grade: answered in the learner's words, or "I don't know". */
-  readonly recalled: { readonly answered: number; readonly dontKnow: number };
-  readonly problems: { readonly solved: number; readonly partial: number; readonly missed: number };
-  /** Whichever of this lesson's ideas comes back first. */
-  readonly nextReview: Pick<LearningThreadIdea, "due" | "dueAt"> | null;
-  /**
-   * What held and what needs repair: the plan's steps when the lesson had a plan, else its
-   * graded work. A miss, a partial solve and "I don't know" all need repair.
-   */
-  readonly today: { readonly solid: number; readonly repair: number };
-  /** From the first card to the last answer, rounded up to 5; null with fewer than two moments. */
-  readonly minutes: number | null;
+/** A solved application belongs to the task actually submitted, never to the next map entry.
+ * An open card, an ungraded submission or a later miss takes priority over a previous success.
+ */
+export function latestApplication(state: LearningThreadState | null): LearningProblemView | null {
+  if (!state || openLessonCard(state)) return null;
+  const problem = state.problems.findLast((item) => item.status !== "skipped");
+  if (!problem || !isIndependentApplication(problem) || !problem.conclusion) return null;
+  const concluded = problem.conclusion.concludedAt;
+  if (
+    state.questions.some((q) => q.answer && q.answer.answeredAt > concluded) ||
+    state.sequences?.some((s) => s.completedAt && s.completedAt > concluded) ||
+    (state.plan?.since && state.plan.since > concluded)
+  )
+    return null;
+  return problem;
 }
 
-/**
- * What a session recorded, from its state alone. By itself it is offered only for a learned topic
- * with no card waiting and something recorded; `asked` is the learner wrapping up early, which
- * always has an answer.
- */
-export function wrapUpFacts(state: LearningThreadState | null, asked = false): WrapUpFacts | null {
-  if (state === null) return null;
-  const learned = state.topic?.status === "learned" && waitingCard(state) === null;
-  if (!learned && !asked) return null;
-  const answeredChecks = state.questions.filter(
-    (question) =>
-      question.purpose === "check" && question.status === "answered" && question.answer !== null,
+/** A demonstrated action may be narrower than the topic. Older sessions can be linked ahead. */
+export function applicationTitle(state: LearningThreadState, problem: LearningProblemView) {
+  const step = state.plan?.nodes.find((node) => node.id === problem.planNodeId);
+  return (
+    step?.title ??
+    problem.targets[0]?.name ??
+    state.fieldGuide?.title ??
+    (state.topic?.status === "learned" ? state.topic.title : null)
   );
-  const choice = answeredChecks.filter((question) => question.format === "choice");
-  const correct = choice.filter((question) => question.answer!.correct === true).length;
-  const recall = answeredChecks.filter((question) => question.format === "recall");
-  const recallDontKnow = recall.filter((question) => question.answer!.dontKnow).length;
-  const outcomes = state.problems.flatMap((problem) =>
-    problem.status === "concluded" && problem.conclusion !== null
-      ? [problem.conclusion.outcome]
-      : [],
+}
+
+export function nextReview(ideas: ReadonlyArray<LearningThreadIdea>) {
+  return (
+    ideas.toSorted(
+      (left, right) =>
+        Number(right.due) - Number(left.due) || Date.parse(left.dueAt) - Date.parse(right.dueAt),
+    )[0] ?? null
   );
-  const count = (outcome: string) => outcomes.filter((entry) => entry === outcome).length;
-  const plan = state.plan;
-  const progress =
-    plan === null
-      ? null
-      : planProgress(plan.nodes, planNodeMastery(state.questions, state.problems, plan.since));
-  const moments = [
-    ...state.questions.flatMap((question) =>
-      question.answer === null
-        ? [question.createdAt]
-        : [question.createdAt, question.answer.answeredAt],
-    ),
-    ...state.problems.flatMap((problem) =>
-      problem.conclusion === null
-        ? [problem.createdAt]
-        : [problem.createdAt, problem.conclusion.concludedAt],
-    ),
-  ].map(Date.parse);
-  const spanMs = moments.length < 2 ? 0 : Math.max(...moments) - Math.min(...moments);
-  const facts: WrapUpFacts = {
-    topicTitle: state.topic?.title ?? null,
-    learned,
-    ideas: state.ideas,
-    checks: { correct, missed: choice.length - correct },
-    recalled: { answered: recall.length - recallDontKnow, dontKnow: recallDontKnow },
-    problems: { solved: count("solved"), partial: count("partial"), missed: count("missed") },
-    nextReview:
-      state.ideas.toSorted((left, right) => Date.parse(left.dueAt) - Date.parse(right.dueAt))[0] ??
-      null,
-    today:
-      progress === null
-        ? {
-            solid: correct + recall.length - recallDontKnow + count("solved"),
-            repair: choice.length - correct + recallDontKnow + count("partial") + count("missed"),
-          }
-        : { solid: progress.checked, repair: progress.shaky },
-    minutes: spanMs <= 0 ? null : Math.max(5, Math.ceil(spanMs / 300_000) * 5),
-  };
-  const recorded = facts.ideas.length + choice.length + recall.length + outcomes.length > 0;
-  return recorded || asked ? facts : null;
+}
+
+/** Plain text for the learner's own notes. Keep the model solution separate from their work. */
+export function takeawayText(input: {
+  readonly title: string;
+  readonly application: LearningProblemView;
+  readonly cue: string | null;
+}) {
+  const { application: problem, title, cue } = input;
+  const work =
+    problem.attempt?.text?.trim() ||
+    problem.attempt?.answers
+      ?.map((answer, i) => [problem.parts[i], answer].filter(Boolean).join("\n"))
+      .join("\n");
+  return [title, problem.statement, work && `My answer\n${work}`, problem.conclusion?.verdict, cue]
+    .filter(Boolean)
+    .join("\n\n");
 }

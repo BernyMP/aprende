@@ -1,58 +1,87 @@
-import { ArrowRightIcon, PaperclipIcon, UploadIcon, XIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  ArrowUpRightIcon,
+  FilePlus2Icon,
+  PaperclipIcon,
+  PlusIcon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
-
 import { resolveDroppedFolderPath } from "../chat/folderDrop";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { InputGroup, InputGroupAddon } from "../ui/input-group";
-import { Kbd } from "../ui/kbd";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { EXAMPLE_GOALS } from "./goalStart.logic";
+import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
+import { Input } from "../ui/input";
+import { ExampleArt } from "./Flight";
 import { START_SOMETHING_NEW_EVENT } from "./useNewNotebook";
 
-const fileName = (path: string) => path.split(/[\\/]/).at(-1) ?? path;
+const examples = [
+  { subject: "discount", goal: "Spot a misleading discount" },
+  { subject: "camera", goal: "Freeze motion in a photo" },
+  { subject: "code", goal: "Find a bug in a loop" },
+] as const;
 
-/**
- * The one input: what the learner wants to learn, in their words. Enter starts it. Example chips
- * fill the input and never submit; dropped files join as the learner's own material.
- */
+const fileName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+
+/** One place to express an intent. Sources and examples can be edited before a tutor starts. */
 export function StartInput(props: {
   readonly value: string;
+  readonly sources: readonly string[];
+  readonly onSourcesChange: (items: readonly string[]) => void;
   readonly onValueChange: (value: string) => void;
   readonly onStart: (goal: { words: string; sources: ReadonlyArray<string> }) => void;
-  /** Enter on an empty input, for a screen whose main action is something else. */
   readonly onEmptyEnter?: () => void;
-  readonly hero?: boolean;
+  readonly hero: boolean;
   readonly autoFocus?: boolean;
-  /** Dropped files are read by path, so only where this app shares the tutor's disk. */
   readonly acceptsFiles: boolean;
   readonly labelledBy?: string;
 }) {
-  const { value, hero = false } = props;
+  const { value, hero } = props;
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const hintId = useId();
-  const [sources, setSources] = useState<ReadonlyArray<string>>([]);
+  const { sources, onSourcesChange } = props;
+  const [source, setSource] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const getPathForFile = props.acceptsFiles ? window.desktopBridge?.getPathForFile : undefined;
 
-  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- focuses the input when another surface (search, a shortcut) asks to start something new
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- focus requests also come from the command palette and desktop menu
   useEffect(() => {
     const focus = () => inputRef.current?.focus();
     window.addEventListener(START_SOMETHING_NEW_EVENT, focus);
     return () => window.removeEventListener(START_SOMETHING_NEW_EVENT, focus);
   }, []);
 
-  const submit = () => {
-    if (value.trim() === "") props.onEmptyEnter?.();
-    else props.onStart({ words: value, sources });
+  const add = (items: readonly string[]) => {
+    onSourcesChange([...new Set([...sources, ...items])]);
+    setSource(null);
+    inputRef.current?.focus();
   };
-
+  const addFiles = (files: FileList) => {
+    const paths = [...files].flatMap((file) => {
+      const path = resolveDroppedFolderPath(file, getPathForFile);
+      return path === null ? [] : [path];
+    });
+    if (paths.length) add(paths);
+  };
+  const submit = () => {
+    const extra = source?.trim();
+    const material = extra ? [...new Set([...sources, extra])] : sources;
+    const words =
+      value.trim() || (material[0] ? "Teach me to use what’s in " + fileName(material[0]) : "");
+    if (words === "") props.onEmptyEnter?.();
+    else props.onStart({ words, sources: material });
+  };
+  const empty = !value.trim() && !sources.length && !source?.trim();
   return (
-    <div className="flex w-full flex-col gap-3">
+    <div className="flex min-w-0 flex-col gap-7">
       <form
-        className={cn("w-full rounded-2xl", dragging && "ring-4 ring-accent")}
+        className={cn(
+          "flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-card shadow-sheet transition-[box-shadow,border-color] focus-within:border-primary/65 focus-within:ring-2 focus-within:ring-inset focus-within:ring-primary/15",
+          hero ? "gap-3 p-3 sm:p-4" : "gap-2 p-3",
+          dragging && "border-primary ring-4 ring-primary/20",
+        )}
         onSubmit={(event) => {
           event.preventDefault();
           submit();
@@ -65,130 +94,199 @@ export function StartInput(props: {
         onDragLeave={() => setDragging(false)}
         onDrop={(event) => {
           setDragging(false);
-          if (getPathForFile === undefined) return;
+          if (getPathForFile === undefined || !event.dataTransfer.files.length) return;
           event.preventDefault();
-          const paths = [...event.dataTransfer.files].flatMap((file) => {
-            const path = resolveDroppedFolderPath(file, getPathForFile);
-            return path === null ? [] : [path];
-          });
-          setSources((current) => [...new Set([...current, ...paths])]);
-          inputRef.current?.focus();
+          addFiles(event.dataTransfer.files);
         }}
       >
-        <InputGroup variant="ask">
-          <div className="flex min-w-0 flex-1 flex-col gap-2">
-            <textarea
-              ref={inputRef}
-              rows={1}
-              autoFocus={props.autoFocus}
-              aria-labelledby={props.labelledBy}
-              aria-label={
-                props.labelledBy === undefined ? "What do you want to understand?" : undefined
-              }
-              aria-describedby={hintId}
-              className="field-sizing-content max-h-40 w-full bg-transparent text-foreground outline-none placeholder:text-muted-foreground/70"
-              placeholder={
-                hero
-                  ? "How do neural networks actually learn"
-                  : "Something new? Say what you want to understand"
-              }
-              value={value}
-              onChange={(event) => props.onValueChange(event.currentTarget.value)}
+        <div className={cn("flex min-w-0 gap-2", hero ? "flex-col" : "items-center")}>
+          <textarea
+            ref={inputRef}
+            rows={hero ? 2 : 1}
+            autoFocus={props.autoFocus}
+            aria-labelledby={props.labelledBy}
+            aria-label={
+              props.labelledBy === undefined ? "What do you want to be able to do?" : undefined
+            }
+            aria-describedby={hintId}
+            className={cn(
+              "field-sizing-content max-h-44 min-w-0 flex-1 resize-none bg-transparent px-2 py-1 leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/85",
+              hero ? "min-h-17 text-lg sm:text-xl" : "min-h-9 text-base",
+            )}
+            placeholder={
+              hero ? "A topic, a question, or something you’d like to try…" : "Learn something new…"
+            }
+            value={value}
+            onChange={(event) => props.onValueChange(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.shiftKey || event.repeat) return;
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              event.preventDefault();
+              submit();
+            }}
+          />
+          {!hero && source === null && sources.length === 0 && (
+            <Button
+              variant="ghost-muted"
+              size="icon-lg"
+              aria-label="Add a source"
+              onClick={() => setSource("")}
+            >
+              <PaperclipIcon />
+            </Button>
+          )}
+          {!hero && (
+            <Button
+              type="submit"
+              size="icon-lg"
+              variant={empty ? "secondary" : "press"}
+              aria-label="Start learning"
+              disabled={empty}
+            >
+              <ArrowRightIcon />
+            </Button>
+          )}
+        </div>
+        {sources.length > 0 && (
+          <ul aria-label="Your material" className="flex min-w-0 flex-wrap gap-2 px-1">
+            {sources.map((path) => (
+              <li
+                key={path}
+                className="flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border bg-background py-1 pr-1 pl-2 text-sm"
+              >
+                <PaperclipIcon aria-hidden className="size-3.5 shrink-0" />
+                <Tooltip>
+                  <TooltipTrigger render={<span className="truncate" />}>
+                    {fileName(path)}
+                  </TooltipTrigger>
+                  <TooltipPopup>{path}</TooltipPopup>
+                </Tooltip>
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={`Remove ${fileName(path)}`}
+                  onClick={() => onSourcesChange(sources.filter((entry) => entry !== path))}
+                >
+                  <XIcon />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {source !== null && (
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Input
+              autoFocus
+              aria-label="Link or file path"
+              placeholder="Link or file path"
+              className="min-w-0 flex-1"
+              value={source}
+              onChange={(event) => setSource(event.currentTarget.value)}
               onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.shiftKey) return;
-                // Enter that commits an IME composition is not a submit.
                 if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                event.preventDefault();
-                submit();
+                if (event.key === "Enter" || event.key === "Escape") {
+                  event.preventDefault();
+                  if (event.key === "Escape") add([]);
+                  else if (source.trim()) add([source.trim()]);
+                }
               }}
             />
-            {sources.length === 0 ? null : (
-              <ul aria-label="Your material" className="flex flex-wrap gap-1.5 pb-1">
-                {sources.map((source) => (
-                  <li
-                    key={source}
-                    className="flex min-w-0 items-center gap-1 rounded-full border bg-background py-0.5 pr-0.5 pl-2.5 text-muted-foreground text-xs"
-                  >
-                    <PaperclipIcon aria-hidden className="size-3 shrink-0" />
-                    <Tooltip>
-                      <TooltipTrigger render={<span className="truncate" />}>
-                        {fileName(source)}
-                      </TooltipTrigger>
-                      <TooltipPopup>{source}</TooltipPopup>
-                    </Tooltip>
-                    <Button
-                      type="button"
-                      size="icon-micro"
-                      variant="ghost-muted"
-                      aria-label={`Remove ${fileName(source)}`}
-                      onClick={() =>
-                        setSources((current) => current.filter((entry) => entry !== source))
-                      }
-                    >
-                      <XIcon />
-                    </Button>
-                  </li>
-                ))}
-              </ul>
+            <Button
+              variant="secondary"
+              disabled={!source.trim()}
+              onClick={() => add([source.trim()])}
+            >
+              Add
+            </Button>
+            <Button
+              variant="ghost-muted"
+              size="icon-sm"
+              aria-label="Cancel source"
+              onClick={() => add([])}
+            >
+              <XIcon />
+            </Button>
+          </div>
+        )}
+        <div
+          className={cn(
+            "flex flex-wrap items-center gap-2",
+            !hero && source === null && sources.length === 0 && "hidden",
+          )}
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-1">
+            <Button
+              size="sm"
+              variant="ghost-muted"
+              aria-label="Add a source"
+              aria-expanded={source !== null}
+              onClick={() => setSource(source === null ? "" : null)}
+            >
+              {getPathForFile ? <PlusIcon /> : <PaperclipIcon />}
+              <span className={getPathForFile ? "max-sm:hidden" : undefined}>
+                {getPathForFile ? "Add link" : "Add source"}
+              </span>
+            </Button>
+            {getPathForFile && (
+              <>
+                <input
+                  hidden
+                  ref={fileRef}
+                  type="file"
+                  multiple
+                  onChange={(event) => {
+                    if (event.currentTarget.files) addFiles(event.currentTarget.files);
+                    event.currentTarget.value = "";
+                  }}
+                />
+                <Button
+                  size="sm"
+                  variant="ghost-muted"
+                  aria-label="Choose files"
+                  onClick={() => fileRef.current?.click()}
+                >
+                  <FilePlus2Icon />
+                  Files
+                </Button>
+              </>
             )}
           </div>
-          <InputGroupAddon align="inline-end">
-            {hero ? (
-              <Button type="submit" size="hero" disabled={value.trim() === ""}>
-                Start
-                <Kbd aria-hidden>↵</Kbd>
-              </Button>
-            ) : (
-              // On Today the marigold step is Continue, so starting something new stays neutral.
-              <Button
-                type="submit"
-                size="icon-lg"
-                variant="press-outline"
-                aria-label="Start"
-                disabled={value.trim() === ""}
-              >
-                <ArrowRightIcon />
-              </Button>
-            )}
-          </InputGroupAddon>
-        </InputGroup>
-      </form>
-      {hero ? (
-        <>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="me-1 font-semibold text-muted-foreground text-sm">Or try</span>
-            <ul aria-label="Examples" className="contents">
-              {EXAMPLE_GOALS.map((example) => (
-                <li key={example}>
-                  <Badge
-                    variant="chip"
-                    size="chip"
-                    render={<button type="button" />}
-                    onClick={() => {
-                      props.onValueChange(example);
-                      inputRef.current?.focus();
-                    }}
-                  >
-                    {example}
-                  </Badge>
-                </li>
-              ))}
-            </ul>
-          </div>
-          <p id={hintId} className="flex items-center gap-2 text-muted-foreground text-sm">
-            <UploadIcon aria-hidden className="size-4 shrink-0" />
-            <span>
-              <strong className="font-semibold text-foreground">Have material?</strong>{" "}
-              {getPathForFile === undefined
-                ? "Paste a link or a file path and learn from that."
-                : "Drop in a PDF, your notes or a repo and learn from that."}
-            </span>
-          </p>
-        </>
-      ) : (
+          {hero && (
+            <Button type="submit" size="xl" disabled={empty}>
+              Start learning <ArrowRightIcon aria-hidden />
+            </Button>
+          )}
+        </div>
         <span id={hintId} className="sr-only">
-          Press Enter to start.
+          Press Enter to start. Shift and Enter adds a line.
+          {getPathForFile && " You can drop your own files here."}
         </span>
+      </form>
+      {hero && (
+        <section aria-label="Examples" className="flex flex-col gap-3.5">
+          <h2 className="text-sm font-medium text-muted-foreground">Try an example</h2>
+          <ul className="grid gap-3 sm:grid-cols-3">
+            {examples.map(({ subject, goal }) => (
+              <li key={subject} className="min-w-0">
+                <button
+                  type="button"
+                  className="group/example flex h-full w-full cursor-pointer items-center gap-3 rounded-2xl border border-border/85 bg-card/55 px-3 py-3 text-left font-ui text-base font-medium leading-snug text-foreground transition-colors outline-none hover:border-primary/40 hover:bg-card focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:gap-2.5 sm:py-4"
+                  onClick={() => {
+                    props.onValueChange(goal);
+                    inputRef.current?.focus();
+                  }}
+                >
+                  <ExampleArt subject={subject} />
+                  <span className="min-w-0 flex-1 text-balance">{goal}</span>
+                  <ArrowUpRightIcon
+                    aria-hidden
+                    className="size-4 shrink-0 text-muted-foreground/70 transition-colors group-hover/example:text-primary sm:self-start"
+                  />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   );

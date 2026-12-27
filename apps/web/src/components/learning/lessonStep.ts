@@ -2,6 +2,9 @@ import {
   isCompactionCommandMessage,
   isTutorOnlyLearningMessage,
   learningAnswerMessageHeader,
+  learningAnswerMessageQuestionId,
+  learningSequenceMessageId,
+  learningSolutionMessageProblemId,
   learningSolutionMessageHeader,
   learningSequenceMessageHeader,
   type LearningThreadState,
@@ -50,10 +53,25 @@ export function currentLessonCard(
   if (open) return open;
   const submitted = state.problems.findLast((item) => item.status === "submitted");
   if (submitted) return { tool: "pose_problem", card: submitted };
-  if (!previous || state.topic?.status === "learned") return null;
-  // The record and the generated turn arrive independently. A new learner turn leaves the reveal.
-  if (previous.messageKey !== messageKey && !isStepSubmission(previous, message)) return null;
-  const { tool, id } = previous;
+  // The submission survives a reload, unlike the mounted card. Prefer its exact id so a late
+  // projection cannot bring an older answer back into a different learner turn.
+  const submittedStep = submissionCard(state, message);
+  if (submittedStep) return submittedStep;
+  if (!previous || previous.messageKey !== messageKey) return null;
+  return closedCard(state, previous.tool, previous.id);
+}
+
+export function submissionCard(state: LearningThreadState | null, message: string): Card | null {
+  if (!state) return null;
+  const question = learningAnswerMessageQuestionId(message);
+  if (question) return closedCard(state, "ask_question", question);
+  const problem = learningSolutionMessageProblemId(message);
+  if (problem) return closedCard(state, "pose_problem", problem);
+  const sequence = learningSequenceMessageId(message);
+  return sequence ? closedCard(state, "run_sequence", sequence) : null;
+}
+
+function closedCard(state: LearningThreadState, tool: Card["tool"], id: string): Card | null {
   if (tool === "ask_question") {
     const card = state.questions.find((item) => item.id === id && item.status === "answered");
     return card ? { tool, card } : null;
@@ -90,6 +108,15 @@ export function lessonStep(
   }
 
   let needsHistory = false;
+  const submissionIndex =
+    current.card.status === "open"
+      ? -1
+      : entries.findLastIndex(
+          (entry) =>
+            entry.kind === "message" &&
+            entry.message.role === "user" &&
+            isStepSubmission({ tool: current.tool, id: current.card.id }, entry.message.text),
+        );
   let start = index;
   while (start > 0) {
     const prior = entries[start - 1]!;
@@ -97,10 +124,18 @@ export function lessonStep(
     if (prior.kind === "learning" && source.runId === null) break;
     start--;
   }
+  // Once answered the question supplies its own context. Its reply belongs below the attempt.
+  if (submissionIndex > index) start = submissionIndex + 1;
   for (let position = start; position < entries.length; position++) {
     const entry = entries[position]!;
     if (entry.kind === "learning" && position > index) {
-      needsHistory = true;
+      // Taking notes, grading and creating a plan are background work. None replaces a reveal.
+      if (
+        entry.tool === "ask_question" ||
+        entry.tool === "pose_problem" ||
+        entry.tool === "run_sequence"
+      )
+        needsHistory = true;
       continue;
     }
     if (entry.kind !== "message" && entry.kind !== "html-render" && entry.kind !== "mcp-app")

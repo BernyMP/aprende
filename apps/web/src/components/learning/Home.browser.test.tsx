@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   providers: null as unknown,
   config: null as unknown,
   notebooks: {} as Record<string, unknown>,
+  lesson: null as unknown,
   study: null as unknown,
   createNew: vi.fn(),
   setOpeningContext: vi.fn(),
@@ -74,6 +75,9 @@ vi.mock(import("./useNotebook"), async (original) => ({
   useNotebook: ((_environmentId: string, projectId: string) =>
     state.notebooks[projectId] ?? null) as never,
 }));
+vi.mock(import("./useLearningThread"), () => ({
+  useLearningThread: (() => state.lesson) as never,
+}));
 vi.mock(import("./useStudyToday"), () => ({ useStudyToday: (() => state.study) as never }));
 vi.mock(import("./HomeChrome"), () => ({
   HomeHeaderActions: (() => null) as never,
@@ -134,6 +138,7 @@ function setup({ providers = READY }: { providers?: ReadonlyArray<unknown> } = {
     settings: { providerInstances: {} },
   }).pipe(Atom.keepAlive);
   state.notebooks = {};
+  state.lesson = null;
   state.study = null;
   state.createNew.mockReset();
   state.setOpeningContext.mockReset().mockResolvedValue(AsyncResult.success(undefined));
@@ -174,7 +179,7 @@ function sessionsByGoal(sessions: ReadonlyArray<EnvironmentThreadShell>) {
   return byGoal;
 }
 
-const startInput = () => page.getByRole("textbox", { name: "What do you want to understand?" });
+const startInput = () => page.getByRole("textbox", { name: "What do you want to be able to do?" });
 
 it("opens a fresh install on the input, with tutor setup beside it instead of in front", async () => {
   setup({ providers: NOT_INSTALLED });
@@ -229,8 +234,8 @@ it("starts a goal from one line and Enter, showing its session before the server
   expect(state.createNew).not.toHaveBeenCalled();
 
   // An example fills the input and leaves starting to the learner.
-  await userEvent.click(screen.getByRole("button", { name: "Bayes' rule" }));
-  await expect.element(startInput()).toHaveValue("Bayes' rule");
+  await userEvent.click(screen.getByRole("button", { name: "Freeze motion in a photo" }));
+  await expect.element(startInput()).toHaveValue("Freeze motion in a photo");
   expect(state.createNew).not.toHaveBeenCalled();
 
   await userEvent.fill(startInput(), "I want to learn how transformers pay attention");
@@ -245,6 +250,7 @@ it("starts a goal from one line and Enter, showing its session before the server
   expect(state.startSession).not.toHaveBeenCalled();
 
   // The taps for the wait go to the server under the session's id, made before the session.
+  await userEvent.click(screen.getByText("Adjust the difficulty"));
   await userEvent.click(screen.getByRole("button", { name: "Some basics" }));
   const tapped = state.setOpeningContext.mock.calls[0]![0] as {
     input: { threadId: string; familiarity: string; purpose: null };
@@ -341,6 +347,10 @@ it("puts the next thing on the goal studied last under Continue and Enter", asyn
     .element(screen.getByRole("link", { name: "Continue Transformers" }))
     .toHaveAttribute("href", "/environment/transformers-2");
 
+  state.lesson = {
+    questions: [{ id: "q", status: "open", prompt: "Which bar has an extra beat?" }],
+    problems: [],
+  };
   // With Rhythm begun, Continue returns to its session, and Enter still takes the learner there.
   (state.notebooks["goal-music"] as { lessons: Array<unknown> }).lessons.push({
     threadId: "music-2",
@@ -353,6 +363,7 @@ it("puts the next thing on the goal studied last under Continue and Enter", asyn
     }),
   );
   await expect.element(card).toMatchTextContent("Pick up where you left off");
+  await expect.element(card).toMatchTextContent("Which bar has an extra beat?");
   await expect.element(startInput()).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() =>
@@ -468,4 +479,70 @@ it("holds Continue back with the fix in view when no tutor can run", async () =>
   await expect
     .element(screen.getByRole("article").getByRole("link", { name: "Continue" }))
     .toHaveAttribute("href", "/environment/music-1");
+});
+
+it("lets a learner attach a source, remove it and start with only what they kept", async () => {
+  setup();
+  const project = goal("s", "Sketch a circuit");
+  state.waitForProject.mockResolvedValue(project);
+  state.createNew.mockResolvedValue(AsyncResult.success({ projectId: "s" }));
+  await using screen = await mount({});
+  await userEvent.fill(startInput(), "Sketch a circuit");
+  await userEvent.click(screen.getByRole("button", { name: "Add a source" }));
+  const source = screen.getByRole("textbox", { name: "Link or file path" });
+  await userEvent.fill(source, "https://example.com/a");
+  await userEvent.keyboard("{Enter}");
+  await userEvent.click(screen.getByRole("button", { name: "Remove a" }));
+  expect(state.createNew).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Add a source" }));
+  await userEvent.fill(source, "https://example.com/b");
+  await userEvent.keyboard("{Enter}");
+  await userEvent.click(screen.getByRole("button", { name: "Start learning" }));
+  await vi.waitFor(() =>
+    expect(state.startSession).toHaveBeenCalledWith(
+      project,
+      expect.objectContaining({
+        text: "Sketch a circuit\n\nTeach me from my own material:\n- https://example.com/b",
+      }),
+    ),
+  );
+});
+
+it("resumes a first question after a long break and a new attempt on a completed topic", async () => {
+  setup();
+  const subject = goal("math", "Percentages");
+  const sessions = [session("quarter", "math", "2025-01-01T00:00:00.000Z")];
+  const notebook = {
+    outline: { topics: [] as Array<unknown> },
+    lessons: [] as Array<unknown>,
+    topicReviews: [],
+    proposal: null,
+  };
+  state.notebooks = { math: notebook };
+  state.lesson = {
+    questions: [{ id: "q", status: "open", prompt: "Which sale saves more?" }],
+    problems: [],
+  };
+  await using screen = await mount({ goals: [subject], sessions });
+  await expect.element(screen.getByText("Which sale saves more?")).toBeVisible();
+  notebook.outline.topics.push(topic("a", "Find a quarter", "learned"), topic("b", "Growth"));
+  notebook.lessons.push({ threadId: "quarter", topicId: "a" });
+  state.lesson = {
+    topic: notebook.outline.topics[0],
+    questions: [],
+    problems: [
+      {
+        id: "new",
+        status: "open",
+        mode: "compose",
+        statement: "How many seats should you reserve?",
+      },
+    ],
+  };
+  await screen.rerender(home({ goals: [subject], sessions }));
+  await expect.element(screen.getByText("How many seats should you reserve?")).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "Continue", exact: true }))
+    .toHaveAttribute("href", "/environment/quarter");
+  expect(state.startLesson).not.toHaveBeenCalled();
 });

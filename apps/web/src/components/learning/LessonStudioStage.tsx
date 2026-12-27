@@ -1,6 +1,18 @@
+import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
 import { scopedThreadKey } from "@aprende/client-runtime/environment";
-import type { LearningThreadState, ProjectId, ScopedThreadRef } from "@aprende/contracts";
-import { ArrowDownIcon, EyeIcon, EyeOffIcon, MessageCircleReplyIcon } from "lucide-react";
+import {
+  isLearningSessionStartMessage,
+  type LearningThreadState,
+  type ProjectId,
+  type ScopedThreadRef,
+} from "@aprende/contracts";
+import {
+  ArrowDownIcon,
+  EyeIcon,
+  EyeOffIcon,
+  HistoryIcon,
+  MessageCircleReplyIcon,
+} from "lucide-react";
 import { Activity, type ReactNode, useRef, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
@@ -18,8 +30,13 @@ import {
   isRepeatAttempt,
   isStepSubmission,
   lessonStep,
+  submissionCard,
   type SettledStep,
 } from "./lessonStep";
+import { useOpeningSessionStore } from "./openingSession";
+import { OpeningTapsPanel } from "./OpeningTaps";
+import { ApplicationResult } from "./SessionWrapUp";
+import { latestApplication } from "./lesson.logic";
 import { ProblemCard } from "./ProblemCard";
 import { QuestionCard } from "./QuestionCard";
 import { READING_TYPE } from "./readingType";
@@ -29,6 +46,7 @@ import { useNotebook } from "./useNotebook";
 import { landOnWaitingCard } from "./waitingCardFocus";
 
 type Panel = "active" | "history";
+const NEW_SITUATION = "Give me a fresh situation where I can use this idea on my own.";
 interface StageProps extends StepContentProps {
   readonly entries: ReadonlyArray<TimelineEntry>;
   readonly busy: boolean;
@@ -39,10 +57,8 @@ interface StageProps extends StepContentProps {
   readonly citationKey: string | null;
   readonly children: ReactNode;
   readonly attachPageScroll: ((node: HTMLElement) => () => void) | undefined;
-  /** Height of the composer that overlays the bottom of the stage. */
-  readonly inset: number;
   /** The goal the session belongs to, for its place on the path. */
-  readonly projectId: ProjectId | null;
+  readonly project: EnvironmentProject | null;
   /** The wrap-up the learner asked for; while set it is all the stage shows. */
   readonly wrapUp: ReactNode;
 }
@@ -64,21 +80,30 @@ export function LessonStudioStage({
   findOpen,
   awaitingUser,
   citationKey,
-  inset,
-  projectId,
+  project,
   wrapUp,
   ...content
 }: StageProps) {
   const { threadRef, markdownCwd, onImageExpand } = content;
   const { data: state, isPending, error } = useLearningThreadQuery(threadRef);
+  const opening = useOpeningSessionStore(
+    (s) =>
+      s.opening?.threadId === threadRef.threadId &&
+      s.opening.environmentId === threadRef.environmentId,
+  );
   const [selections, setSelections] = useState<Record<string, Selection>>({});
   const [explanation, setExplanation] = useState<{ key: string; shown: boolean } | null>(null);
+  const [overflowing, setOverflowing] = useState(false);
   const register = useChatCanvas()?.registerTimeline;
   const attachScroller = useStableCallback((node: HTMLDivElement | null) => {
     if (!node) return;
     register?.(node);
     const detach = attachPageScroll?.(node);
+    const unobserve = observeResize(node.children[0] ? [node, node.children[0]] : node, () => {
+      setOverflowing(node.scrollHeight > node.clientHeight + 2);
+    });
     return () => {
+      unobserve();
       detach?.();
       register?.(null);
     };
@@ -93,9 +118,15 @@ export function LessonStudioStage({
   const message = lastUser?.kind === "message" ? lastUser.message.text : "";
   const [settled, setSettled] = useState<SettledStep | null>(null);
   const previous = settled?.thread === threadKey ? settled : null;
-  const current = currentLessonCard(state, previous, messageKey, message);
+  const candidate = currentLessonCard(state, previous, messageKey, message);
+  const proposedStep = lessonStep(entries, candidate, busy);
+  // The live learning record can name the next exercise before its turn reaches the timeline.
+  // Leave the answer on screen until the next exercise and its explanation can appear together.
+  const submitted = submissionCard(state, message);
+  const current =
+    !proposedStep && candidate?.card.status === "open" && submitted ? submitted : candidate;
+  const step = current === candidate ? proposedStep : lessonStep(entries, current, busy);
   const stepKey = current ? `${threadKey}:${current.tool}:${current.card.id}` : null;
-  const step = lessonStep(entries, current, busy);
   const sameStep = current && previous?.id === current.card.id && previous.tool === current.tool;
   const waiting = current?.card.status === "open";
   if (step && current && (!sameStep || (waiting && previous?.messageKey !== messageKey))) {
@@ -119,8 +150,20 @@ export function LessonStudioStage({
     current?.tool === "pose_problem" &&
     current.card.status === "concluded" &&
     state?.problems.at(-1)?.id === current.card.id
-      ? () => send("Next problem.")
+      ? () => send(NEW_SITUATION)
       : undefined;
+  const application =
+    !busy &&
+    !failed &&
+    current?.tool === "pose_problem" &&
+    current.card.status === "concluded" &&
+    submitted?.card.id === current.card.id
+      ? latestApplication(state)
+      : null;
+  const completed = application !== null && state !== null && application.id === current?.card.id;
+  const closing = step?.content.findLast(
+    (entry) => entry.kind === "message" && entry.message.role === "assistant",
+  );
   const saved = selections[threadKey];
   const remember = (panel: Panel) => {
     setSelections((previous) => ({
@@ -149,7 +192,7 @@ export function LessonStudioStage({
       ? "history"
       : (selection ?? defaultPanel);
   const showStep = () => select("active");
-  const hasContext = panel === "active" && !!step?.content.length;
+  const hasContext = panel === "active" && !completed && !!step?.content.length;
   const canCover =
     hasContext &&
     waiting &&
@@ -167,7 +210,10 @@ export function LessonStudioStage({
   const tab = (value: Panel, label: string) => (
     <Button
       size="xs"
-      variant={panel === value ? "secondary" : "ghost-muted"}
+      variant={panel === value && panel === "history" ? "secondary" : "ghost-muted"}
+      className={value === "active" ? "me-auto" : ""}
+      aria-label={label}
+      title={value === "active" ? "Back to the current step" : "Session history"}
       aria-pressed={panel === value}
       onClick={() => {
         if (value === "active" && panel === "active") {
@@ -176,7 +222,14 @@ export function LessonStudioStage({
         select(value);
       }}
     >
-      {label}
+      {value === "active" && current ? (
+        <LessonPhases current={current} />
+      ) : (
+        <>
+          <HistoryIcon aria-hidden />
+          <span className="max-sm:hidden">{label}</span>
+        </>
+      )}
     </Button>
   );
   const scroller = (contents: ReactNode) => (
@@ -189,12 +242,9 @@ export function LessonStudioStage({
       data-workspace-focus-default
       aria-label="Current step"
       className="messages-timeline-scroll scrollbar-gutter-both min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      style={{ scrollPaddingBottom: `calc(${inset}px + 1rem)` }}
+      style={{ scrollPaddingBottom: "1rem" }}
     >
-      <div
-        className="chat-content-lane flex flex-col gap-6 px-1 pt-5 sm:pt-9"
-        style={{ paddingBottom: `calc(${inset}px + 1.5rem)` }}
-      >
+      <div className="chat-content-lane flex flex-col gap-4 px-1 pt-4 pb-6 sm:gap-5 sm:pt-6">
         {contents}
       </div>
     </div>
@@ -206,6 +256,66 @@ export function LessonStudioStage({
     !awaitingUser &&
     !citationKey &&
     entries.some((entry) => entry.kind === "learning");
+  const starting = opening || isLearningSessionStartMessage(message);
+  if (
+    starting &&
+    !step &&
+    !failed &&
+    !error &&
+    !findOpen &&
+    !awaitingUser &&
+    !citationKey &&
+    !entries.some(
+      (entry) =>
+        entry.kind === "learning" || entry.kind === "html-render" || entry.kind === "mcp-app",
+    ) &&
+    (busy || (opening && entries.length === 0 && isPending)) &&
+    !wrapUp
+  ) {
+    return (
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-10" data-lesson-view="active">
+        <OpeningTapsPanel environmentId={threadRef.environmentId} threadId={threadRef.threadId} />
+      </div>
+    );
+  }
+  if (
+    message === NEW_SITUATION &&
+    busy &&
+    !step &&
+    !failed &&
+    !error &&
+    !findOpen &&
+    !awaitingUser &&
+    !citationKey &&
+    !wrapUp &&
+    selection !== "history"
+  ) {
+    return (
+      <div
+        className="chat-content-lane flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pt-10"
+        data-lesson-view="active"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <span
+              className="size-2 rounded-full bg-logo-spark motion-safe:animate-pulse"
+              aria-hidden
+            />
+            Preparing a new situation…
+          </p>
+          <Button size="sm" variant="ghost-muted" onClick={() => select("history")}>
+            History
+          </Button>
+        </div>
+        {state && latestApplication(state)?.conclusion?.verdict && (
+          <p className="border-s-2 border-primary/50 ps-4 font-reading leading-relaxed wrap-anywhere">
+            {latestApplication(state)?.conclusion?.verdict}
+          </p>
+        )}
+        {footer}
+      </div>
+    );
+  }
   if (missingRecord && isPending && !busy && !error && selection !== "history") {
     return (
       <div className="chat-content-lane flex items-center justify-between gap-3 py-6 text-sm text-muted-foreground">
@@ -218,34 +328,42 @@ export function LessonStudioStage({
   }
   if (wrapUp !== null && wrapUp !== undefined && !findOpen && !awaitingUser) {
     return (
-      <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-        <div
-          className="chat-content-lane px-1 pt-5 sm:pt-9"
-          style={{ paddingBottom: `calc(${inset}px + 1.5rem)` }}
-        >
-          {wrapUp}
-        </div>
+      <div
+        data-lesson-view="active"
+        className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-4"
+      >
+        <div className="chat-content-lane px-1 pt-5 pb-6 sm:pt-9">{wrapUp}</div>
       </div>
     );
   }
+  const context =
+    framed &&
+    step?.content.map((entry) => (
+      <div
+        key={entry.id}
+        ref={entry.id === step.replyId ? reply : undefined}
+        className={cn("min-w-0 scroll-mt-6", READING_TYPE)}
+      >
+        <LessonStepContent entry={entry} {...content} />
+      </div>
+    ));
   return (
     <>
       {!findOpen && !awaitingUser && step ? (
         <div
-          className="chat-composer-lane shrink-0 border-b border-border/60 py-2"
+          className="chat-composer-lane shrink-0 py-2"
           data-lesson-studio-stage
           data-lesson-view={panel}
         >
           <div
             role="group"
             aria-label="Session view"
-            className="chat-content-lane flex flex-wrap items-center gap-1 px-1"
+            className="chat-content-lane flex flex-wrap items-center gap-1 border-b border-border/60 px-1 pb-2"
           >
             {tab("active", "Current step")}
-            {tab("history", "History")}
-            {framed && (
+            {framed && waiting && overflowing && (
               <Button
-                size="icon-xs"
+                size="xs"
                 variant="ghost-muted"
                 aria-label="Jump to your work"
                 title="Jump to your work"
@@ -254,6 +372,7 @@ export function LessonStudioStage({
                   work.current?.focus({ preventScroll: true });
                 }}
               >
+                <span className="max-sm:hidden">Your turn</span>
                 <ArrowDownIcon aria-hidden />
               </Button>
             )}
@@ -268,19 +387,19 @@ export function LessonStudioStage({
                 <MessageCircleReplyIcon aria-hidden />
               </Button>
             )}
-            {canCover && (
+            {canCover && (overflowing || !framed || repeat) && (
               <Button
                 size="xs"
                 variant="ghost-muted"
-                className="ms-auto"
                 aria-label={explanationLabel}
                 aria-expanded={framed}
                 onClick={() => setExplanation({ key: explanationKey, shown: !framed })}
               >
                 {framed ? <EyeOffIcon aria-hidden /> : <EyeIcon aria-hidden />}
-                {explanationLabel}
+                <span className={cn(framed && "max-md:hidden")}>{explanationLabel}</span>
               </Button>
             )}
+            {tab("history", "History")}
           </div>
         </div>
       ) : null}
@@ -288,54 +407,85 @@ export function LessonStudioStage({
         <Activity key={stepKey} mode={panel === "active" ? "visible" : "hidden"}>
           {scroller(
             <>
-              {state ? (
+              {completed ? (
+                <ApplicationResult
+                  threadRef={threadRef}
+                  state={state}
+                  project={project}
+                  problem={application}
+                  cue={closing?.kind === "message" ? closing.message.text.trim() || null : null}
+                  markdownCwd={markdownCwd}
+                  onPractice={next}
+                />
+              ) : state ? (
                 <StepHeading
                   threadRef={threadRef}
-                  projectId={projectId}
+                  projectId={project?.id ?? null}
                   state={state}
-                  veiled={waiting && guessesFirst(current)}
+                  veiled={waiting}
                 />
               ) : null}
-              {framed &&
-                step?.content.map((entry) => (
-                  <div
-                    key={entry.id}
-                    ref={entry.id === step.replyId ? reply : undefined}
-                    className={cn("min-w-0 scroll-mt-6", READING_TYPE)}
-                  >
-                    <LessonStepContent entry={entry} {...content} />
-                  </div>
-                ))}
-              <div
-                key="work"
-                ref={attachWork}
-                tabIndex={-1}
-                data-current-step
-                className="min-w-0 scroll-mt-5 outline-none"
-              >
-                {recording ? (
-                  <p role="status">Recording your answer…</p>
-                ) : current.tool === "pose_problem" ? (
-                  <ProblemCard {...cardProps} problem={current.card} onNextProblem={next} />
-                ) : current.tool === "ask_question" ? (
-                  <QuestionCard {...cardProps} question={current.card} />
-                ) : (
-                  <SequenceStage
-                    threadRef={threadRef}
-                    markdownCwd={markdownCwd}
-                    sequence={current.card}
-                  />
-                )}
-              </div>
+              {waiting && !repeat && submitted?.tool === "ask_question" && (
+                <details className="group rounded-xl border border-border/70 bg-card/55 px-4 text-sm">
+                  <summary className="cursor-pointer py-2.5 font-medium text-muted-foreground hover:text-foreground">
+                    Review your answer
+                  </summary>
+                  <QuestionCard {...cardProps} question={submitted.card} reviewOnly />
+                </details>
+              )}
+              {waiting && context}
+              {!completed && (
+                <div
+                  key="work"
+                  ref={attachWork}
+                  tabIndex={-1}
+                  data-current-step
+                  className="min-w-0 scroll-mt-5 outline-none"
+                >
+                  {recording ? (
+                    <p role="status">Recording your answer…</p>
+                  ) : current.tool === "pose_problem" ? (
+                    <ProblemCard {...cardProps} problem={current.card} onNextProblem={next} />
+                  ) : current.tool === "ask_question" ? (
+                    <QuestionCard {...cardProps} question={current.card} />
+                  ) : (
+                    <SequenceStage
+                      threadRef={threadRef}
+                      markdownCwd={markdownCwd}
+                      sequence={current.card}
+                    />
+                  )}
+                </div>
+              )}
+              {!waiting && context}
+              {!waiting &&
+                !completed &&
+                !busy &&
+                !failed &&
+                send &&
+                submitted &&
+                current.tool !== "pose_problem" &&
+                submitted.card.id === current.card.id && <PracticeNext send={send} />}
             </>,
           )}
         </Activity>
       ) : null}
       {panel === "active" && (
         <div className="max-h-[25dvh] shrink-0 overflow-y-auto">
-          {busy && (
-            <p role="status" className="chat-content-lane py-1 text-xs text-muted-foreground">
-              Tutor is working…
+          {busy && !recording && (
+            <p
+              role="status"
+              className="chat-content-lane flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground"
+            >
+              <span
+                className="size-1.5 rounded-full bg-logo-spark motion-safe:animate-pulse"
+                aria-hidden
+              />
+              {current?.card.status === "submitted"
+                ? "Checking your work…"
+                : waiting
+                  ? "Thinking it through…"
+                  : "Preparing your next step…"}
             </p>
           )}
           {footer}
@@ -362,6 +512,66 @@ export function LessonStudioStage({
 
 type CurrentCard = NonNullable<ReturnType<typeof currentLessonCard>>;
 
+/** A description of the current activity, never a claim of mastery or a fixed step count. */
+/** A stopped turn or a short explanation can end without a next card. */
+function PracticeNext({ send }: { readonly send: (message: string) => Promise<void> }) {
+  const [status, setStatus] = useState<"ready" | "starting" | "failed">("ready");
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <Button
+        size="lg"
+        variant="press"
+        disabled={status === "starting"}
+        onClick={async () => {
+          setStatus("starting");
+          try {
+            await send(NEW_SITUATION);
+          } catch {
+            setStatus("failed");
+          }
+        }}
+      >
+        {status === "starting" ? "Starting…" : "Try using it"}
+      </Button>
+      {status === "failed" && (
+        <p role="alert" className="text-sm text-destructive">
+          Couldn’t start the exercise. Try again.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function LessonPhases({ current }: { readonly current: CurrentCard }) {
+  const phase =
+    current.tool === "pose_problem" &&
+    current.card.mode === "compose" &&
+    !current.card.faded &&
+    !current.card.match
+      ? "Apply"
+      : current.card.status === "open" &&
+          guessesFirst(current) &&
+          (current.tool !== "ask_question" || current.card.purpose !== "predict")
+        ? "Try"
+        : "Understand";
+  return (
+    <span className="flex items-center gap-1.5 text-xs sm:gap-2.5 sm:text-sm">
+      {["Try", "Understand", "Apply"].map((label) => (
+        <span
+          key={label}
+          aria-current={phase === label ? "step" : undefined}
+          className={cn(
+            "inline-flex items-center gap-1.5 sm:gap-2.5 [&:not(:first-child)]:before:h-px [&:not(:first-child)]:before:w-2 [&:not(:first-child)]:before:bg-border sm:[&:not(:first-child)]:before:w-5",
+            phase === label ? "font-bold text-foreground" : "text-muted-foreground",
+          )}
+        >
+          {label}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /** A card that asks for a guess before the idea is taught: naming the idea above it gives it away. */
 const guessesFirst = (card: CurrentCard) =>
   card.tool === "run_sequence" ||
@@ -381,14 +591,13 @@ function StepHeading(props: {
   const { here } = path;
   if (here === null) return null;
   const steps = path.topics.find((topic) => topic.current)?.steps ?? path.steps;
-  const before = here.kind === "step" ? steps[here.index - 1] : undefined;
-  const place = here.kind === "step" ? `Step ${here.index + 1}` : `Topic ${path.place?.place ?? 1}`;
-  const title = here.kind === "step" ? here.step.title : here.topic.title;
+  if (here.kind !== "step" || steps.length < 2) return null;
+  const before = steps[here.index - 1];
+  const place = `Step ${here.index + 1}`;
+  const title = here.step.title;
   return (
     <div className="flex flex-col items-start gap-4">
-      {here.kind === "step" &&
-      before &&
-      (before.state === "solid" || before.state === "growing") ? (
+      {!props.veiled && before && (before.state === "solid" || before.state === "growing") ? (
         <p className="flex items-center gap-2 rounded-xl bg-correct/10 px-3 py-2 font-medium text-correct text-sm">
           <Tick />
           Step {here.index} · {before.title}

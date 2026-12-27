@@ -1,6 +1,8 @@
 import "~/index.css";
 
 import { EnvironmentId, ThreadId, type LearningQuestionView } from "@aprende/contracts";
+import { RegistryContext } from "@effect/atom-react";
+import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -400,6 +402,25 @@ it("keeps the sketch closed without write access, answering in words", async () 
   expect(read).not.toHaveBeenCalled();
 });
 
+it("restores an unsent answer on reopen until the tutor replaces the question", async () => {
+  setup();
+  const view = { ...question, id: "q-replaced" };
+  await using screen = await render(card(view));
+  const answer = screen.getByRole("textbox", { name: "Your answer" });
+  await userEvent.type(answer, "Between the two");
+
+  using registries = new DisposableStack();
+  const reopen = () => {
+    const registry = registries.adopt(AtomRegistry.make(), (value) => value.dispose());
+    return screen.rerender(<RegistryContext value={registry}>{card(view)}</RegistryContext>);
+  };
+  await reopen();
+  await expect.element(answer).toHaveValue("Between the two");
+  await screen.rerender(card({ ...view, status: "skipped" }));
+  await reopen();
+  await expect.element(answer).toHaveValue("");
+});
+
 it("shows an answered sketch as a picture, beside the words", async () => {
   setup();
   await using screen = await render(
@@ -444,7 +465,7 @@ it("takes the keys as it arrives, leaves them to a question being typed, and ans
   await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
   await using screen = await render(card(choice));
   const options = screen.getByRole("radio");
-  const keysHint = screen.getByText("Press A–C to choose, Enter to answer.");
+  const keysHint = screen.getByText("A–C to choose · Enter to answer");
   // Nothing is being typed as the card arrives, so it has the keyboard and says so.
   await expect.element(options.nth(0)).toHaveFocus();
   await expect.element(keysHint).toBeVisible();
@@ -483,5 +504,5 @@ it("takes the keys as it arrives, leaves them to a question being typed, and ans
       }),
     ),
   );
-  await expect.element(screen.getByRole("region", { name: "Predict" })).toHaveFocus();
+  await expect.element(screen.getByRole("region", { name: "What would happen?" })).toHaveFocus();
 });

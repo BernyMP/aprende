@@ -1,11 +1,3 @@
-/** Things a learner might type, shown as chips that fill the input. */
-export const EXAMPLE_GOALS: ReadonlyArray<string> = [
-  "Bayes' rule",
-  "TypeScript generics",
-  "Balance sheets",
-  "Why planes fly",
-];
-
 const TITLE_MAX = 60;
 // Only whole lead-ins that carry no subject: "learn how to X" keeps its "how to X".
 const LEAD_IN =

@@ -68,14 +68,9 @@ export function describeOutlineOp(
   }
 }
 
-/** The topic to study next: the first one in progress, else the first one not started. */
-export function nextTopic(
-  topics: ReadonlyArray<LearningOutlineTopic>,
-  startedTopicIds: ReadonlySet<string>,
-): LearningOutlineTopic | undefined {
-  const todo = topics.filter((topic) => topic.status === "todo");
-  return todo.find((topic) => startedTopicIds.has(topic.id)) ?? todo[0];
-}
+export const lastUsed = (
+  session: Pick<EnvironmentThreadShell, "latestUserMessageAt" | "createdAt">,
+) => session.latestUserMessageAt ?? session.createdAt;
 
 export const isListedLesson = (
   thread: Pick<EnvironmentThreadShell, "archivedAt" | "deletedAt" | "lineage">,
@@ -92,7 +87,6 @@ export function listedQuickQuestions<
     "archivedAt" | "deletedAt" | "lineage" | "settledOverride" | "latestUserMessageAt" | "createdAt"
   >,
 >(threads: ReadonlyArray<Thread>, isQuickQuestion: (thread: Thread) => boolean): Thread[] {
-  const lastUsed = (thread: Thread) => thread.latestUserMessageAt ?? thread.createdAt;
   return threads
     .filter(
       (thread) =>
@@ -113,7 +107,7 @@ export type NotebookNextStep =
   | { readonly kind: "firstLesson" }
   | { readonly kind: "done" };
 
-/** Without topics, the latest lesson is where the tutor is still planning them. */
+/** Lessons come from notebookLessons, in order of last use. All entry points use this order. */
 export function notebookNextStep(notebook: {
   readonly topics: ReadonlyArray<LearningOutlineTopic>;
   readonly hasProposal: boolean;
@@ -129,10 +123,21 @@ export function notebookNextStep(notebook: {
       ? { kind: "firstLesson" }
       : { kind: "resume", lesson: latest, topic: null };
   }
-  const topic = nextTopic(topics, notebook.startedTopicIds);
-  if (topic === undefined) return { kind: "done" };
-  const lesson = lessons.find((thread) => notebook.topicOfLesson.get(thread.id) === topic.id);
-  return lesson === undefined ? { kind: "start", topic } : { kind: "resume", lesson, topic };
+  const todo = new Map(
+    topics.filter((topic) => topic.status === "todo").map((topic) => [topic.id, topic]),
+  );
+  for (const lesson of lessons) {
+    const topic = todo.get(notebook.topicOfLesson.get(lesson.id) ?? "");
+    if (topic) return { kind: "resume", lesson, topic };
+  }
+  const topic = todo.values().next().value;
+  if (!topic) return { kind: "done" };
+  // A map can arrive after the first question but before its session is linked.
+  if (todo.size === topics.length && notebook.startedTopicIds.size === 0 && lessons.length) {
+    const opening = lessons.reduce((a, b) => (b.createdAt < a.createdAt ? b : a));
+    return { kind: "resume", lesson: opening, topic: null };
+  }
+  return { kind: "start", topic };
 }
 
 export function buildLessonMessage(topic: LearningOutlineTopic, notebook: string): string {
@@ -157,7 +162,7 @@ export function neighborPlacement(
 }
 
 /**
- * A notebook's lessons: its listed, unarchived threads, newest first, with their topic links.
+ * A notebook's lessons: its listed, unarchived threads, most recently used first, with their topic links.
  * Only lessons that exist count as started, so a start that failed leaves no topic in progress.
  */
 export function notebookLessons(
@@ -175,7 +180,7 @@ export function notebookLessons(
         thread.projectId === notebook.projectId &&
         isListedLesson(thread),
     )
-    .toSorted((left, right) => right.createdAt.localeCompare(left.createdAt));
+    .toSorted((left, right) => lastUsed(right).localeCompare(lastUsed(left)));
   const topicOfLesson: ReadonlyMap<string, string> = new Map(
     notebook.links.map((link) => [link.threadId, link.topicId]),
   );

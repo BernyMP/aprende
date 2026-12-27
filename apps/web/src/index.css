@@ -1153,6 +1153,15 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --logo-deep: #232594;
   --logo-foreground: #ffffff;
   --logo-spark: #ffb01f;
+  /* The paper plane and example illustrations share the same inks in both themes. */
+  --flight-ink: #17163f;
+  --flight-paper: #fcfbf6;
+  --flight-blue: #4444c6;
+  --flight-deep: #202066;
+  --flight-fold: #d4d5fb;
+  --flight-light: #ffd270;
+  --flight-leaf: #45a793;
+  --flight-mint: #9be4ca;
   --secondary: var(--color-zinc-50);
   --secondary-foreground: var(--color-zinc-800);
   --muted: var(--color-zinc-50);
@@ -2693,7 +2702,9 @@ kbd {
     background: var(--background);
   }
 
-  @container composer-surface (width >= 30rem) {
+  /* Keep the exercise in view on phones. Make room for a multiline side question as
+     soon as there is something to send. */
+  @container composer-surface (width >= 19rem) {
     [data-lesson-help]:has(> [data-chat-composer-body] + [data-chat-composer-footer]) {
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
@@ -2707,6 +2718,14 @@ kbd {
       & > [data-chat-composer-footer] {
         padding-block: 0.625rem;
       }
+    }
+  }
+
+  @container composer-surface (19rem <= width < 30rem) {
+    [data-lesson-help]:not([data-lesson-empty]):has(
+        > [data-chat-composer-body] + [data-chat-composer-footer]
+      ) {
+      display: block;
     }
   }
 }

@@ -1,18 +1,14 @@
 import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/models";
 import type {
-  LearningLessonTopic,
   LearningOutlineTopic,
   LearningStudyToday,
   LearningTopicReview,
 } from "@aprende/contracts";
 
 import { pathPlaceLabel, topicPlace } from "./lessonMap.logic";
-import { isListedLesson, notebookLessons, topicFreshness } from "./notebook.logic";
+import { isListedLesson, lastUsed, type NotebookNextStep, topicFreshness } from "./notebook.logic";
 
 type Session = EnvironmentThreadShell;
-
-export const lastUsed = (session: Pick<Session, "latestUserMessageAt" | "createdAt">) =>
-  session.latestUserMessageAt ?? session.createdAt;
 
 /**
  * The goals Home shows, most recently studied first. A goal counts once the learner has said
@@ -25,7 +21,17 @@ export function goalsByRecency<Goal>(
   sessionsOf: (
     goal: Goal,
   ) => ReadonlyArray<
-    Pick<Session, "archivedAt" | "deletedAt" | "lineage" | "latestUserMessageAt" | "createdAt">
+    Pick<
+      Session,
+      | "archivedAt"
+      | "deletedAt"
+      | "lineage"
+      | "latestUserMessageAt"
+      | "createdAt"
+      | "runtime"
+      | "latestUserAuthoredMessageAt"
+      | "visibleItemCount"
+    >
   >,
   madeAt: (goal: Goal) => string,
 ): ReadonlyArray<Goal> {
@@ -34,7 +40,16 @@ export function goalsByRecency<Goal>(
       const listed = sessionsOf(goal).filter(isListedLesson);
       if (listed.length === 0) return [{ goal, studied: madeAt(goal) }];
       const studied = listed
-        .filter((session) => session.latestUserMessageAt !== null)
+        // A provider failure in an automatically registered folder is not a lesson.
+        // Keep real wishes, previous exchanges and rate-limited starts recoverable.
+        .filter(
+          (session) =>
+            session.latestUserMessageAt !== null &&
+            (session.runtime?.status !== "failed" ||
+              session.runtime.lastErrorClass === "usage_limit" ||
+              session.latestUserAuthoredMessageAt != null ||
+              (session.visibleItemCount ?? 0) > 1),
+        )
         .map(lastUsed)
         .toSorted()
         .at(-1);
@@ -55,76 +70,10 @@ export type GoalNext =
   /** Nothing is left to start: every topic is done, or the goal has no session to return to. */
   | { readonly kind: "open" };
 
-/**
- * What Continue does for a goal: return to the session in progress, else start the first topic
- * not yet begun. The session in progress is the unfinished topic touched last, or the goal's
- * first session while no topic has a session of its own: that is where its first steps are taught.
- */
-export function goalNext(goal: {
-  readonly environmentId: string;
-  readonly projectId: string;
-  readonly topics: ReadonlyArray<LearningOutlineTopic>;
-  readonly links: ReadonlyArray<LearningLessonTopic>;
-  readonly sessions: ReadonlyArray<Session>;
-}): GoalNext {
-  const { lessons, topicOfLesson } = notebookLessons(goal.sessions, goal);
-  const recentFirst = lessons.toSorted((left, right) =>
-    lastUsed(right).localeCompare(lastUsed(left)),
-  );
-  if (goal.topics.length === 0) {
-    const session = recentFirst[0];
-    return session === undefined ? { kind: "open" } : { kind: "resume", session, topic: null };
-  }
-  const todo = new Map(
-    goal.topics.filter((topic) => topic.status === "todo").map((topic) => [topic.id, topic]),
-  );
-  for (const session of recentFirst) {
-    const topic = todo.get(topicOfLesson.get(session.id) ?? "");
-    if (topic !== undefined) return { kind: "resume", session, topic };
-  }
-  const first = todo.values().next().value;
-  if (first === undefined) return { kind: "open" };
-  const opening = lessons.toSorted((left, right) =>
-    left.createdAt.localeCompare(right.createdAt),
-  )[0];
-  const untouched =
-    todo.size === goal.topics.length && lessons.every((lesson) => !topicOfLesson.has(lesson.id));
-  return untouched && opening !== undefined
-    ? { kind: "resume", session: opening, topic: null }
-    : { kind: "start", topic: first };
-}
-
-/** A goal with no map yet leaves Today this long after its last use: it was never really begun. */
-const UNSTARTED_DAYS = 7;
-
-/**
- * Whether Today shows a goal. One with a map always has a next thing, and so does one with no
- * session to list: it was made on purpose and waits for its first. Otherwise it is shown only
- * while its start is fresh and its session could run, so a start that died and a start the learner
- * walked away from do not sit on Today.
- */
-export function goalOnToday(
-  goal: {
-    /** Topics, or a map waiting for the learner's look. */
-    readonly hasMap: boolean;
-    readonly sessions: ReadonlyArray<
-      Pick<
-        Session,
-        "archivedAt" | "deletedAt" | "lineage" | "latestUserMessageAt" | "createdAt" | "runtime"
-      >
-    >;
-  },
-  nowMs: number,
-): boolean {
-  if (goal.hasMap) return true;
-  const latest = goal.sessions
-    .filter(isListedLesson)
-    .toSorted((left, right) => lastUsed(right).localeCompare(lastUsed(left)))[0];
-  if (latest === undefined) return true;
-  // Out of usage is a wait, not a dead start.
-  const died =
-    latest.runtime?.status === "failed" && latest.runtime.lastErrorClass !== "usage_limit";
-  return !died && nowMs - Date.parse(lastUsed(latest)) < UNSTARTED_DAYS * 24 * 60 * 60 * 1000;
+/** Home routes setup, pending proposals and finished paths to the goal itself. */
+export function goalNext(step: NotebookNextStep): GoalNext {
+  if (step.kind === "resume") return { kind: "resume", session: step.lesson, topic: step.topic };
+  return step.kind === "start" ? step : { kind: "open" };
 }
 
 /** A goal's next thing in a line, for where the goal's own title is the heading. */
@@ -134,11 +83,9 @@ export function goalNextLine(next: GoalNext, hasMap: boolean): string {
       return `Next: ${next.topic.title}`;
     case "resume":
       if (next.topic !== null) return `Where you left off: ${next.topic.title}`;
-      return hasMap
-        ? "Where you left off: your first steps."
-        : "Your first steps, and the path they build.";
+      return hasMap ? "Your first lesson is waiting." : "Continue your first exercise.";
     case "open":
-      return hasMap ? "Every topic is done." : "Nothing started yet.";
+      return hasMap ? "No more topics are planned." : "Start your first lesson.";
   }
 }
 
@@ -167,7 +114,12 @@ export function goalHeadline(
     };
   }
   return {
-    kicker: next.kind === "resume" ? "Pick up where you left off" : "Up to date",
+    kicker:
+      next.kind === "resume"
+        ? "Pick up where you left off"
+        : topics.length
+          ? "Path complete"
+          : "Ready to start",
     title: goalTitle,
     goal: null,
     detail: goalNextLine(next, topics.length > 0),
@@ -251,15 +203,4 @@ export function goalProgress(
       return freshness === "due" || freshness === "fading";
     }),
   };
-}
-
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
-
-/** The last seven days, oldest first, each with its weekday and whether the learner studied. */
-export function weekRhythm(studiedWeek: ReadonlyArray<boolean>, today: Date) {
-  return studiedWeek.map((studied, index) => {
-    const day = new Date(today);
-    day.setDate(today.getDate() - (studiedWeek.length - 1 - index));
-    return { weekday: WEEKDAYS[day.getDay()]!, studied, today: index === studiedWeek.length - 1 };
-  });
 }

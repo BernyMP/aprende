@@ -150,15 +150,11 @@ it.each(["open", "answered"] as const)(
     await expect.element(page.getByText("What does an edge mean?")).toBeVisible();
     if (status === "answered") {
       await expect.element(composer).toHaveFocus();
-      await expect
-        .element(composer)
-        .toHaveAttribute("aria-placeholder", "Ask anything, or just say “I'm lost”");
+      await expect.element(composer).toHaveAttribute("aria-placeholder", "Ask your tutor…");
       return;
     }
     await expect.element(page.getByRole("radio", { name: /A must come before B/ })).toHaveFocus();
-    await expect
-      .element(composer)
-      .toHaveAttribute("aria-placeholder", "Ask anything, or just say “I'm lost”");
+    await expect.element(composer).toHaveAttribute("aria-placeholder", "Ask your tutor…");
     // Stepped back, not shut: the learner can still ask something.
     await userEvent.click(composer);
     await userEvent.keyboard("Why?");
@@ -267,7 +263,7 @@ const PLAN = {
   updatedAt: "2026-03-17T19:12:28.000Z",
 };
 
-it("a plan arriving in a lesson shows its steps on the map rail", async () => {
+it("a plan arriving while a learner works stays available without moving the exercise", async () => {
   await using _viewport = await desktopViewport();
   const thread = lessonThread("open", "no-plan");
   using _environment = installFakeEnvironment([thread]);
@@ -288,7 +284,14 @@ it("a plan arriving in a lesson shows its steps on the map rail", async () => {
   const map = page.getByRole("navigation", { name: "Your path" });
   await expect.element(map).not.toBeInTheDocument();
 
+  const work = page.getByRole("radiogroup");
+  const before = work.element().getBoundingClientRect();
   await pushLearning({ ...thread.learning!, plan: PLAN, currentNodeId: "edges" });
+  const path = page.getByRole("button", { name: "Your path" });
+  await expect.element(path).toBeVisible();
+  expect(work.element().getBoundingClientRect().left).toBe(before.left);
+  await expect.element(map).not.toBeInTheDocument();
+  await userEvent.click(path);
   await expect.element(map.getByRole("listitem").filter({ hasText: "Edges" })).toBeVisible();
   expect(useRightPanelStore.getState().byThreadKey).toEqual({});
 });
@@ -336,20 +339,22 @@ it("a lesson shows one path with one place, and wraps up at once with no turn sp
   const answer = page.getByRole("radio", { name: /A must come before B/ });
   await expect.element(answer).toHaveFocus();
 
-  // The header and the path beside the session say the same place in the same words.
+  // The topic count belongs inside the path, away from the exercise.
+  await userEvent.click(page.getByRole("button", { name: "Your path" }));
   const map = page.getByRole("navigation", { name: "Your path" });
   await expect.element(map.getByText("Topic 2 of 4")).toBeVisible();
-  await vi.waitFor(() => expect(page.getByText("Topic 2 of 4").elements()).toHaveLength(2));
+  await vi.waitFor(() => expect(page.getByText("Topic 2 of 4").elements()).toHaveLength(1));
   expect(map.getByRole("listitem").filter({ hasText: "Nodes" }).elements()).toHaveLength(1);
   await expect
     .element(map.getByRole("list", { name: "Steps" }).getByRole("listitem"))
     .toMatchTextContent("DirectionYou are here");
 
-  await userEvent.click(page.getByRole("button", { name: "Wrap up" }));
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(page.getByRole("button", { name: "Pause" }));
   const wrapUp = page.getByRole("region", { name: "Wrap-up" });
-  await expect.element(wrapUp).toMatchTextContent("Path1 of 4 topics solid");
-  await expect.element(wrapUp).toMatchTextContent("NextPick up at Direction");
-  await expect.element(wrapUp.getByRole("link", { name: "Back to Today" })).toHaveFocus();
+  await expect.element(wrapUp).toMatchTextContent("What does an edge mean?");
+  await expect.element(wrapUp.getByRole("heading", { name: "Direction" })).toBeVisible();
+  await expect.element(wrapUp.getByRole("link", { name: "Back home" })).toHaveFocus();
   await expect.element(answer).not.toBeInTheDocument();
   // Nothing was said for the learner, so no tutor turn was spent.
   expect(document.body.textContent).not.toContain("wrap up here");

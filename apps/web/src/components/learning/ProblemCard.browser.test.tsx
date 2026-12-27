@@ -323,6 +323,26 @@ const canvasCard = (view: LearningProblemView) => (
   />
 );
 
+it("keeps the draft until the learner confirms they want a worked solution", async () => {
+  const { command } = setup();
+  await using screen = await render(
+    canvasCard({ ...problem, id: "draft-example", mode: "compose", match: null }),
+  );
+  const work = screen.getByRole("textbox", { name: "Your work" });
+  await userEvent.fill(work, "I can start by finding a quarter.");
+  await userEvent.click(screen.getByRole("button", { name: "Show me how" }));
+  expect(command).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Keep working" }));
+  await expect.element(work).toHaveValue("I can start by finding a quarter.");
+  await userEvent.click(screen.getByRole("button", { name: "Show me how" }));
+  await userEvent.click(screen.getByRole("button", { name: "See solution" }));
+  expect(command).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      input: expect.objectContaining({ gaveUp: true, text: "I can start by finding a quarter." }),
+    }),
+  );
+});
+
 it("answers a canvas problem from the canvas, with first focus on Open canvas", async () => {
   setup();
   offerFirstFocus(problem.threadId);
@@ -331,7 +351,7 @@ it("answers a canvas problem from the canvas, with first focus on Open canvas", 
 
   await expect.element(screen.getByRole("button", { name: "Open canvas" })).toHaveFocus();
   await expect.element(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
-  await expect.element(screen.getByRole("button", { name: "Give up" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Show me how" })).toBeVisible();
   expect(screen.container.querySelector("textarea")).toBeNull();
 
   // Submit reads the sketch as saved, not edits still waiting to be written, with the canvas
@@ -387,7 +407,7 @@ it("refuses to hand in a drawing too large to save, and gives up with the one la
 
   // Giving up hands in what the file holds. Once it is in, the canvas stays view only: the
   // problem's new state can arrive after the reply.
-  await userEvent.click(screen.getByRole("button", { name: "Give up" }));
+  await userEvent.click(screen.getByRole("button", { name: "Show me how" }));
   await vi.waitFor(() =>
     expect(command).toHaveBeenCalledWith({
       environmentId: "environment",
@@ -395,7 +415,7 @@ it("refuses to hand in a drawing too large to save, and gives up with the one la
     }),
   );
   using _settled = { [Symbol.dispose]: () => setSketchSubmitting(sketch, false) };
-  await expect.element(screen.getByRole("button", { name: "Give up" })).toBeEnabled();
+  await expect.element(screen.getByRole("button", { name: "Show me how" })).toBeEnabled();
   expect(sketchSubmitting(sketch)).toBe(true);
 });
 
@@ -411,7 +431,7 @@ it("keeps the canvas closed without write access, and gives up without a folder"
     />,
   );
   await expect.element(screen.getByRole("button", { name: "Open canvas" })).toBeDisabled();
-  await userEvent.click(screen.getByRole("button", { name: "Give up" }));
+  await userEvent.click(screen.getByRole("button", { name: "Show me how" }));
   await vi.waitFor(() =>
     expect(state.command).toHaveBeenCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ gaveUp: true }) }),

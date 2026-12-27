@@ -20,7 +20,7 @@ import { Button } from "../ui/button";
 import { AnswerOption } from "../ui/answer-option";
 import { Textarea } from "../ui/textarea";
 import { enterDelay, Kicker, MissMark, SHEET_CLASS, Tick } from "./Folio";
-import { lessonDrafts } from "./lessonDraft";
+import { answers, emptyAnswer, useClearClosedDraft } from "./lessonDraft";
 import { HandedInPicture } from "./HandedInPicture";
 import { SKETCH_WORDING } from "./practiceCanvas.logic";
 import {
@@ -37,9 +37,9 @@ import { useArrivingCardFocus, waitingCardProps } from "./waitingCardFocus";
 
 const PURPOSE_LABEL: Record<LearningQuestionView["purpose"], string> = {
   goal: "About your goal",
-  measure: "Where you are",
-  predict: "Predict",
-  check: "Check your understanding",
+  measure: "First try",
+  predict: "What would happen?",
+  check: "Quick check",
 };
 
 const optionLabel = (index: number) => String.fromCharCode(65 + index);
@@ -81,23 +81,25 @@ export function LabelMarkdown(props: { readonly text: string }) {
 
 export function QuestionCard(props: {
   readonly question: LearningQuestionView;
+  readonly reviewOnly?: boolean;
   readonly threadRef: ScopedThreadRef;
   readonly markdownCwd: string | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
   const { question } = props;
+  useClearClosedDraft(props.threadRef, "question", question);
   return (
     <section
       className={cn(
-        SHEET_CLASS,
-        "px-5 py-5 outline-none sm:px-7 sm:py-6",
+        props.reviewOnly ? "pb-4" : cn(SHEET_CLASS, "p-4 sm:px-6 sm:py-5"),
+        "outline-none",
         question.status === "skipped" && "opacity-60",
       )}
       tabIndex={-1}
       aria-label={PURPOSE_LABEL[question.purpose]}
     >
       <TaskPrompt
-        label={PURPOSE_LABEL[question.purpose]}
+        label={question.status === "answered" ? "Your answer" : PURPOSE_LABEL[question.purpose]}
         active={question.status === "open"}
         prompt={question.prompt}
         cwd={props.markdownCwd}
@@ -132,9 +134,6 @@ const sketchCanvasOpen = (questionId: string) =>
         surface.questionId === questionId,
     ),
   );
-
-const emptyAnswer = { selected: [] as readonly number[], text: "" };
-const answers = lessonDrafts(emptyAnswer);
 
 function OpenQuestion(props: {
   readonly question: LearningQuestionView;
@@ -295,7 +294,7 @@ function OpenQuestion(props: {
     >
       {question.format === "choice" ? (
         <div
-          className="flex flex-col gap-2.5"
+          className="flex flex-col gap-2"
           role={question.allowMultiple ? "group" : "radiogroup"}
           aria-label="Answer choices"
         >
@@ -316,13 +315,9 @@ function OpenQuestion(props: {
               </AnswerOption>
             );
           })}
-          <p className="text-muted-foreground text-xs">
-            {question.allowMultiple ? "Pick every option that applies. " : ""}
-            <PickKeysHint>
-              Press {optionLabel(0)}–{optionLabel(question.options.length - 1)} to choose, Enter to
-              answer.
-            </PickKeysHint>
-          </p>
+          {question.allowMultiple && (
+            <p className="text-sm text-muted-foreground">Choose all that apply.</p>
+          )}
         </div>
       ) : (
         <Textarea
@@ -336,6 +331,8 @@ function OpenQuestion(props: {
       <div className="flex flex-wrap items-center gap-2 pt-1">
         <Button
           variant="press"
+          size="xl"
+          className="min-w-28"
           type="submit"
           aria-keyshortcuts="Control+Enter Meta+Enter"
           disabled={!ready || pending}
@@ -368,7 +365,16 @@ function OpenQuestion(props: {
             I don't know yet
           </Button>
         ) : null}
-        {question.format === "recall" ? <SubmitKeys /> : null}
+        {question.format === "recall" ? (
+          <SubmitKeys />
+        ) : (
+          <span className="ms-auto text-xs text-muted-foreground">
+            <PickKeysHint>
+              {optionLabel(0)}–{optionLabel(question.options.length - 1)} to choose · Enter to
+              answer
+            </PickKeysHint>
+          </span>
+        )}
         {drawn === true ? (
           <span className="text-muted-foreground text-xs">Your sketch goes with your answer.</span>
         ) : null}
@@ -403,7 +409,7 @@ function AnsweredQuestion(props: {
     // Any reveal animation ending (verdict, option or tick) marks this answer as shown.
     <div className="mt-4 flex flex-col gap-4 text-sm" onAnimationEnd={settled}>
       {answer.dontKnow || answer.correct !== null ? (
-        <div className={cn("flex items-center gap-2.5", reveal && "animate-enter")}>
+        <div role="status" className={cn("flex items-center gap-2.5", reveal && "animate-enter")}>
           {answer.dontKnow ? null : answer.correct ? (
             <span className="flex size-7 items-center justify-center rounded-full bg-correct-surface text-correct">
               <Tick draw={reveal} />
@@ -415,13 +421,11 @@ function AnsweredQuestion(props: {
           )}
           <p className="type-display text-display-sm text-foreground">
             {answer.dontKnow ? (
-              "You said you don't know yet."
+              "Let’s work it out"
             ) : answer.correct ? (
-              <span className="text-correct">Exactly right.</span>
+              <span className="text-correct">That’s right</span>
             ) : (
-              <>
-                <span className="text-wrong-pick">Not quite,</span> and that’s useful.
-              </>
+              <span>Not quite</span>
             )}
           </p>
         </div>
@@ -431,6 +435,7 @@ function AnsweredQuestion(props: {
           {question.options.map((option, index) => {
             const chosen = answer.selectedOptions.includes(index);
             const correct = correctOptions.includes(index);
+            if (!correct && !chosen) return null;
             const missed = chosen && graded && !correct;
             return (
               <li
@@ -473,10 +478,10 @@ function AnsweredQuestion(props: {
                   <span className="mt-0.5 flex shrink-0 gap-3 font-semibold font-ui text-xs @max-[22rem]/option:basis-full @max-[22rem]/option:ps-9">
                     {chosen ? (
                       <span className={missed ? "text-wrong-pick" : "text-muted-foreground"}>
-                        {missed ? "Your guess" : "Your pick"}
+                        {missed ? "You chose" : "Your pick"}
                       </span>
                     ) : null}
-                    {correct ? <span className="text-correct">Right</span> : null}
+                    {correct && !chosen ? <span className="text-correct">Correct</span> : null}
                   </span>
                 ) : null}
               </li>
@@ -513,7 +518,11 @@ function AnsweredQuestion(props: {
           style={reveal ? enterDelay(question.options.length + 2) : undefined}
         >
           <Kicker className="mb-1">Why</Kicker>
-          <ChatMarkdown text={question.reveal.explanation} cwd={props.markdownCwd} />
+          <ChatMarkdown
+            className="text-base"
+            text={question.reveal.explanation}
+            cwd={props.markdownCwd}
+          />
         </div>
       ) : null}
     </div>

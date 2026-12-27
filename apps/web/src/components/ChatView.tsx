@@ -213,11 +213,8 @@ import {
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
-import { LessonMapRail } from "./learning/LessonMapRail";
-import { OpeningTaps } from "./learning/OpeningTaps";
 import { SessionWrapUp } from "./learning/SessionWrapUp";
 import { StarterQuestions } from "./learning/StarterQuestions";
-import { useWrapUpShown } from "./learning/useLearningThread";
 import {
   isInWaitingCard,
   offerFirstFocus,
@@ -2251,7 +2248,6 @@ export default function ChatView(props: ChatViewProps) {
               ? "Side chats start after the first message."
               : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());
-  const wrapUpShown = useWrapUpShown(isServerThread ? activeThreadRef : null);
   const lessonProject = activeProject && !activeProject.isScratch ? activeProject : null;
   const sendSideChatStable = useStableCallback((prompt: string) => sideChat.open(prompt));
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
@@ -2496,14 +2492,8 @@ export default function ChatView(props: ChatViewProps) {
     pendingHandoff === null &&
     !hasThreadNow &&
     threadStatusLine === null &&
-    !hasQueuedTurns &&
-    !wrapUpShown ? null : (
+    !hasQueuedTurns ? null : (
       <>
-        {wrapUpShown && activeThreadRef ? (
-          <div className="chat-content-lane">
-            <SessionWrapUp threadRef={activeThreadRef} project={lessonProject} />
-          </div>
-        ) : null}
         {pendingHandoff === null ? null : (
           <div className="chat-content-lane">
             <HandoffRow
@@ -2691,7 +2681,7 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
-              onWrapUp={isServerThread && !wrapUpShown && !wrapUpOpen ? wrapUpLesson : undefined}
+              onWrapUp={isServerThread && !wrapUpOpen ? wrapUpLesson : undefined}
             />
           </header>
         )}
@@ -2730,13 +2720,6 @@ export default function ChatView(props: ChatViewProps) {
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />
-            {isServerThread ? (
-              <OpeningTaps
-                environmentId={environmentId}
-                threadId={threadId}
-                className="mx-auto w-full max-w-3xl shrink-0 px-6 pt-8"
-              />
-            ) : null}
             <div
               {...conversationArea}
               className="relative flex min-h-0 flex-1 flex-col bg-background"
@@ -2745,7 +2728,7 @@ export default function ChatView(props: ChatViewProps) {
                 <ThreadTimeline
                   attachPageScroll={attachPageScroll}
                   lessonThreadRef={isServerThread && !isDraftHeroState ? activeThreadRef : null}
-                  lessonProjectId={lessonProject?.id ?? null}
+                  lessonProject={lessonProject}
                   wrapUp={
                     wrapUpOpen && activeThreadRef ? (
                       <SessionWrapUp
@@ -3132,9 +3115,6 @@ export default function ChatView(props: ChatViewProps) {
               </>
             )}
           </ThreadFindCanvas>
-          {isServerThread && activeThreadRef && !embedded && !isDraftHeroState ? (
-            <LessonMapRail threadRef={activeThreadRef} projectId={lessonProject?.id ?? null} />
-          ) : null}
         </div>
       </div>
 

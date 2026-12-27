@@ -1,10 +1,10 @@
 import {
   type ChatImageAttachment,
   type EnvironmentId,
+  isIndependentApplication,
   LEARNING_CHECK_TIMEOUT_SECONDS,
   type LearningCheckOutcome,
   type LearningCheckRun,
-  type LearningLabSubmission,
   type LearningProblemView,
   type LearningProblemWorkspace,
   type ScopedThreadRef,
@@ -28,7 +28,13 @@ import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { CritiqueOpen, CritiqueReviewed } from "./CritiqueProblem";
 import { FadedWorkedProblem } from "./FadedWorkedProblem";
-import { lessonDrafts } from "./lessonDraft";
+import {
+  EMPTY_DRAFT,
+  lastRuns,
+  useClearClosedDraft,
+  workDrafts,
+  type WorkDraft,
+} from "./lessonDraft";
 import { HandedInPicture } from "./HandedInPicture";
 import { LabProblem, LabSubmitted } from "./LabProblem";
 import { MatchGraded, MatchOpen } from "./MatchProblem";
@@ -36,16 +42,16 @@ import { DRAWING_WORDING } from "./practiceCanvas.logic";
 import { practiceCanvasTarget } from "./practiceCanvasSketch";
 import { SendFailure, useSendFailure } from "./SendFailure";
 import { handInSketch } from "./sketchHandIn";
-import { fadedBlankCount, toggleCritiqueStep, type MatchPick } from "./ProblemCard.logic";
+import { fadedBlankCount, toggleCritiqueStep } from "./ProblemCard.logic";
 import { LabelMarkdown } from "./QuestionCard";
 import { TaskPrompt, SubmitKeys } from "./TaskPrompt";
 import { useArrivingCardFocus, waitingCardProps } from "./waitingCardFocus";
 import { SHEET_CLASS } from "./Folio";
 
 const MODE_LABEL: Record<LearningProblemView["mode"], string> = {
-  recall: "Recall",
-  discriminate: "Tell apart",
-  compose: "Put it together",
+  recall: "From memory",
+  discriminate: "Spot the difference",
+  compose: "Use what you learned",
 };
 
 const OUTCOME = {
@@ -53,32 +59,6 @@ const OUTCOME = {
   partial: { label: "Partly there", variant: "secondary" },
   missed: { label: "Missed", variant: "secondary" },
 } as const;
-
-interface WorkDraft {
-  readonly text: string;
-  /** One per part, for a problem with parts. */
-  readonly answers: ReadonlyArray<string>;
-  /** One per item, for a match; undefined until the learner picks. */
-  readonly picks: ReadonlyArray<MatchPick | undefined>;
-  /** One per blank step, for a faded worked example. */
-  readonly fadedAnswers: ReadonlyArray<string>;
-  /** 0-based indexes of steps flagged as flawed, for a critique problem. */
-  readonly critiqueSteps: ReadonlyArray<number>;
-  /** Latest reported state from an interactive micro-lab. */
-  readonly lab: LearningLabSubmission | null;
-}
-
-const EMPTY_DRAFT: WorkDraft = {
-  text: "",
-  answers: [],
-  picks: [],
-  fadedAnswers: [],
-  critiqueSteps: [],
-  lab: null,
-};
-
-const workDrafts = lessonDrafts(EMPTY_DRAFT);
-const lastRuns = lessonDrafts<LearningCheckRun | null>(null);
 
 export function ProblemCard(props: {
   readonly problem: LearningProblemView;
@@ -90,6 +70,7 @@ export function ProblemCard(props: {
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
   const { problem } = props;
+  useClearClosedDraft(props.threadRef, "problem", problem);
   const lab = problem.lab ?? null;
   const faded = problem.faded ?? null;
   const critique = problem.critique ?? null;
@@ -108,7 +89,7 @@ export function ProblemCard(props: {
     <section
       className={cn(
         !props.reviewOnly && SHEET_CLASS,
-        props.reviewOnly ? "" : "px-5 py-5 sm:px-7 sm:py-6",
+        props.reviewOnly ? "" : "p-4 sm:px-6 sm:py-5",
         problem.status === "skipped" && "opacity-60",
       )}
       aria-label="Practice problem"
@@ -153,7 +134,7 @@ export function ProblemCard(props: {
             markdownCwd={props.markdownCwd}
             onImageExpand={props.onImageExpand}
           />
-          <p className="text-muted-foreground">Waiting for the tutor's verdict.</p>
+          <p className="text-muted-foreground">Your work is saved.</p>
         </div>
       ) : problem.status === "concluded" ? (
         <ConcludedProblem
@@ -462,8 +443,10 @@ function OpenProblem(props: {
   const canDraw = useAtomValue(
     projectEnvironment.writeFile.permissionAtom(props.threadRef.environmentId),
   );
+  const [confirmExample, setConfirmExample] = useState(false);
   const [canvasError, setCanvasError] = useState<string | null>(null);
   const setDraft = (patch: Partial<WorkDraft> | ((current: WorkDraft) => Partial<WorkDraft>)) => {
+    setConfirmExample(false);
     setDraftState((current) => ({
       ...current,
       ...(typeof patch === "function" ? patch(current) : patch),
@@ -678,7 +661,7 @@ function OpenProblem(props: {
         <Textarea
           aria-label="Your work"
           size="lg"
-          placeholder="Work it through here"
+          placeholder="Show how you’d work it out…"
           value={draft.text}
           onChange={(event) => setDraft({ text: event.target.value })}
         />
@@ -686,6 +669,8 @@ function OpenProblem(props: {
       <div className="flex flex-wrap items-center gap-2 pt-1">
         <Button
           variant="press"
+          size="xl"
+          className="min-w-28"
           type="submit"
           aria-keyshortcuts="Control+Enter Meta+Enter"
           disabled={(!coding && !hasWork) || pending}
@@ -699,28 +684,72 @@ function OpenProblem(props: {
         {unanswered > 0 ? (
           <span className="text-muted-foreground text-xs">Answer {unanswered} more to submit</span>
         ) : null}
-        <Button
-          size="sm"
-          type="button"
-          variant="outline"
-          disabled={hintsLeft === 0 || revealing || pending}
-          onClick={() => void showHint()}
-        >
-          {hintsLeft === 0
-            ? "No hints left"
-            : `Hint ${problem.hintsUsed + 1} of ${problem.hintCount}`}
-        </Button>
+        {hintsLeft > 0 && (
+          <Button
+            size="sm"
+            type="button"
+            variant="outline"
+            disabled={revealing || pending}
+            onClick={() => void showHint()}
+          >
+            {problem.hintsUsed > 0 ? "Another hint" : "Get a hint"}
+          </Button>
+        )}
         <Button
           size="sm"
           type="button"
           variant="ghost"
           disabled={pending}
-          onClick={() => void submit(true)}
+          onClick={() => {
+            if (
+              draft.text.trim() ||
+              draft.lab ||
+              answers.some((answer) => answer.trim()) ||
+              picks.some((pick) => pick !== undefined) ||
+              fadedAnswers.some((answer) => answer.trim()) ||
+              critiqueSteps.length
+            )
+              setConfirmExample(true);
+            else void submit(true);
+          }}
         >
-          Give up
+          Show me how
         </Button>
         {!coding && !canvas && !match ? <SubmitKeys /> : null}
       </div>
+      {confirmExample && (
+        <div
+          className="flex flex-wrap items-center gap-2 rounded-xl bg-muted px-4 py-3 text-sm"
+          role="group"
+          aria-label="End this attempt"
+        >
+          <p className="basis-full">
+            Seeing the solution ends this attempt. You can try another problem afterward.
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            type="button"
+            onClick={() => setConfirmExample(false)}
+          >
+            Keep working
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            type="button"
+            disabled={pending}
+            onClick={() => void submit(true)}
+          >
+            See solution
+          </Button>
+        </div>
+      )}
+      {problem.mode === "compose" && problem.hintsUsed > 0 && (
+        <p className="text-sm text-muted-foreground">
+          You’re practicing with a hint. You can try a fresh problem on your own afterward.
+        </p>
+      )}
       <SendFailure
         failed={pending ? null : send.failed}
         message="That did not reach your tutor. Your work is still here."
@@ -740,7 +769,7 @@ function OpenProblem(props: {
   );
 }
 
-function SubmittedWork(props: {
+export function SubmittedWork(props: {
   readonly problem: LearningProblemView;
   readonly environmentId: EnvironmentId;
   readonly markdownCwd: string | undefined;
@@ -799,7 +828,7 @@ function SubmittedWork(props: {
           attempt.check === undefined
             ? null
             : `Check on submit: ${checkLabel(attempt.check).label}.`,
-          props.problem.hintCount === 0
+          props.problem.hintsUsed === 0
             ? null
             : `You used ${props.problem.hintsUsed} of ${props.problem.hintCount} hints.`,
         ]
@@ -821,13 +850,18 @@ function ConcludedProblem(props: {
 }) {
   const { problem } = props;
   const [asked, setAsked] = useState(false);
+  const [failed, setFailed] = useState(false);
   const conclusion = problem.conclusion;
   if (conclusion === null) return null;
   const outcome = OUTCOME[conclusion.outcome];
   const askNext = async () => {
     if (props.onNextProblem === undefined || asked) return;
     setAsked(true);
-    await props.onNextProblem().catch(() => setAsked(false));
+    setFailed(false);
+    await props.onNextProblem().catch(() => {
+      setAsked(false);
+      setFailed(true);
+    });
   };
   // A match's verdict is the app's score, short enough to sit beside the outcome and head the
   // graded picks.
@@ -835,7 +869,17 @@ function ConcludedProblem(props: {
   const retest = conclusion.retest ? (
     <span className="text-muted-foreground text-xs">You'll get another try later.</span>
   ) : null;
-  const badge = <Badge variant={outcome.variant}>{outcome.label}</Badge>;
+  const badge = (
+    <Badge variant={outcome.variant}>
+      {isIndependentApplication(problem)
+        ? "Solved on your own"
+        : problem.attempt?.gaveUp
+          ? "Worked example"
+          : problem.hintsUsed && conclusion.outcome === "solved"
+            ? "Solved with help"
+            : outcome.label}
+    </Badge>
+  );
   const outcomeId = `${problem.id}-outcome`;
   const verdictId = `${problem.id}-verdict`;
   return (
@@ -903,9 +947,14 @@ function ConcludedProblem(props: {
       ) : null}
       {props.onNextProblem !== undefined ? (
         <div>
-          <Button size="sm" variant="outline" disabled={asked} onClick={() => void askNext()}>
-            Next problem
+          <Button size="lg" variant="press" disabled={asked} onClick={() => void askNext()}>
+            {asked ? "Preparing a new problem…" : "Try a new situation"}
           </Button>
+          {failed && (
+            <p role="alert" className="mt-2 text-sm text-destructive">
+              Couldn’t start the next problem. Try again.
+            </p>
+          )}
         </div>
       ) : null}
     </div>

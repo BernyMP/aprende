@@ -1,9 +1,5 @@
-import type {
-  OrchestrationV2RunStatus,
-  ProjectId,
-  RunId,
-  ScopedThreadRef,
-} from "@aprende/contracts";
+import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
+import type { OrchestrationV2RunStatus, RunId, ScopedThreadRef } from "@aprende/contracts";
 import { type ComponentProps, type ReactNode, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
@@ -28,7 +24,7 @@ import { answerCardsLastInTurn, deriveUnsettledRunId } from "./MessagesTimeline.
 export function ThreadTimeline({
   threadDetailRef,
   lessonThreadRef,
-  lessonProjectId,
+  lessonProject,
   wrapUp,
   attachPageScroll,
   scrollToEndButton,
@@ -55,7 +51,7 @@ export function ThreadTimeline({
   threadDetailRef: ScopedThreadRef | null;
   lessonThreadRef: ScopedThreadRef | null;
   /** The goal a lesson belongs to; null for a one-off question. */
-  lessonProjectId: ProjectId | null;
+  lessonProject: EnvironmentProject | null;
   /** The wrap-up the learner asked for, shown in place of the session until they go on. */
   wrapUp: ReactNode;
   attachPageScroll?: (node: HTMLElement) => () => void;
@@ -115,10 +111,9 @@ export function ThreadTimeline({
       {lessonThreadRef ? (
         <LessonStudioStage
           threadRef={lessonThreadRef}
-          projectId={lessonProjectId}
+          project={lessonProject}
           wrapUp={wrapUp}
           attachPageScroll={attachPageScroll}
-          inset={timelineProps.contentInsetEndAdjustment}
           entries={orderedEntries}
           busy={unsettledRunId !== null || timelineProps.isWorking || detailLoading}
           footer={timelineProps.footer}

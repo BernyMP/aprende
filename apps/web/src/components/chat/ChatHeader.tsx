@@ -32,7 +32,6 @@ import { readLocalApi } from "~/localApi";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import { useLearningThread } from "../learning/useLearningThread";
 import { ProjectFavicon } from "../ProjectFavicon";
 import {
   WorkspaceBreadcrumb,
@@ -100,17 +99,12 @@ export const ChatHeader = memo(function ChatHeader({
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
   const navigate = useNavigate();
   const notebook = activeProject !== null && !activeProject.isScratch ? activeProject : null;
-  const topic = useLearningThread(isServerThread && notebook ? activeThreadRef : null)?.topic;
-  // A lesson started from a topic is titled after it; the crumb would repeat the title.
-  const lessonTopic = topic && topic.title !== activeThreadTitle ? topic : null;
-  // A goal's first session is titled after the goal. Naming both would say it twice, so the
-  // session then goes by its topic, or by its title alone beside the goal's mark.
-  const titleRepeatsGoal =
-    activeProjectName !== undefined &&
-    activeProjectName.trim().toLowerCase() === activeThreadTitle.trim().toLowerCase();
-  const topicCrumb = titleRepeatsGoal ? null : lessonTopic;
-  const shownTitle = titleRepeatsGoal && lessonTopic ? lessonTopic.title : activeThreadTitle;
-  const goalNamed = !titleRepeatsGoal || lessonTopic !== null;
+  // Keep one title in a lesson. The notebook button and path give access to its context.
+  const shownTitle = activeThreadTitle;
+  const goalNamed =
+    (!isServerThread || developerMode || !notebook) &&
+    !!activeProjectName &&
+    activeProjectName !== activeThreadTitle;
   const openNotebook = () => {
     if (notebook === null) return;
     void navigate({
@@ -348,7 +342,7 @@ export const ChatHeader = memo(function ChatHeader({
                 </TooltipTrigger>
                 <TooltipPopup side="top">
                   {notebook
-                    ? "Open goal"
+                    ? `Open ${activeProjectName}`
                     : newSessionLabel(activeProjectName ?? "", activeProject.isScratch === true)}
                 </TooltipPopup>
               </Tooltip>
@@ -358,25 +352,6 @@ export const ChatHeader = memo(function ChatHeader({
                 <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
               </WorkspaceBreadcrumbSeparator>
             ) : null}
-          </>
-        ) : null}
-        {topicCrumb ? (
-          <>
-            <WorkspaceBreadcrumbItem className="shrink">
-              <button
-                type="button"
-                aria-label={`Topic: ${topicCrumb.title}. Open goal`}
-                onClick={openNotebook}
-                className={CRUMB_BUTTON_CLASS_NAME}
-              >
-                <WorkspaceBreadcrumbText className="max-w-40">
-                  {topicCrumb.title}
-                </WorkspaceBreadcrumbText>
-              </button>
-            </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator>
-              <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
-            </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
         {parentThreadLink ? (
@@ -457,7 +432,7 @@ export const ChatHeader = memo(function ChatHeader({
                 <ChevronDownIcon
                   aria-hidden
                   data-thread-title-chevron
-                  className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100"
+                  className="size-3.5 shrink-0 text-muted-foreground"
                 />
               </TooltipTrigger>
               <TooltipPopup side="top">{shownTitle}</TooltipPopup>

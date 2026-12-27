@@ -2,14 +2,13 @@ import type {
   EnvironmentId,
   LearningFamiliarity,
   LearningPurpose,
-  LearningThreadState,
   ThreadId,
 } from "@aprende/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { ChevronDownIcon } from "lucide-react";
 import { useId } from "react";
 
 import { cn } from "~/lib/utils";
-import { useEnvironmentQuerySelector } from "~/state/query";
+import { Flight } from "./Flight";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -77,8 +76,6 @@ export function OpeningTapsPanel(props: {
   const setOpeningContext = useAtomCommand(serverEnvironment.setOpeningContext, {
     reportFailure: false,
   });
-  if (opening === null) return null;
-
   const pick = (taps: Partial<Taps>) => {
     const next = tap(threadId, taps);
     // A tap that does not arrive is a skipped tap; the session goes on either way.
@@ -87,50 +84,43 @@ export function OpeningTapsPanel(props: {
 
   return (
     <section
-      aria-label="While your first step is prepared"
-      className={cn("flex animate-enter flex-col gap-5", props.className)}
+      aria-label="Getting started"
+      className={cn("mx-auto flex w-full max-w-2xl flex-col gap-5 py-5", props.className)}
     >
-      <p className="text-muted-foreground text-sm">
-        Two optional taps while your first step is prepared.
+      <Flight className="w-32 text-foreground" />
+      {opening && (
+        <h1 className="type-display text-balance text-display-md wrap-anywhere">{opening.title}</h1>
+      )}
+      <div role="status" className="flex items-center gap-2.5 text-foreground">
+        <span aria-hidden className="size-2 rounded-full bg-logo-spark motion-safe:animate-pulse" />
+        Preparing your first try…
+      </div>
+      <p className="max-w-[52ch] text-muted-foreground">
+        Take your best guess. Your answer helps shape what comes next.
       </p>
-      <TapRow
-        question="How much of this do you already know?"
-        options={FAMILIARITY}
-        picked={opening.familiarity}
-        onPick={(familiarity) => pick({ familiarity })}
-      />
-      <TapRow
-        question="What is it for?"
-        options={PURPOSE}
-        picked={opening.purpose}
-        onPick={(purpose) => pick({ purpose })}
-      />
+      {opening && (
+        <details className="group">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-2 rounded-lg py-2 text-sm font-medium text-info hover:underline">
+            Adjust the difficulty
+            <ChevronDownIcon aria-hidden className="size-4 group-open:rotate-180" />
+          </summary>
+          <div className="flex flex-col gap-4 py-3">
+            <TapRow
+              question="How much of this do you already know?"
+              options={FAMILIARITY}
+              picked={opening.familiarity}
+              onPick={(familiarity) => pick({ familiarity })}
+            />
+            <TapRow
+              question="What is it for?"
+              options={PURPOSE}
+              picked={opening.purpose}
+              onPick={(purpose) => pick({ purpose })}
+            />
+            <p className="text-xs text-muted-foreground">Applies after your first answer.</p>
+          </div>
+        </details>
+      )}
     </section>
   );
-}
-
-const selectHasCard = (result: AsyncResult.AsyncResult<LearningThreadState, unknown>): boolean => {
-  const state = AsyncResult.getOrElse(result, () => null);
-  return (
-    state !== null &&
-    state.questions.length + state.problems.length + (state.sequences?.length ?? 0) > 0
-  );
-};
-
-/**
- * The opening taps for a session screen: shown while the first tutor turn runs, gone for good
- * once the session has its first card.
- */
-export function OpeningTaps(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly className?: string;
-}) {
-  const { environmentId, threadId } = props;
-  const isOpening = useOpeningSessionStore((state) => state.opening?.threadId === threadId);
-  const hasCard = useEnvironmentQuerySelector(
-    isOpening ? serverEnvironment.learningThreadLive({ environmentId, input: { threadId } }) : null,
-    selectHasCard,
-  );
-  return isOpening && !hasCard ? <OpeningTapsPanel {...props} /> : null;
 }

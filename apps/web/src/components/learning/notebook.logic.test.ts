@@ -8,7 +8,6 @@ import {
   examState,
   listedQuickQuestions,
   neighborPlacement,
-  nextTopic,
   notebookLessons,
   notebookNextStep,
   reviewSummary,
@@ -32,15 +31,6 @@ describe("neighborPlacement", () => {
     ["gone", "down", undefined],
   ] as const)("moves %s %s after %s", (id, direction, after) => {
     expect(neighborPlacement(topics, id, direction)).toBe(after);
-  });
-});
-
-describe("nextTopic", () => {
-  it("continues the topic in progress before starting a new one", () => {
-    const started = new Set(["c", "a"]);
-    expect(nextTopic([topic("a", "learned"), topic("b"), topic("c")], started)?.id).toBe("c");
-    expect(nextTopic([topic("a", "known"), topic("b")], started)?.id).toBe("b");
-    expect(nextTopic([topic("a", "learned")], started)).toBeUndefined();
   });
 });
 
@@ -71,6 +61,15 @@ describe("notebookNextStep", () => {
     ["nothing yet", {}, "firstLesson"],
     ["lessons but no topics", { lessons: ["new", "old"] }, "resume new"],
     ["suggested topics waiting", { hasProposal: true, lessons: ["new"] }, "review"],
+    [
+      "two in progress in reverse map order",
+      {
+        topics: [topic("a"), topic("b")],
+        lessons: ["last", "first"],
+        links: { first: "a", last: "b" },
+      },
+      "resume last",
+    ],
     ["a topic not started", { topics: [topic("a", "learned"), topic("b")] }, "start b"],
     [
       "a topic in progress",

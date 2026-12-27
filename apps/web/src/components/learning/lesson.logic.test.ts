@@ -6,7 +6,14 @@ import {
 } from "@aprende/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { cardTitle, waitingCard, wrapUpFacts } from "./lesson.logic";
+import {
+  applicationTitle,
+  cardTitle,
+  latestApplication,
+  nextReview,
+  takeawayText,
+  waitingCard,
+} from "./lesson.logic";
 
 const threadId = ThreadId.make("thread-1");
 const at = "2026-12-01T10:00:00.000Z";
@@ -108,108 +115,78 @@ describe("cardTitle", () => {
   });
 });
 
-describe("wrapUpFacts", () => {
-  it("counts what the lesson recorded, and nothing it did not grade", () => {
-    const facts = wrapUpFacts(
-      lesson({
-        questions: [
-          question("answered", { correct: true }),
-          question("answered", { correct: false }),
-          question("answered", { correct: false, dontKnow: true }),
-          question("answered", { format: "recall" }),
-          question("answered", { format: "recall", dontKnow: true }),
-          question("answered", { purpose: "predict", correct: false }),
-          question("answered", { purpose: "measure", correct: true }),
-          question("skipped", {}),
-        ],
-        problems: [
-          problem("concluded", "solved"),
-          problem("concluded", "solved"),
-          problem("concluded", "partial"),
-          problem("concluded", "missed"),
-          problem("skipped"),
-        ],
-        ideas: [
-          idea("Span", "2026-12-09T00:00:00.000Z"),
-          idea("Basis", "2026-12-04T00:00:00.000Z"),
-          idea("Rank", "2026-12-06T00:00:00.000Z"),
-        ],
-      }),
-    );
-    expect(facts).toMatchObject({
-      topicTitle: "Spans",
-      checks: { correct: 1, missed: 2 },
-      recalled: { answered: 1, dontKnow: 1 },
-      problems: { solved: 2, partial: 1, missed: 1 },
-      nextReview: { dueAt: "2026-12-04T00:00:00.000Z" },
-      today: { solid: 4, repair: 5 },
-      minutes: null,
+describe("a skill the learner used independently", () => {
+  const applied = {
+    ...problem("concluded", "solved"),
+    mode: "compose",
+    planNodeId: "a",
+    statement: "How many of the 60 seats should you reserve?",
+    attempt: { text: "A quarter of 60 is 15.", gaveUp: false, submittedAt: at },
+    conclusion: {
+      outcome: "solved",
+      verdict: "You found the right whole.",
+      retest: false,
+      concludedAt: at,
+    },
+    modelSolution: "Tutor solution",
+  } as const;
+  it("shows the specific action, even without a map or on a session linked ahead", () => {
+    const state = lesson({
+      topic: { id: "next", title: "Percent change", status: "todo" },
+      plan: {
+        nodes: [{ id: "a", title: "Find one quarter" }],
+        edges: [],
+        version: 1,
+        updatedAt: at,
+      },
+      problems: [applied],
     });
-    expect(facts?.ideas.map((entry) => entry.name)).toEqual(["Span", "Basis", "Rank"]);
+    expect(latestApplication(state)).toBe(applied);
+    expect(latestApplication({ ...state, topic: null })).toBe(applied);
+    expect(applicationTitle(state, applied)).toBe("Find one quarter");
+    const text = takeawayText({
+      title: "Find one quarter",
+      application: applied,
+      cue: "Check the whole.",
+    });
+    expect(text).toContain("My answer\nA quarter of 60 is 15.");
+    expect(text).toContain("Check the whole.");
+    expect(text).not.toContain("Tutor solution");
   });
 
-  const solved = [problem("concluded", "solved")];
   it.each([
+    ["a choice", { questions: [question("answered", { correct: true })] }],
+    ["a recall with no grade", { questions: [question("answered", { format: "recall" })] }],
+    ["a solved recall", { problems: [problem("concluded", "solved")] }],
+    ["a hint", { problems: [{ ...applied, hintsUsed: 1 }] }],
+    ["an unfinished attempt", { problems: [applied, problem("submitted")] }],
+    ["a later miss", { problems: [applied, problem("concluded", "missed")] }],
+    ["a new question", { problems: [applied], questions: [question("open", {})] }],
     [
-      "the topic is still to do",
-      { problems: solved, topic: { id: "t-1", title: "Spans", status: "todo" } },
-    ],
-    ["the lesson has no topic", { problems: solved, topic: null }],
-    ["a card waits", { problems: [...solved, problem("open")] }],
-    [
-      "it recorded nothing",
+      "a later check",
       {
-        questions: [question("answered", { purpose: "measure" })],
-        problems: [problem("skipped")],
-      },
-    ],
-  ] satisfies ReadonlyArray<readonly [string, Partial<LearningThreadState>]>)(
-    "shows nothing when %s",
-    (_, patch) => {
-      expect(wrapUpFacts(lesson(patch))).toBeNull();
-    },
-  );
-
-  it("counts a planned lesson's steps and how long it took", () => {
-    const facts = wrapUpFacts(
-      lesson({
-        plan: {
-          nodes: [
-            { id: "a", title: "A" },
-            { id: "b", title: "B" },
-            { id: "c", title: "C" },
-          ],
-          edges: [],
-          version: 1,
-          updatedAt: at,
-        },
+        problems: [applied],
         questions: [
-          question("answered", { planNodeId: "a", correct: true }),
-          {
-            ...question("answered", { planNodeId: "b", correct: false }),
+          question("answered", {
             answer: {
-              selectedOptions: [],
-              dontKnow: false,
+              selectedOptions: [0],
               correct: false,
+              dontKnow: false,
               answeredAt: "2026-12-01T10:11:00.000Z",
             },
-          },
+          }),
         ],
-      }),
-    );
-    expect([facts?.today, facts?.minutes]).toEqual([{ solid: 1, repair: 1 }, 15]);
-  });
+      },
+    ],
+    ["no work", {}],
+  ] satisfies ReadonlyArray<readonly [string, Partial<LearningThreadState>]>)(
+    "does not claim independent use after %s even on a completed topic",
+    (_, patch) => expect(latestApplication(lesson(patch))).toBeNull(),
+  );
 
-  it("comes back with the earliest review, due ones first", () => {
-    expect(
-      wrapUpFacts(
-        lesson({
-          ideas: [
-            idea("Span", "2026-12-09T00:00:00.000Z"),
-            idea("Basis", "2026-11-30T00:00:00.000Z", true),
-          ],
-        }),
-      )?.nextReview,
-    ).toEqual({ id: "Basis", name: "Basis", dueAt: "2026-11-30T00:00:00.000Z", due: true });
+  it("shows the earliest review, due ones first", () => {
+    const due = idea("Basis", "2026-12-04T00:00:00.000Z", true);
+    expect(nextReview([idea("Rank", at), due])).toBe(due);
+    expect(nextReview([])).toBeNull();
   });
 });

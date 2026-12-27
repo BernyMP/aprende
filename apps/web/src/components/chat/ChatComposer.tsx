@@ -71,7 +71,8 @@ import {
   replaceTextRange,
 } from "../../composer-logic";
 import { ASK_COMPOSER_PLACEHOLDER, DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
-import { useWaitingCard } from "../learning/useLearningThread";
+import { useOpeningSessionStore } from "../learning/openingSession";
+import { useInLesson } from "../learning/useLearningThread";
 import { joinVoiceTranscript } from "../learning/useVoiceInput";
 import { VoiceThinkButton } from "../learning/VoiceThinkButton";
 import {
@@ -1140,15 +1141,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const isChoiceOnlyPendingQuestion =
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
-  const waitingCard = useWaitingCard(
-    typeof composerDraftTarget === "string" ? null : composerDraftTarget,
+  const lessonRef = typeof composerDraftTarget === "string" ? null : composerDraftTarget;
+  const inLesson = useInLesson(lessonRef);
+  const opening = useOpeningSessionStore(
+    (state) =>
+      !!lessonRef &&
+      state.opening?.threadId === lessonRef.threadId &&
+      state.opening.environmentId === lessonRef.environmentId,
   );
-  // The card shows once the turn that posed it settles; help is offered only for a visible card.
+  // Keep the compact help field stable while the tutor works on the card.
   const cardWaits =
-    waitingCard != null &&
-    phase !== "running" &&
-    !isComposerApprovalState &&
-    activePendingProgress === null;
+    (inLesson || opening) && !isComposerApprovalState && activePendingProgress === null;
   const waitingCardPlaceholder = cardWaits ? ASK_COMPOSER_PLACEHOLDER : null;
   // The card is where the learner answers; the composer stays usable for a side question.
   const stepsBackForCard = cardWaits && !composerSendState.hasSendableContent;
@@ -3038,6 +3041,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               cardWaits && !isComposerCollapsedMobile && !showComposerTopDrawer ? "" : undefined
             }
             data-card-waits={cardWaits ? "" : undefined}
+            data-lesson-empty={stepsBackForCard ? "" : undefined}
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
             className={cn(
               "rounded-2xl transition-[background-color,opacity] duration-200",

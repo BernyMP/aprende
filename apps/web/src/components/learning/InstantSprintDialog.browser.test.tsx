@@ -10,6 +10,7 @@ interface MockState {
   buildCalls: Array<unknown>;
   gradedCalls: Array<{ propositionId: string; grade: string }>;
   refreshedPerCall: number;
+  refuseNext?: boolean;
   startPractice: ReturnType<typeof vi.fn>;
 }
 
@@ -36,6 +37,10 @@ vi.mock("../../state/use-atom-command", () => ({
     }
     return async (args: { input: { propositionId: string; grade: string } }) => {
       mockState.gradedCalls.push(args.input);
+      if (mockState.refuseNext) {
+        mockState.refuseNext = false;
+        return { _tag: "Failure" };
+      }
       const refreshedPremises =
         args.input.grade === "solid" || args.input.grade === "instant"
           ? Array.from({ length: mockState.refreshedPerCall }, (_, idx) => ({
@@ -146,7 +151,7 @@ describe("InstantSprintDialog", () => {
     ]);
 
     // Repair button launches tutor only for the missed idea.
-    const repairButton = screen.getByRole("button", { name: "Repair with tutor (1)" });
+    const repairButton = screen.getByRole("button", { name: "Practice with tutor (1)" });
     await expect.element(repairButton).toBeInTheDocument();
     await act(async () => (repairButton.element() as HTMLButtonElement).click());
     expect(mockState.startPractice).toHaveBeenCalledWith(
@@ -195,8 +200,21 @@ describe("InstantSprintDialog", () => {
     });
 
     await expect.element(screen.getByText("Card 1 of 3")).toBeInTheDocument();
-    await userEvent.keyboard(" ");
+    // Drafting a concrete example must not reveal the answer or submit a numeric grade.
+    const draft = screen.getByRole("textbox", { name: "Your explanation" });
+    await userEvent.click(draft);
+    await userEvent.keyboard("Use 3 examples");
+    expect(mockState.gradedCalls).toEqual([]);
+    await userEvent.click(screen.getByRole("button", { name: "Reveal answer" }));
+    await expect.element(screen.getByText("Use 3 examples")).toBeVisible();
+    await expect.element(screen.getByText("Statement a")).toBeVisible();
+    mockState.refuseNext = true;
     await userEvent.keyboard("3");
+    await expect.element(screen.getByRole("alert")).toBeVisible();
+    await expect.element(screen.getByText("Card 1 of 3")).toBeInTheDocument();
+    await expect.element(screen.getByText("Use 3 examples")).toBeVisible();
+    await userEvent.keyboard("3");
+    await expect.element(draft).toHaveValue("");
     // The graded idea is no longer due, so the page behind hands the dialog a shorter list.
     await screen.rerender(dialog(["b", "c"]));
 

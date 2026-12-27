@@ -1,5 +1,6 @@
 import { scopeProjectRef } from "@aprende/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/models";
+import { goalTitle } from "@aprende/client-runtime/state/projects";
 import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
 import {
   type EnvironmentId,
@@ -13,6 +14,10 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import {
+  ArrowRightIcon,
+  CheckIcon,
+  CompassIcon,
+  PlusIcon,
   BookOpenIcon,
   CircleCheckIcon,
   CircleDashedIcon,
@@ -32,7 +37,9 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { Dialog, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
+import { Kicker, SHEET_CLASS } from "./Folio";
+import { useLessonReturn } from "./useLessonReturn";
+import { cn } from "~/lib/utils";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
@@ -102,14 +109,14 @@ export function NotebookPage(props: {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
-        <WorkspacePageHeader electron={isElectron} className="border-b border-border">
+        <WorkspacePageHeader electron={isElectron} className="bg-transparent!">
           <WorkspaceBreadcrumb ariaLabel="Goal navigation" className="min-w-0 flex-1">
             <WorkspaceBreadcrumbItem className="shrink-0">
               <Link
                 to="/"
                 className="rounded-sm text-muted-foreground transition-colors hover:text-foreground"
               >
-                <WorkspaceBreadcrumbText>Today</WorkspaceBreadcrumbText>
+                <WorkspaceBreadcrumbText>Home</WorkspaceBreadcrumbText>
               </Link>
             </WorkspaceBreadcrumbItem>
             <WorkspaceBreadcrumbSeparator>
@@ -120,7 +127,7 @@ export function NotebookPage(props: {
                 <ProjectFavicon project={project} className="size-4 shrink-0" />
               ) : null}
               {project === null ? (
-                <WorkspaceBreadcrumbText className="font-medium text-foreground">
+                <WorkspaceBreadcrumbText className="text-base font-semibold text-foreground wrap-anywhere">
                   Goal
                 </WorkspaceBreadcrumbText>
               ) : (
@@ -186,18 +193,15 @@ function NotebookBody(props: {
     projectId: project.id,
     links: notebook.lessons,
   });
-  const latestLessonOf = (topicId: string) =>
-    lessons.find((thread) => topicOfLesson.get(thread.id) === topicId);
-
   const edit = async (ops: ReadonlyArray<LearningOutlineOp>) => {
     const result = await editOutline({ environmentId, input: { projectId: project.id, ops } });
     return reportNotebookResult(result, "Could not change your path");
   };
 
   const startLesson = async (topic: LearningOutlineTopic) => {
+    if (starting) return;
     setStarting(true);
-    await startLessonOn(project, topic);
-    setStarting(false);
+    await startLessonOn(project, topic).finally(() => setStarting(false));
   };
 
   const refreshGuide = async (guide: LearningFieldGuide) => {
@@ -230,13 +234,39 @@ function NotebookBody(props: {
     if (confirmed) await edit([{ type: "remove", topicId: topic.id }]);
   };
 
-  const step = notebookNextStep({
+  const suggested = notebookNextStep({
     topics,
     hasProposal: notebook.proposal !== null,
     lessons,
     topicOfLesson,
     startedTopicIds,
   });
+  const { step, preview, lastResult, resultTitle, movedAhead, originalTopic } = useLessonReturn(
+    environmentId,
+    lessons[0],
+    suggested,
+  );
+  const latestLessonOf = (topicId: string) =>
+    lessons.find(
+      (thread) =>
+        (movedAhead && thread.id === lessons[0]?.id
+          ? originalTopic
+          : topicOfLesson.get(thread.id)) === topicId,
+    );
+  const title = goalTitle(project);
+  const startFirst = async () => {
+    if (starting) return;
+    setStarting(true);
+    const launch =
+      project.title === NEW_NOTEBOOK_TITLE
+        ? handleNewThread(scopeProjectRef(environmentId, project.id))
+        : startSession(project, {
+            title,
+            text: notebook.goal.goalText ?? title,
+            failureTitle: "Could not start your lesson",
+          });
+    await Promise.resolve(launch).finally(() => setStarting(false));
+  };
   const counts = {
     learned: topics.filter((topic) => topic.status === "learned").length,
     known: topics.filter((topic) => topic.status === "known").length,
@@ -255,105 +285,182 @@ function NotebookBody(props: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 sm:px-6">
-        <span className="min-w-0 flex-1 text-muted-foreground text-sm">
-          {topics.length === 0
-            ? "No map yet"
-            : [
-                `${counts.learned} learned`,
-                ...(counts.known > 0 ? [`${counts.known} known`] : []),
-                `${remaining} to go`,
-                ...(reviews === null ? [] : [reviews]),
-              ].join(" · ")}
-        </span>
-        {dueHere === undefined ? null : (
-          <ReviewButton project={project} batch={dueHere.batch} size="sm">
-            {reviewIdeasLabel(dueHere.due)}
-          </ReviewButton>
-        )}
-        {step.kind === "resume" ? (
-          <Button
-            size="sm"
-            render={
-              <Link
-                to="/$environmentId/$threadId"
-                params={{ environmentId, threadId: step.lesson.id }}
-              />
-            }
-          >
-            {step.topic !== null
-              ? `Continue: ${step.topic.title}`
-              : project.title === NEW_NOTEBOOK_TITLE
-                ? "Continue setup"
-                : "Continue"}
-          </Button>
-        ) : step.kind === "start" ? (
-          <Button size="sm" disabled={starting} onClick={() => void startLesson(step.topic)}>
-            {starting ? "Starting…" : `Start: ${step.topic.title}`}
-          </Button>
-        ) : step.kind === "review" ? null : (
-          <Button
-            size="sm"
-            variant={step.kind === "firstLesson" ? "default" : "outline"}
-            onClick={() => void handleNewThread(scopeProjectRef(environmentId, project.id))}
-          >
-            {step.kind === "firstLesson" ? "Start your first session" : "New session"}
-          </Button>
-        )}
-      </div>
-      <LiveNotebookGoal
-        goal={notebook.goal}
-        canEdit={canSetGoal}
-        onSave={async (patch) =>
-          reportNotebookResult(
-            await setNotebookGoal({ environmentId, input: { projectId: project.id, ...patch } }),
-            "Could not save the goal",
-          )
-        }
-      />
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-4 sm:px-6">
+        <main className="mx-auto flex w-full max-w-[54rem] flex-col gap-7 px-5 py-8 sm:px-8 sm:py-12">
+          <header className="flex min-w-0 flex-col gap-2">
+            <h1 className="type-display text-display-md text-balance wrap-anywhere sm:text-display-lg">
+              {title}
+            </h1>
+            <LiveNotebookGoal
+              goal={notebook.goal}
+              canEdit={canSetGoal}
+              onSave={async (patch) =>
+                reportNotebookResult(
+                  await setNotebookGoal({
+                    environmentId,
+                    input: { projectId: project.id, ...patch },
+                  }),
+                  "Could not save the goal",
+                )
+              }
+            />
+          </header>
+          {step.kind !== "review" && (
+            <section
+              className={cn(SHEET_CLASS, "flex min-w-0 flex-col gap-4 p-5 sm:p-7")}
+              aria-label="Next step"
+            >
+              <Kicker className="flex items-center gap-2 text-emphasis">
+                <CompassIcon aria-hidden className="size-4" />
+                {step.kind === "resume"
+                  ? "Pick up where you left off"
+                  : step.kind === "start"
+                    ? "Next up"
+                    : step.kind === "done"
+                      ? "Path complete"
+                      : "Get started"}
+              </Kicker>
+              <div className="flex min-w-0 flex-col gap-2">
+                <h2 className="type-display text-display-md text-balance wrap-anywhere">
+                  {step.kind === "start" || step.kind === "resume"
+                    ? (step.topic?.title ?? "Your first exercise")
+                    : step.kind === "done"
+                      ? (resultTitle ?? "You’ve reached the end of your path")
+                      : "Start with one exercise"}
+                </h2>
+                {preview && (
+                  <p className="line-clamp-3 font-reading text-base leading-relaxed wrap-anywhere text-muted-foreground">
+                    {preview}
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-3 pt-1">
+                {step.kind === "resume" ? (
+                  <Button
+                    size="hero"
+                    variant="press"
+                    render={
+                      <Link
+                        to="/$environmentId/$threadId"
+                        params={{ environmentId, threadId: step.lesson.id }}
+                      />
+                    }
+                  >
+                    Continue <ArrowRightIcon aria-hidden />
+                  </Button>
+                ) : step.kind === "start" ? (
+                  <Button
+                    size="hero"
+                    variant="press"
+                    disabled={starting}
+                    onClick={() => void startLesson(step.topic)}
+                  >
+                    {starting ? "Starting…" : "Start lesson"} <ArrowRightIcon aria-hidden />
+                  </Button>
+                ) : step.kind === "firstLesson" ? (
+                  <Button
+                    size="hero"
+                    variant="press"
+                    disabled={starting}
+                    onClick={() => void startFirst()}
+                  >
+                    {starting ? "Starting…" : "Start learning"} <ArrowRightIcon aria-hidden />
+                  </Button>
+                ) : (
+                  lastResult && (
+                    <Button
+                      size="hero"
+                      variant="press"
+                      render={<Link to="/$environmentId/$threadId" params={lastResult} />}
+                    >
+                      Revisit your solution
+                    </Button>
+                  )
+                )}
+                {lastResult && resultTitle && step.kind !== "done" && (
+                  <Link
+                    to="/$environmentId/$threadId"
+                    params={lastResult}
+                    className="flex min-w-0 items-center gap-2 rounded-md text-sm text-muted-foreground hover:text-foreground hover:underline"
+                  >
+                    <CheckIcon className="size-4 shrink-0 text-correct" aria-hidden />
+                    <span className="line-clamp-2 wrap-anywhere">
+                      Last solution · {resultTitle}
+                    </span>
+                  </Link>
+                )}
+                {step.kind === "done" && (
+                  <Button
+                    size="lg"
+                    variant={lastResult ? "ghost" : "press"}
+                    onClick={() => void handleNewThread(scopeProjectRef(environmentId, project.id))}
+                  >
+                    New lesson
+                  </Button>
+                )}
+              </div>
+            </section>
+          )}
           {notebook.proposal !== null ? (
             <OutlineProposalCard proposal={notebook.proposal} environmentId={environmentId} />
           ) : null}
-          {topics.length === 0 ? (
-            <Empty size="compact">
-              <EmptyHeader>
-                <EmptyTitle>No map yet</EmptyTitle>
-                <EmptyDescription>
-                  Start a session to build a map with your tutor, or add a topic below.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            <ol className="flex flex-col divide-y divide-border" aria-label="Your path">
-              {topics.map((topic) => (
-                <TopicRow
-                  key={topic.id}
-                  environmentId={environmentId}
-                  topic={topic}
-                  progress={topicProgress(topic, startedTopicIds)}
-                  freshness={topicFreshness(reviewOf.get(topic.id))}
-                  latestLesson={latestLessonOf(topic.id)}
-                  canMoveUp={neighborPlacement(topics, topic.id, "up") !== undefined}
-                  canMoveDown={neighborPlacement(topics, topic.id, "down") !== undefined}
-                  hasFieldGuide={guideByTopicId.has(topic.id)}
-                  onOpenFieldGuide={() => setActiveGuide(guideByTopicId.get(topic.id) ?? null)}
-                  starting={starting}
-                  onStart={() => void startLesson(topic)}
-                  onEdit={edit}
-                  onMove={(direction) => {
-                    const after = neighborPlacement(topics, topic.id, direction);
-                    if (after !== undefined)
-                      void edit([{ type: "move", topicId: topic.id, after }]);
-                  }}
-                  onRemove={() => void removeTopic(topic)}
-                />
-              ))}
-            </ol>
-          )}
-          <AddTopic onAdd={(title) => edit([{ type: "add", title }])} />
-        </div>
+          <section className="flex min-w-0 flex-col gap-3" aria-labelledby="path-heading">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <h2 id="path-heading" className="type-display text-display-sm">
+                  Your path
+                </h2>
+                <p className="text-sm text-muted-foreground">
+                  {topics.length === 0
+                    ? "Your tutor will build a path from your answers. You can add your own topics too."
+                    : [
+                        `${counts.learned} learned`,
+                        ...(counts.known > 0 ? [`${counts.known} known`] : []),
+                        `${remaining} to go`,
+                        ...(reviews === null ? [] : [reviews]),
+                      ].join(" · ")}
+                </p>
+              </div>
+              {dueHere && dueHere.due > 0 && (
+                <ReviewButton project={project} batch={dueHere.batch} size="sm">
+                  {reviewIdeasLabel(dueHere.due)}
+                </ReviewButton>
+              )}
+            </div>
+            {topics.length > 0 && (
+              <ol className="flex flex-col divide-y divide-border" aria-label="Your path">
+                {topics.map((topic) => (
+                  <TopicRow
+                    key={topic.id}
+                    environmentId={environmentId}
+                    topic={topic}
+                    progress={
+                      movedAhead?.id === topic.id && !latestLessonOf(topic.id)
+                        ? "todo"
+                        : topicProgress(topic, startedTopicIds)
+                    }
+                    freshness={topicFreshness(reviewOf.get(topic.id))}
+                    latestLesson={latestLessonOf(topic.id)}
+                    canMoveUp={neighborPlacement(topics, topic.id, "up") !== undefined}
+                    canMoveDown={neighborPlacement(topics, topic.id, "down") !== undefined}
+                    hasFieldGuide={guideByTopicId.has(topic.id)}
+                    onOpenFieldGuide={() => setActiveGuide(guideByTopicId.get(topic.id) ?? null)}
+                    starting={starting}
+                    onStart={() => void startLesson(topic)}
+                    onEdit={edit}
+                    onMove={(direction) => {
+                      const after = neighborPlacement(topics, topic.id, direction);
+                      if (after !== undefined)
+                        void edit([{ type: "move", topicId: topic.id, after }]);
+                    }}
+                    onRemove={() => void removeTopic(topic)}
+                  />
+                ))}
+              </ol>
+            )}
+            <AddTopic onAdd={(title) => edit([{ type: "add", title }])} />
+          </section>
+        </main>
       </div>
       <Dialog
         open={activeGuide !== null}
@@ -388,7 +495,7 @@ function LiveNotebookGoal(props: Omit<Parameters<typeof NotebookGoalStrip>[0], "
 }
 
 const TOPIC_ROW_CLASS =
-  "-mx-2 flex min-w-0 flex-1 gap-3 rounded-md px-2 py-3 text-start outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64";
+  "group -mx-2 flex min-w-0 flex-1 gap-3 rounded-xl px-2 py-4 text-start outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64";
 
 /** A topic in the outline. The row starts, continues or revisits it; its menu does the rest. */
 export function TopicRow(props: {
@@ -440,12 +547,14 @@ export function TopicRow(props: {
             }}
           />
         ) : (
-          <span className="font-medium text-foreground">
+          <span className="text-base font-semibold text-foreground wrap-anywhere">
             <span className="sr-only">{action}: </span>
             {topic.title}
           </span>
         )}
-        {topic.summary ? <span className="text-muted-foreground">{topic.summary}</span> : null}
+        {topic.summary ? (
+          <span className="text-muted-foreground text-pretty wrap-anywhere">{topic.summary}</span>
+        ) : null}
         {topic.status === "known" ? (
           <span className="text-muted-foreground text-xs">Waiting for a check</span>
         ) : null}
@@ -455,6 +564,14 @@ export function TopicRow(props: {
           </span>
         ) : null}
       </span>
+      {!renaming && (
+        <span
+          aria-hidden
+          className="mt-0.5 hidden shrink-0 items-center gap-1.5 text-sm font-medium text-muted-foreground group-hover:text-foreground group-focus-visible:text-foreground sm:flex"
+        >
+          {action} <ArrowRightIcon className="size-3.5" />
+        </span>
+      )}
     </>
   );
 
@@ -539,18 +656,36 @@ export function TopicRow(props: {
 function AddTopic(props: { readonly onAdd: (title: string) => Promise<boolean> }) {
   const [title, setTitle] = useState("");
   const [saving, setSaving] = useState(false);
+  const [adding, setAdding] = useState(false);
+  if (!adding)
+    return (
+      <Button
+        size="sm"
+        className="self-start"
+        variant="ghost-muted"
+        onClick={() => setAdding(true)}
+      >
+        <PlusIcon aria-hidden /> Add a topic
+      </Button>
+    );
   return (
     <form
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !event.nativeEvent.isComposing && !saving) setAdding(false);
+      }}
       className="flex gap-2"
       onSubmit={async (event) => {
         event.preventDefault();
         if (!title.trim() || saving) return;
         setSaving(true);
-        if (await props.onAdd(title.trim())) setTitle("");
-        setSaving(false);
+        if (await props.onAdd(title.trim()).finally(() => setSaving(false))) {
+          setTitle("");
+          setAdding(false);
+        }
       }}
     >
       <Input
+        autoFocus
         aria-label="New topic"
         className="flex-1"
         placeholder="Add a topic"
@@ -558,6 +693,15 @@ function AddTopic(props: { readonly onAdd: (title: string) => Promise<boolean> }
         value={title}
         onChange={(event) => setTitle(event.target.value)}
       />
+      <Button
+        size="sm"
+        type="button"
+        variant="ghost-muted"
+        disabled={saving}
+        onClick={() => setAdding(false)}
+      >
+        Cancel
+      </Button>
       <Button size="sm" type="submit" variant="outline" disabled={!title.trim() || saving}>
         Add
       </Button>

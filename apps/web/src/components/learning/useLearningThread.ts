@@ -3,7 +3,6 @@ import { AsyncResult } from "effect/reactivity";
 
 import { useEnvironmentQuery, useEnvironmentQuerySelector } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { waitingCard, wrapUpFacts, type WaitingCard } from "./lesson.logic";
 
 const learningThreadAtom = (threadRef: ScopedThreadRef | null | undefined) =>
   threadRef
@@ -31,13 +30,10 @@ const stateOf = (result: ThreadResult) => AsyncResult.getOrElse(result, () => nu
 // The selectors below give a component one fact, so it re-renders when that fact changes and not
 // on every change to the lesson.
 
-const selectWaitingCard = (result: ThreadResult): WaitingCard | null =>
-  waitingCard(stateOf(result));
+const selectInLesson = (result: ThreadResult) => {
+  const state = stateOf(result);
+  return !!(state && (state.questions.length || state.problems.length || state.sequences?.length));
+};
 
-export const useWaitingCard = (threadRef: ScopedThreadRef | null | undefined) =>
-  useEnvironmentQuerySelector(learningThreadAtom(threadRef), selectWaitingCard);
-
-const selectWrapUpShown = (result: ThreadResult) => wrapUpFacts(stateOf(result)) !== null;
-
-export const useWrapUpShown = (threadRef: ScopedThreadRef | null | undefined) =>
-  useEnvironmentQuerySelector(learningThreadAtom(threadRef), selectWrapUpShown);
+export const useInLesson = (threadRef: ScopedThreadRef | null | undefined) =>
+  useEnvironmentQuerySelector(learningThreadAtom(threadRef), selectInLesson);

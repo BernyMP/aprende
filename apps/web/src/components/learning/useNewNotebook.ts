@@ -50,7 +50,6 @@ export interface GoalStart {
  * first session. The opening shows at once under the session's id, before the server has it.
  */
 export function useStartGoal() {
-  const navigate = useNavigate();
   const environmentId = useStartEnvironmentId();
   const createNew = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
   const startSession = useStartSession();
@@ -102,13 +101,8 @@ export function useStartGoal() {
       text: goalOpening(words, goal.sources ?? []),
       failureTitle: "Could not start",
     });
-    if (!started) {
-      end(threadId);
-      await navigate({
-        to: "/notebook/$environmentId/$projectId",
-        params: { environmentId, projectId: project.id },
-      });
-    }
+    // Keep the request and its material on Home so a failed start can be retried in place.
+    if (!started) end(threadId);
     return started;
   };
 }

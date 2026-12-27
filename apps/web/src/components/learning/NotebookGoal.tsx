@@ -36,7 +36,7 @@ function examText(examDate: string, today: string) {
 }
 
 const STRIP_CLASS =
-  "flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-4 py-2 text-sm sm:px-6";
+  "flex flex-wrap items-center gap-x-3 gap-y-1 text-sm leading-relaxed text-muted-foreground wrap-anywhere";
 
 /** The notebook's goal and exam date, as the learner or the tutor saved them. */
 export function NotebookGoalStrip(props: {
@@ -90,7 +90,7 @@ export function NotebookGoalStrip(props: {
   return (
     <div className={STRIP_CLASS} role="group" aria-label="Your goal">
       {goal.goalText !== undefined ? (
-        <span className="min-w-0 text-foreground">{goal.goalText}</span>
+        <span className="min-w-0 font-reading text-base">{goal.goalText}</span>
       ) : null}
       {goal.goalKind !== undefined ? (
         <span className="text-muted-foreground">{GOAL_KIND_LABEL[goal.goalKind]}</span>
@@ -145,7 +145,7 @@ function GoalForm(props: {
 
   return (
     <form
-      className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-1.5 text-sm sm:px-6"
+      className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-card p-4 text-sm"
       aria-label="Your goal"
       noValidate
       onKeyDown={(event) => {
