@@ -1,4 +1,6 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Vite config runs before any Effect runtime.
+import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Vite config runs before any Effect runtime.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeZlib from "node:zlib";
 
@@ -199,6 +201,24 @@ function resolveDevProxyTarget(
 
 const devProxyTarget = resolveDevProxyTarget(process.env.APRENDE_PORT, configuredWsUrl);
 
+// Stamp the served HTML at build time so recordings can be traced to the code that produced them.
+// Source archives without Git metadata stay unlabelled. An edited checkout cannot pass as clean.
+function buildIdentityPlugin(): Plugin {
+  const revision = NodeChildProcess.spawnSync(
+    "git",
+    ["describe", "--always", "--abbrev=40", "--exclude", "*", "--dirty"],
+    { cwd: import.meta.dirname, encoding: "utf8" },
+  ).stdout?.trim();
+  return {
+    name: "aprende:build-identity",
+    transformIndexHtml() {
+      return revision && /^[a-f0-9]{40}(-dirty)?$/.test(revision)
+        ? [{ tag: "meta", attrs: { name: "build", content: revision }, injectTo: "head-prepend" }]
+        : [];
+    },
+  };
+}
+
 // Brotli quality 5 encodes in hundreds of ms; default quality 11 would replace transfer stalls with encode stalls.
 function devCompressionPlugin(): Plugin {
   return {
@@ -258,6 +278,7 @@ export default defineConfig(() => {
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
+      buildIdentityPlugin(),
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),
       builtDev
