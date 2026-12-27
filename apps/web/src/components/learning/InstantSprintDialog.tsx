@@ -219,8 +219,13 @@ function InstantSprintBody(props: {
   const needsRepair = graded
     .filter((entry) => entry.grade === "missed" || entry.grade === "shaky")
     .map(idea);
+  // Practice one idea at a time. If none needs repair, give a less certain
+  // recall first use in a new situation. Keep review order as the tie breaker.
+  const candidate = graded.find((entry) => entry.grade === "solid") ?? graded[0];
   const recalled =
-    graded.length === 1 && needsRepair.length === 0 && graded[0] ? idea(graded[0]) : null;
+    needsRepair.length === 0 && candidate && (graded.length === 1 || props.project)
+      ? idea(candidate)
+      : null;
   const practiceIdeas = recalled ? [recalled] : needsRepair;
 
   const summary = reviewSummary(
@@ -292,6 +297,7 @@ function InstantSprintBody(props: {
             </div>
             {recalled ? (
               <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-muted/20 px-3.5 py-3">
+                {graded.length > 1 && <Kicker>Try this one next</Kicker>}
                 <h3 className="font-medium text-sm">{recalled.name}</h3>
                 <p className="text-sm leading-relaxed">{readableArithmetic(recalled.statement)}</p>
               </div>

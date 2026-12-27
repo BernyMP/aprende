@@ -553,7 +553,11 @@ it("keeps a saved submission on Home until its feedback has been read", async ()
       {
         ...work,
         status: "concluded",
-        conclusion: { outcome: "solved", verdict: "The deadline is clear.", concludedAt: resultAt },
+        conclusion: {
+          outcome: "solved",
+          verdict: "The **deadline** is clear.",
+          concludedAt: resultAt,
+        },
       },
     ],
   };

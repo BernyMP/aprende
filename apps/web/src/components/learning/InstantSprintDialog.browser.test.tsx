@@ -133,6 +133,45 @@ describe("InstantSprintDialog", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  it("offers a fresh situation after two recalls and picks a solid idea before an instant one", async () => {
+    const project = { id: PROJECT_ID, environmentId: ENV_ID, title: "Averages" } as never;
+    const cards = ["Equal shares", "Meeting a goal"].map((name, index) => ({
+      propositionId: "idea-" + index,
+      name,
+      statement: index ? "A long day can balance a short one." : "Divide the total by the count.",
+      retrievability: 0.5,
+      coversCount: 0,
+      coversNames: [],
+      fragilePremiseNames: [],
+    }));
+    setup({ cards, totalDue: 2, frontierCount: 2, coveredByFrontier: 0 }, 0);
+    await using screen = await render(
+      <InstantSprintDialog
+        open
+        onOpenChange={vi.fn()}
+        environmentId={ENV_ID}
+        project={project}
+        projectId={PROJECT_ID}
+        title="Averages"
+      />,
+      { router: false },
+    );
+    for (const rating of ["4", "3"]) {
+      await userEvent.click(screen.getByRole("button", { name: "Reveal answer" }));
+      await userEvent.keyboard(rating);
+    }
+    await expect.element(screen.getByText(/You rated 2 ideas/)).toBeVisible();
+    const practice = screen.getByRole("button", { name: "Try a new situation" });
+    await expect.element(practice).toBeVisible();
+    await userEvent.click(practice);
+    expect(mockState.gradedCalls).toHaveLength(2);
+    expect(mockState.startPractice).toHaveBeenCalledExactlyOnceWith(
+      project,
+      [{ id: "idea-1", name: "Meeting a goal", statement: "A long day can balance a short one." }],
+      "apply",
+    );
+  });
+
   it("runs a 0ms keyboard-driven FIRe sprint and offers tutor repair for missed ideas", async () => {
     setup({
       cards: [

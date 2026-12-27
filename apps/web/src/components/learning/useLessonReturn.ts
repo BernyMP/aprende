@@ -9,7 +9,6 @@ import {
   latestApplication,
   lessonPreview,
   openLessonCard,
-  readableArithmetic,
 } from "./lesson.logic";
 import type { NotebookNextStep } from "./notebook.logic";
 import { useLearningThreadQuery } from "./useLearningThread";
@@ -91,7 +90,7 @@ export function useLessonReturn(
           ready: !!unread,
           title: applicationTitle(record, work) ?? record.topic?.title ?? recent.title,
           detail: unread?.conclusion
-            ? readableArithmetic(unread.conclusion.verdict)
+            ? lessonPreview(unread.conclusion.verdict)
             : work.attempt?.text?.trim() || "You can come back here for feedback.",
         }
       : null;
