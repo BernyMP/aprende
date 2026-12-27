@@ -1,5 +1,7 @@
 import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/models";
 import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
+import type { EnvironmentId, ProviderInstanceId } from "@aprende/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { goalTitle } from "@aprende/client-runtime/state/projects";
 import { Link } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
@@ -19,6 +21,8 @@ import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { usePrimaryEnvironmentId } from "~/state/environments";
+import { serverEnvironment } from "~/state/server";
+import { isReconnectedTutor, isTutorSignInFailure } from "../chat/tutorSignIn";
 
 import { ArrowRightIcon, BookOpenIcon, CompassIcon, CheckIcon } from "lucide-react";
 import { Flight } from "./Flight";
@@ -452,6 +456,22 @@ function LeadGoal(props: TodayGoalsProps & { readonly project: EnvironmentProjec
   );
 }
 
+function PausedLessonDetail(props: {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+}) {
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId));
+  const tutor = providers?.find((provider) => provider.instanceId === props.instanceId);
+  if (isReconnectedTutor(tutor, props.instanceId)) {
+    return <>Your tutor is back. Continue to retry your lesson.</>;
+  }
+  return tutor?.auth.status === "unauthenticated" ? (
+    <>Continue to sign in to your tutor.</>
+  ) : (
+    <>Your goal is saved. Continue to check your tutor.</>
+  );
+}
+
 /** Subscribe only to the session at the front of Home. It holds the actual task to return to. */
 function ContinueCard(
   props: StartGuard & {
@@ -465,6 +485,13 @@ function ContinueCard(
   const { step, pending, feedback, preview, lastResult, resultTitle } = props.lesson;
   const next = goalNext(step);
   const returnTo = feedback?.ref ?? (next.kind === "open" ? lastResult : null);
+  const runtime = next.kind === "resume" ? next.session.runtime : null;
+  const pausedTutor =
+    props.lesson.interruptedTitle &&
+    runtime?.status === "failed" &&
+    isTutorSignInFailure(runtime.lastErrorClass, runtime.lastError)
+      ? runtime.providerInstanceId
+      : null;
   const headline = feedback
     ? {
         kicker: feedback.ready ? "Your feedback is ready" : "Answer saved",
@@ -474,10 +501,16 @@ function ContinueCard(
       }
     : props.lesson.interruptedTitle
       ? {
-          kicker: "Pick up where you left off",
+          kicker: pausedTutor ? "Lesson saved" : "Pick up where you left off",
           title: props.lesson.interruptedTitle,
           goal: null,
-          detail: goalTitle(project),
+          detail: pausedTutor ? (
+            <PausedLessonDetail environmentId={project.environmentId} instanceId={pausedTutor} />
+          ) : props.lesson.interruptedTitle === goalTitle(project) ? (
+            "Your goal is saved."
+          ) : (
+            goalTitle(project)
+          ),
         }
       : goalHeadline(next, goalTitle(project), state.topics);
   const destination = { environmentId: project.environmentId, projectId: project.id };
@@ -492,7 +525,7 @@ function ContinueCard(
           <CompassIcon aria-hidden className="size-4" />
           {headline.kicker}
         </Kicker>
-        {!feedback?.ready && <TutorStateLabel threads={state.listed} />}
+        {!feedback?.ready && !pausedTutor && <TutorStateLabel threads={state.listed} />}
       </div>
       <div className="flex min-w-0 flex-col gap-1.5">
         <h2

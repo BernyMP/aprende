@@ -43,7 +43,7 @@ import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorkspacePreparationRetry } from "./chat/useWorkspacePreparationRetry";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
-import { isTutorSignInFailure } from "./chat/tutorSignIn";
+import { isReconnectedTutor, isTutorSignInFailure } from "./chat/tutorSignIn";
 import * as Schema from "effect/Schema";
 import {
   AuthOrchestrationOperateScope,
@@ -1488,8 +1488,7 @@ export default function ChatView(props: ChatViewProps) {
     : null;
   const retryAfterSignIn =
     serverRuntime?.status === "failed" &&
-    activeProviderStatus?.status === "ready" &&
-    activeProviderStatus.auth.status === "authenticated" &&
+    isReconnectedTutor(activeProviderStatus, serverRuntime.providerInstanceId) &&
     isTutorSignInFailure(serverRuntime.lastErrorClass, serverRuntime.lastError);
   const bannerError =
     retryAfterSignIn && threadErrorIsServerRuntimeError ? null : timelineThreadError;

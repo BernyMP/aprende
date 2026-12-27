@@ -655,6 +655,43 @@ it.each([false, true])(
   },
 );
 
+it("names a saved goal once and checks the tutor that actually paused it", async () => {
+  setup({
+    providers: [
+      tutor("claudeAgent", true),
+      { ...tutor("codex", true), auth: { status: "unauthenticated" } },
+    ],
+  });
+  const data = goal("data", "Data");
+  const interrupted = session("attempt", "data", "2026-12-13T09:00:00.000Z", {
+    title: "Data",
+    visibleItemCount: 2,
+    runtime: {
+      status: "failed",
+      providerInstanceId: "codex",
+      lastErrorClass: "provider_error",
+      lastError: "unexpected status 401 Unauthorized: missing bearer",
+    },
+  });
+  state.notebooks = {
+    data: { outline: { topics: [] }, lessons: [], topicReviews: [], proposal: null },
+  };
+  state.lesson = { awaitingFirstExercise: true, questions: [], problems: [] };
+  await using screen = await mount({ goals: [data], sessions: [interrupted] });
+  const card = screen.getByRole("article", { name: "Data" });
+  await expect.element(card).toMatchTextContent("Continue to sign in to your tutor.");
+  expect(card.element().textContent?.match(/Data/g)).toHaveLength(1);
+  expect(card.element().textContent).not.toContain("401");
+  appAtomRegistry.set(state.providers as Atom.Writable<unknown>, [tutor("codex", true)]);
+  await expect
+    .element(card)
+    .toMatchTextContent("Your tutor is back. Continue to retry your lesson.");
+  await expect
+    .element(card.getByRole("link", { name: "Continue", exact: true }))
+    .toHaveAttribute("href", "/environment/attempt");
+  expect(state.startLesson).not.toHaveBeenCalled();
+});
+
 it("reopens the briefed practice session if the tutor stopped before the first exercise", async () => {
   setup();
   const subject = goal("math", "Percentages");
