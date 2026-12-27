@@ -29,13 +29,13 @@ export function useLessonReturn(
   );
   const current = openLessonCard(record);
   const olderCard = session && session.id !== recent?.id ? openLessonCard(older) : null;
-  const interrupted =
-    recent &&
-    !current &&
-    !olderCard &&
-    recent.settledOverride !== "settled" &&
-    (record?.awaitingFirstExercise ||
-      record?.problems.some((problem) => problem.status === "submitted"));
+  // Keep the older exercise as the next step. While the newest answer is being
+  // graded or its feedback is unread, Home links directly to that answer first.
+  const canResume = recent && !current && recent.settledOverride !== "settled";
+  const saved = canResume
+    ? record?.problems.findLast((problem) => problem.status === "submitted")
+    : undefined;
+  const interrupted = canResume && !olderCard && (record?.awaitingFirstExercise || saved);
   const applied = latestApplication(record);
   // Some older versions advanced the session link before the next exercise even existed.
   const movedAhead =
@@ -73,10 +73,7 @@ export function useLessonReturn(
       : undefined,
   );
   const visitedAt = resolveThreadLastVisitedAt(recent?.lastVisitedAt, localVisit);
-  const saved =
-    interrupted && record?.problems.findLast((problem) => problem.status === "submitted");
   const unread =
-    !pending &&
     visitedAt &&
     applied?.conclusion &&
     Date.parse(applied.conclusion.concludedAt) > Date.parse(visitedAt)

@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   config: null as unknown,
   notebooks: {} as Record<string, unknown>,
   lesson: null as unknown,
+  lessonByThread: {} as Record<string, unknown>,
   lessonLoading: false,
   study: null as unknown,
   createNew: vi.fn(),
@@ -77,7 +78,10 @@ vi.mock(import("./useNotebook"), async (original) => ({
     state.notebooks[projectId] ?? null) as never,
 }));
 vi.mock(import("./useLearningThread"), () => ({
-  useLearningThreadQuery: (() => ({ data: state.lesson, isPending: state.lessonLoading })) as never,
+  useLearningThreadQuery: ((ref: { threadId: string } | null) => ({
+    data: (ref && state.lessonByThread[ref.threadId]) ?? state.lesson,
+    isPending: state.lessonLoading,
+  })) as never,
 }));
 vi.mock(import("./useStudyToday"), () => ({ useStudyToday: (() => state.study) as never }));
 vi.mock(import("./HomeChrome"), () => ({
@@ -140,6 +144,7 @@ function setup({ providers = READY }: { providers?: ReadonlyArray<unknown> } = {
   }).pipe(Atom.keepAlive);
   state.notebooks = {};
   state.lesson = null;
+  state.lessonByThread = {};
   state.lessonLoading = false;
   state.study = null;
   state.createNew.mockReset();
@@ -512,65 +517,84 @@ it("lets a learner attach a source, remove it and start with only what they kept
   );
 });
 
-it("keeps a saved submission on Home until its feedback has been read", async () => {
-  setup();
-  const subject = goal("writing", "Clear writing");
-  const here = topic("a", "Ask for a decision", "learned");
-  const at = "2026-12-15T08:00:00.000Z";
-  const resultAt = "2026-12-15T08:01:00.000Z";
-  const view = (lastVisitedAt: string) => ({
-    goals: [subject],
-    sessions: [session("letter", "writing", at, { lastVisitedAt })],
-  });
-  state.notebooks = {
-    writing: {
-      outline: { topics: [here, topic("b", "Lead with the main point")] },
-      lessons: [{ threadId: "letter", topicId: "a" }],
-      topicReviews: [],
-      proposal: null,
-    },
-  };
-  const work = {
-    id: "request",
-    status: "submitted",
-    mode: "compose",
-    statement: "Write to Maya.",
-    targets: [{ name: "Ask for a decision" }],
-    attempt: { text: "Please reply by noon.", gaveUp: false, submittedAt: at },
-    hintsUsed: 0,
-    match: null,
-    conclusion: null,
-  };
-  state.lesson = { topic: here, questions: [], problems: [work] };
-  await using screen = await mount(view(at));
-  const link = (name: string) => screen.getByRole("link", { name, exact: true });
-  await expect.element(link("View submission")).toHaveAttribute("href", "/environment/letter");
-  await expect.element(screen.getByText("Please reply by noon.")).toBeVisible();
-  state.lesson = {
-    topic: here,
-    questions: [],
-    problems: [
-      {
-        ...work,
-        status: "concluded",
-        conclusion: {
-          outcome: "solved",
-          verdict: "The **deadline** is clear.",
-          concludedAt: resultAt,
-        },
+it.each([false, true])(
+  "keeps a saved submission on Home until read (other open exercise %s)",
+  async (otherOpen) => {
+    setup();
+    const subject = goal("writing", "Clear writing");
+    const here = topic("a", "Ask for a decision", "learned");
+    const at = "2026-12-15T08:00:00.000Z";
+    const resultAt = "2026-12-15T08:01:00.000Z";
+    const view = (lastVisitedAt: string) => ({
+      goals: [subject],
+      sessions: [
+        session("letter", "writing", at, { lastVisitedAt }),
+        ...(otherOpen ? [session("older", "writing", "2026-12-10T08:00:00.000Z")] : []),
+      ],
+    });
+    state.notebooks = {
+      writing: {
+        outline: { topics: [here, topic("b", "Lead with the main point")] },
+        lessons: [
+          { threadId: "letter", topicId: "a" },
+          ...(otherOpen ? [{ threadId: "older", topicId: "b" }] : []),
+        ],
+        topicReviews: [],
+        proposal: null,
       },
-    ],
-  };
-  await screen.rerender(home(view(at)));
-  await expect.element(link("Read feedback")).toHaveAttribute("href", "/environment/letter");
-  await expect.element(screen.getByText("The deadline is clear.")).toBeVisible();
-  await expect.element(screen.getByText("Lead with the main point")).not.toBeInTheDocument();
-  await screen.rerender(home(view(resultAt)));
-  await expect.element(link("Read feedback")).not.toBeInTheDocument();
-  await expect.element(screen.getByText("Lead with the main point")).toBeVisible();
-  await expect.element(screen.getByText(/Last solution/)).toBeVisible();
-  expect(state.startLesson).not.toHaveBeenCalled();
-});
+    };
+    if (otherOpen) {
+      state.lessonByThread.older = {
+        questions: [{ id: "opening", status: "open", prompt: "What should I say first?" }],
+        problems: [],
+      };
+    }
+    const work = {
+      id: "request",
+      status: "submitted",
+      mode: "compose",
+      statement: "Write to Maya.",
+      targets: [{ name: "Ask for a decision" }],
+      attempt: { text: "Please reply by noon.", gaveUp: false, submittedAt: at },
+      hintsUsed: 0,
+      match: null,
+      conclusion: null,
+    };
+    state.lesson = { topic: here, questions: [], problems: [work] };
+    await using screen = await mount(view(at));
+    const link = (name: string) => screen.getByRole("link", { name, exact: true });
+    await expect.element(link("View submission")).toHaveAttribute("href", "/environment/letter");
+    await expect.element(screen.getByText("Please reply by noon.")).toBeVisible();
+    state.lesson = {
+      topic: here,
+      questions: [],
+      problems: [
+        {
+          ...work,
+          status: "concluded",
+          conclusion: {
+            outcome: "solved",
+            verdict: "The **deadline** is clear.",
+            concludedAt: resultAt,
+          },
+        },
+      ],
+    };
+    await screen.rerender(home(view(at)));
+    await expect.element(link("Read feedback")).toHaveAttribute("href", "/environment/letter");
+    await expect.element(screen.getByText("The deadline is clear.")).toBeVisible();
+    await expect.element(screen.getByText("Lead with the main point")).not.toBeInTheDocument();
+    await screen.rerender(home(view(resultAt)));
+    await expect.element(link("Read feedback")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Lead with the main point")).toBeVisible();
+    await expect.element(screen.getByText(/Last solution/)).toBeVisible();
+    if (otherOpen) {
+      await expect.element(link("Continue")).toHaveAttribute("href", "/environment/older");
+      await expect.element(screen.getByText("What should I say first?")).toBeVisible();
+    }
+    expect(state.startLesson).not.toHaveBeenCalled();
+  },
+);
 
 it("reopens the briefed practice session if the tutor stopped before the first exercise", async () => {
   setup();

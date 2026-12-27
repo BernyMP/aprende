@@ -170,7 +170,7 @@ describe("goalHeadline", () => {
         kicker: "Pick up where you left off",
         title: "Chess",
         goal: null,
-        detail: "Your first lesson is waiting.",
+        detail: "Lesson in progress",
       },
     ],
     [
@@ -187,9 +187,9 @@ describe("goalHeadline", () => {
     expect(goalHeadline(next as never, "Chess", topics as never)).toEqual(expected);
   });
 
-  it("speaks of the path before a goal has one", () => {
+  it("does not assume an unlinked exercise is the learner’s first", () => {
     const resume = { kind: "resume", session: first, topic: null } as never;
-    expect(goalNextLine(resume, false)).toBe("Continue your first exercise.");
+    expect(goalNextLine(resume, false)).toBe("Lesson in progress");
   });
 });
 

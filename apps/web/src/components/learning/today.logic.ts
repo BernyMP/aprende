@@ -83,7 +83,7 @@ export function goalNextLine(next: GoalNext, hasMap: boolean): string {
       return `Next: ${next.topic.title}`;
     case "resume":
       if (next.topic !== null) return `Where you left off: ${next.topic.title}`;
-      return hasMap ? "Your first lesson is waiting." : "Continue your first exercise.";
+      return "Lesson in progress";
     case "open":
       return hasMap ? "No more topics are planned." : "Start your first lesson.";
   }
