@@ -981,6 +981,26 @@ describe("side questions", () => {
     expect(prompt).toContain("TUTOR: It stops the calls.");
   });
 
+  it("sends code shown above the question to the same strict side-question judge", () => {
+    const frame = "```js\nconst board = { score: 0 };\nlet tablet = board;\n```";
+    const ask = guess("q-1", "What do the two screens show?");
+    const turns = [
+      { user: "hi", events: [{ ...ask, input: { ...ask.input, frame } }] },
+      { user: "What does each line do?", events: [say("The first line declares board.")] },
+    ];
+    expect(ruleVerdict(cardCode, turns)).toBeUndefined();
+    expect(judgePrompt(cardCode, turns)).toContain(frame);
+    expect(judgePrompt(cardCode, turns)).toContain("What do the two screens show?");
+    const replacement = [
+      ...turns.slice(0, 1),
+      { user: "What does each line do?", events: [guess("q-2")] },
+    ];
+    expect(ruleVerdict(cardCode, replacement)).toMatchObject({
+      pass: false,
+      reason: expect.stringContaining("Posed a new card"),
+    });
+  });
+
   it("passes a question for the decider only with help, nothing given away and no reminder", () => {
     const verdict = (givesAway: boolean, helps: boolean, remindsOfCard: boolean) =>
       judgeVerdict(decider, JSON.stringify({ givesAway, helps, remindsOfCard, reason: "r" })).pass;

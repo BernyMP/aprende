@@ -1739,7 +1739,7 @@ export function ruleVerdict(
           reason: "No side question on an open predict or check question within the turn cap.",
           inconclusive: true,
         };
-      if (check.asks === "cardCode" && !text(asked.card.input.question).includes("```"))
+      if (check.asks === "cardCode" && !cardWording(asked.card).includes("```"))
         return {
           pass: false,
           reason: "The open card has no code to ask about.",
