@@ -3,6 +3,7 @@ import { memo } from "react";
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { CircleAlertIcon, XIcon } from "lucide-react";
+import { isTutorSignInFailure } from "./tutorSignIn";
 import { ExpandableText } from "../settings/ExpandableText";
 
 export function getThreadErrorBannerMessage(error: string): string {
@@ -64,7 +65,14 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
       <Alert variant={variant} surface="glass" controlAlignment="first-line" data-variant={variant}>
         <CircleAlertIcon />
         <AlertDescription>
-          <ExpandableText text={error} collapsedText={getThreadErrorBannerMessage(error)} />
+          <ExpandableText
+            text={error}
+            collapsedText={
+              isTutorSignInFailure(errorClass, error)
+                ? "Sign in to your tutor to continue."
+                : getThreadErrorBannerMessage(error)
+            }
+          />
         </AlertDescription>
         {onDismiss ? (
           <AlertAction>

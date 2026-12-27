@@ -663,6 +663,34 @@ it("keeps one opening while the tutor streams, then shows one exercise", async (
   expect(screen.container.querySelector('[aria-current="step"]')?.textContent).toBe("Understand");
 });
 
+it("offers the original opening again only after sign-in, with an explicit click", async () => {
+  setup([[threadRefA, makeThreadState(threadRefA.threadId, { awaitingFirstExercise: true })]]);
+  const original = learningSessionStartMessage("I want to understand data");
+  const entries = [message(original, runId, "user")];
+  const send = vi.fn().mockResolvedValue(undefined);
+  const failed = {
+    latestRun: { runId, status: "failed" as const, startedAt: at, completedAt: at },
+    onSendAppMessage: send,
+  };
+  await using screen = await render(workspace(threadRefA, entries, failed));
+  const retry = screen.getByRole("button", { name: "Retry lesson" });
+  await expect.element(retry).not.toBeInTheDocument();
+  await screen.rerender(workspace(threadRefA, entries, { ...failed, retryAfterSignIn: true }));
+  await expect.element(retry).toBeVisible();
+  expect(screen.container.textContent).not.toContain("[Session start]");
+  expect(send).not.toHaveBeenCalled();
+  await userEvent.click(retry);
+  expect(send).toHaveBeenCalledExactlyOnceWith(original);
+  await screen.rerender(
+    workspace(threadRefA, [...entries, message("I think the rate falls", runId, "user")], {
+      ...failed,
+      retryAfterSignIn: true,
+    }),
+  );
+  await expect.element(retry).not.toBeInTheDocument();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
 it("rescues a review that ended without an exercise, keeping one copy of its introduction", async () => {
   setup([[threadRefA, makeThreadState(threadRefA.threadId, { awaitingFirstExercise: true })]]);
   const request = message(learningSessionStartMessage("Review the listed idea."), runId, "user");

@@ -7,6 +7,18 @@ import {
   isThreadErrorBannerDismissedForSession,
   shouldShowThreadErrorBanner,
 } from "./ThreadErrorBanner";
+import { isTutorSignInFailure } from "./tutorSignIn";
+
+describe("isTutorSignInFailure", () => {
+  it("combines only provider 401 errors with the sign-in prompt", () => {
+    const error = "unexpected status 401 Unauthorized: missing bearer";
+    expect(isTutorSignInFailure("provider_error", error)).toBe(true);
+    expect(isTutorSignInFailure(null, error)).toBe(false);
+    expect(isTutorSignInFailure("usage_limit", error)).toBe(false);
+    expect(isTutorSignInFailure("provider_error", "403 Forbidden")).toBe(false);
+    expect(isTutorSignInFailure("provider_error", null)).toBe(false);
+  });
+});
 
 describe("getThreadErrorBannerMessage", () => {
   it("extracts a readable nested message without trimming its whitespace", () => {

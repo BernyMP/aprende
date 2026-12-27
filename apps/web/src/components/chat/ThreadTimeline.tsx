@@ -25,6 +25,7 @@ export function ThreadTimeline({
   threadDetailRef,
   lessonThreadRef,
   lessonProject,
+  retryAfterSignIn = false,
   wrapUp,
   attachPageScroll,
   scrollToEndButton,
@@ -52,6 +53,7 @@ export function ThreadTimeline({
   lessonThreadRef: ScopedThreadRef | null;
   /** The goal a lesson belongs to; null for a one-off question. */
   lessonProject: EnvironmentProject | null;
+  retryAfterSignIn?: boolean;
   /** The wrap-up the learner asked for, shown in place of the session until they go on. */
   wrapUp: ReactNode;
   attachPageScroll?: (node: HTMLElement) => () => void;
@@ -118,6 +120,7 @@ export function ThreadTimeline({
           busy={unsettledRunId !== null || timelineProps.isWorking || detailLoading}
           footer={timelineProps.footer}
           failed={timelineProps.latestRun?.status === "failed"}
+          retryAfterSignIn={retryAfterSignIn}
           findOpen={timelineProps.findOpen === true}
           awaitingUser={
             timelineProps.awaitingUser != null || !!timelineProps.pendingApprovals?.length

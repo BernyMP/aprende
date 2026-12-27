@@ -43,6 +43,7 @@ import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorkspacePreparationRetry } from "./chat/useWorkspacePreparationRetry";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
+import { isTutorSignInFailure } from "./chat/tutorSignIn";
 import * as Schema from "effect/Schema";
 import {
   AuthOrchestrationOperateScope,
@@ -1485,7 +1486,14 @@ export default function ChatView(props: ChatViewProps) {
   )
     ? activeProviderStatus
     : null;
-  const hasTimelineTopBanner = Boolean(timelineThreadError) || visibleProviderStatus !== null;
+  const retryAfterSignIn =
+    serverRuntime?.status === "failed" &&
+    activeProviderStatus?.status === "ready" &&
+    activeProviderStatus.auth.status === "authenticated" &&
+    isTutorSignInFailure(serverRuntime.lastErrorClass, serverRuntime.lastError);
+  const bannerError =
+    retryAfterSignIn && threadErrorIsServerRuntimeError ? null : timelineThreadError;
+  const hasTimelineTopBanner = Boolean(bannerError) || visibleProviderStatus !== null;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
   const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProjectCwd ?? undefined;
@@ -2713,7 +2721,7 @@ export default function ChatView(props: ChatViewProps) {
               setDismissedProviderStatusBannerKey={setDismissedProviderStatusBannerKey}
               onOpenProviderSetup={openProviderSetupStable}
               threadId={activeThread.id}
-              threadError={timelineThreadError}
+              threadError={bannerError}
               threadErrorClass={
                 threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorClass ?? null) : null
               }
@@ -2730,6 +2738,7 @@ export default function ChatView(props: ChatViewProps) {
                   attachPageScroll={attachPageScroll}
                   lessonThreadRef={isServerThread && !isDraftHeroState ? activeThreadRef : null}
                   lessonProject={lessonProject}
+                  retryAfterSignIn={retryAfterSignIn}
                   wrapUp={
                     wrapUpOpen && activeThreadRef ? (
                       <SessionWrapUp

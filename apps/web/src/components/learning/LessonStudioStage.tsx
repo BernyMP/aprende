@@ -55,6 +55,7 @@ interface StageProps extends StepContentProps {
   readonly busy: boolean;
   readonly footer: ReactNode;
   readonly failed: boolean;
+  readonly retryAfterSignIn?: boolean;
   readonly findOpen: boolean;
   readonly awaitingUser: boolean;
   readonly citationKey: string | null;
@@ -80,6 +81,7 @@ export function LessonStudioStage({
   busy,
   footer,
   failed,
+  retryAfterSignIn = false,
   findOpen,
   awaitingUser,
   citationKey,
@@ -270,6 +272,7 @@ export function LessonStudioStage({
     !citationKey &&
     entries.some((entry) => entry.kind === "learning");
   const starting = opening || isLearningSessionStartMessage(message) || message === RETRY_OPENING;
+  const retryOpening = failed && retryAfterSignIn && isLearningSessionStartMessage(message);
   // An opening or a requested exercise can end with words alone when a tool was declined.
   // Keep the tutor’s explanation, then offer one concrete action without spending another turn
   // unless the learner asks. Preserve interactive material and the full transcript in History.
@@ -279,7 +282,7 @@ export function LessonStudioStage({
     !busy &&
     // This subscription keeps waiting for updates after the first record arrives.
     state &&
-    !failed &&
+    (!failed || retryOpening) &&
     !error &&
     !current &&
     send &&
@@ -320,7 +323,7 @@ export function LessonStudioStage({
           className="chat-content-lane flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pt-10"
         >
           <div className="flex items-center justify-between gap-3">
-            <Kicker>Keep learning</Kicker>
+            <Kicker>{retryOpening ? "Tutor connected" : "Keep learning"}</Kicker>
             <Button size="sm" variant="ghost-muted" onClick={() => select("history")}>
               History
             </Button>
@@ -339,10 +342,20 @@ export function LessonStudioStage({
               </div>
             );
           })}
-          {replies.length === 0 && (
+          {retryOpening ? (
+            <p>
+              Your lesson paused at sign-in. Retry to send your original goal and any sources you
+              added.
+            </p>
+          ) : replies.length === 0 ? (
             <p>Your exercise didn’t load. Try a short question to get started.</p>
-          )}
-          <PracticeNext key={messageKey} send={send} opening={starting} />
+          ) : null}
+          <PracticeNext
+            key={messageKey}
+            send={send}
+            opening={starting}
+            retryMessage={retryOpening ? message : null}
+          />
           {footer}
         </div>
       );
@@ -652,9 +665,11 @@ type CurrentCard = NonNullable<ReturnType<typeof currentLessonCard>>;
 function PracticeNext({
   send,
   opening,
+  retryMessage,
 }: {
   readonly send: (message: string) => Promise<void>;
   readonly opening?: boolean;
+  readonly retryMessage?: string | null;
 }) {
   const [status, setStatus] = useState<"ready" | "starting" | "failed">("ready");
   return (
@@ -666,13 +681,19 @@ function PracticeNext({
         onClick={async () => {
           setStatus("starting");
           try {
-            await send(opening ? RETRY_OPENING : NEW_SITUATION);
+            await send(retryMessage ?? (opening ? RETRY_OPENING : NEW_SITUATION));
           } catch {
             setStatus("failed");
           }
         }}
       >
-        {status === "starting" ? "Starting…" : opening ? "Try a question" : "Try using it"}
+        {status === "starting"
+          ? "Starting…"
+          : retryMessage
+            ? "Retry lesson"
+            : opening
+              ? "Try a question"
+              : "Try using it"}
       </Button>
       {status === "failed" && (
         <p role="alert" className="text-sm text-destructive">
