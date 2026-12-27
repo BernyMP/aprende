@@ -3898,6 +3898,24 @@ it.effect(
         assert.isString(chainAfter.lastImplicitAt);
         assert.isFalse(chainAfter.due);
         assert.isFalse(derivAfter.due);
+
+        // Both ideas were reinforced by this one solution. Combining and separating
+        // them must keep the original timestamps without counting the solution twice.
+        yield* TestClock.adjust("1 minute");
+        yield* learning.mergePropositions({ keepId: chainId, mergeIds: [derivId] });
+        const combined = (yield* learning.getKnowledge()).reviews.find(
+          (r) => r.propositionId === chainId,
+        )!;
+        assert.equal(combined.implicitBoosts, 1);
+        assert.equal(combined.lastImplicitAt, chainAfter.lastImplicitAt);
+        yield* learning.unmergeProposition({ id: derivId });
+        const restored = (yield* learning.getKnowledge()).reviews;
+        for (const previous of [derivAfter, chainAfter]) {
+          const review = restored.find((r) => r.propositionId === previous.propositionId)!;
+          assert.equal(review.implicitBoosts, previous.implicitBoosts);
+          assert.equal(review.lastImplicitAt, previous.lastImplicitAt);
+          assert.equal(review.dueAt, previous.dueAt);
+        }
       }).pipe(Effect.provide(makeLayer(sent)));
     }),
 );
