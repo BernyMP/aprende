@@ -557,6 +557,8 @@ it("keeps the submitted work and its verdict together even when the answer prece
   await screen.rerender(workspace(threadRefB, grading, { isWorking: true, runningRunId: grade }));
   const applied = region.getByRole("region", { name: "Applied independently" });
   const resultNode = applied.element();
+  const home = applied.getByRole("link", { name: "Back home" });
+  const homeTop = home.element().getBoundingClientRect().top;
   await expect.element(applied.getByText("The factor is right.")).toBeVisible();
   await expect.element(applied.getByRole("button", { name: "Copy takeaway" })).toBeDisabled();
   await screen.rerender(
@@ -567,6 +569,7 @@ it("keeps the submitted work and its verdict together even when the answer prece
   await expect.element(region.getByText("The factor is right.")).toBeVisible();
   await expect.element(region.getByText("Try another vector.")).toBeVisible();
   expect(applied.element()).toBe(resultNode);
+  expect(home.element().getBoundingClientRect().top).toBe(homeTop);
   await expect.element(applied.getByRole("button", { name: "Copy takeaway" })).toBeEnabled();
   await expect.element(applied.getByRole("button", { name: "Try another" })).toBeVisible();
   await userEvent.click(applied.getByText("See your solution"));
@@ -656,6 +659,26 @@ it("keeps one opening while the tutor streams, then shows one exercise", async (
   expect(screen.container.querySelector('[aria-current="step"]')?.textContent).toBe("Understand");
 });
 
+it("rescues a review that ended without an exercise, keeping one copy of its introduction", async () => {
+  setup([[threadRefA, makeThreadState(threadRefA.threadId)]]);
+  const request = message(learningSessionStartMessage("Review the listed idea."), runId, "user");
+  const lead = message("Let’s compare two discounts.");
+  const send = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+  await using screen = await render(
+    workspace(threadRefA, [request, lead, { ...lead, id: "repeated" }], { onSendAppMessage: send }),
+  );
+  await expect.element(screen.getByText("Let’s compare two discounts.")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("[Session start]");
+  expect(send).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "History" }));
+  await userEvent.click(screen.getByRole("button", { name: "Back to lesson" }));
+  const tryIt = screen.getByRole("button", { name: "Try a question" });
+  await userEvent.click(tryIt);
+  await expect.element(screen.getByRole("alert")).toBeVisible();
+  await userEvent.click(tryIt);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenLastCalledWith("Give me one short question I can try now.");
+});
 it("keeps the handoff from review about a fresh application, without showing tutor instructions", async () => {
   setup([[threadRefA, makeThreadState(threadRefA.threadId)]]);
   const text = buildPracticeMessage(

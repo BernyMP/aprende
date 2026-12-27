@@ -1101,7 +1101,17 @@ export const layer = Layer.effect(
       "LearningService.getThreadState",
     )(
       function* (threadId) {
-        const { mode: _mode, ...record } = yield* readThreadRecord(threadId);
+        const { mode, ...record } = yield* readThreadRecord(threadId);
+        // An opening can end with just an introduction. Its briefing is durable even if
+        // the first exercise was refused before it could create a topic link or card.
+        const awaitingFirstExercise =
+          mode === "lesson" &&
+          !record.questions.length &&
+          !record.problems.length &&
+          !record.sequences.length &&
+          !record.fieldGuide &&
+          (yield* sql`SELECT 1 FROM learning_session_briefings WHERE thread_id = ${threadId}`)
+            .length > 0;
         const lesson = yield* lessonOf(threadId);
         const proposalRows = yield* sql<ProposalRow>`
           SELECT * FROM learning_outline_proposals WHERE thread_id = ${threadId}
@@ -1110,6 +1120,7 @@ export const layer = Layer.effect(
         return {
           threadId,
           ...record,
+          ...(awaitingFirstExercise ? { awaitingFirstExercise } : {}),
           topic: lesson?.topic ?? null,
           proposals: proposalRows.map(proposalView),
           ideas: yield* threadIdeas(threadId),

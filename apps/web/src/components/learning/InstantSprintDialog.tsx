@@ -48,12 +48,11 @@ const GRADE_OPTIONS: ReadonlyArray<{
   readonly grade: LearningSprintGrade;
   readonly key: string;
   readonly label: string;
-  readonly variant: "outline" | "secondary" | "default";
 }> = [
-  { grade: "missed", key: "1", label: "Missed", variant: "outline" },
-  { grade: "shaky", key: "2", label: "Shaky", variant: "outline" },
-  { grade: "solid", key: "3", label: "Solid", variant: "secondary" },
-  { grade: "instant", key: "4", label: "Instant", variant: "default" },
+  { grade: "missed", key: "1", label: "Missed" },
+  { grade: "shaky", key: "2", label: "Shaky" },
+  { grade: "solid", key: "3", label: "Solid" },
+  { grade: "instant", key: "4", label: "Instant" },
 ];
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -238,7 +237,7 @@ function InstantSprintBody(props: {
     const started = await startPractice(
       props.project,
       practiceIdeas,
-      recalled ? "apply" : "review",
+      recalled ? "apply" : "repair",
     ).catch(() => false);
     setStarting(false);
     if (started) props.onClose();
@@ -304,7 +303,7 @@ function InstantSprintBody(props: {
             )}
             {needsRepair.length > 0 ? (
               <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-muted/20 px-3.5 py-3">
-                <Kicker>Try these again</Kicker>
+                <Kicker>{needsRepair.length === 1 ? "Try this again" : "Try these again"}</Kicker>
                 <ul className="flex flex-col gap-1 text-sm">
                   {needsRepair.map((item) => (
                     <li key={item.id} className="text-foreground">
@@ -435,7 +434,7 @@ function InstantSprintBody(props: {
                     <Button
                       key={option.grade}
                       size="sm"
-                      variant={option.variant}
+                      variant="outline"
                       disabled={saving}
                       onClick={() => void submitGrade(option.grade)}
                     >
@@ -466,7 +465,9 @@ function InstantSprintBody(props: {
               ? "Starting…"
               : recalled
                 ? "Try a new situation"
-                : `Practice with tutor (${needsRepair.length})`}
+                : needsRepair.length === 1
+                  ? "Practice with your tutor"
+                  : `Practice ${needsRepair.length} ideas with your tutor`}
           </Button>
         ) : null}
         <Button

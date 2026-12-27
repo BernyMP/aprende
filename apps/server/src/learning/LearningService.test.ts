@@ -245,6 +245,20 @@ const measureQuestion = {
   explanation: "Edges point from prerequisite to dependent.",
 };
 
+it.effect("distinguishes a briefed lesson without its first exercise from a blank thread", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      assert.isUndefined((yield* learning.getThreadState(threadId)).awaitingFirstExercise);
+      yield* learning.sessionOpening(threadId);
+      assert.isTrue((yield* learning.getThreadState(threadId)).awaitingFirstExercise);
+      yield* learning.askQuestion(threadId, measureQuestion);
+      assert.isUndefined((yield* learning.getThreadState(threadId)).awaitingFirstExercise);
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
+
 it.effect("keeps the committed answer on the server until the learner answers once", () =>
   Effect.gen(function* () {
     const sent = yield* Ref.make<ReadonlyArray<string>>([]);

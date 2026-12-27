@@ -1864,9 +1864,9 @@ export function sequenceDraftProblem(
           return `${label} (spot_flaw) flawedStep must be a 0-based index into steps.`;
         break;
       case "faded_blank":
-        if (beat.given.length === 0 || beat.given.length > LEARNING_MAX_FADED_GIVEN)
-          return `${label} (faded_blank) needs 1 to ${LEARNING_MAX_FADED_GIVEN} given steps.`;
-        if (beat.given.some((step) => step.trim().length === 0))
+        if ((beat.given?.length ?? 0) > LEARNING_MAX_FADED_GIVEN)
+          return `${label} (faded_blank) allows at most ${LEARNING_MAX_FADED_GIVEN} given steps.`;
+        if (beat.given?.some((step) => step.trim().length === 0))
           return `${label} (faded_blank) has an empty given step.`;
         if (beat.blankPrompt.trim().length === 0)
           return `${label} (faded_blank) needs a blankPrompt.`;
@@ -1933,25 +1933,33 @@ export function compileSequenceBeats(
           ...target,
         };
       case "faded_blank":
-        return {
-          kind: "faded_blank" as const,
-          prompt: beat.prompt.trim(),
-          given: beat.given.map((step) => step.trim()),
-          blankPrompt: beat.blankPrompt.trim(),
+      case "predict": {
+        const grading = {
           accepted: (beat.accepted ?? []).map((entry) => entry.trim()).filter(Boolean),
           modelAnswer: beat.modelAnswer.trim(),
           explanation: beat.explanation.trim(),
           ...target,
         };
-      case "predict":
+        if (beat.kind === "faded_blank" && beat.given?.length) {
+          return {
+            kind: "faded_blank" as const,
+            prompt: beat.prompt.trim(),
+            given: beat.given.map((step) => step.trim()),
+            blankPrompt: beat.blankPrompt.trim(),
+            ...grading,
+          };
+        }
+        // A blank with no worked steps is a short-answer question. Keep both pieces of
+        // the question without putting the answer or its explanation in the prompt.
         return {
           kind: "predict" as const,
-          prompt: beat.prompt.trim(),
-          accepted: (beat.accepted ?? []).map((entry) => entry.trim()).filter(Boolean),
-          modelAnswer: beat.modelAnswer.trim(),
-          explanation: beat.explanation.trim(),
-          ...target,
+          prompt:
+            beat.kind === "faded_blank"
+              ? [beat.prompt.trim(), beat.blankPrompt.trim()].join("\n\n")
+              : beat.prompt.trim(),
+          ...grading,
         };
+      }
     }
   });
 }

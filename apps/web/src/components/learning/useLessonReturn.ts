@@ -25,6 +25,14 @@ export function useLessonReturn(
     session && session.id !== recent?.id ? { environmentId, threadId: session.id } : null,
   );
   const current = openLessonCard(record);
+  const olderCard = session && session.id !== recent?.id ? openLessonCard(older) : null;
+  const interrupted =
+    recent &&
+    !current &&
+    !olderCard &&
+    recent.settledOverride !== "settled" &&
+    (record?.awaitingFirstExercise ||
+      record?.problems.some((problem) => problem.status === "submitted"));
   const applied = latestApplication(record);
   // Some older versions advanced the session link before the next exercise even existed.
   const movedAhead =
@@ -37,7 +45,7 @@ export function useLessonReturn(
       ? suggested.topic
       : null;
   const step: NotebookNextStep =
-    recent && current && record
+    recent && (current || interrupted) && record
       ? {
           kind: "resume",
           lesson: recent,
@@ -50,7 +58,7 @@ export function useLessonReturn(
         : applied && suggested.kind === "resume" && !suggested.topic && session?.id === recent?.id
           ? { kind: "done" }
           : suggested;
-  const pending = current ?? (session && session.id !== recent?.id ? openLessonCard(older) : null);
+  const pending = current ?? olderCard;
   const resultTitle =
     applied && record ? (applicationTitle(record, applied) ?? "Your solution") : null;
   const lastResult = recent && applied ? { environmentId, threadId: recent.id } : null;
@@ -67,6 +75,10 @@ export function useLessonReturn(
   return {
     step,
     pending,
+    interruptedTitle:
+      interrupted && step.kind === "resume" && !step.topic
+        ? recent.title.trim() || "Continue your lesson"
+        : null,
     preview: preview ? lessonPreview(preview) : null,
     loading: (loadingRecent && !record) || (loadingOlder && !older && !current),
     lastResult,

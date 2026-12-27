@@ -61,6 +61,10 @@ export function latestApplication(state: LearningThreadState | null): LearningPr
 
 /** A demonstrated action may be narrower than the topic. Older sessions can be linked ahead. */
 export function applicationTitle(state: LearningThreadState, problem: LearningProblemView) {
+  // A retry deliberately changes the situation. Its original plan may still describe the
+  // first task (packing a bag), while the new one uses the same idea to compare coupons.
+  const sharedSkill = problem.targets[0]?.name?.trim();
+  if (problem.retestOf && sharedSkill) return sharedSkill;
   const step = state.plan?.nodes.find((node) => node.id === problem.planNodeId);
   return (
     step?.title ??

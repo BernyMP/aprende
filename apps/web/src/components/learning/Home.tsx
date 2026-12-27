@@ -459,7 +459,14 @@ function ContinueCard(
   const { project, state, actionRef } = props;
   const { step, pending, preview, lastResult, resultTitle } = props.lesson;
   const next = goalNext(step);
-  const headline = goalHeadline(next, goalTitle(project), state.topics);
+  const headline = props.lesson.interruptedTitle
+    ? {
+        kicker: "Pick up where you left off",
+        title: props.lesson.interruptedTitle,
+        goal: null,
+        detail: goalTitle(project),
+      }
+    : goalHeadline(next, goalTitle(project), state.topics);
   const destination = { environmentId: project.environmentId, projectId: project.id };
 
   return (

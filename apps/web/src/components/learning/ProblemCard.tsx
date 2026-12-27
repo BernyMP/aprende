@@ -102,7 +102,7 @@ export function ProblemCard(props: {
         detail={
           problem.retestOf !== null ? (
             <Badge size="sm" variant="accent">
-              Retest
+              Fresh try
             </Badge>
           ) : null
         }
@@ -887,7 +887,7 @@ function ConcludedProblem(props: {
   // graded picks.
   const graded = problem.match !== null;
   const retest = conclusion.retest ? (
-    <span className="text-muted-foreground text-xs">You'll get another try later.</span>
+    <span className="text-muted-foreground text-xs">Try it again in a new situation.</span>
   ) : null;
   const badge = (
     <Badge variant={outcome.variant}>

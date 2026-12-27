@@ -166,6 +166,13 @@ describe("a skill the learner used independently", () => {
     expect(latestApplication(state)).toBe(applied);
     expect(latestApplication({ ...state, topic: null })).toBe(applied);
     expect(applicationTitle(state, applied)).toBe("Find one quarter");
+    expect(
+      applicationTitle(state, {
+        ...applied,
+        retestOf: "packing",
+        targets: [{ name: "Compare a percentage with a fixed amount", propositionId: "quarter" }],
+      }),
+    ).toBe("Compare a percentage with a fixed amount");
     const text = takeawayText({
       title: "Find one quarter",
       application: applied,

@@ -518,7 +518,7 @@ const SetMapTool = Tool.make("set_map", {
   .annotate(Tool.OpenWorld, false);
 
 const RunSequenceTool = Tool.make("run_sequence", {
-  description: `Run ${LEARNING_MIN_SEQUENCE_BEATS} to ${LEARNING_MAX_SEQUENCE_BEATS} local beats (choice, order in correct sequence, spot_flaw, faded_blank, predict), shown below your words, which must not give a beat's answer away. Beats are text: when they ask about something seen, like notation or a shape, draw it first with html_render. Two misses or a help request pause it. Results, retries and timing arrive next turn.`,
+  description: `Run ${LEARNING_MIN_SEQUENCE_BEATS} to ${LEARNING_MAX_SEQUENCE_BEATS} local beats (choice, order in correct sequence, spot_flaw, faded_blank, predict), shown below your words, which must not give a beat's answer away. Beats are text: when they ask about something seen, like notation or a shape, draw it first with html_render. Use predict for a short answer. Use faded_blank only with worked steps in given and the remaining question in blankPrompt. Two misses or a help request pause it. Results, retries and timing arrive next turn.`,
   parameters: Schema.Struct({
     title: Text.annotate({ description: "Short sequence title, like 'Narrowing quick check'." }),
     planNodeId: Schema.optional(Schema.String.annotate({ description: "Optional plan node id." })),

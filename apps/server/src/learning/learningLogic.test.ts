@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Schema from "effect/Schema";
 import {
+  LearningSequenceBeat,
   type LearningCanvasElement,
   type LearningProblemView,
   type LearningQuestionView,
@@ -28,6 +30,7 @@ import {
   problemDraftProblem,
   questionDraftProblem,
   sequenceDraftProblem,
+  compileSequenceBeats,
   LESSON_STATE_MAX_BYTES,
   sequencePaceLine,
   sessionModeRefusedTools,
@@ -384,6 +387,53 @@ describe("questionDraftProblem", () => {
 });
 
 describe("sequenceDraftProblem", () => {
+  it("keeps an otherwise complete review when the tutor supplies no worked steps", () => {
+    const blank = {
+      kind: "faded_blank" as const,
+      prompt: "You need a quarter of 64 GB free and have 13 GB free.",
+      blankPrompt: "How much more do you need?",
+      modelAnswer: "3 GB",
+      accepted: ["3", "3 GB"],
+      explanation: "16 minus 13 is 3.",
+      target: "p-quarter",
+    };
+    const check = {
+      kind: "choice" as const,
+      prompt: "Which fraction equals 25%?",
+      options: ["1/4", "1/2"],
+      correct: 0,
+      explanation: "Divide by 4.",
+    };
+    const decode = Schema.decodeUnknownSync(LearningSequenceBeat);
+    const review = (second: LearningSequenceBeat) =>
+      sequenceDraftProblem(
+        { title: "A quarter", targets: ["p-quarter"], beats: [check, second] },
+        null,
+        "lesson",
+      );
+    for (const input of [blank, { ...blank, given: [] }]) {
+      const decoded = decode(input);
+      expect(review(decoded)).toBeUndefined();
+      expect(compileSequenceBeats([decoded], "stable")).toEqual([
+        {
+          kind: "predict",
+          prompt: blank.prompt + "\n\n" + blank.blankPrompt,
+          target: blank.target,
+          modelAnswer: blank.modelAnswer,
+          accepted: blank.accepted,
+          explanation: blank.explanation,
+        },
+      ]);
+    }
+    const withSteps = decode({ ...blank, given: ["64 / 4 = 16 GB"] });
+    expect(compileSequenceBeats([withSteps], "stable")[0]).toEqual(withSteps);
+    expect(review({ ...blank, given: [" "] })).toContain("empty given step");
+    expect(review({ ...blank, given: Array.from({ length: 10 }, () => "step") })).toContain(
+      "at most",
+    );
+    expect(review({ ...blank, blankPrompt: " " })).toContain("blankPrompt");
+    expect(() => decode({ ...blank, modelAnswer: undefined })).toThrow();
+  });
   // From a live opening: beat 1's explanation names what beat 2 asks for.
   const beats = [
     {

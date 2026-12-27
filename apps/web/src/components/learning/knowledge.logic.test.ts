@@ -42,6 +42,15 @@ describe("propositionMatches", () => {
 });
 
 describe("buildPracticeMessage", () => {
+  it("asks for help on an idea already rated instead of starting another due review", () => {
+    const text = buildPracticeMessage(
+      [{ id: "p-1", name: "Quarter", statement: "Divide the whole by four." }],
+      "repair",
+    );
+    expect(text).toContain("short worked example");
+    expect(text).toContain("Wait for my answer");
+    expect(text).not.toContain("due for review");
+  });
   it("asks for a new decision on the recalled idea, with a hidden solution", () => {
     const message = buildPracticeMessage(
       [{ id: "p-1", name: "Base", statement: "Choose the whole." }],

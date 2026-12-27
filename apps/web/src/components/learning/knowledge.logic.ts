@@ -24,9 +24,11 @@ export function propositionMatches(
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
-export type PracticeKind = "practice" | "review" | "apply";
+export type PracticeKind = "practice" | "review" | "apply" | "repair";
 
 const practiceOpenings = {
+  repair:
+    "I had trouble recalling these ideas. Give me a short worked example for the first one. Ask me to predict what changes in a similar case with one choice question before I use it on my own. Keep the same topic and target the listed idea. Wait for my answer.",
   review: "Let's review these propositions, which are due for review:",
   practice: "Let's practice these propositions:",
   apply:

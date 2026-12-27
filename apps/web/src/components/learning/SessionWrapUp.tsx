@@ -162,30 +162,6 @@ export function ApplicationResult(props: ApplicationProps) {
           className="text-base leading-relaxed"
         />
       )}
-      {props.finishing ? (
-        <p
-          role="status"
-          className="flex min-h-20 items-center gap-2 rounded-2xl bg-info/8 px-4 py-3 text-sm text-muted-foreground"
-        >
-          <span
-            className="size-2 rounded-full bg-logo-spark motion-safe:animate-pulse"
-            aria-hidden
-          />
-          Finishing your takeaway…
-        </p>
-      ) : (
-        cue &&
-        cue.trim() !== problem.conclusion?.verdict.trim() && (
-          <div className="rounded-2xl bg-info/8 px-4 py-3">
-            <Kicker className="mb-1.5 text-info">Take it with you</Kicker>
-            <ChatMarkdown
-              text={readableArithmetic(cue)}
-              cwd={markdownCwd}
-              className="text-base leading-relaxed"
-            />
-          </div>
-        )
-      )}
       <div className="flex flex-wrap items-center gap-2">
         <Button size="lg" variant="press" render={<Link to="/" />} ref={focusOnMount}>
           Back home
@@ -243,6 +219,30 @@ export function ApplicationResult(props: ApplicationProps) {
           </p>
         )}
       </div>
+      {props.finishing ? (
+        <p
+          role="status"
+          className="flex min-h-20 items-center gap-2 rounded-2xl bg-info/8 px-4 py-3 text-sm text-muted-foreground"
+        >
+          <span
+            className="size-2 rounded-full bg-logo-spark motion-safe:animate-pulse"
+            aria-hidden
+          />
+          Finishing your takeaway…
+        </p>
+      ) : (
+        cue &&
+        cue.trim() !== problem.conclusion?.verdict.trim() && (
+          <div className="rounded-2xl bg-info/8 px-4 py-3">
+            <Kicker className="mb-1.5 text-info">Take it with you</Kicker>
+            <ChatMarkdown
+              text={readableArithmetic(cue)}
+              cwd={markdownCwd}
+              className="text-base leading-relaxed"
+            />
+          </div>
+        )
+      )}
       {review && (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <CalendarDaysIcon className="size-4 shrink-0" aria-hidden />
@@ -250,7 +250,7 @@ export function ApplicationResult(props: ApplicationProps) {
           {review.name && <span className="truncate">· {review.name}</span>}
         </p>
       )}
-      {project && next && (
+      {!props.finishing && project && next && (
         <NextLesson project={project} step={next} currentId={threadRef.threadId} />
       )}
     </section>

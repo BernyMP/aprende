@@ -512,6 +512,29 @@ it("lets a learner attach a source, remove it and start with only what they kept
   );
 });
 
+it("reopens the briefed practice session if the tutor stopped before the first exercise", async () => {
+  setup();
+  const subject = goal("math", "Percentages");
+  state.notebooks = {
+    math: {
+      outline: { topics: [topic("a", "Compare amounts", "learned"), topic("b", "Growth")] },
+      lessons: [{ threadId: "last", topicId: "a" }],
+      topicReviews: [],
+      proposal: null,
+    },
+  };
+  const sessions = [
+    session("practice", "math", "2026-12-13T09:00:00.000Z", { title: "Practice quarters" }),
+    session("last", "math", "2026-12-09T09:00:00.000Z"),
+  ];
+  state.lesson = { awaitingFirstExercise: true, questions: [], problems: [] };
+  await using screen = await mount({ goals: [subject], sessions });
+  await expect.element(screen.getByRole("heading", { name: "Practice quarters" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "Continue", exact: true }))
+    .toHaveAttribute("href", "/environment/practice");
+  expect(state.startLesson).not.toHaveBeenCalled();
+});
 it("resumes a first question after a long break and a new attempt on a completed topic", async () => {
   setup();
   const subject = goal("math", "Percentages");

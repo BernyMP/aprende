@@ -241,11 +241,8 @@ function NotebookBody(props: {
     topicOfLesson,
     startedTopicIds,
   });
-  const { step, preview, lastResult, resultTitle, movedAhead, originalTopic } = useLessonReturn(
-    environmentId,
-    lessons[0],
-    suggested,
-  );
+  const { step, preview, lastResult, resultTitle, movedAhead, originalTopic, interruptedTitle } =
+    useLessonReturn(environmentId, lessons[0], suggested);
   const latestLessonOf = (topicId: string) =>
     lessons.find(
       (thread) =>
@@ -323,7 +320,7 @@ function NotebookBody(props: {
               <div className="flex min-w-0 flex-col gap-2">
                 <h2 className="type-display text-display-md text-balance wrap-anywhere">
                   {step.kind === "start" || step.kind === "resume"
-                    ? (step.topic?.title ?? "Your first exercise")
+                    ? (step.topic?.title ?? interruptedTitle ?? "Your first exercise")
                     : step.kind === "done"
                       ? (resultTitle ?? "You’ve reached the end of your path")
                       : "Start with one exercise"}

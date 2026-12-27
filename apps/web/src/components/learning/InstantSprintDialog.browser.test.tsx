@@ -207,7 +207,7 @@ describe("InstantSprintDialog", () => {
     ]);
 
     // Repair button launches tutor only for the missed idea.
-    const repairButton = screen.getByRole("button", { name: "Practice with tutor (1)" });
+    const repairButton = screen.getByRole("button", { name: "Practice with your tutor" });
     await expect.element(repairButton).toBeInTheDocument();
     await userEvent.click(repairButton);
     expect(mockState.startPractice).toHaveBeenCalledWith(
@@ -219,7 +219,7 @@ describe("InstantSprintDialog", () => {
           statement: "Fresh object literals reject unknown keys.",
         },
       ],
-      "review",
+      "repair",
     );
   });
   it("keeps its queue and its place when the list behind it changes after a grade", async () => {

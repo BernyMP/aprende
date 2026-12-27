@@ -865,8 +865,8 @@ export const LearningSequenceBeat = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("faded_blank"),
     prompt: BoundedText,
-    /** Worked steps shown above the blank. */
-    given: Schema.Array(BoundedText),
+    /** Worked steps above a blank. Without steps, compile the question as a prediction. */
+    given: Schema.optional(Schema.Array(BoundedText)),
     blankPrompt: BoundedText,
     /** Optional accepted short answers checked locally (case/whitespace insensitive). */
     accepted: Schema.optional(Schema.Array(BoundedText)),
@@ -1093,6 +1093,8 @@ export type LearningThreadIdea = typeof LearningThreadIdea.Type;
 
 export const LearningThreadState = Schema.Struct({
   threadId: ThreadId,
+  /** A lesson was started with a briefing but has yet to produce an exercise. */
+  awaitingFirstExercise: Schema.optional(Schema.Boolean),
   phase: LearningPhase,
   questions: Schema.Array(LearningQuestionView),
   problems: Schema.Array(LearningProblemView),

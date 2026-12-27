@@ -47,6 +47,7 @@ import { useNotebook } from "./useNotebook";
 import { landOnWaitingCard } from "./waitingCardFocus";
 
 type Panel = "active" | "history";
+const RETRY_OPENING = "Give me one short question I can try now.";
 const NEW_SITUATION = "Give me a fresh situation where I can use this idea on my own.";
 interface StageProps extends StepContentProps {
   readonly entries: ReadonlyArray<TimelineEntry>;
@@ -112,9 +113,10 @@ export function LessonStudioStage({
   const threadKey = scopedThreadKey(threadRef);
   const reply = useRef<HTMLDivElement>(null);
   const work = useRef<HTMLDivElement>(null);
-  const lastUser = entries.findLast(
+  const lastUserIndex = entries.findLastIndex(
     (entry) => entry.kind === "message" && entry.message.role === "user",
   );
+  const lastUser = entries[lastUserIndex];
   const messageKey = lastUser?.id ?? null;
   const message = lastUser?.kind === "message" ? lastUser.message.text : "";
   const [settled, setSettled] = useState<SettledStep | null>(null);
@@ -266,7 +268,84 @@ export function LessonStudioStage({
     !awaitingUser &&
     !citationKey &&
     entries.some((entry) => entry.kind === "learning");
-  const starting = opening || isLearningSessionStartMessage(message);
+  const starting = opening || isLearningSessionStartMessage(message) || message === RETRY_OPENING;
+  // An opening or a requested exercise can end with words alone when a tool was declined.
+  // Keep the tutor’s explanation, then offer one concrete action without spending another turn
+  // unless the learner asks. Preserve interactive material and the full transcript in History.
+  if (
+    (starting || message === NEW_SITUATION) &&
+    lastUser &&
+    !busy &&
+    !isPending &&
+    !failed &&
+    !error &&
+    !current &&
+    send &&
+    !findOpen &&
+    !awaitingUser &&
+    !citationKey &&
+    !wrapUp
+  ) {
+    const after = entries.slice(lastUserIndex + 1);
+    const interactive = after.some(
+      (entry) =>
+        entry.kind === "html-render" ||
+        entry.kind === "mcp-app" ||
+        (entry.kind === "learning" &&
+          (entry.tool === "ask_question" ||
+            entry.tool === "run_sequence" ||
+            entry.tool === "pose_problem")),
+    );
+    if (!interactive) {
+      if (selection === "history") {
+        return (
+          <>
+            <div className="chat-content-lane py-2">
+              <Button size="sm" variant="ghost-muted" onClick={() => select("active")}>
+                Back to lesson
+              </Button>
+            </div>
+            {children}
+          </>
+        );
+      }
+      const replies = after.filter(
+        (entry) => entry.kind === "message" && entry.message.role === "assistant",
+      );
+      return (
+        <div
+          data-lesson-view="active"
+          className="chat-content-lane flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pt-10"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <Kicker>Keep learning</Kicker>
+            <Button size="sm" variant="ghost-muted" onClick={() => select("history")}>
+              History
+            </Button>
+          </div>
+          {replies.map((entry, index) => {
+            if (entry.kind !== "message") return null;
+            const previousReply = replies[index - 1];
+            if (
+              previousReply?.kind === "message" &&
+              previousReply.message.text.trim() === entry.message.text.trim()
+            )
+              return null;
+            return (
+              <div key={entry.id} className={READING_TYPE}>
+                <LessonStepContent entry={entry} {...content} />
+              </div>
+            );
+          })}
+          {replies.length === 0 && (
+            <p>Your exercise didn’t load. Try a short question to get started.</p>
+          )}
+          <PracticeNext key={messageKey} send={send} opening={starting} />
+          {footer}
+        </div>
+      );
+    }
+  }
   if (
     starting &&
     !step &&
@@ -537,9 +616,14 @@ export function LessonStudioStage({
 
 type CurrentCard = NonNullable<ReturnType<typeof currentLessonCard>>;
 
-/** A description of the current activity, never a claim of mastery or a fixed step count. */
 /** A stopped turn or a short explanation can end without a next card. */
-function PracticeNext({ send }: { readonly send: (message: string) => Promise<void> }) {
+function PracticeNext({
+  send,
+  opening,
+}: {
+  readonly send: (message: string) => Promise<void>;
+  readonly opening?: boolean;
+}) {
   const [status, setStatus] = useState<"ready" | "starting" | "failed">("ready");
   return (
     <div className="flex flex-wrap items-center gap-3">
@@ -550,13 +634,13 @@ function PracticeNext({ send }: { readonly send: (message: string) => Promise<vo
         onClick={async () => {
           setStatus("starting");
           try {
-            await send(NEW_SITUATION);
+            await send(opening ? RETRY_OPENING : NEW_SITUATION);
           } catch {
             setStatus("failed");
           }
         }}
       >
-        {status === "starting" ? "Starting…" : "Try using it"}
+        {status === "starting" ? "Starting…" : opening ? "Try a question" : "Try using it"}
       </Button>
       {status === "failed" && (
         <p role="alert" className="text-sm text-destructive">
@@ -567,6 +651,7 @@ function PracticeNext({ send }: { readonly send: (message: string) => Promise<vo
   );
 }
 
+/** The current activity, never a claim of mastery or a fixed step count. */
 function LessonPhases({ current }: { readonly current: CurrentCard }) {
   const phase =
     current.tool === "pose_problem" &&
