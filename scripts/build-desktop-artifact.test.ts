@@ -29,6 +29,7 @@ import {
   parseWslRuntimeArchiveMembers,
   readWorkspaceConfig,
   createBuildConfig,
+  desktopPackageName,
   UnsupportedDesktopBuildArchitectureError,
   packWindowsServerAsar,
   preflightWindowsDesktopBuild,
@@ -517,6 +518,9 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
       assert.isNull(preview.publish);
       assert.isNull(previewChannel.publish);
+      assert.equal(desktopPackageName("mac", "3.0.0-preview.20261227.1"), "aprende-preview");
+      assert.equal(desktopPackageName("mac", "0.1.7"), "aprende");
+      assert.equal(desktopPackageName("win", "3.0.0-preview.20261227.1"), "aprende");
       assert.notEqual(previewChannel.appId, release.appId);
       assert.notEqual(previewChannel.productName, release.productName);
       assert.deepStrictEqual((previewChannel.mac as { protocols: unknown[] }).protocols, []);

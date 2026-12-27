@@ -100,9 +100,11 @@ const OPERATORS: Record<string, string> = {
  * complete numeric expression, never a pair of currency signs, a code span or richer TeX. */
 export function readableArithmetic(text: string) {
   return text.replace(
-    /\x60[^\x60]*\x60|(?<![\\$])\$((?:[\d\t .,()+\-*/=<>%]|\\(?:div|times|cdot|leq?|geq?|neq|%|\$))+)\$(?!\$)/g,
+    /\x60[^\x60]*\x60|(?<![\\$])\$((?:[\d\t .,()+\-*/=<>%]|\\(?:div|times|cdot|leq?|geq?|neq|%|\$))+)\$(?![$\d])/g,
     (original: string, expression?: string) => {
-      if (!expression || !/\\/.test(expression)) return original;
+      if (!expression || !/\d/.test(expression)) return original;
+      // "$5 - $10" is a price range. A complete equation can be plain numbers.
+      if (!/\\/.test(expression) && !/\d\s*[-+*/=<>]\s*[\d(]/.test(expression)) return original;
       const simple = expression.replace(
         /\\([a-z]+|%|\$)/g,
         (op: string, key: string) => OPERATORS[key] ?? op,

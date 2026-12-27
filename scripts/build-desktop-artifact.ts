@@ -2305,6 +2305,14 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
   return `${trimmed.slice(0, versionSeparator)}/${trimmed.slice(versionSeparator + 1)}`;
 }
 
+// Electron reads the staged package name before the main process applies its branding.
+// Keep the preview's early app identity separate, including its native storage namespace.
+export function desktopPackageName(platform: typeof BuildPlatform.Type, version: string): string {
+  return platform === "mac" && cliReleaseChannelOf(version) === "preview"
+    ? "aprende-preview"
+    : "aprende";
+}
+
 export function resolveDesktopProductName(version: string): string {
   return resolveDesktopUpdateChannel(version) === "nightly"
     ? "aprende (Nightly)"
@@ -2322,7 +2330,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
 ) {
-  const macPreview = platform === "mac" && cliReleaseChannelOf(version) === "preview";
+  const macPreview = desktopPackageName(platform, version) === "aprende-preview";
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: macPreview ? `${DESKTOP_APP_ID}.preview` : DESKTOP_APP_ID,
@@ -3354,7 +3362,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
   const stagePackageJson: StagePackageJson = {
-    name: "aprende",
+    name: desktopPackageName(options.platform, appVersion),
     version: appVersion,
     buildVersion: appVersion,
     aprendeCommitHash: commitHash,
