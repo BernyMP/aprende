@@ -42,13 +42,16 @@ export function cardTitle(title: string): string {
 export const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
-/** A solved application belongs to the task actually submitted, never to the next map entry.
- * An open card, an ungraded submission or a later miss takes priority over a previous success.
- */
-export function latestApplication(state: LearningThreadState | null): LearningProblemView | null {
-  if (!state || openLessonCard(state)) return null;
-  const problem = state.problems.findLast((item) => item.status !== "skipped");
-  if (!problem || !isIndependentApplication(problem) || !problem.conclusion) return null;
+/** A retry can arrive while the learner is away. Its parent still has feedback to
+ * read. Never bring that feedback forward to an unrelated exercise or a later answer. */
+export function latestLessonResult(state: LearningThreadState | null) {
+  if (!state) return null;
+  const open = openLessonCard(state);
+  const problem = state.problems.findLast(
+    (item) => item.status !== "skipped" && item.status !== "open",
+  );
+  if (problem?.status !== "concluded" || !problem.attempt || !problem.conclusion) return null;
+  if (open && (open.tool !== "pose_problem" || open.card.retestOf !== problem.id)) return null;
   const concluded = problem.conclusion.concludedAt;
   if (
     state.questions.some((q) => q.answer && q.answer.answeredAt > concluded) ||
@@ -56,7 +59,16 @@ export function latestApplication(state: LearningThreadState | null): LearningPr
     (state.plan?.since && state.plan.since > concluded)
   )
     return null;
-  return problem;
+  return {
+    problem,
+    retry: open !== null,
+    application: !open && isIndependentApplication(problem) ? problem : null,
+  };
+}
+
+/** Only a finished, unaided application can be offered as a saved solution. */
+export function latestApplication(state: LearningThreadState | null): LearningProblemView | null {
+  return latestLessonResult(state)?.application ?? null;
 }
 
 /** A demonstrated action may be narrower than the topic. Older sessions can be linked ahead. */

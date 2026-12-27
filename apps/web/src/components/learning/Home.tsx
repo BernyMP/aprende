@@ -537,7 +537,8 @@ function ContinueCard(
         <p
           className={cn(
             "text-sm leading-relaxed text-muted-foreground",
-            feedback && "line-clamp-3 wrap-anywhere",
+            feedback && "wrap-anywhere",
+            feedback && !feedback.retry && "line-clamp-3",
           )}
         >
           {headline.goal ? (
@@ -555,6 +556,17 @@ function ContinueCard(
           {feedback || state.loaded ? headline.detail : "Opening your work…"}
         </p>
       </div>
+      {feedback?.retry?.answer && (
+        <details className="text-sm">
+          <summary className="w-fit cursor-pointer font-medium text-muted-foreground hover:text-foreground">
+            Review your answer
+          </summary>
+          <div className="mt-3 space-y-2 border-s-2 border-s-primary/40 ps-4 wrap-anywhere">
+            <p className="text-muted-foreground">{feedback.retry.prompt}</p>
+            <p className="whitespace-pre-wrap font-reading text-base">{feedback.retry.answer}</p>
+          </div>
+        </details>
+      )}
       {!feedback && preview && (
         <div className="flex min-w-0 flex-col gap-1.5 border-s-2 border-s-primary/40 ps-4">
           <span className="text-sm font-semibold text-emphasis">
@@ -593,7 +605,7 @@ function ContinueCard(
           >
             {feedback
               ? feedback.ready
-                ? "Read feedback"
+                ? (feedback.retry?.label ?? "Read feedback")
                 : "View submission"
               : "Revisit your solution"}
           </Button>

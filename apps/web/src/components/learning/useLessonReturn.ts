@@ -6,7 +6,7 @@ import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import {
   applicationTitle,
   cardTitle,
-  latestApplication,
+  latestLessonResult,
   lessonPreview,
   openLessonCard,
 } from "./lesson.logic";
@@ -36,7 +36,8 @@ export function useLessonReturn(
     ? record?.problems.findLast((problem) => problem.status === "submitted")
     : undefined;
   const interrupted = canResume && !olderCard && (record?.awaitingFirstExercise || saved);
-  const applied = latestApplication(record);
+  const result = latestLessonResult(record);
+  const applied = result?.application ?? null;
   // Some older versions advanced the session link before the next exercise even existed.
   const movedAhead =
     applied &&
@@ -75,9 +76,9 @@ export function useLessonReturn(
   const visitedAt = resolveThreadLastVisitedAt(recent?.lastVisitedAt, localVisit);
   const unread =
     visitedAt &&
-    applied?.conclusion &&
-    Date.parse(applied.conclusion.concludedAt) > Date.parse(visitedAt)
-      ? applied
+    result?.problem.conclusion &&
+    Date.parse(result.problem.conclusion.concludedAt) > Date.parse(visitedAt)
+      ? result.problem
       : null;
   const work = saved || unread;
   const feedback =
@@ -85,6 +86,17 @@ export function useLessonReturn(
       ? {
           ref: { environmentId, threadId: recent.id },
           ready: !!unread,
+          retry:
+            unread && result?.retry
+              ? {
+                  label:
+                    unread.conclusion?.outcome === "solved" || unread.attempt?.gaveUp
+                      ? "Try on your own"
+                      : "Try again",
+                  prompt: lessonPreview(unread.statement),
+                  answer: unread.attempt?.text?.trim(),
+                }
+              : null,
           title: applicationTitle(record, work) ?? record.topic?.title ?? recent.title,
           detail: unread?.conclusion
             ? lessonPreview(unread.conclusion.verdict)

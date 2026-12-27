@@ -10,6 +10,7 @@ import {
   applicationTitle,
   cardTitle,
   latestApplication,
+  latestLessonResult,
   lessonPreview,
   readableArithmetic,
   nextReview,
@@ -228,6 +229,48 @@ describe("a skill the learner used independently", () => {
     "does not claim independent use after %s even on a completed topic",
     (_, patch) => expect(latestApplication(lesson(patch))).toBeNull(),
   );
+
+  it("keeps an earlier correction only for its own open retry", () => {
+    const first = {
+      ...applied,
+      conclusion: { ...applied.conclusion, outcome: "partial", retest: true },
+    } as const;
+    const retry = { ...problem("open"), id: "second", retestOf: first.id };
+    const linked = lesson({ problems: [first, retry] });
+    expect(latestLessonResult(linked)).toMatchObject({ problem: first, retry: true });
+    expect(latestApplication(linked)).toBeNull();
+    expect(
+      latestLessonResult(lesson({ problems: [first, { ...retry, retestOf: null }] })),
+    ).toBeNull();
+    expect(
+      latestLessonResult(lesson({ problems: [first, { ...retry, retestOf: "older" }] })),
+    ).toBeNull();
+    expect(
+      latestLessonResult(lesson({ problems: [first, { ...retry, status: "submitted" }] })),
+    ).toBeNull();
+    expect(
+      latestLessonResult(lesson({ problems: [first], questions: [question("open", {})] })),
+    ).toBeNull();
+    expect(
+      latestLessonResult(
+        lesson({
+          problems: [first],
+          plan: {
+            nodes: [],
+            edges: [],
+            version: 1,
+            updatedAt: at,
+            since: "2026-12-01T11:00:00.000Z",
+          },
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      latestLessonResult(
+        lesson({ problems: [first, { ...applied, id: retry.id, retestOf: first.id }] }),
+      )?.application?.id,
+    ).toBe(retry.id);
+  });
 
   it("shows the earliest review, due ones first", () => {
     const due = idea("Basis", "2026-12-04T00:00:00.000Z", true);

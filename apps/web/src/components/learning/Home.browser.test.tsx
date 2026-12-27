@@ -655,6 +655,81 @@ it.each([false, true])(
   },
 );
 
+it.each([
+  ["partial", 0, "Try again"],
+  ["missed", 0, "Try again"],
+  ["solved", 1, "Try on your own"],
+] as const)(
+  "shows feedback left during grading before the linked retry (%s)",
+  async (outcome, hintsUsed, action) => {
+    setup();
+    const at = "2026-12-15T08:00:00.000Z";
+    const concludedAt = "2026-12-15T08:00:05.000Z";
+    const subject = goal("feedback", "Giving feedback");
+    const here = topic("a", "Ask for a specific change");
+    const view = (lastVisitedAt: string) => ({
+      goals: [subject],
+      sessions: [session("lesson", "feedback", at, { lastVisitedAt })],
+    });
+    state.notebooks = {
+      feedback: {
+        outline: { topics: [here] },
+        lessons: [{ threadId: "lesson", topicId: "a" }],
+        topicReviews: [],
+        proposal: null,
+      },
+    };
+    const verdict = hintsUsed
+      ? "You named **when** to stop."
+      : "Keep it up leaves them guessing **what** to repeat.";
+    const answer = hintsUsed ? "Wait at each turn." : "You're great. Keep it up!";
+    const first = {
+      id: "bike",
+      status: "concluded",
+      mode: "compose",
+      statement: "Your friend led the ride. What helped?",
+      targets: [{ name: here.title }],
+      attempt: { text: answer, gaveUp: false, submittedAt: at },
+      hintsUsed,
+      match: null,
+      conclusion: { outcome, verdict, retest: true, concludedAt },
+    };
+    const retry = {
+      id: "toast",
+      mode: "compose",
+      status: "open",
+      retestOf: first.id,
+      statement: "What helped you finish the toast?",
+      hintsUsed: 0,
+      match: null,
+      conclusion: null,
+    };
+    const lesson = { topic: here, questions: [], problems: [first] };
+    state.lesson = lesson;
+    await using screen = await mount(view(at));
+    const link = (name: string) => screen.getByRole("link", { name, exact: true });
+    const feedback = screen.getByText(verdict.replaceAll("**", ""));
+    // The verdict can arrive seconds before the tutor supplies a fresh try.
+    await expect.element(link("Read feedback")).toHaveAttribute("href", "/environment/lesson");
+    await expect.element(feedback).toBeVisible();
+    state.lesson = { ...lesson, problems: [first, retry] };
+    await screen.rerender(home(view(at)));
+    await expect.element(link(action)).toHaveAttribute("href", "/environment/lesson");
+    await expect.element(feedback).toBeVisible();
+    await expect.element(screen.getByText(retry.statement)).not.toBeInTheDocument();
+    await expect.element(screen.getByText(/Last solution/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText("Review your answer"));
+    await expect.element(screen.getByText(answer)).toBeVisible();
+    await expect.element(screen.getByText(first.statement)).toBeVisible();
+
+    await screen.rerender(home(view(concludedAt)));
+    await expect.element(feedback).not.toBeInTheDocument();
+    await expect.element(screen.getByText(retry.statement)).toBeVisible();
+    await expect.element(link("Continue")).toHaveAttribute("href", "/environment/lesson");
+    expect(state.startLesson).not.toHaveBeenCalled();
+  },
+);
+
 it("names a saved goal once and checks the tutor that actually paused it", async () => {
   setup({
     providers: [
