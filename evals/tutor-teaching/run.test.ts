@@ -66,6 +66,13 @@ describe("learnerReply", () => {
       { kind: "choice", prompt: "Which?", options: ["a", "b"], correct: 0, explanation: "e" },
       { kind: "order", prompt: "Order them", items: ["x", "y"], explanation: "e" },
       { kind: "predict", prompt: "Guess", modelAnswer: "m", explanation: "e" },
+      {
+        kind: "faded_blank",
+        prompt: "Use that rule.",
+        blankPrompt: "How much?",
+        modelAnswer: "m",
+        explanation: "e",
+      },
     ];
     const sequence = (id: string) =>
       call(
@@ -82,6 +89,8 @@ describe("learnerReply", () => {
     const later = learnerReply(persona, [...opening, { user: reply, events: [sequence("seq-2")] }]);
     expect(later).toContain("1. [choice] missed");
     expect(later).toContain("3. [predict] passed");
+    expect(later).toContain("4. [predict] passed");
+    expect(later).toContain("Use that rule.\n\nHow much?");
   });
 
   it("picks a goal option by keyword and replies in words when there is no card", () => {

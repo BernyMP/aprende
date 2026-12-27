@@ -276,7 +276,8 @@ export function LessonStudioStage({
     (starting || message === NEW_SITUATION) &&
     lastUser &&
     !busy &&
-    !isPending &&
+    // This subscription keeps waiting for updates after the first record arrives.
+    state &&
     !failed &&
     !error &&
     !current &&

@@ -6,12 +6,12 @@ import {
   type LearningQuestionPurpose,
   type LearningSequenceBeat,
   type LearningSequenceBeatResult,
-  type LearningSequenceBeatView,
   learningSolutionMessageHeader,
 } from "@aprende/contracts";
 
 import {
   assessedStrand,
+  compileSequenceBeats,
   formatAnswerMessage,
   formatSequenceMessage,
   formatSolutionMessage,
@@ -360,18 +360,6 @@ function answerProblem(persona: Persona, call: Call, mocks: Mocks): string {
 /** The learner's next message after the turns so far, as aprende would send it. */
 const isSequence = (call: Call) => call.name === "run_sequence";
 
-const beatView = (beat: LearningSequenceBeat): LearningSequenceBeatView => {
-  switch (beat.kind) {
-    case "order":
-      return { ...beat, correctOrder: beat.items.map((_, index) => index) };
-    case "faded_blank":
-    case "predict":
-      return { ...beat, accepted: beat.accepted ?? [] };
-    default:
-      return beat;
-  }
-};
-
 /**
  * The persona's run through a sequence, as the server reports it. On the session's first one it
  * holds the first `knowsFirst` beats and skips the rest as not known yet; later, it misses only a
@@ -411,7 +399,7 @@ function answerSequence(persona: Persona, card: Call, turns: ReadonlyArray<Turn>
       name,
       propositionId: name.startsWith("p-") ? name : null,
     })),
-    beats: beats.map(beatView),
+    beats: compileSequenceBeats(beats, text(card.result.sequenceId)),
     results,
     pausedAtBeat: null,
     pace,

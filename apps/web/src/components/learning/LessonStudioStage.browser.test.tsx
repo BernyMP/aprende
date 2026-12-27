@@ -32,7 +32,8 @@ vi.mock(import("./useLearningThread"), () => ({
     const data = threadRef
       ? (mockState.threads.get(`${threadRef.environmentId}:${threadRef.threadId}`) ?? null)
       : null;
-    return { data, error: mockState.error, isPending: !data && !mockState.error, refresh: vi.fn() };
+    // learningThreadLive stays pending even when it already carries the current lesson.
+    return { data, error: mockState.error, isPending: !mockState.error, refresh: vi.fn() };
   },
   useLearningThread: (threadRef: ScopedThreadRef | null | undefined) =>
     threadRef
@@ -660,7 +661,7 @@ it("keeps one opening while the tutor streams, then shows one exercise", async (
 });
 
 it("rescues a review that ended without an exercise, keeping one copy of its introduction", async () => {
-  setup([[threadRefA, makeThreadState(threadRefA.threadId)]]);
+  setup([[threadRefA, makeThreadState(threadRefA.threadId, { awaitingFirstExercise: true })]]);
   const request = message(learningSessionStartMessage("Review the listed idea."), runId, "user");
   const lead = message("Let’s compare two discounts.");
   const send = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
