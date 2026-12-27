@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as LearningService from "./LearningService.ts";
+import { clip } from "./sessionBriefing.ts";
 
 // A tutor can finish a turn in prose before saving the next exercise. When the
 // learner explicitly asks to continue, the database tells us which steps remain.
@@ -49,6 +50,12 @@ function practiceBriefing(state: LearningThreadState): string | undefined {
       `Use the existing worked step with planNodeId ${JSON.stringify(node.id)}. Its prediction is still missing.`,
     );
   }
+  // The provider can remember a different example after reopening an earlier
+  // saved lesson. Anchor the follow-up to the prompt the learner can see.
+  if (last.purpose === "measure")
+    lines.push(
+      `Use this opening example from the saved lesson: ${JSON.stringify(clip(last.prompt, 420))}`,
+    );
   lines.push(
     "In this same turn, use ask_question with purpose predict and format choice. Show how the example works in a short frame and change one condition for them to predict. Wait for their answer before pose_problem.",
   );

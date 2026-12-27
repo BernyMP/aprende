@@ -94,6 +94,8 @@ it.effect(
         );
       expect(yield* rejoin("How many visitors?", state)).toBe("How many visitors?");
       const firstTry = yield* rejoin(LEARNING_GUIDED_TRY, state);
+      expect(firstTry).toContain(JSON.stringify(first.prompt));
+      expect(firstTry).not.toContain(first.options[1]);
       expect(firstTry).toContain("finish_measuring");
       expect(firstTry).toContain("set_plan");
       expect(firstTry).toContain("ask_question");

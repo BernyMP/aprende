@@ -518,7 +518,7 @@ export function LessonStudioStage({
     <>
       {!findOpen && !awaitingUser && step ? (
         <div
-          className="chat-composer-lane shrink-0 py-2"
+          className="chat-composer-lane @container/stage shrink-0 py-2"
           data-lesson-studio-stage
           data-lesson-view={panel}
         >
@@ -539,7 +539,7 @@ export function LessonStudioStage({
                   work.current?.focus({ preventScroll: true });
                 }}
               >
-                <span className="max-sm:hidden">Your turn</span>
+                <span className="hidden @xs/stage:inline">Your work</span>
                 <ArrowDownIcon aria-hidden />
               </Button>
             )}

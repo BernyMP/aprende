@@ -265,6 +265,9 @@ function workspace(
 }
 
 it("waits for the producing run, then starts the framed question at the top with one answer form", async () => {
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(390, 844);
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
   const tall = {
     ...openQuestion,
     prompt: "Start here.\n\n" + "Read this paragraph.\n\n".repeat(30),
@@ -297,7 +300,12 @@ it("waits for the producing run, then starts the framed question at the top with
   expect(step.scrollHeight).toBeGreaterThan(step.clientHeight);
   expect(step.scrollTop).toBe(0);
   expect(screen.container.querySelectorAll("[data-waiting-card]")).toHaveLength(1);
-  await screen.getByRole("button", { name: "Jump to your work" }).click();
+  const jump = screen.getByRole("button", { name: "Jump to your work" });
+  await expect.element(jump.getByText("Your work")).toBeVisible();
+  expect(jump.element().getBoundingClientRect().top).toBe(
+    screen.getByRole("button", { name: "History" }).element().getBoundingClientRect().top,
+  );
+  await jump.click();
   expect(step.scrollTop).toBeGreaterThan(0);
   await screen.getByRole("button", { name: "Current step" }).click();
   expect(step.scrollTop).toBe(0);
