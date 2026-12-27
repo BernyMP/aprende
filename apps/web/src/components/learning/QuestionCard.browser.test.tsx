@@ -1,5 +1,6 @@
 import "~/index.css";
 
+import { scopedThreadKey } from "@aprende/client-runtime/environment";
 import { EnvironmentId, ThreadId, type LearningQuestionView } from "@aprende/contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { AtomRegistry } from "effect/reactivity";
@@ -75,6 +76,12 @@ function setup() {
 
 const environmentId = EnvironmentId.make("environment");
 const threadRef = { environmentId, threadId: ThreadId.make("thread-1") };
+const threadKey = scopedThreadKey(threadRef);
+const ownSketchPanel = () => ({
+  [Symbol.dispose]() {
+    useRightPanelStore.getState().closeAllSurfaces(threadRef);
+  },
+});
 const question: LearningQuestionView = {
   id: "q-cache",
   threadId: threadRef.threadId,
@@ -101,13 +108,14 @@ const card = (view: LearningQuestionView) => (
 
 it("offers a sketch beside a recall answer the tutor grades, and opens it only when asked", async () => {
   setup();
+  using _panel = ownSketchPanel();
   await using screen = await render(card({ ...question, id: "q-offer" }));
   await expect.element(screen.getByRole("textbox", { name: "Your answer" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Answer" })).toBeDisabled();
-  expect(useRightPanelStore.getState().byThreadKey).toEqual({});
+  expect(useRightPanelStore.getState().byThreadKey[threadKey]).toBeUndefined();
 
   await userEvent.click(screen.getByRole("button", { name: "Sketch" }));
-  expect(Object.values(useRightPanelStore.getState().byThreadKey)[0]?.surfaces).toEqual([
+  expect(useRightPanelStore.getState().byThreadKey[threadKey]?.surfaces).toEqual([
     {
       id: "practice-canvas:q-offer",
       kind: "practice-canvas",
@@ -347,6 +355,7 @@ it("answers in words when the sketch cannot be read, unless its canvas is open",
 
   // With its canvas open a sketch may be there, and it does not go missing without a word.
   command.mockClear();
+  using _panel = ownSketchPanel();
   await using open = await render(card({ ...question, id: "q-unread-open" }));
   await userEvent.click(open.getByRole("button", { name: "Sketch" }));
   await userEvent.type(open.getByRole("textbox"), "Before the database.");

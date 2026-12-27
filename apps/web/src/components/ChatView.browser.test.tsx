@@ -1,5 +1,9 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef, scopeThreadRef } from "@aprende/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@aprende/client-runtime/environment";
 import { RunId, ThreadId, type LearningQuestionView } from "@aprende/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@aprende/contracts/settings";
 import type * as Context from "effect/Context";
@@ -293,7 +297,8 @@ it("a plan arriving while a learner works stays available without moving the exe
   await expect.element(map).not.toBeInTheDocument();
   await userEvent.click(path);
   await expect.element(map.getByRole("listitem").filter({ hasText: "Edges" })).toBeVisible();
-  expect(useRightPanelStore.getState().byThreadKey).toEqual({});
+  const key = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  expect(useRightPanelStore.getState().byThreadKey[key]).toBeUndefined();
 });
 
 it("a lesson shows one path with one place, and wraps up at once with no turn spent", async () => {

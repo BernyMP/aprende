@@ -115,6 +115,7 @@ function InstantSprintBody(props: {
   const [relatedIds, setRelatedIds] = useState<ReadonlyArray<string>>([]);
   const [lastBoostNote, setLastBoostNote] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [startFailed, setStartFailed] = useState(false);
 
   const loadReview = useEffectEvent(() =>
     buildSprint({
@@ -233,16 +234,15 @@ function InstantSprintBody(props: {
   const practiceWithTutor = async () => {
     if (props.project === undefined || practiceIdeas.length === 0 || starting) return;
     setStarting(true);
-    try {
-      const started = await startPractice(
-        props.project,
-        practiceIdeas,
-        recalled ? "apply" : "review",
-      );
-      if (started) props.onClose();
-    } finally {
-      setStarting(false);
-    }
+    setStartFailed(false);
+    const started = await startPractice(
+      props.project,
+      practiceIdeas,
+      recalled ? "apply" : "review",
+    ).catch(() => false);
+    setStarting(false);
+    if (started) props.onClose();
+    else setStartFailed(true);
   };
 
   return (
@@ -297,6 +297,11 @@ function InstantSprintBody(props: {
                 <p className="text-sm leading-relaxed">{readableArithmetic(recalled.statement)}</p>
               </div>
             ) : null}
+            {startFailed && (
+              <p role="alert" className="text-destructive text-sm">
+                Your rating is saved. Couldn’t open practice. Try again.
+              </p>
+            )}
             {needsRepair.length > 0 ? (
               <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-muted/20 px-3.5 py-3">
                 <Kicker>Try these again</Kicker>

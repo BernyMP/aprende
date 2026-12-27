@@ -118,7 +118,13 @@ describe("InstantSprintDialog", () => {
       .toBeVisible();
     await expect.element(screen.getByText("Identify the original price first.")).toBeVisible();
     expect(mockState.startPractice).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole("button", { name: "Try a new situation" }));
+    mockState.startPractice.mockRejectedValueOnce(new Error("connection lost"));
+    const practice = screen.getByRole("button", { name: "Try a new situation" });
+    await userEvent.click(practice);
+    await expect.element(screen.getByRole("alert")).toBeVisible();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await userEvent.click(practice);
+    expect(mockState.gradedCalls).toHaveLength(1);
     expect(mockState.startPractice).toHaveBeenCalledWith(
       project,
       [{ id: "percent-id", name: "Which base?", statement: "Identify the original price first." }],
