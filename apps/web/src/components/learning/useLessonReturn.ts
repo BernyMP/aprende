@@ -1,11 +1,15 @@
+import { scopedThreadKey } from "@aprende/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/models";
 import type { EnvironmentId } from "@aprende/contracts";
+import { useUiStateStore } from "~/uiStateStore";
+import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import {
   applicationTitle,
   cardTitle,
   latestApplication,
   lessonPreview,
   openLessonCard,
+  readableArithmetic,
 } from "./lesson.logic";
 import type { NotebookNextStep } from "./notebook.logic";
 import { useLearningThreadQuery } from "./useLearningThread";
@@ -62,6 +66,35 @@ export function useLessonReturn(
   const resultTitle =
     applied && record ? (applicationTitle(record, applied) ?? "Your solution") : null;
   const lastResult = recent && applied ? { environmentId, threadId: recent.id } : null;
+  // A delayed verdict belongs to the work they left, even if the tutor has advanced
+  // the path. Compare the verdict itself with the visit, not a later follow-up message.
+  const localVisit = useUiStateStore((state) =>
+    recent
+      ? state.threadLastVisitedAtById[scopedThreadKey({ environmentId, threadId: recent.id })]
+      : undefined,
+  );
+  const visitedAt = resolveThreadLastVisitedAt(recent?.lastVisitedAt, localVisit);
+  const saved =
+    interrupted && record?.problems.findLast((problem) => problem.status === "submitted");
+  const unread =
+    !pending &&
+    visitedAt &&
+    applied?.conclusion &&
+    Date.parse(applied.conclusion.concludedAt) > Date.parse(visitedAt)
+      ? applied
+      : null;
+  const work = saved || unread;
+  const feedback =
+    recent && work && record
+      ? {
+          ref: { environmentId, threadId: recent.id },
+          ready: !!unread,
+          title: applicationTitle(record, work) ?? record.topic?.title ?? recent.title,
+          detail: unread?.conclusion
+            ? readableArithmetic(unread.conclusion.verdict)
+            : work.attempt?.text?.trim() || "You can come back here for feedback.",
+        }
+      : null;
   const preview =
     pending?.tool === "ask_question"
       ? pending.card.prompt
@@ -75,6 +108,7 @@ export function useLessonReturn(
   return {
     step,
     pending,
+    feedback,
     interruptedTitle:
       interrupted && step.kind === "resume" && !step.topic
         ? recent.title.trim() || "Continue your lesson"

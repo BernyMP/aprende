@@ -13,6 +13,7 @@ import {
   HistoryIcon,
   MessageCircleReplyIcon,
 } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import { Activity, type ReactNode, useRef, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
@@ -602,22 +603,26 @@ export function LessonStudioStage({
       {panel === "active" && (
         <div className="max-h-[25dvh] shrink-0 overflow-y-auto">
           {busy && !completed && (
-            <p
-              role="status"
-              className="chat-content-lane flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground"
-            >
-              <span
-                className="size-1.5 rounded-full bg-logo-spark motion-safe:animate-pulse"
-                aria-hidden
-              />
-              {recording
-                ? "Recording your answer…"
-                : current?.card.status === "submitted"
-                  ? "Checking your work…"
-                  : waiting
-                    ? "Thinking it through…"
-                    : "Preparing your next step…"}
-            </p>
+            <div className="chat-content-lane flex items-center justify-between gap-2 px-3 py-1.5">
+              <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                <span
+                  className="size-1.5 rounded-full bg-logo-spark motion-safe:animate-pulse"
+                  aria-hidden
+                />
+                {recording
+                  ? "Recording your answer…"
+                  : current?.card.status === "submitted"
+                    ? "Checking your work…"
+                    : waiting
+                      ? "Thinking it through…"
+                      : "Preparing your next step…"}
+              </p>
+              {current?.card.status === "submitted" && (
+                <Button size="sm" variant="press-outline" render={<Link to="/" />}>
+                  Check later
+                </Button>
+              )}
+            </div>
           )}
           {footer}
         </div>

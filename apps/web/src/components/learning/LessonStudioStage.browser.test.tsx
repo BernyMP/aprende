@@ -545,6 +545,8 @@ it("keeps the submitted work and its verdict together even when the answer prece
   ];
   await screen.rerender(workspace(threadRefB, grading, { isWorking: true, runningRunId: grade }));
   expect(screen.container.querySelector("[data-problem]")).toBe(cardNode);
+  const later = screen.getByRole("link", { name: "Check later" });
+  await expect.element(later).toHaveAttribute("href", "/");
   setProblem({
     ...submitted,
     status: "concluded",
@@ -556,6 +558,7 @@ it("keeps the submitted work and its verdict together even when the answer prece
     },
   });
   await screen.rerender(workspace(threadRefB, grading, { isWorking: true, runningRunId: grade }));
+  await expect.element(later).not.toBeInTheDocument();
   const applied = region.getByRole("region", { name: "Applied independently" });
   const resultNode = applied.element();
   const home = applied.getByRole("link", { name: "Back home" });

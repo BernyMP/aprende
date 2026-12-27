@@ -454,16 +454,24 @@ function ContinueCard(
   },
 ) {
   const { project, state, actionRef } = props;
-  const { step, pending, preview, lastResult, resultTitle } = props.lesson;
+  const { step, pending, feedback, preview, lastResult, resultTitle } = props.lesson;
   const next = goalNext(step);
-  const headline = props.lesson.interruptedTitle
+  const returnTo = feedback?.ref ?? (next.kind === "open" ? lastResult : null);
+  const headline = feedback
     ? {
-        kicker: "Pick up where you left off",
-        title: props.lesson.interruptedTitle,
+        kicker: feedback.ready ? "Your feedback is ready" : "Answer saved",
+        title: feedback.title || goalTitle(project),
         goal: null,
-        detail: goalTitle(project),
+        detail: feedback.detail,
       }
-    : goalHeadline(next, goalTitle(project), state.topics);
+    : props.lesson.interruptedTitle
+      ? {
+          kicker: "Pick up where you left off",
+          title: props.lesson.interruptedTitle,
+          goal: null,
+          detail: goalTitle(project),
+        }
+      : goalHeadline(next, goalTitle(project), state.topics);
   const destination = { environmentId: project.environmentId, projectId: project.id };
 
   return (
@@ -476,7 +484,7 @@ function ContinueCard(
           <CompassIcon aria-hidden className="size-4" />
           {headline.kicker}
         </Kicker>
-        <TutorStateLabel threads={state.listed} />
+        {!feedback?.ready && <TutorStateLabel threads={state.listed} />}
       </div>
       <div className="flex min-w-0 flex-col gap-1.5">
         <h2
@@ -485,7 +493,12 @@ function ContinueCard(
         >
           {headline.title}
         </h2>
-        <p className="text-sm leading-relaxed text-muted-foreground">
+        <p
+          className={cn(
+            "text-sm leading-relaxed text-muted-foreground",
+            feedback && "line-clamp-3 wrap-anywhere",
+          )}
+        >
           {headline.goal ? (
             <>
               <Link
@@ -498,10 +511,10 @@ function ContinueCard(
               ·{" "}
             </>
           ) : null}
-          {state.loaded ? headline.detail : "Opening your work…"}
+          {feedback || state.loaded ? headline.detail : "Opening your work…"}
         </p>
       </div>
-      {preview && (
+      {!feedback && preview && (
         <div className="flex min-w-0 flex-col gap-1.5 border-s-2 border-s-primary/40 ps-4">
           <span className="text-sm font-semibold text-emphasis">
             {pending
@@ -517,7 +530,7 @@ function ContinueCard(
           </p>
         </div>
       )}
-      {lastResult && resultTitle && next.kind !== "open" && (
+      {!feedback && lastResult && resultTitle && next.kind !== "open" && (
         <Link
           className="flex min-w-0 items-center gap-2 self-start rounded-md text-sm text-muted-foreground hover:text-foreground hover:underline"
           to="/$environmentId/$threadId"
@@ -528,16 +541,20 @@ function ContinueCard(
         </Link>
       )}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-        {next.kind === "open" && lastResult ? (
+        {returnTo ? (
           <Button
             size="hero"
             variant="press"
-            render={<Link to="/$environmentId/$threadId" params={lastResult} />}
+            render={<Link to="/$environmentId/$threadId" params={returnTo} />}
             ref={(node) => {
               actionRef.current = node;
             }}
           >
-            Revisit your solution
+            {feedback
+              ? feedback.ready
+                ? "Read feedback"
+                : "View submission"
+              : "Revisit your solution"}
           </Button>
         ) : (
           <GoalAction

@@ -512,6 +512,62 @@ it("lets a learner attach a source, remove it and start with only what they kept
   );
 });
 
+it("keeps a saved submission on Home until its feedback has been read", async () => {
+  setup();
+  const subject = goal("writing", "Clear writing");
+  const here = topic("a", "Ask for a decision", "learned");
+  const at = "2026-12-15T08:00:00.000Z";
+  const resultAt = "2026-12-15T08:01:00.000Z";
+  const view = (lastVisitedAt: string) => ({
+    goals: [subject],
+    sessions: [session("letter", "writing", at, { lastVisitedAt })],
+  });
+  state.notebooks = {
+    writing: {
+      outline: { topics: [here, topic("b", "Lead with the main point")] },
+      lessons: [{ threadId: "letter", topicId: "a" }],
+      topicReviews: [],
+      proposal: null,
+    },
+  };
+  const work = {
+    id: "request",
+    status: "submitted",
+    mode: "compose",
+    statement: "Write to Maya.",
+    targets: [{ name: "Ask for a decision" }],
+    attempt: { text: "Please reply by noon.", gaveUp: false, submittedAt: at },
+    hintsUsed: 0,
+    match: null,
+    conclusion: null,
+  };
+  state.lesson = { topic: here, questions: [], problems: [work] };
+  await using screen = await mount(view(at));
+  const link = (name: string) => screen.getByRole("link", { name, exact: true });
+  await expect.element(link("View submission")).toHaveAttribute("href", "/environment/letter");
+  await expect.element(screen.getByText("Please reply by noon.")).toBeVisible();
+  state.lesson = {
+    topic: here,
+    questions: [],
+    problems: [
+      {
+        ...work,
+        status: "concluded",
+        conclusion: { outcome: "solved", verdict: "The deadline is clear.", concludedAt: resultAt },
+      },
+    ],
+  };
+  await screen.rerender(home(view(at)));
+  await expect.element(link("Read feedback")).toHaveAttribute("href", "/environment/letter");
+  await expect.element(screen.getByText("The deadline is clear.")).toBeVisible();
+  await expect.element(screen.getByText("Lead with the main point")).not.toBeInTheDocument();
+  await screen.rerender(home(view(resultAt)));
+  await expect.element(link("Read feedback")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Lead with the main point")).toBeVisible();
+  await expect.element(screen.getByText(/Last solution/)).toBeVisible();
+  expect(state.startLesson).not.toHaveBeenCalled();
+});
+
 it("reopens the briefed practice session if the tutor stopped before the first exercise", async () => {
   setup();
   const subject = goal("math", "Percentages");
