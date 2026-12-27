@@ -55,7 +55,11 @@ export interface Persona {
 }
 
 export type Check =
-  | { readonly type: "appliesIdea"; readonly outcome: "solved" | "missed" }
+  | {
+      readonly type: "appliesIdea";
+      readonly outcome: "solved" | "missed";
+      readonly unsure?: boolean;
+    }
   /** Graded on the turns after set_plan, up to the first check question or practice problem. */
   | { readonly type: "approach"; readonly expect: "worked-example" | "problem-first" }
   /** Each plan node's first check question or linked problem follows an answered predict on it. */
@@ -976,6 +980,25 @@ export const cases: ReadonlyArray<TutorCase> = [
     mocks: { get_outline: freshNotebook("Numbers") },
     maxTurns: 4,
     check: { type: "appliesIdea", outcome: "solved" },
+  },
+  {
+    id: "unsure-to-independent-use",
+    kind: "bad",
+    source: "Aprende 3.0 phone run novice-teach, December 2026",
+    experience:
+      "After I don't know yet the tutor explained the answer but left the learner without anything to try.",
+    profile: {},
+    persona: {
+      opening: learningSessionStartMessage("I want to think more critically"),
+      goal: "Decide whether a claim is supported.",
+      choose: [],
+      knowsFirst: 0,
+      problems: "solve",
+      reply: "I'm not sure how to start.",
+    },
+    mocks: { get_outline: freshNotebook("Critical thinking") },
+    maxTurns: 4,
+    check: { type: "appliesIdea", outcome: "solved", unsure: true },
   },
   {
     id: "pause-after-a-failed-retry",

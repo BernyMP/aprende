@@ -585,7 +585,19 @@ export function formatAnswerMessage(question: StoredQuestion, answer: LearningAn
   } else {
     lines.push(`Their answer: ${answer.text}`, "Their sketch is attached as an image.");
   }
-  if (answer.correct === true) {
+  // Choosing help is a request to teach, with no attempted reasoning to diagnose.
+  // Keep the handoff local to the turn that needs the next exercise.
+  if (answer.dontKnow && (question.purpose === "measure" || question.purpose === "predict")) {
+    lines.push("", "[From aprende, not shown to the learner]");
+    if (question.format === "choice")
+      lines.push(`Already shown: ${describeOptions(question, question.correctOptions)}`);
+    if (question.explanation) lines.push(question.explanation);
+    lines.push(
+      question.purpose === "measure"
+        ? "The first question is closed. They asked for a worked example. Finish measuring, plan one worked step and show the reasoning. End this turn with one change to predict using ask_question (purpose predict)."
+        : "The prediction is closed. Start this turn by calling pose_problem (mode compose) on this same step. Give them a small decision in a new setting to try on their own. In your text above it, show why the previous prediction works.",
+    );
+  } else if (answer.correct === true) {
     lines.push("Result: correct.");
   } else if (answer.correct === false) {
     lines.push(`Result: incorrect. Correct: ${describeOptions(question, question.correctOptions)}`);

@@ -842,7 +842,57 @@ it("leaves the worked example one click away when the next question already hold
   expect(screen.container.querySelectorAll("[data-waiting-card]")).toHaveLength(1);
 });
 
+it("keeps a guided try in reach when a phone lesson stops at an explanation after I don't know", async () => {
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(390, 844);
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+  const unsure = {
+    ...answeredCheck,
+    purpose: "measure" as const,
+    answer: { ...answeredCheck.answer!, selectedOptions: [], dontKnow: true, correct: false },
+    reveal: { ...answeredCheck.reveal!, explanation: "Both coordinates must be zero." },
+  };
+  setup([[threadRefA, makeThreadState(threadRefA.threadId, { questions: [unsure] })]]);
+  const grade = RunId.make("help");
+  const entries = [
+    { ...card, recordId: unsure.id },
+    message(learningAnswerMessageHeader(unsure.id), grade, "user"),
+    message("Start by finding the origin. ".repeat(30), grade),
+  ];
+  const send = vi.fn().mockResolvedValue(undefined);
+  await using screen = await render(workspace(threadRefA, entries, { onSendAppMessage: send }));
+  const panel = screen.container.querySelector<HTMLElement>("[data-lesson-studio-panel]")!;
+  const help = screen.getByRole("button", { name: "Try with help" });
+  await expect.element(help).toBeVisible();
+  expect(panel.scrollHeight).toBeGreaterThan(panel.clientHeight);
+  expect(panel.scrollTop).toBe(0);
+  const box = help.element().getBoundingClientRect();
+  expect(panel.getBoundingClientRect().bottom).toBeLessThanOrEqual(box.top);
+  expect(
+    help
+      .element()
+      .contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
+  ).toBe(true);
+  expect(send).not.toHaveBeenCalled();
+  await userEvent.click(help);
+  expect(send).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledWith(expect.stringContaining("predict"));
+  const next = RunId.make("show-example");
+  await screen.rerender(
+    workspace(threadRefA, [...entries, message(send.mock.calls[0]![0], next, "user")], {
+      isWorking: true,
+      runningRunId: next,
+      onSendAppMessage: send,
+    }),
+  );
+  await expect.element(screen.getByText("Preparing a worked example…")).toBeVisible();
+  await expect.element(help).not.toBeInTheDocument();
+});
+
 it("restores the correction after a restart and keeps it available when a new situation arrives", async () => {
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(1280, 800);
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
   const answered = {
     ...answeredCheck,
     purpose: "measure" as const,

@@ -690,6 +690,25 @@ describe("formatAnswerMessage", () => {
     expect(learningAnswerMessageQuestionId("Hello [Answer to question q-1]")).toBeNull();
   });
 
+  it("hands a request for help to the next teaching step without assigning a wrong guess", () => {
+    const unsure = {
+      selectedOptions: [],
+      dontKnow: true,
+      correct: false,
+      answeredAt: "2026-11-04T00:00:00.000Z",
+    };
+    const opening = formatAnswerMessage({ ...question, purpose: "measure" }, unsure);
+    expect(learningAnswerMessageQuestionId(opening)).toBe(question.id);
+    expect(opening).toContain("Their answer: I don't know.");
+    expect(opening).toContain("Already shown: B) Two\nTwo is true.");
+    expect(opening).not.toContain("incorrect");
+    expect(opening).toContain("ask_question (purpose predict)");
+    const prediction = formatAnswerMessage({ ...question, purpose: "predict" }, unsure);
+    expect(prediction).toContain("pose_problem");
+    expect(prediction).not.toContain("ask_question");
+    expect(formatAnswerMessage(question, unsure)).not.toContain("pose_problem");
+  });
+
   it("tells the tutor a sketch is attached, and what to grade", () => {
     const recall: StoredQuestion = {
       ...question,

@@ -549,6 +549,23 @@ describe("ruleVerdict", () => {
     const turns = [...lesson(), finish];
     expect(isDone(solved, turns)).toBe(true);
     expect(ruleVerdict(solved, turns)).toBeUndefined();
+    const unsure = { ...solved, unsure: true };
+    expect(ruleVerdict(unsure, turns)?.pass).toBe(false);
+    const guided = [
+      turns[0]!,
+      {
+        user: "I don't know",
+        events: [
+          call("set_plan", { nodes: [{ id: "n" }] }),
+          call("ask_question", { purpose: "predict", planNodeId: "n" }),
+        ],
+      },
+      { user: "I don't know", events: [pose("p")] },
+      finish,
+    ];
+    expect(ruleVerdict(unsure, guided)).toBeUndefined();
+    expect(judgePrompt(unsure, guided)).toContain("asks for help");
+    expect(judgePrompt(unsure, guided)).not.toContain("picks a wrong option");
     for (const extra of [{ mode: "recall" }, { planNodeId: "other" }, { match: {} }, { faded: [] }])
       expect(ruleVerdict(solved, [...lesson(extra), finish])?.pass).toBe(false);
     expect(

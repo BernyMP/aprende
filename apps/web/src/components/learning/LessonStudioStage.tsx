@@ -51,6 +51,8 @@ import { landOnWaitingCard } from "./waitingCardFocus";
 type Panel = "active" | "history";
 const RETRY_OPENING = "Give me one short question I can try now.";
 const NEW_SITUATION = "Give me a fresh situation where I can use this idea on my own.";
+const GUIDED_TRY =
+  "Walk me through that example, then let me predict what changes when you change one thing.";
 interface StageProps extends StepContentProps {
   readonly entries: ReadonlyArray<TimelineEntry>;
   readonly busy: boolean;
@@ -275,12 +277,13 @@ export function LessonStudioStage({
     !citationKey &&
     entries.some((entry) => entry.kind === "learning");
   const starting = opening || isLearningSessionStartMessage(message) || message === RETRY_OPENING;
+  const requested = message === NEW_SITUATION || message === GUIDED_TRY;
   const retryOpening = failed && retryAfterSignIn && isLearningSessionStartMessage(message);
   // An opening or a requested exercise can end with words alone when a tool was declined.
   // Keep the tutor’s explanation, then offer one concrete action without spending another turn
   // unless the learner asks. Preserve interactive material and the full transcript in History.
   if (
-    (starting || message === NEW_SITUATION) &&
+    (starting || requested) &&
     lastUser &&
     !busy &&
     // This subscription keeps waiting for updates after the first record arrives.
@@ -356,8 +359,8 @@ export function LessonStudioStage({
           <PracticeNext
             key={messageKey}
             send={send}
-            opening={starting}
-            retryMessage={retryOpening ? message : null}
+            label={retryOpening ? "Retry lesson" : starting ? "Try a question" : "Try using it"}
+            request={retryOpening ? message : starting ? RETRY_OPENING : NEW_SITUATION}
           />
           {footer}
         </div>
@@ -416,7 +419,7 @@ export function LessonStudioStage({
     );
   }
   if (
-    message === NEW_SITUATION &&
+    requested &&
     busy &&
     !step &&
     !failed &&
@@ -438,7 +441,7 @@ export function LessonStudioStage({
               className="size-2 rounded-full bg-logo-spark motion-safe:animate-pulse"
               aria-hidden
             />
-            Preparing a new situation…
+            {message === GUIDED_TRY ? "Preparing a worked example…" : "Preparing a new situation…"}
           </p>
           <Button size="sm" variant="ghost-muted" onClick={() => select("history")}>
             History
@@ -473,6 +476,28 @@ export function LessonStudioStage({
       </div>
     );
   }
+  // Some tutor turns end with a short explanation alone. Keep a next step
+  // available without starting another turn until the learner asks.
+  const needsHelp =
+    current?.tool === "ask_question" &&
+    current.card.purpose === "measure" &&
+    current.card.answer?.dontKnow;
+  const practice =
+    !waiting &&
+    !completed &&
+    !busy &&
+    !failed &&
+    send &&
+    submitted &&
+    current &&
+    current.tool !== "pose_problem" &&
+    submitted.card.id === current.card.id ? (
+      <PracticeNext
+        send={send}
+        label={needsHelp ? "Try with help" : "Try using it"}
+        request={needsHelp ? GUIDED_TRY : NEW_SITUATION}
+      />
+    ) : null;
   const context =
     (framed || inReview) &&
     step?.content.map((entry) => (
@@ -608,16 +633,10 @@ export function LessonStudioStage({
                 </div>
               )}
               {!waiting && context}
-              {!waiting &&
-                !completed &&
-                !busy &&
-                !failed &&
-                send &&
-                submitted &&
-                current.tool !== "pose_problem" &&
-                submitted.card.id === current.card.id && <PracticeNext send={send} />}
+              {!narrow && practice}
             </>,
           )}
+          {narrow && practice && <div className="chat-composer-lane shrink-0 py-2">{practice}</div>}
           {narrow &&
             waiting &&
             current.tool === "ask_question" &&
@@ -684,12 +703,12 @@ type CurrentCard = NonNullable<ReturnType<typeof currentLessonCard>>;
 /** A stopped turn or a short explanation can end without a next card. */
 function PracticeNext({
   send,
-  opening,
-  retryMessage,
+  label,
+  request,
 }: {
   readonly send: (message: string) => Promise<void>;
-  readonly opening?: boolean;
-  readonly retryMessage?: string | null;
+  readonly label: string;
+  readonly request: string;
 }) {
   const [status, setStatus] = useState<"ready" | "starting" | "failed">("ready");
   return (
@@ -701,19 +720,13 @@ function PracticeNext({
         onClick={async () => {
           setStatus("starting");
           try {
-            await send(retryMessage ?? (opening ? RETRY_OPENING : NEW_SITUATION));
+            await send(request);
           } catch {
             setStatus("failed");
           }
         }}
       >
-        {status === "starting"
-          ? "Starting…"
-          : retryMessage
-            ? "Retry lesson"
-            : opening
-              ? "Try a question"
-              : "Try using it"}
+        {status === "starting" ? "Starting…" : label}
       </Button>
       {status === "failed" && (
         <p role="alert" className="text-sm text-destructive">
