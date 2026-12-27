@@ -32,6 +32,7 @@ import { LearnToolkit } from "../../apps/server/src/mcp/toolkits/learn/tools.ts"
 import { cases, TODAY, type TutorCase } from "./cases.ts";
 import {
   buildCodexExecArgs,
+  CODEX_EFFORT_ARGS,
   type CodexExecOutput,
   parseCodexExecJsonl,
   parseToolResultText,
@@ -388,8 +389,7 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
         "--skip-git-repo-check",
         "--sandbox",
         "read-only",
-        "--effort",
-        "high",
+        ...CODEX_EFFORT_ARGS,
         "-m",
         judgeModel,
         "-c",
