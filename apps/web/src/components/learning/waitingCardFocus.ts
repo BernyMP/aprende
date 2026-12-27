@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect } from "react";
+import { type KeyboardEvent, type SyntheticEvent, useEffect } from "react";
 import { observeResize } from "~/lib/observeResize";
 
 const ANSWER_CONTROL =
@@ -126,9 +126,29 @@ export function useArrivingCardFocus(threadId: string, cardKey: string | null) {
   }, [threadId, cardKey]);
 }
 
+// The answer grows with the text. Only follow a learner editing or resuming a draft.
+// Keep the field visible if a short window cannot fit it and the submit button together.
+function keepSubmitInReach({ target, currentTarget }: SyntheticEvent<HTMLFormElement>) {
+  if (!(target instanceof HTMLTextAreaElement) || !target.value) return;
+  const panel = currentTarget.closest<HTMLElement>("[data-lesson-studio-panel]");
+  if (!panel) return;
+  requestAnimationFrame(() => {
+    if (!target.isConnected || document.activeElement !== target) return;
+    const submit = currentTarget.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (!submit) return;
+    const viewport = panel.getBoundingClientRect();
+    const overflow = submit.getBoundingClientRect().bottom - viewport.bottom;
+    if (overflow <= 0) return;
+    const room = target.getBoundingClientRect().top - viewport.top;
+    if (room >= overflow) panel.scrollTop += Math.min(room, Math.ceil(overflow) + 12);
+  });
+}
+
 /** Marks a card's answer form while it waits, and lets it claim first focus once laid out. */
 export const waitingCardProps = (threadId: string) => ({
   "data-waiting-card": threadId,
+  onFocus: keepSubmitInReach,
+  onInput: keepSubmitInReach,
   onKeyDown: (event: KeyboardEvent<HTMLFormElement>) => {
     if (
       !(event.target instanceof HTMLTextAreaElement) ||

@@ -4,7 +4,7 @@ import { EnvironmentId, ThreadId, type LearningProblemView } from "@aprende/cont
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { fakeTimers, render } from "../../../test/render";
 import { shouldTypeToFocusComposer } from "../chat/composerFocusRedirect";
 
 const state = vi.hoisted(() => ({
@@ -368,6 +368,54 @@ const canvasCard = (view: LearningProblemView) => (
     onNextProblem={undefined}
   />
 );
+
+it("keeps Submit above the composer when a written answer grows to another paragraph", async () => {
+  const { command } = setup();
+  const panel = document.createElement("div");
+  panel.dataset.lessonStudioPanel = "active";
+  panel.style.cssText = "width: 530px; overflow-y: auto; scroll-padding-bottom: 16px;";
+  await using screen = await render(
+    canvasCard({ ...problem, id: "long-answer", mode: "compose", match: null }),
+    { container: panel },
+  );
+  const field = screen.getByRole("textbox", { name: "Your work" });
+  const submit = screen.getByRole("button", { name: "Submit" });
+  const box = () => panel.getBoundingClientRect();
+  panel.style.height =
+    Math.ceil(submit.element().getBoundingClientRect().bottom - box().top + 2) + "px";
+  const message =
+    "Maya, please approve the headline by 2 pm Thursday.\nOr send the exact replacement.\n\nThe original lets her read it\nwithout sending a decision.";
+  await userEvent.fill(field, message);
+  await expect
+    .poll(() => submit.element().getBoundingClientRect().bottom)
+    .toBeLessThanOrEqual(box().bottom);
+  expect(field.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(box().top);
+  expect(field.element()).toHaveFocus();
+  await userEvent.click(submit);
+  expect(command).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ input: expect.objectContaining({ text: message }) }),
+  );
+});
+
+it("leaves room for the active paragraph if the lesson is too short to show Submit as well", async () => {
+  setup();
+  const panel = document.createElement("div");
+  panel.dataset.lessonStudioPanel = "active";
+  panel.style.cssText = "width: 340px; height: 150px; overflow-y: auto;";
+  await using screen = await render(
+    canvasCard({ ...problem, id: "short-viewport", mode: "compose", match: null }),
+    { container: panel },
+  );
+  const field = screen.getByRole("textbox", { name: "Your work" });
+  using _timers = fakeTimers();
+  field.element().scrollIntoView({ block: "start" });
+  await userEvent.fill(field, "First line\nOne\nTwo\nThree\nFour\nLast line");
+  vi.advanceTimersToNextFrame();
+  expect(field.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    panel.getBoundingClientRect().top - 1,
+  );
+  expect(field.element()).toHaveFocus();
+});
 
 it("keeps the draft until the learner confirms they want a worked solution", async () => {
   const { command } = setup();
