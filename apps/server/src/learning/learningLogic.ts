@@ -125,7 +125,7 @@ export function questionDraftProblem(
     if (graded) {
       const tell = optionsTell(options, correct, [
         { text: draft.frame ?? "", where: "The frame" },
-        { text: draft.question, where: "The question" },
+        { text: draft.question, where: "The question", requirePhrase: draft.purpose === "measure" },
       ]);
       if (tell !== undefined) return tell;
     }
@@ -222,7 +222,11 @@ const LONGEST_OPTION_MARGIN = 12;
 function optionsTell(
   options: ReadonlyArray<string>,
   correct: ReadonlyArray<number>,
-  texts: ReadonlyArray<{ readonly text: string; readonly where: string }>,
+  texts: ReadonlyArray<{
+    readonly text: string;
+    readonly where: string;
+    readonly requirePhrase?: boolean;
+  }>,
   leakFix = "Leave the answer out of everything they read before answering, or ask about a case it does not settle",
 ): string | undefined {
   if (correct.length !== 1) return undefined;
@@ -237,7 +241,23 @@ function optionsTell(
     length(right) - longestWrong >= LONGEST_OPTION_MARGIN
   )
     return `The right option is the longest by far (${length(right)} characters; the longest wrong one has ${longestWrong}), so it can be picked without knowing the idea. Make every wrong option a mistake learners really make, as specific and as long as the right one, or shorten the right one, then ask again.`;
-  const telling = texts.find((entry) => givesAwayOption(entry.text, right, wrong));
+  // A first decision may ask how to express the facts in the scenario.
+  // Word overlap alone would reject a good paraphrase. Still block a direct
+  // copy, including changes to case and punctuation. Frames and later checks
+  // keep the stricter overlap test.
+  const phrase = (value: string) =>
+    " " +
+    value
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim() +
+    " ";
+  const telling = texts.find(
+    (entry) =>
+      givesAwayOption(entry.text, right, wrong) &&
+      (!entry.requirePhrase || phrase(entry.text).includes(phrase(right))),
+  );
   return telling === undefined
     ? undefined
     : `${telling.where} already says the right option, so answering only repeats it. ${leakFix}, then ask again.`;

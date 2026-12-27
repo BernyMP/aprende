@@ -145,6 +145,67 @@ describe("questionDraftProblem", () => {
   };
   const plan = new Set(["n1"]);
 
+  it("lets an opening decision restate observations without mistaking shared facts for a copied answer", () => {
+    // A learner asked to practice giving feedback. The point was to report what
+    // happened and its impact without guessing the other person's motives.
+    const opening = {
+      purpose: "measure",
+      format: "choice",
+      question:
+        "Twice at dinner, a friend jumped in before you finished a story. You lost your train of thought. Which opening best explains what went wrong without guessing why they did it?",
+      options: [
+        "“When you jumped in twice, I lost my train of thought.”",
+        "“When you got impatient, I felt rushed to finish my story.”",
+        "“I felt like you weren’t interested in what I was saying.”",
+      ],
+      correctOptions: [0],
+      explanation: "The first describes the interruption and its effect.",
+    } as const;
+    expect(questionDraftProblem(opening, null, "lesson")).toBeUndefined();
+    expect(
+      questionDraftProblem(
+        {
+          ...opening,
+          question:
+            "The right wording is WHEN you jumped in twice — I lost my train of thought. Which one?",
+        },
+        null,
+        "lesson",
+      ),
+    ).toContain("The question already says");
+    expect(
+      questionDraftProblem(
+        {
+          ...opening,
+          frame: "When you jumped in twice, I lost my train of thought.",
+        },
+        null,
+        "lesson",
+      ),
+    ).toContain("The frame already says");
+    expect(
+      questionDraftProblem(
+        {
+          ...opening,
+          purpose: "check",
+          planNodeId: "n1",
+        },
+        plan,
+        "lesson",
+      ),
+    ).toContain("The question already says");
+    expect(
+      questionDraftProblem(
+        {
+          ...opening,
+          options: [opening.options[0], "Wait.", "Move on."],
+        },
+        null,
+        "lesson",
+      ),
+    ).toContain("longest by far");
+  });
+
   // From a live session: a definition right before a predict on it, and a right option far longer than the rest.
   const memoryCell = {
     ...base,
