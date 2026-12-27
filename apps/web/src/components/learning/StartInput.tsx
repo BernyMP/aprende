@@ -6,7 +6,7 @@ import {
   PlusIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { resolveDroppedFolderPath } from "../chat/folderDrop";
@@ -36,6 +36,7 @@ export function StartInput(props: {
   readonly autoFocus?: boolean;
   readonly acceptsFiles: boolean;
   readonly labelledBy?: string;
+  readonly help?: ReactNode;
 }) {
   const { value, hero } = props;
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -262,6 +263,7 @@ export function StartInput(props: {
           {getPathForFile && " You can drop your own files here."}
         </span>
       </form>
+      {props.help}
       {hero && (
         <section aria-label="Examples" className="flex flex-col gap-3.5">
           <h2 className="text-sm font-medium text-muted-foreground">Try an example</h2>

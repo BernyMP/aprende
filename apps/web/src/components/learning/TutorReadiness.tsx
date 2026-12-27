@@ -7,7 +7,8 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
-import { useEffect, useState } from "react";
+import { ChevronDownIcon, PlugIcon } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import {
@@ -94,24 +95,34 @@ export function useTutorReadiness(environmentId: EnvironmentId | null): TutorRea
       message: getProviderStatusMessage(warned.provider),
     };
   if (allowed.some((tutor) => tutor.state === "checking")) return { kind: "checking" };
+  const preferred = serverConfig?.settings.defaultModelSelection?.instanceId ?? "codex";
   return {
     kind: "setup",
     tutors: allowed
       .flatMap(({ driver, provider, state }): ReadonlyArray<SetupTutor> =>
         needsSetup(state) ? [{ driver, state, provider }] : [],
       )
-      .toSorted((left, right) => SETUP_ORDER[left.state] - SETUP_ORDER[right.state]),
+      .toSorted(
+        (left, right) =>
+          SETUP_ORDER[left.state] - SETUP_ORDER[right.state] ||
+          Number(right.provider.instanceId === preferred) -
+            Number(left.provider.instanceId === preferred),
+      ),
   };
 }
 
-/**
- * Whether the tutor is ready, as one quiet line. With no tutor ready it becomes the fix itself:
- * the command to run and a way to check again. It never blocks what is around it.
- */
-export function TutorReadiness(props: {
-  readonly environmentId: EnvironmentId | null;
-  readonly className?: string;
-}) {
+interface SetupControl {
+  readonly setupRequest: number;
+  readonly onSetupChange: (open: boolean) => void;
+}
+
+/** Keep connection steps beside the learner's goal. Only reveal commands on request. */
+export function TutorReadiness(
+  props: SetupControl & {
+    readonly environmentId: EnvironmentId | null;
+    readonly className?: string;
+  },
+) {
   const { environmentId } = props;
   const readiness = useTutorReadiness(environmentId);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -143,7 +154,11 @@ export function TutorReadiness(props: {
           )}
         />
         <span className="truncate">
-          {readiness.kind === "ready" ? `${readiness.name} connected` : "Looking for your tutor…"}
+          {readiness.kind === "ready"
+            ? `${readiness.name} connected`
+            : props.setupRequest
+              ? "Checking your connection…"
+              : "Looking for your tutor…"}
         </span>
       </p>
     );
@@ -173,6 +188,8 @@ export function TutorReadiness(props: {
       here={environmentId === primaryEnvironmentId}
       tutors={readiness.tutors}
       onCheckAgain={checkAgain}
+      setupRequest={props.setupRequest}
+      onSetupChange={props.onSetupChange}
       {...(props.className === undefined ? {} : { className: props.className })}
     />
   );
@@ -204,20 +221,31 @@ function CheckAgain(props: {
   );
 }
 
-function TutorSetup(props: {
-  readonly environmentId: EnvironmentId;
-  /** Whether the tutor would run on the computer showing this. */
-  readonly here: boolean;
-  readonly tutors: ReadonlyArray<SetupTutor>;
-  readonly onCheckAgain: () => CheckResult;
-  readonly className?: string;
-}) {
+function TutorSetup(
+  props: SetupControl & {
+    readonly environmentId: EnvironmentId;
+    /** Whether the tutor would run on the computer showing this. */
+    readonly here: boolean;
+    readonly tutors: ReadonlyArray<SetupTutor>;
+    readonly onCheckAgain: () => CheckResult;
+    readonly className?: string;
+  },
+) {
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const setupId = useId();
+  const panel = useRef<HTMLElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const expanded = props.setupRequest > 0;
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- Start and Continue can reveal setup from outside the viewport
+  useEffect(() => {
+    if (!props.setupRequest) return;
+    (toggle.current ?? panel.current)?.focus({ preventScroll: true });
+    panel.current?.scrollIntoView({ block: "nearest" });
+  }, [props.setupRequest]);
   const [pickedDriver, setPickedDriver] = useState<TutorDriver | null>(null);
   // The state the last check found, shown only while a new check finds the same.
   const [checkedState, setCheckedState] = useState<string | null>(null);
   const tutor = props.tutors.find((entry) => entry.driver === pickedDriver) ?? props.tutors[0];
-  const other = props.tutors.find((entry) => entry !== tutor);
   const computer = props.here ? "this computer" : "the computer aprende runs on";
   const settingsLink = (
     <Button size="sm" variant="outline" render={<Link to="/settings/tutor" />}>
@@ -228,6 +256,8 @@ function TutorSetup(props: {
   if (tutor === undefined) {
     return (
       <section
+        ref={panel}
+        tabIndex={-1}
         aria-label="Set up your tutor"
         className={cn(
           "flex w-full flex-col gap-3 rounded-2xl border bg-card p-4 text-left text-sm",
@@ -243,6 +273,7 @@ function TutorSetup(props: {
     );
   }
   const name = TUTOR_NAMES[tutor.driver];
+  const terminal = serverConfig?.environment.platform.os === "windows" ? "PowerShell" : "Terminal";
   const command =
     serverConfig === null
       ? null
@@ -269,43 +300,78 @@ function TutorSetup(props: {
 
   return (
     <section
+      ref={panel}
       aria-label="Set up your tutor"
       className={cn(
-        "flex w-full flex-col gap-3 rounded-2xl border bg-card p-4 text-left text-sm",
+        "flex min-w-0 flex-col scroll-my-4 text-left text-sm",
+        expanded && "rounded-2xl border border-border bg-card px-4 pb-4 shadow-sm",
         props.className,
       )}
     >
-      <p className="text-foreground">
-        {tutor.state === "install"
-          ? `Your tutor runs in ${name}, with your own account. Install it to start:`
-          : tutor.state === "signIn"
-            ? `${name} is installed. Sign in to start:`
-            : `${name} is turned off.`}
-      </p>
-      {command === null ? null : <CommandBlock command={command} />}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <CheckAgain
-          onCheckAgain={props.onCheckAgain}
-          onChecked={(reached) => setCheckedState(reached ? tutor.state : null)}
-        />
-        {command === null ? settingsLink : null}
-        <p role="status" className="text-muted-foreground text-xs">
-          {stillStuck ??
-            (command === null ? "" : `Run it in a terminal on ${computer}, then check again.`)}
-        </p>
-        {other === undefined ? null : (
-          <Button
-            size="sm"
-            variant="ghost-muted"
-            onClick={() => {
-              setPickedDriver(other.driver);
-              setCheckedState(null);
-            }}
-          >
-            Use {TUTOR_NAMES[other.driver]} instead
-          </Button>
+      <button
+        ref={toggle}
+        type="button"
+        aria-expanded={expanded}
+        aria-controls={expanded ? setupId : undefined}
+        className={cn(
+          "flex min-h-11 cursor-pointer items-center gap-2 rounded-lg text-emphasis hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          !expanded && "self-start",
         )}
-      </div>
+        onClick={() => props.onSetupChange(!expanded)}
+      >
+        <PlugIcon aria-hidden className="size-4" />
+        <span className="font-semibold">Connect a tutor</span>
+        <ChevronDownIcon aria-hidden className={cn("size-4", expanded && "ms-auto rotate-180")} />
+      </button>
+      {expanded && (
+        <div id={setupId} className="flex min-w-0 flex-col gap-3">
+          {props.tutors.length > 1 && (
+            <div role="group" aria-label="Tutor app" className="flex flex-wrap gap-2">
+              {props.tutors.map(({ driver }) => (
+                <Button
+                  key={driver}
+                  size="sm"
+                  variant={driver === tutor.driver ? "secondary" : "outline"}
+                  aria-pressed={driver === tutor.driver}
+                  onClick={() => {
+                    setPickedDriver(driver);
+                    setCheckedState(null);
+                  }}
+                >
+                  {TUTOR_NAMES[driver]}
+                </Button>
+              ))}
+            </div>
+          )}
+          {command !== null ? (
+            <>
+              <p>
+                Run this in {terminal} on {computer} to{" "}
+                {tutor.state === "install" ? `install ${name}` : `sign in to ${name}`}.
+              </p>
+              <CommandBlock
+                command={command}
+                className="[&>span]:whitespace-normal [&>span]:wrap-anywhere"
+              />
+            </>
+          ) : (
+            <p>{name} is turned off. Enable it in your tutor settings.</p>
+          )}
+          <div className="flex flex-wrap items-center gap-3">
+            {command === null && settingsLink}
+            <CheckAgain
+              onCheckAgain={props.onCheckAgain}
+              onChecked={(reached) => setCheckedState(reached ? tutor.state : null)}
+            />
+            <p
+              role="status"
+              className="min-w-0 grow basis-44 text-muted-foreground text-xs leading-relaxed"
+            >
+              {stillStuck ?? "Once connected, return to your goal to start."}
+            </p>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

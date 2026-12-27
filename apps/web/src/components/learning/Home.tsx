@@ -3,7 +3,15 @@ import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
 import { goalTitle } from "@aprende/client-runtime/state/projects";
 import { Link } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 
 import { isElectron } from "~/env";
 import { readLocalStorageValue, writeLocalStorageValue } from "~/hooks/useLocalStorage";
@@ -89,13 +97,18 @@ export function Home(props: {
   const startEnvironmentId = useStartEnvironmentId();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const readiness = useTutorReadiness(startEnvironmentId);
+  const readyToStart = tutorCanStart(readiness);
   const startGoal = useStartGoal();
   const opening = useOpeningSessionStore((state) => state.opening);
   const today = useToday();
   const [words, setWords] = useState("");
   const [material, setMaterial] = useState<ReadonlyArray<string>>([]);
   const [starting, setStarting] = useState(false);
-  const [heldBack, setHeldBack] = useState(false);
+  // A repeated attempt should also bring setup back into view on a long Home page.
+  const [setupRequest, showSetup] = useReducer(
+    (count: number, open: boolean) => (open ? count + 1 : 0),
+    0,
+  );
   // A button or, to return to a session, a link: Enter on the empty input clicks either.
   const continueRef = useRef<HTMLElement>(null);
 
@@ -113,12 +126,12 @@ export function Home(props: {
     hasGoals ||
     (!props.bootstrapped && readLocalStorageValue(HAD_GOALS_KEY, false, Schema.Boolean));
 
-  // A cold launch can mount Home before it can take focus, which leaves focus on the page.
-  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- moves DOM focus to the input once this launch's sessions have loaded
+  // A cold launch or a setup panel that just closed can leave focus on the page.
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- restore keyboard focus without interrupting an active field
   useEffect(() => {
-    if (props.bootstrapped && focusIsOnPage() && !window.matchMedia("(pointer: coarse)").matches)
-      focusStartInput();
-  }, [props.bootstrapped]);
+    if (!props.bootstrapped || (setupRequest > 0 && !readyToStart)) return;
+    if (focusIsOnPage() && !window.matchMedia("(pointer: coarse)").matches) focusStartInput();
+  }, [props.bootstrapped, readyToStart, setupRequest]);
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- listens on the window so Enter continues even while nothing on Home holds focus
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -136,11 +149,11 @@ export function Home(props: {
 
   const start = async (goal: GoalStart) => {
     if (starting) return;
-    if (!tutorCanStart(readiness)) {
-      setHeldBack(true);
+    if (!readyToStart) {
+      showSetup(true);
       return;
     }
-    setHeldBack(false);
+    showSetup(false);
     setStarting(true);
     if (await startGoal(goal).finally(() => setStarting(false))) {
       setWords("");
@@ -148,6 +161,20 @@ export function Home(props: {
     }
   };
 
+  const tutor = (
+    <TutorReadiness
+      environmentId={startEnvironmentId}
+      setupRequest={setupRequest}
+      onSetupChange={showSetup}
+      className={readiness.kind === "ready" ? "self-center" : ""}
+    />
+  );
+  // The first connection check and "connected" occupy the same spot so examples
+  // stay put. When setup needs attention, put it directly after the goal.
+  const showHelp =
+    readiness.kind === "setup" ||
+    readiness.kind === "attention" ||
+    (readiness.kind === "checking" && setupRequest > 0);
   const input = (hero: boolean) => (
     <StartInput
       value={words}
@@ -156,19 +183,12 @@ export function Home(props: {
       onValueChange={setWords}
       onStart={(goal) => void start(goal)}
       hero={hero}
+      help={showHelp ? tutor : null}
       autoFocus={!window.matchMedia("(pointer: coarse)").matches}
       acceptsFiles={startEnvironmentId !== null && startEnvironmentId === primaryEnvironmentId}
       {...(hero ? { labelledBy: headingId } : { onEmptyEnter: () => continueRef.current?.click() })}
     />
   );
-  const heldBackNote =
-    heldBack && !tutorCanStart(readiness) ? (
-      <p role="alert" className="text-foreground text-sm">
-        {readiness.kind === "checking"
-          ? "Still looking for your tutor. Press Enter again in a moment."
-          : "Your tutor is not ready yet. Finish the step below, then press Enter again."}
-      </p>
-    ) : null;
 
   return (
     <SidebarInset
@@ -203,25 +223,17 @@ export function Home(props: {
                 goals={goals}
                 sessionsOf={sessionsOf}
                 actionRef={continueRef}
-                tutorReady={tutorCanStart(readiness)}
-                onHeldBack={() => setHeldBack(true)}
+                tutorReady={readyToStart}
+                onHeldBack={() => showSetup(true)}
               >
                 <DueCard goals={goals} />
-                <div className="flex min-w-0 flex-col gap-3">
-                  {input(false)}
-                  {heldBackNote}
-                  {readiness.kind !== "ready" && (
-                    <TutorReadiness environmentId={startEnvironmentId} />
-                  )}
-                </div>
+                {input(false)}
               </TodayGoals>
               <HomeQuickQuestions
                 questions={props.questions}
                 headingClassName={SECTION_HEADING_CLASS}
               />
-              {readiness.kind === "ready" && (
-                <TutorReadiness className="self-center" environmentId={startEnvironmentId} />
-              )}
+              {!showHelp && tutor}
             </div>
           ) : (
             <section
@@ -244,11 +256,7 @@ export function Home(props: {
                 <Flight className="w-[32%] shrink-0 text-foreground max-sm:hidden" />
               </div>
               {input(true)}
-              {heldBackNote}
-              <TutorReadiness
-                environmentId={startEnvironmentId}
-                className={readiness.kind === "ready" ? "self-center" : ""}
-              />
+              {!showHelp && tutor}
             </section>
           )}
         </div>

@@ -194,13 +194,25 @@ it("opens a fresh install on the input, with tutor setup beside it instead of in
 
   await expect.element(startInput()).toHaveFocus();
   expect(page.getByRole("dialog").query()).toBeNull();
+  const setupPanel = screen.getByRole("region", { name: "Set up your tutor" });
+  const connect = setupPanel.getByRole("button", { name: "Connect a tutor" });
+  await expect.element(connect).toHaveAttribute("aria-expanded", "false");
+  await expect.element(setupPanel).not.toMatchTextContent("curl");
   await expect
-    .element(screen.getByRole("region", { name: "Set up your tutor" }))
-    .toMatchTextContent("curl -fsSL https://claude.ai/install.sh | bash");
+    .element(screen.getByRole("button", { name: "Copy command" }))
+    .not.toBeInTheDocument();
 
   // The input works while the tutor is missing; Enter keeps the words and makes nothing.
   await userEvent.keyboard("SQL joins{Enter}");
-  await expect.element(screen.getByRole("alert")).toMatchTextContent("Your tutor is not ready yet");
+  await expect.element(connect).toHaveAttribute("aria-expanded", "true");
+  await expect.element(connect).toHaveFocus();
+  await expect.element(setupPanel).toMatchTextContent("Run this in Terminal");
+  await userEvent.click(setupPanel.getByRole("button", { name: "Codex", exact: true }));
+  await expect.element(setupPanel).toMatchTextContent("chatgpt.com/codex/install.sh");
+  await userEvent.click(setupPanel.getByRole("button", { name: "Claude Code", exact: true }));
+  await expect.element(setupPanel).toMatchTextContent("claude.ai/install.sh");
+  await userEvent.click(connect);
+  await expect.element(setupPanel).not.toMatchTextContent("curl");
   await expect.element(startInput()).toHaveValue("SQL joins");
   expect(state.createNew).not.toHaveBeenCalled();
 
@@ -222,6 +234,51 @@ it("opens a fresh install on the input, with tutor setup beside it instead of in
   await userEvent.click(startInput());
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(state.createNew).toHaveBeenCalledOnce());
+});
+
+it("leads with sign-in for an installed tutor and leaves sending up to the learner", async () => {
+  setup({
+    providers: [
+      tutor("claudeAgent", false),
+      { ...tutor("codex", true), auth: { status: "unauthenticated" } },
+    ],
+  });
+  // Even when the preferred app is absent, the installed one is a shorter path.
+  state.config = Atom.make({
+    environment: { platform: { os: "darwin" } },
+    settings: { providerInstances: {}, defaultModelSelection: { instanceId: "claudeAgent" } },
+  }).pipe(Atom.keepAlive);
+  await using screen = await mount({});
+  const connect = screen.getByRole("button", { name: "Connect a tutor" });
+  await userEvent.fill(startInput(), "I want to understand data");
+  await userEvent.click(connect);
+  const panel = screen.getByRole("region", { name: "Set up your tutor" });
+  await expect
+    .element(panel.getByRole("button", { name: "Codex", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(panel).toMatchTextContent("codex login");
+  await expect.element(panel).not.toMatchTextContent("curl");
+  appAtomRegistry.set(state.providers as Atom.Writable<unknown>, [tutor("codex", true)]);
+  await expect.element(screen.getByText("Codex connected")).toBeVisible();
+  await expect.element(panel).not.toBeInTheDocument();
+  await expect.element(startInput()).toHaveFocus();
+  await expect.element(startInput()).toHaveValue("I want to understand data");
+  expect(state.createNew).not.toHaveBeenCalled();
+});
+
+it("keeps example positions steady as a connection becomes ready", async () => {
+  setup();
+  state.providers = Atom.make(null as unknown).pipe(Atom.keepAlive);
+  await using screen = await mount({});
+  const sample = screen.getByRole("button", { name: "Find a bug in a loop" });
+  await expect.element(screen.getByText("Looking for your tutor…")).toBeVisible();
+  await document.fonts.ready;
+  const before = sample.element().getBoundingClientRect();
+  appAtomRegistry.set(state.providers as Atom.Writable<unknown>, [tutor("codex", true)]);
+  await expect.element(screen.getByText("Codex connected")).toBeVisible();
+  const after = sample.element().getBoundingClientRect();
+  expect(after.y).toBeCloseTo(before.y, 0);
+  expect(after.x).toBeCloseTo(before.x, 0);
 });
 
 it("starts a goal from one line and Enter, showing its session before the server answers", async () => {
@@ -482,7 +539,9 @@ it("holds Continue back with the fix in view when no tutor can run", async () =>
   await expect.element(screen.getByRole("region", { name: "Set up your tutor" })).toBeVisible();
   // Starting the next topic would open a session no tutor can answer in.
   await userEvent.click(screen.getByRole("button", { name: "Continue Chess" }));
-  await expect.element(screen.getByRole("alert")).toMatchTextContent("Your tutor is not ready yet");
+  const help = screen.getByRole("button", { name: "Connect a tutor" });
+  await expect.element(help).toHaveAttribute("aria-expanded", "true");
+  await expect.element(help).toHaveFocus();
   expect(state.startLesson).not.toHaveBeenCalled();
   // A session that already exists can still be opened and read.
   await expect
