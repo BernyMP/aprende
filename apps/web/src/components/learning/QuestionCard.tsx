@@ -94,6 +94,9 @@ export function QuestionCard(props: {
       className={cn(
         props.reviewOnly ? "pb-4" : cn(SHEET_CLASS, "p-4 sm:px-6 sm:py-5"),
         "outline-none",
+        question.status === "open" &&
+          question.format === "choice" &&
+          "max-sm:p-3 max-sm:[--text-prompt:1.125rem]",
         question.status === "skipped" && "opacity-60",
       )}
       tabIndex={-1}
@@ -305,6 +308,7 @@ function OpenQuestion(props: {
               <AnswerOption
                 key={option}
                 data-option
+                className="in-data-[current-step]:scroll-mb-20"
                 role={question.allowMultiple ? "checkbox" : "radio"}
                 aria-checked={checked}
                 aria-keyshortcuts={`${optionLabel(index)} ${index + 1}`}
@@ -329,7 +333,15 @@ function OpenQuestion(props: {
           onChange={(event) => setDraft({ selected, text: event.target.value })}
         />
       )}
-      <div className="flex flex-wrap items-center gap-2 pt-1">
+      {/* A long list can put both actions behind the tutor composer. Keep them
+          at the edge of the active step, leaving history and review in flow. */}
+      <div
+        className={cn(
+          "flex flex-wrap items-center gap-2 pt-1",
+          question.format === "choice" &&
+            "in-data-[current-step]:sticky in-data-[current-step]:bottom-0 in-data-[current-step]:z-10 in-data-[current-step]:-mb-2 in-data-[current-step]:bg-card in-data-[current-step]:py-2",
+        )}
+      >
         <Button
           variant="press"
           size="xl"

@@ -16,7 +16,7 @@ import {
   type ScopedThreadRef,
 } from "@aprende/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render, stubGlobal } from "../../../test/render";
 import { buildPracticeMessage } from "./knowledge.logic";
@@ -315,6 +315,57 @@ it("waits for the producing run, then starts the framed question at the top with
     screen.container.querySelector<HTMLElement>('[data-lesson-studio-panel="active"]')?.scrollTop,
   ).toBe(0);
   await expect.element(screen.getByRole("radio").first()).toHaveAttribute("aria-checked", "false");
+});
+
+it("keeps Answer and I don't know above the composer without hiding the selected choice", async () => {
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(390, 844);
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+  const question = {
+    ...openQuestion,
+    id: "long-choices",
+    prompt: "How would you test the change?",
+    options: [
+      "Compare people who subscribed to the newsletter and those who did not.",
+      "Compare weekly signups before and after the change.",
+      "Ask the people who rewrote the page which version they prefer.",
+      "Show the two versions at random, then compare signup rates.",
+    ],
+  };
+  setup([[threadRefA, makeThreadState(threadRefA.threadId, { questions: [question] })]]);
+  await using screen = await render(
+    <div style={{ width: 357 }}>{workspace(threadRefA, [{ ...card, recordId: question.id }])}</div>,
+  );
+  await document.fonts.ready;
+  const panel = screen.container.querySelector<HTMLElement>("[data-lesson-studio-panel]")!;
+  const skip = screen.getByRole("button", { name: "I don't know yet" }).element();
+  const answer = screen.getByRole("button", { name: "Answer", exact: true }).element();
+  const canPress = (element: Element) => {
+    const bounds = element.getBoundingClientRect();
+    const center = document.elementFromPoint(
+      bounds.left + bounds.width / 2,
+      bounds.top + bounds.height / 2,
+    );
+    return bounds.bottom <= panel.getBoundingClientRect().bottom && element.contains(center);
+  };
+  expect(panel.scrollHeight).toBeGreaterThan(panel.clientHeight);
+  expect(panel.scrollTop).toBe(0);
+  expect(canPress(skip)).toBe(true);
+  const last = screen.getByRole("radio").last();
+  last.element().scrollIntoView({ block: "end" });
+  await userEvent.click(last);
+  await expect.element(last).toHaveAttribute("aria-checked", "true");
+  await vi.waitFor(() => {
+    expect(last.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      answer.getBoundingClientRect().top,
+    );
+    expect(canPress(answer)).toBe(true);
+    expect(canPress(skip)).toBe(true);
+  });
+  await userEvent.keyboard("1");
+  const first = screen.getByRole("radio").first();
+  await expect.element(first).toHaveFocus();
+  await vi.waitFor(() => expect(canPress(first.element())).toBe(true));
 });
 
 it("opens a session on its waiting card: Current step, the card brought up and focused, its idea unnamed until answered", async () => {
