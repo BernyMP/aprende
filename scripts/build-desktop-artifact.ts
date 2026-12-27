@@ -13,6 +13,7 @@ import {
   type DirectoryRecord,
 } from "@electron/asar";
 
+import { cliReleaseChannelOf } from "@aprende/shared/cliRelease";
 import { fromYaml } from "@aprende/shared/schemaYaml";
 import * as HostProcess from "@aprende/shared/HostProcess";
 import { resolveSpawnCommand } from "@aprende/shared/shell";
@@ -2317,10 +2318,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
 ) {
+  const macPreview = platform === "mac" && cliReleaseChannelOf(version) === "preview";
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
-    appId: DESKTOP_APP_ID,
-    productName: resolveDesktopProductName(version),
+    appId: macPreview ? `${DESKTOP_APP_ID}.preview` : DESKTOP_APP_ID,
+    productName: macPreview
+      ? `Aprende ${version.split(".").slice(0, 2).join(".")} (Preview)`
+      : resolveDesktopProductName(version),
     copyright:
       "Copyright (c) 2026 Berny Peralta. A fork of T3 Code, copyright (c) 2026 T3 Tools Inc.",
     artifactName: "aprende-${version}-${arch}.${ext}",
@@ -2383,12 +2387,15 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         NSMicrophoneUsageDescription:
           "aprende lets commands run by terminals and coding agents use the microphone.",
       },
-      protocols: [
-        {
-          name: "aprende",
-          schemes: ["aprende", "aprende-dev"],
-        },
-      ],
+      // The installed app keeps handling external pairing links.
+      protocols: macPreview
+        ? []
+        : [
+            {
+              name: "aprende",
+              schemes: ["aprende", "aprende-dev"],
+            },
+          ],
       ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : {}),
       ...(macEntitlementsPath ? { entitlements: macEntitlementsPath } : {}),
     };

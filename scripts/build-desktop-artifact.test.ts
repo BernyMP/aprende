@@ -517,6 +517,9 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
       assert.isNull(preview.publish);
       assert.isNull(previewChannel.publish);
+      assert.notEqual(previewChannel.appId, release.appId);
+      assert.notEqual(previewChannel.productName, release.productName);
+      assert.deepStrictEqual((previewChannel.mac as { protocols: unknown[] }).protocols, []);
       assert.deepStrictEqual(release.publish, [
         {
           provider: "github",
