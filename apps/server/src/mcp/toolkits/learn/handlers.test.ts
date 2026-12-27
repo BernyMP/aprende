@@ -91,6 +91,8 @@ it("gives the tutor a concrete next call on the saved node before it finishes it
   const predict = LearnHandlers.setPlanMessage([{ id: "contrast", approach: "worked" }], undefined);
   expect(predict).toContain("call ask_question now with purpose predict");
   expect(predict).toContain('planNodeId "contrast"');
+  expect(predict).toContain("html_render");
+  expect(predict).toContain("static picture");
   const apply = LearnHandlers.setPlanMessage([{ id: "decide", approach: "problem" }], {
     id: "t0",
     title: "Compare offers",

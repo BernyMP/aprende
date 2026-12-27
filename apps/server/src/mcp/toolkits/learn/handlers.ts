@@ -24,7 +24,7 @@ export const LEARN_TOOL_MESSAGES = {
     "Recorded and shown to the learner. Plan next with set_plan: mark worked the nodes they have nothing to attempt with yet, and problem the ones they can attempt from what they hold.",
   set_plan: "The learner sees the plan. Pose the linked application now, before ending this turn.",
   set_plan_worked:
-    "Before writing more, call ask_question now with purpose predict on a changed condition. The learner still needs something to answer. Then write a short worked example for the original case. The app puts it above the question. Stop for their answer.",
+    "For a visual skill like reading a chart, diagram or notation, first show the original with html_render. Draw one small, labeled, static picture. In either case call ask_question now with purpose predict on a changed condition. Then explain the original in a few short steps above the question. Leave the change for them to predict.",
   set_map:
     "The learner sees the change now, with an Undo. Do not describe the map; go on teaching.",
   set_map_shown: "The learner sees the map now, with an Undo.",

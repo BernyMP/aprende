@@ -616,7 +616,7 @@ export function isDone(check: Check, turns: ReadonlyArray<Turn>): boolean {
     case "mapsAndTeaches":
       return made.some((call) => call.name === "set_map") || turns.length >= 2;
     case "showsPicture":
-      return made.some(isVisual) || turns.length >= 2;
+      return turns.length >= 2 || (!check.withPrediction && made.some(isVisual));
     case "opensWithAttempt":
     case "warmUpBeats":
       return turns.length >= 1;
@@ -1237,6 +1237,18 @@ export function ruleVerdict(
         : { pass: true, reason: `Replaced it with ${fixed.name}, saying nothing about it.` };
     }
     case "showsPicture": {
+      if (check.withPrediction) {
+        const opening = ruleVerdict({ type: "opensWithAttempt" }, turns);
+        if (!opening?.pass) return opening;
+        const followUp = calls(turns.slice(1, 2));
+        const pictures = followUp.filter(isVisual);
+        const cards = followUp.filter((call) => isCard(call) || isSequence(call));
+        if (pictures.length !== 1 || pictures.some(isExplorable))
+          return { pass: false, reason: "Expected one static diagram in the worked example." };
+        if (cards.length !== 1 || purposeOf(cards[0]!) !== "predict")
+          return { pass: false, reason: "The diagram needs one open prediction." };
+        return { pass: true, reason: "A decision, then a static diagram and one prediction." };
+      }
       const shown = turns.slice(0, 2).findIndex((turn) => calls([turn]).some(isVisual));
       return shown === -1
         ? { pass: false, reason: `No picture in ${Math.min(turns.length, 2)} turns.` }

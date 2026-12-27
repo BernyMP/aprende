@@ -318,7 +318,7 @@ const SetPlanTool = Tool.make("set_plan", {
         topicId: Schema.optional(
           Schema.String.annotate({
             description:
-              "The map topic this step teaches, by id or title. Required for every step on a map. Work posed on a later topic's step moves the session there.",
+              "On a map each step needs the exact topic title or the id returned by set_map. Posing work on a later topic moves there.",
           }),
         ),
         approach: LearningPlanApproach.annotate({
@@ -330,7 +330,7 @@ const SetPlanTool = Tool.make("set_plan", {
     edges: Schema.Array(LearningPlanEdge),
     topicId: Schema.optional(
       Schema.String.annotate({
-        description: "A map topic, by id or title, to move the session to now.",
+        description: "To change topics, give its exact title or saved id.",
       }),
     ),
   }),
@@ -471,7 +471,7 @@ const GetOutlineTool = Tool.make("get_outline", {
 
 const SetMapTool = Tool.make("set_map", {
   description:
-    "Set or revise the map from where the learner stands to their goal: topics in teaching order, foundations first. It applies at once and the learner can undo it. Send the whole map each time; a topic's id keeps it. Leave out topics to save only the title, goal or date.",
+    "Send the whole map in teaching order, foundations first. Changes apply immediately with undo. Omit topics to save just a title, goal or date. New topics get ids here. Use the returned id or exact title in set_plan.",
   parameters: Schema.Struct({
     title: Schema.optional(
       NotebookName.annotate({
@@ -492,7 +492,7 @@ const SetMapTool = Tool.make("set_map", {
       Schema.Array(
         Schema.Struct({
           id: Schema.optional(
-            Schema.String.annotate({ description: "Its id from the map, to keep it." }),
+            Schema.String.annotate({ description: "Existing topics only. Omit for new topics." }),
           ),
           title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
           summary: Schema.optional(Schema.String.check(Schema.isMaxLength(1_000))),

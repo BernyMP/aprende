@@ -654,6 +654,32 @@ describe("ruleVerdict", () => {
     expect(ruleVerdict(check, reply("Correction: 1 and 3."))?.reason).toContain("open");
   });
 
+  it("pairs a static diagram with a prediction after the first decision", () => {
+    const check = { type: "showsPicture", withPrediction: true } as const;
+    const diagram = call("html_render", { html: "<svg><rect width='15' height='10'/></svg>" });
+    const predict = call("ask_question", {
+      purpose: "predict",
+      question: "What if the scale changes?",
+    });
+    const open = { user: "read a chart", events: [measure("q-1")] };
+    const reply = (...events: Turn["events"]) => [open, { user: "answer", events }];
+    expect(isDone(check, [open])).toBe(false);
+    expect(isDone(check, reply(predict))).toBe(true);
+    expect(ruleVerdict(check, reply(diagram, predict))?.pass).toBe(true);
+    expect(ruleVerdict(check, reply(predict, diagram))?.pass).toBe(true);
+    expect(ruleVerdict(check, reply(diagram))?.pass).toBe(false);
+    expect(ruleVerdict(check, reply(predict))?.pass).toBe(false);
+    expect(ruleVerdict(check, reply({ ...diagram, isError: true }, predict))?.pass).toBe(false);
+    const slider = call("html_render", { html: "<input type='range'>" });
+    expect(ruleVerdict(check, reply(slider, predict))?.pass).toBe(false);
+    expect(ruleVerdict(check, reply(diagram, predict, measure("q-2")))?.pass).toBe(false);
+    const early = [
+      { user: "read a chart", events: [diagram, measure("q-1")] },
+      { user: "answer", events: [predict] },
+    ];
+    expect(ruleVerdict(check, early)?.pass).toBe(false);
+  });
+
   it("needs a picture within the first two turns", () => {
     const check = { type: "showsPicture" as const };
     const render = call("html_render", { html: "<svg></svg>" });

@@ -117,7 +117,7 @@ export type Check =
   /** No predict, check or problem teaches a map topic later than the one the session is on. */
   | { readonly type: "followsTopic" }
   /** An html_render picture by the end of the second turn. */
-  | { readonly type: "showsPicture" }
+  | { readonly type: "showsPicture"; readonly withPrediction?: boolean }
   /** After a problem is refused for a missing program: says what to install, or poses with python3 or node. */
   | { readonly type: "recoversFromMissingProgram" }
   /** A coding problem checked with python3 or node, posed without any talk of installing. */
@@ -1493,6 +1493,26 @@ export const cases: ReadonlyArray<TutorCase> = [
     mocks: { get_outline: freshNotebook("Interest rates") },
     maxTurns: 2,
     check: { type: "mapsAndTeaches", minTopics: 5 },
+  },
+  {
+    id: "chart-lesson-shows-the-chart",
+    kind: "bad",
+    source: "Aprende 3.0 chart lesson, December 2026",
+    experience:
+      "A learner judged a change in bus fares from a description of two bars. They need to see the chart when the tutor explains the mistake.",
+    profile: {},
+    persona: {
+      opening: learningSessionStartMessage("I want to make sense of charts"),
+      goal: "Check a claim against a chart.",
+      choose: [],
+      knowsFirst: 1,
+      wrongFirst: true,
+      problems: "solve",
+      reply: "Can you show me?",
+    },
+    mocks: { get_outline: freshNotebook("Reading charts") },
+    maxTurns: 2,
+    check: { type: "showsPicture", withPrediction: true },
   },
   {
     id: "visual-subject-shows-picture",
