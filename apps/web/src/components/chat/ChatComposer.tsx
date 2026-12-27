@@ -333,6 +333,7 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  startingLesson: boolean;
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
@@ -1151,7 +1152,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   // Keep the compact help field stable while the tutor works on the card.
   const cardWaits =
-    (inLesson || opening) && !isComposerApprovalState && activePendingProgress === null;
+    (inLesson || opening || props.startingLesson) &&
+    !isComposerApprovalState &&
+    activePendingProgress === null;
   const waitingCardPlaceholder = cardWaits ? ASK_COMPOSER_PLACEHOLDER : null;
   // The card is where the learner answers; the composer stays usable for a side question.
   const stepsBackForCard = cardWaits && !composerSendState.hasSendableContent;

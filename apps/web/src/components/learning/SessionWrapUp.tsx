@@ -208,18 +208,24 @@ export function ApplicationResult(props: ApplicationProps) {
         )}
       </div>
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 border-y border-border/65 py-2">
-        <details className="min-w-0 open:basis-full">
+        <details
+          className="min-w-0 open:basis-full"
+          onToggle={(event) => {
+            if (event.currentTarget.open) event.currentTarget.scrollIntoView({ block: "nearest" });
+          }}
+        >
           <summary className="cursor-pointer rounded py-2 text-sm font-semibold hover:underline">
             See your solution
           </summary>
           <div className="flex min-w-0 flex-col gap-3 pt-2 pb-3 text-sm">
-            <ChatMarkdown text={readableArithmetic(problem.statement)} cwd={markdownCwd} />
             <SubmittedWork
               problem={problem}
               markdownCwd={markdownCwd}
               environmentId={threadRef.environmentId}
               onImageExpand={undefined}
             />
+            <Kicker>The challenge</Kicker>
+            <ChatMarkdown text={readableArithmetic(problem.statement)} cwd={markdownCwd} />
           </div>
         </details>
         <Button

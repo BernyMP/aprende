@@ -11,7 +11,7 @@ import {
 } from "@aprende/contracts";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { FolderOpenIcon, PencilLineIcon, PlayIcon, SquareTerminalIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -231,13 +231,13 @@ function HintList(props: {
 }) {
   if (props.hints.length === 0) return null;
   return (
-    <ol className="flex flex-col gap-1.5 text-sm">
+    <ol aria-live="polite" className="flex flex-col gap-1.5 text-sm">
       {props.hints.map((hint, index) => (
         // Hints never reorder, so the position names one.
         // oxlint-disable-next-line react/no-array-index-key
         <li key={index} className="rounded-lg border bg-muted/40 px-3 py-2">
           <span className="font-medium text-muted-foreground text-xs">Hint {index + 1}</span>
-          <ChatMarkdown text={hint} cwd={props.markdownCwd} />
+          <ChatMarkdown text={readableArithmetic(hint)} cwd={props.markdownCwd} />
         </li>
       ))}
     </ol>
@@ -445,6 +445,22 @@ function OpenProblem(props: {
     projectEnvironment.writeFile.permissionAtom(props.threadRef.environmentId),
   );
   const [confirmExample, setConfirmExample] = useState(false);
+  const actions = useRef<HTMLDivElement>(null);
+  const confirmation = useRef<HTMLDivElement>(null);
+  const requestedHint = useRef<number | null>(null);
+  // Only move on a local request. A background refresh or an old hint should never take
+  // the learner away from a part of the problem they are reading.
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- keep newly expanded answer controls inside the lesson scroll area
+  useLayoutEffect(() => {
+    const added = requestedHint.current !== null && problem.hintsUsed > requestedHint.current;
+    if (!added && !confirmExample) return;
+    if (added) requestedHint.current = null;
+    const row = actions.current;
+    if (!row) return;
+    const target = confirmExample ? confirmation.current : row.closest("form");
+    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (!confirmExample) row.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [problem.hintsUsed, confirmExample]);
   const [canvasError, setCanvasError] = useState<string | null>(null);
   const setDraft = (patch: Partial<WorkDraft> | ((current: WorkDraft) => Partial<WorkDraft>)) => {
     setConfirmExample(false);
@@ -458,9 +474,11 @@ function OpenProblem(props: {
   const showHint = async () => {
     if (revealing) return;
     setRevealing(true);
-    await hint.attempt(null, () =>
+    requestedHint.current = problem.hintsUsed;
+    const result = await hint.attempt(null, () =>
       revealHint({ environmentId: props.threadRef.environmentId, input: target }),
     );
+    if (result._tag === "Failure") requestedHint.current = null;
     setRevealing(false);
   };
 
@@ -667,7 +685,7 @@ function OpenProblem(props: {
           onChange={(event) => setDraft({ text: event.target.value })}
         />
       )}
-      <div className="flex flex-wrap items-center gap-2 pt-1">
+      <div ref={actions} className="flex flex-wrap items-center gap-2 pt-1">
         <Button
           variant="press"
           size="xl"
@@ -721,6 +739,7 @@ function OpenProblem(props: {
       {confirmExample && (
         <div
           className="flex flex-wrap items-center gap-2 rounded-xl bg-muted px-4 py-3 text-sm"
+          ref={confirmation}
           role="group"
           aria-label="End this attempt"
         >

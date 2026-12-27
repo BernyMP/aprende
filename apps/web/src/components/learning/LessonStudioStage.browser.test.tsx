@@ -19,6 +19,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, render, stubGlobal } from "../../../test/render";
+import { buildPracticeMessage } from "./knowledge.logic";
 
 const mockState = vi.hoisted(() => ({
   threads: new Map<string, LearningThreadState | null>(),
@@ -570,6 +571,10 @@ it("keeps the submitted work and its verdict together even when the answer prece
   await expect.element(applied.getByRole("button", { name: "Try another" })).toBeVisible();
   await userEvent.click(applied.getByText("See your solution"));
   await expect.element(applied.getByText("Two copies")).toBeVisible();
+  const solution = applied.element().querySelector("details")!;
+  expect(solution.textContent!.indexOf("Two copies")).toBeLessThan(
+    solution.textContent!.indexOf(openProblem.statement),
+  );
   expect(screen.container.textContent).not.toContain(learningSolutionMessageHeader(openProblem.id));
   await screen.getByRole("button", { name: "History" }).click();
   await expect.element(screen.getByText("The factor is right.")).toBeVisible();
@@ -649,6 +654,20 @@ it("keeps one opening while the tutor streams, then shows one exercise", async (
   await expect.element(screen.getByRole("radiogroup")).toBeVisible();
   expect(screen.container.textContent).not.toContain("Preparing your first try");
   expect(screen.container.querySelector('[aria-current="step"]')?.textContent).toBe("Understand");
+});
+
+it("keeps the handoff from review about a fresh application, without showing tutor instructions", async () => {
+  setup([[threadRefA, makeThreadState(threadRefA.threadId)]]);
+  const text = buildPracticeMessage(
+    [{ id: "idea-42", name: "Quarters", statement: "Divide by four" }],
+    "apply",
+  );
+  const start = message(learningSessionStartMessage(text), runId, "user");
+  await using screen = await render(
+    workspace(threadRefA, [start], { isWorking: true, runningRunId: runId }),
+  );
+  await expect.element(screen.getByText("Preparing a new situation…")).toBeVisible();
+  expect(screen.container.textContent).not.toMatch(/first try|idea-42|pose_problem/);
 });
 
 it("leaves the worked example one click away when the next question already holds its own frame", async () => {

@@ -4,7 +4,12 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@aprende/client-runtime/environment";
-import { RunId, ThreadId, type LearningQuestionView } from "@aprende/contracts";
+import {
+  RunId,
+  ThreadId,
+  learningSessionStartMessage,
+  type LearningQuestionView,
+} from "@aprende/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@aprende/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
@@ -172,6 +177,37 @@ async function desktopViewport(): Promise<AsyncDisposable> {
   await page.viewport(1400, 900);
   return { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
 }
+
+it("uses the compact tutor field before an existing goal has received its next exercise", async () => {
+  await using _viewport = await desktopViewport();
+  const fixture = lessonThread("open", "return-application");
+  const thread = {
+    ...fixture,
+    learning: { ...fixture.learning!, questions: [] },
+    items: [
+      userItem(
+        fixture.id,
+        fixture.runs[0]!.id,
+        `${fixture.id}-user`,
+        0,
+        learningSessionStartMessage("Give me a new situation."),
+      ),
+    ],
+  };
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect
+    .element(page.getByTestId("composer-editor"))
+    .toHaveAttribute("aria-placeholder", "Ask your tutor…");
+});
 
 it("returning to the window focuses the waiting card, or the composer when it holds a draft", async () => {
   await using _viewport = await desktopViewport();

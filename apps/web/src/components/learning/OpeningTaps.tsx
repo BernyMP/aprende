@@ -9,6 +9,7 @@ import { useId } from "react";
 
 import { cn } from "~/lib/utils";
 import { Flight } from "./Flight";
+import type { PracticeKind } from "./knowledge.logic";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -66,6 +67,7 @@ function TapRow<Value extends string>(props: {
 export function OpeningTapsPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly practice?: PracticeKind | undefined;
   readonly className?: string;
 }) {
   const { environmentId, threadId } = props;
@@ -93,10 +95,18 @@ export function OpeningTapsPanel(props: {
       )}
       <div role="status" className="flex items-center gap-2.5 text-foreground">
         <span aria-hidden className="size-2 rounded-full bg-logo-spark motion-safe:animate-pulse" />
-        Preparing your first try…
+        {props.practice === "apply"
+          ? "Preparing a new situation…"
+          : props.practice
+            ? "Preparing your practice…"
+            : "Preparing your first try…"}
       </div>
       <p className="max-w-[52ch] text-muted-foreground">
-        Take your best guess. Your answer helps shape what comes next.
+        {props.practice === "apply"
+          ? "Use the idea you just recalled. Explain how you decide."
+          : props.practice
+            ? "Try it from memory. We’ll work through anything you miss."
+            : "Take your best guess. Your answer helps shape what comes next."}
       </p>
       {opening && (
         <details className="group">

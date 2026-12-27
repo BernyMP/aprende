@@ -206,6 +206,7 @@ export function Home(props: {
                 tutorReady={tutorCanStart(readiness)}
                 onHeldBack={() => setHeldBack(true)}
               >
+                <DueCard goals={goals} />
                 <div className="flex min-w-0 flex-col gap-3">
                   {input(false)}
                   {heldBackNote}
@@ -213,7 +214,6 @@ export function Home(props: {
                     <TutorReadiness environmentId={startEnvironmentId} />
                   )}
                 </div>
-                <DueCard goals={goals} />
               </TodayGoals>
               <HomeQuickQuestions
                 questions={props.questions}
@@ -258,11 +258,6 @@ export function Home(props: {
   );
 }
 
-const CARD_CLASS = cn(SHEET_CLASS, "flex min-w-0 flex-col gap-3 p-5");
-const CARD_TITLE_CLASS = "font-semibold font-ui text-foreground text-lg text-balance";
-const CARD_FOOT_CLASS =
-  "mt-auto flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-muted-foreground text-xs";
-
 /**
  * A few faded ideas and one short review of exactly those. How many more are due is never
  * shown: the next few are here after this review.
@@ -287,30 +282,38 @@ function DueCard(props: { readonly goals: ReadonlyArray<EnvironmentProject> }) {
     ? goals.find((goal) => goal.id === first?.projectId)
     : undefined;
 
+  const single = ideas.length === 1 ? first : undefined;
   return (
-    <section aria-labelledby="home-due-title" className={CARD_CLASS}>
-      <Kicker>Due today</Kicker>
-      <h2 id="home-due-title" className={CARD_TITLE_CLASS}>
-        {due?.more !== false
-          ? "A few ideas are ready for a quick check"
-          : ideas.length === 1
-            ? "1 idea is ready for a quick check"
-            : `${ideas.length} ideas are ready for a quick check`}
-      </h2>
-      <ul className="flex flex-col gap-2 text-sm">
-        {ideas.map((idea) => (
-          <li key={idea.id} className="flex min-w-0 items-baseline justify-between gap-3">
-            <span className="min-w-0 truncate text-foreground">{idea.name}</span>
-            <span className="shrink-0 text-muted-foreground text-xs">{idea.goal}</span>
-          </li>
-        ))}
-      </ul>
-      <p className={CARD_FOOT_CLASS}>
-        Try to explain each idea from memory.
-        <Button size="sm" variant="outline" onClick={() => setReviewing(ideas)}>
-          Review
-        </Button>
-      </p>
+    <section
+      aria-labelledby="home-due-title"
+      className={cn(SHEET_CLASS, "flex min-w-0 items-center gap-3 px-5 py-4")}
+    >
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <Kicker>Due today{oneGoal ? ` · ${goalTitle(oneGoal)}` : ""}</Kicker>
+        <h2
+          id="home-due-title"
+          className="font-ui text-base font-semibold text-balance wrap-anywhere"
+        >
+          {single
+            ? single.name
+            : due?.more !== false
+              ? "A few ideas are ready for a quick check"
+              : `${ideas.length} ideas are ready for a quick check`}
+        </h2>
+        {!single && (
+          <ul className="flex flex-col gap-1 text-sm text-muted-foreground">
+            {ideas.map((idea) => (
+              <li key={idea.id} className="flex min-w-0 items-baseline gap-3">
+                <span className="min-w-0 truncate">{idea.name}</span>
+                {!oneGoal && <span className="max-w-36 truncate text-xs">{idea.goal}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <Button size="lg" variant="press-outline" onClick={() => setReviewing(ideas)}>
+        Review
+      </Button>
       <InstantSprintDialog
         open={reviewing !== null}
         onOpenChange={(open) => {
@@ -492,7 +495,6 @@ function ContinueCard(
             </>
           ) : null}
           {state.loaded ? headline.detail : "Opening your work…"}
-          {state.fading ? " · Ready to review" : ""}
         </p>
       </div>
       {preview && (

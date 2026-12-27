@@ -48,6 +48,7 @@ import {
   AuthOrchestrationOperateScope,
   type AssistantCitation,
   type ChatFileAttachment,
+  isLearningSessionStartMessage,
   isProviderNativeSubagentThread,
   type EnvironmentId,
   type MessageId,
@@ -2913,6 +2914,10 @@ export default function ChatView(props: ChatViewProps) {
                           ) : null}
                           {!composerMounted ? null : (
                             <ChatComposer
+                              startingLesson={
+                                latestServerUserItem?.type === "user_message" &&
+                                isLearningSessionStartMessage(latestServerUserItem.text)
+                              }
                               canOperateThread={canOperateThread}
                               reportedModelSelection={reportedModelSelection}
                               multipleModelSelections={multipleModelSelections}

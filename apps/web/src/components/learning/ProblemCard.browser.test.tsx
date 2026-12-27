@@ -103,6 +103,52 @@ const renderCard = (id: string, width: number) => {
   );
 };
 
+it("keeps the work, submit button and confirmation in reach when a hint grows a phone-sized card", async () => {
+  setup();
+  const container = document.createElement("div");
+  container.style.cssText = "width: 344px; overflow-y: auto;";
+  const card = (shown: boolean) => (
+    <ProblemCard
+      problem={{
+        ...problem,
+        id: "hint-viewport",
+        mode: "compose",
+        match: null,
+        hintCount: 2,
+        statement:
+          "You have room for 36 liters. Can a quarter of that hold a meal and snacks if the meal needs seven liters and the snacks need two? Explain your decision.",
+        hintsUsed: shown ? 1 : 0,
+        hints: shown ? ["How many liters would use exactly a quarter of the bag?"] : [],
+      }}
+      threadRef={{ environmentId: EnvironmentId.make("environment"), threadId: problem.threadId }}
+      markdownCwd={undefined}
+      onNextProblem={undefined}
+    />
+  );
+  await using screen = await render(card(false), { container });
+  const hint = screen.getByRole("button", { name: "Get a hint" });
+  const field = screen.getByRole("textbox", { name: "Your work" });
+  const submit = screen.getByRole("button", { name: "Submit" });
+  const bottom = () => container.getBoundingClientRect().bottom;
+  container.style.height =
+    Math.ceil(
+      hint.element().getBoundingClientRect().bottom - container.getBoundingClientRect().top + 6,
+    ) + "px";
+  await userEvent.fill(field, "A quarter of 36 is 9 liters.");
+  await userEvent.click(hint);
+  await screen.rerender(card(true));
+  await expect.element(screen.getByText("Hint 1")).toBeVisible();
+  await expect.element(field).toHaveValue("A quarter of 36 is 9 liters.");
+  expect(submit.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(bottom());
+  expect(field.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    container.getBoundingClientRect().top,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Show me how" }));
+  const keep = screen.getByRole("button", { name: "Keep working" });
+  await expect.element(keep).toBeVisible();
+  expect(keep.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(bottom());
+});
+
 /**
  * Whether the chat would type a key pressed now into its composer. Its listener runs on the
  * window in the capture phase, before any handler in the card, so focus must be on a control.

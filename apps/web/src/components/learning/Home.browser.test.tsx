@@ -331,6 +331,8 @@ it("puts the next thing on the goal studied last under Continue and Enter", asyn
   await expect.element(card).toMatchTextContent("Reading sheet music · Topic 2 of 2");
   const due = screen.getByRole("region", { name: "A few ideas are ready for a quick check" });
   await expect.element(due).toMatchTextContent("Ledger lines");
+  await expect.element(due.getByRole("button", { name: "Review" })).toBeVisible();
+  expect(card.element().textContent).not.toContain("Ready to review");
   expect(due.getByText("Ties").query()).toBeNull();
   expect(screen.container.textContent).not.toContain("37");
   // The folder was touched last, and still Today neither leads with it nor lists it.

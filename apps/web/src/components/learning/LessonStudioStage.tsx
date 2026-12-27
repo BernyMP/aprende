@@ -35,6 +35,7 @@ import {
 } from "./lessonStep";
 import { useOpeningSessionStore } from "./openingSession";
 import { OpeningTapsPanel } from "./OpeningTaps";
+import { openingPracticeKind } from "./knowledge.logic";
 import { ApplicationResult } from "./SessionWrapUp";
 import { latestApplication } from "./lesson.logic";
 import { ProblemCard } from "./ProblemCard";
@@ -283,7 +284,11 @@ export function LessonStudioStage({
   ) {
     return (
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-10" data-lesson-view="active">
-        <OpeningTapsPanel environmentId={threadRef.environmentId} threadId={threadRef.threadId} />
+        <OpeningTapsPanel
+          environmentId={threadRef.environmentId}
+          threadId={threadRef.threadId}
+          practice={openingPracticeKind(message)}
+        />
       </div>
     );
   }

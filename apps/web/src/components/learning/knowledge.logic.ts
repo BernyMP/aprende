@@ -1,5 +1,6 @@
 import {
   byLeastRetained,
+  learningSessionStartMessage,
   LEARNING_REVIEW_BATCH_SIZE,
   type LearningKnowledgeSession,
   type LearningProposition,
@@ -25,6 +26,18 @@ const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 export type PracticeKind = "practice" | "review" | "apply";
 
+const practiceOpenings = {
+  review: "Let's review these propositions, which are due for review:",
+  practice: "Let's practice these propositions:",
+  apply:
+    "I just recalled this idea. Give me one new situation to use it in on my own. Keep this idea as the target, changing the setting and the decision. Use its original topic for the plan and its id for pose_problem in compose mode. Skip recall and examples. Wait for my work before showing a solution.",
+} as const;
+
+export const openingPracticeKind = (message: string) =>
+  (Object.keys(practiceOpenings) as PracticeKind[]).find((kind) =>
+    message.startsWith(learningSessionStartMessage(practiceOpenings[kind] + "\n")),
+  );
+
 /**
  * The tutor prompt tells the tutor to find these with graph_search and pose problems naming
  * their ids, so a review's outcomes reach the schedule.
@@ -37,12 +50,7 @@ export function buildPracticeMessage(
     (proposition) =>
       `- ${proposition.id}: ${oneLine(proposition.name)}: ${oneLine(proposition.statement)}`,
   );
-  const opening = {
-    review: "Let's review these propositions, which are due for review:",
-    practice: "Let's practice these propositions:",
-    apply:
-      "I just recalled this idea. Give me one new situation to use it in on my own. Keep this idea as the target, changing the setting and the decision. Use its original topic for the plan and its id for pose_problem in compose mode. Skip recall and examples. Wait for my work before showing a solution.",
-  }[kind];
+  const opening = practiceOpenings[kind];
   return [opening, "", ...lines].join("\n");
 }
 
