@@ -24,7 +24,7 @@ export const LEARN_TOOL_MESSAGES = {
     "Recorded and shown to the learner. Plan next with set_plan: mark worked the nodes they have nothing to attempt with yet, and problem the ones they can attempt from what they hold.",
   set_plan: "The learner sees the plan. Pose the linked application now, before ending this turn.",
   set_plan_worked:
-    "On a fresh worked step, use ask_question with purpose predict this turn. Work through the opening case in your reply. After they answer, explain and pose the linked application.",
+    "Before writing more, call ask_question now with purpose predict on a changed condition. The learner still needs something to answer. Then write a short worked example for the original case. The app puts it above the question. Stop for their answer.",
   set_map:
     "The learner sees the change now, with an Undo. Do not describe the map; go on teaching.",
   set_map_shown: "The learner sees the map now, with an Undo.",
@@ -74,12 +74,16 @@ export const setMapMessage = (result: {
 
 /** What set_plan answers, naming the topic the plan teaches when the session has one. */
 export const setPlanMessage = (
-  nodes: ReadonlyArray<{ readonly approach?: string | undefined }>,
+  nodes: ReadonlyArray<{
+    readonly id?: string | undefined;
+    readonly approach?: string | undefined;
+  }>,
   topic: { readonly id: string; readonly title: string } | undefined,
 ) => {
-  const message = nodes.some((node) => node.approach === "worked")
-    ? LEARN_TOOL_MESSAGES.set_plan_worked
-    : LEARN_TOOL_MESSAGES.set_plan;
+  const worked = nodes.find((node) => node.approach === "worked");
+  const action = worked ? LEARN_TOOL_MESSAGES.set_plan_worked : LEARN_TOOL_MESSAGES.set_plan;
+  const node = worked ?? nodes[0];
+  const message = node?.id ? `${action} Use planNodeId ${JSON.stringify(node.id)}.` : action;
   return topic === undefined ? message : `${message} It teaches “${topic.title}” [${topic.id}].`;
 };
 

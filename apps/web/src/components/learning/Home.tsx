@@ -386,41 +386,11 @@ interface TodayGoalsProps extends StartGuard {
 /** A first exercise is real work, even before a map exists. Age never hides it. */
 function TodayGoals(props: TodayGoalsProps) {
   const [lead, ...rest] = props.goals;
-  return lead === undefined ? (
-    props.children
-  ) : (
-    <LeadGoal key={goalKey(lead)} {...props} project={lead} rest={rest} />
-  );
-}
-
-function LeadGoal(
-  props: TodayGoalsProps & {
-    readonly project: EnvironmentProject;
-    readonly rest: ReadonlyArray<EnvironmentProject>;
-  },
-) {
-  const { project, rest } = props;
-  const state = useGoalState({ project, sessions: props.sessionsOf(project) });
-  const lesson = useLessonReturn(project.environmentId, state.listed[0], state.suggested);
-  // Never show an actionable next topic until we know whether there is a draft to resume.
-  if (lesson.loading) {
-    return (
-      <p role="status" className="py-6 text-muted-foreground">
-        Opening your work…
-      </p>
-    );
-  }
+  // Keep the review dialog and the new goal input mounted while a lesson loads or
+  // moves to the front. A handoff to practice can change the lead before navigation.
   return (
     <>
-      <ContinueCard
-        project={project}
-        state={state}
-        lesson={lesson}
-        actionRef={props.actionRef}
-        tutorReady={props.tutorReady}
-        onHeldBack={props.onHeldBack}
-      />
-      {state.notice === null ? null : <MapNotice key={state.notice.key} notice={state.notice} />}
+      {lead && <LeadGoal key={goalKey(lead)} {...props} project={lead} />}
       {props.children}
       {rest.length === 0 ? null : (
         <section
@@ -443,6 +413,33 @@ function LeadGoal(
           </ul>
         </section>
       )}
+    </>
+  );
+}
+
+function LeadGoal(props: TodayGoalsProps & { readonly project: EnvironmentProject }) {
+  const { project } = props;
+  const state = useGoalState({ project, sessions: props.sessionsOf(project) });
+  const lesson = useLessonReturn(project.environmentId, state.listed[0], state.suggested);
+  // Never show an actionable next topic until we know whether there is a draft to resume.
+  if (lesson.loading) {
+    return (
+      <p role="status" className="flex min-h-52 items-center py-6 text-muted-foreground">
+        Opening your work…
+      </p>
+    );
+  }
+  return (
+    <>
+      <ContinueCard
+        project={project}
+        state={state}
+        lesson={lesson}
+        actionRef={props.actionRef}
+        tutorReady={props.tutorReady}
+        onHeldBack={props.onHeldBack}
+      />
+      {state.notice === null ? null : <MapNotice key={state.notice.key} notice={state.notice} />}
     </>
   );
 }

@@ -72,7 +72,7 @@ export function LabelMarkdown(props: { readonly text: string }) {
   return (
     <ChatMarkdown
       inline
-      text={props.text}
+      text={readableArithmetic(props.text)}
       cwd={undefined}
       parseRawHtml={false}
       extraRemarkPlugins={OPTION_MARKDOWN_PLUGINS}
@@ -510,7 +510,10 @@ function AnsweredQuestion(props: {
           style={reveal ? enterDelay(question.options.length + 1) : undefined}
         >
           <Kicker className="mb-1">A complete answer</Kicker>
-          <ChatMarkdown text={question.reveal.modelAnswer} cwd={props.markdownCwd} />
+          <ChatMarkdown
+            text={readableArithmetic(question.reveal.modelAnswer)}
+            cwd={props.markdownCwd}
+          />
         </div>
       ) : null}
       {question.reveal?.explanation ? (

@@ -97,16 +97,20 @@ export function OpeningTapsPanel(props: {
         <span aria-hidden className="size-2 rounded-full bg-logo-spark motion-safe:animate-pulse" />
         {props.practice === "apply"
           ? "Preparing a new situation…"
-          : props.practice
-            ? "Preparing your practice…"
-            : "Preparing your first try…"}
+          : props.practice === "repair"
+            ? "Preparing a worked example…"
+            : props.practice
+              ? "Preparing your practice…"
+              : "Preparing your first try…"}
       </div>
       <p className="max-w-[52ch] text-muted-foreground">
         {props.practice === "apply"
           ? "Use the idea you just recalled. Explain how you decide."
-          : props.practice
-            ? "Try it from memory. We’ll work through anything you miss."
-            : "Take your best guess. Your answer helps shape what comes next."}
+          : props.practice === "repair"
+            ? "Follow one example, then try it with one detail changed."
+            : props.practice
+              ? "Try it from memory. We’ll work through anything you miss."
+              : "Take your best guess. Your answer helps shape what comes next."}
       </p>
       {opening && (
         <details className="group">

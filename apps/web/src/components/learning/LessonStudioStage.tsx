@@ -362,12 +362,38 @@ export function LessonStudioStage({
     (busy || (opening && entries.length === 0 && isPending)) &&
     !wrapUp
   ) {
+    const practice = openingPracticeKind(message);
+    // The learner can read the example while the tutor finishes its question.
+    const example =
+      practice === "repair"
+        ? entries
+            .slice(lastUserIndex + 1)
+            .find(
+              (entry) =>
+                entry.kind === "message" &&
+                entry.message.role === "assistant" &&
+                entry.message.text.trim() &&
+                !entry.message.streaming,
+            )
+        : undefined;
+    if (example?.kind === "message")
+      return scroller(
+        <>
+          <Kicker>Worked example</Kicker>
+          <div className={READING_TYPE}>
+            <LessonStepContent entry={example} {...content} />
+          </div>
+          <p role="status" className="text-sm text-muted-foreground">
+            Preparing your question…
+          </p>
+        </>,
+      );
     return (
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-10" data-lesson-view="active">
         <OpeningTapsPanel
           environmentId={threadRef.environmentId}
           threadId={threadRef.threadId}
-          practice={openingPracticeKind(message)}
+          practice={practice}
         />
       </div>
     );

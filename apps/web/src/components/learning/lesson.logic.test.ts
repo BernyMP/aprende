@@ -33,7 +33,16 @@ it("makes simple arithmetic readable while preserving prices, code and complex f
   expect(readableArithmetic("$10 \\times 2 = 20$ vs $5 \\times 3 = 15$")).toBe(
     "10 × 2 = 20 vs 5 × 3 = 15",
   );
-  for (const text of ["$40 or $12", "$\\frac{a}{b}$", "\x60$4 \\div 2$\x60"])
+  expect(readableArithmetic("$\\$80 \\div 4 = \\$20$ saved. $\\$20 - \\$15 = \\$5$.")).toBe(
+    "$80 ÷ 4 = $20 saved. $20 - $15 = $5.",
+  );
+  for (const text of [
+    "$40 or $12",
+    "$$4 \\times 3$$",
+    "\\$12 and \\$20",
+    "$\\frac{a}{b}$",
+    "\x60$4 \\div 2$\x60",
+  ])
     expect(readableArithmetic(text)).toBe(text);
 });
 

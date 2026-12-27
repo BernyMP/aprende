@@ -55,7 +55,7 @@ const AskQuestionTool = Tool.make("ask_question", {
   parameters: Schema.Struct({
     purpose: LearningQuestionPurpose.annotate({
       description:
-        "measure: the opening decision. predict: a guess about a changed condition before the reveal. check: quick practice. In lessons predict and check need a plan node. No question verifies independent application. goal: ungraded.",
+        "measure: the opening decision. predict: a guess about a changed condition before the reveal. check: quick practice. For a missed review, predict after a worked example without a plan. No question verifies independent application. goal: ungraded.",
     }),
     format: LearningQuestionFormat.annotate({
       description: "choice: options the app grades. recall: free text you grade next turn.",
@@ -90,7 +90,8 @@ const AskQuestionTool = Tool.make("ask_question", {
     ),
     planNodeId: Schema.optional(
       Schema.String.annotate({
-        description: "The plan node this question teaches. Required for predict and check.",
+        description:
+          "In lessons, check needs a plan node. For predict, give the node if a plan exists.",
       }),
     ),
   }),

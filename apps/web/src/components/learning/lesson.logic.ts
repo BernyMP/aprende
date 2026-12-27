@@ -93,20 +93,21 @@ const OPERATORS: Record<string, string> = {
   geq: "≥",
   neq: "≠",
   "%": "%",
+  $: "$",
 };
 
 /** Arithmetic in tutor feedback stays readable even with typesetting off. Only convert a
  * complete numeric expression, never a pair of currency signs, a code span or richer TeX. */
 export function readableArithmetic(text: string) {
   return text.replace(
-    /\x60[^\x60]*\x60|\$((?:[\d\s.,()+\-*/=<>%]|\\(?:div|times|cdot|leq?|geq?|neq|%))+)\$/g,
+    /\x60[^\x60]*\x60|(?<![\\$])\$((?:[\d\t .,()+\-*/=<>%]|\\(?:div|times|cdot|leq?|geq?|neq|%|\$))+)\$(?!\$)/g,
     (original: string, expression?: string) => {
       if (!expression || !/\\/.test(expression)) return original;
       const simple = expression.replace(
-        /\\([a-z]+|%)/g,
+        /\\([a-z]+|%|\$)/g,
         (op: string, key: string) => OPERATORS[key] ?? op,
       );
-      return /^[\d\s.,()+\-*/=<>×÷·≤≥≠%]+$/.test(simple) ? simple : original;
+      return /^[\d\s.,()+\-*/=<>×÷·≤≥≠%$]+$/.test(simple) ? simple : original;
     },
   );
 }

@@ -140,9 +140,13 @@ export function questionDraftProblem(
     return draft.purpose === "predict"
       ? `A ${MODE_NAME[mode]} has no plan to predict on: ask check questions with no planNodeId.`
       : planNodeIdProblem(draft.planNodeId, planNodeIds, mode);
+  // A missed review can start with a worked example and a prediction. With no node,
+  // this earns no plan progress and cannot satisfy a later node's prediction.
+  if (draft.purpose === "predict" && planNodeIds === null)
+    return planNodeIdProblem(draft.planNodeId, planNodeIds, mode);
   if (draft.purpose === "predict" || draft.purpose === "check") {
     if (planNodeIds === null)
-      return "Teach after planning: call finish_measuring, then set_plan, then ask predict and check questions on its nodes. Use measure questions until then.";
+      return "For a check, call finish_measuring and set_plan first. Use measure for a first try or predict after a review example.";
     if (draft.planNodeId === undefined)
       return "Predict and check questions need the planNodeId they teach.";
   }

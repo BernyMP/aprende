@@ -1802,7 +1802,8 @@ describe("stub refusals", () => {
   });
 
   it("refuses what the server's draft checks refuse before the gates and the missing program", () => {
-    expect(refusalFor("ask_question", check, [])).toContain("Teach after planning");
+    expect(refusalFor("ask_question", question("predict"), [])).toBeUndefined();
+    expect(refusalFor("ask_question", check, [])).toContain("set_plan");
     expect(refusalFor("ask_question", question("check", "elsewhere"), [plan("problem")])).toContain(
       "not a node of the current plan",
     );

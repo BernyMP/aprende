@@ -13,6 +13,7 @@ import { McpAppFrame } from "../chat/McpAppFrame";
 import { AttachmentImage } from "../media/AttachmentImage";
 import type { MessagesTimeline } from "../chat/MessagesTimeline";
 import type { StepEntry } from "./lessonStep";
+import { readableArithmetic } from "./lesson.logic";
 
 type TimelineProps = ComponentProps<typeof MessagesTimeline>;
 export interface StepContentProps {
@@ -79,7 +80,7 @@ function StepMessage({
       ) : null}
       {text ? (
         <ChatMarkdown
-          text={text}
+          text={message.role === "assistant" ? readableArithmetic(text) : text}
           className="text-reading"
           cwd={markdownCwd}
           threadRef={threadRef}

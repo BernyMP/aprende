@@ -87,6 +87,19 @@ it.effect("tells the tutor in pose_problem's reply what the server dropped and r
   }).pipe(Effect.provide(layer)),
 );
 
+it("gives the tutor a concrete next call on the saved node before it finishes its reply", () => {
+  const predict = LearnHandlers.setPlanMessage([{ id: "contrast", approach: "worked" }], undefined);
+  expect(predict).toContain("call ask_question now with purpose predict");
+  expect(predict).toContain('planNodeId "contrast"');
+  const apply = LearnHandlers.setPlanMessage([{ id: "decide", approach: "problem" }], {
+    id: "t0",
+    title: "Compare offers",
+  });
+  expect(apply).toContain('planNodeId "decide"');
+  expect(apply).toContain("Compare offers");
+  expect(apply).not.toContain("ask_question");
+});
+
 it("asks for a fuller map when set_map leaves fewer than three topics", () => {
   const topics = (count: number) =>
     Array.from({ length: count }, (_, index) => ({

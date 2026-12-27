@@ -28,7 +28,7 @@ export type PracticeKind = "practice" | "review" | "apply" | "repair";
 
 const practiceOpenings = {
   repair:
-    "I had trouble recalling these ideas. Give me a short worked example for the first one. Ask me to predict what changes in a similar case with one choice question before I use it on my own. Keep the same topic and target the listed idea. Wait for my answer.",
+    "I had trouble recalling these ideas. Show me one short worked example using the first idea. Use ask_question with purpose predict and format choice on one changed condition. No plan needed. Wait for my answer. Then let me use the same idea in a new context with pose_problem in compose mode, targeting its id.",
   review: "Let's review these propositions, which are due for review:",
   practice: "Let's practice these propositions:",
   apply:

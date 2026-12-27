@@ -549,6 +549,8 @@ it("resumes a first question after a long break and a new attempt on a completed
   state.lessonLoading = true;
   await using screen = await mount({ goals: [subject], sessions });
   await expect.element(screen.getByText("Opening your work…")).toBeVisible();
+  const input = startInput().element();
+  await userEvent.fill(startInput(), "Make a better budget");
   await expect
     .element(screen.getByRole("link", { name: "Continue", exact: true }))
     .not.toBeInTheDocument();
@@ -559,6 +561,8 @@ it("resumes a first question after a long break and a new attempt on a completed
   };
   await screen.rerender(home({ goals: [subject], sessions }));
   await expect.element(screen.getByText("Which sale saves more?")).toBeVisible();
+  expect(startInput().element()).toBe(input);
+  await expect.element(startInput()).toHaveValue("Make a better budget");
   notebook.outline.topics.push(topic("a", "Find a quarter", "learned"), topic("b", "Growth"));
   notebook.lessons.push({ threadId: "quarter", topicId: "a" });
   state.lesson = {

@@ -694,6 +694,35 @@ it("keeps the handoff from review about a fresh application, without showing tut
   expect(screen.container.textContent).not.toMatch(/first try|idea-42|pose_problem/);
 });
 
+it("shows a readable worked example while a missed review is waiting for its prediction", async () => {
+  const text = buildPracticeMessage(
+    [{ id: "idea-42", name: "Quarters", statement: "Divide by four" }],
+    "repair",
+  );
+  const start = message(learningSessionStartMessage(text), runId, "user");
+  const example = message("25% is one quarter. $\\$80 \\div 4 = \\$20$ saved.");
+  setup([[threadRefA, makeThreadState(threadRefA.threadId, { awaitingFirstExercise: true })]]);
+  const working = { isWorking: true, runningRunId: runId };
+  await using screen = await render(workspace(threadRefA, [start], working));
+  await expect.element(screen.getByText("Preparing a worked example…")).toBeVisible();
+  await screen.rerender(workspace(threadRefA, [start, example], working));
+  await expect.element(screen.getByText("Preparing your question…")).toBeVisible();
+  await expect.element(screen.getByText("25% is one quarter. $80 ÷ 4 = $20 saved.")).toBeVisible();
+  expect(screen.container.textContent).not.toMatch(/\\div|ask_question|idea-42/);
+  setup([
+    [
+      threadRefA,
+      makeThreadState(threadRefA.threadId, {
+        questions: [{ ...openQuestion, planNodeId: null }],
+      }),
+    ],
+  ]);
+  await screen.rerender(workspace(threadRefA, [start, example, card]));
+  await expect.element(screen.getByRole("radio").first()).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Preparing your question");
+  expect(screen.container.textContent?.match(/25% is one quarter/g)).toHaveLength(1);
+});
+
 it("leaves the worked example one click away when the next question already holds its own frame", async () => {
   const solved = { ...answeredCheck, purpose: "measure" as const, id: "initial" };
   const next = { ...openQuestion, purpose: "predict" as const, id: "predict" };

@@ -225,7 +225,7 @@ export function refusalFor(
       );
     case "ask_question":
       return (
-        // Every case is a lesson, which refuses no tool and plans before teaching.
+        // Match the live lesson rules, including a standalone prediction after review.
         questionDraftProblem(input as unknown as QuestionDraft, planNodeIds, "lesson") ??
         (input.purpose === "check" ? predictFirstProblem(plan, predicted, planNodeId) : undefined)
       );

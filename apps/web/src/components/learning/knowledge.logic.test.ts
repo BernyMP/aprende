@@ -48,7 +48,9 @@ describe("buildPracticeMessage", () => {
       "repair",
     );
     expect(text).toContain("short worked example");
+    expect(text).toContain("ask_question with purpose predict");
     expect(text).toContain("Wait for my answer");
+    expect(text).toContain("compose mode");
     expect(text).not.toContain("due for review");
   });
   it("asks for a new decision on the recalled idea, with a hidden solution", () => {
