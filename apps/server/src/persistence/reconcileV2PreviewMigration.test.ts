@@ -12,12 +12,12 @@ import OrchestrationV2 from "./Migrations/055_OrchestrationV2.ts";
 
 // The preview already ran OrchestrationV2 under 53. It must be recorded at
 // 55 without replaying it. After the index repair, apply every later migration.
-const upgradesFromPreview = [
+const upgradesFromPreview: typeof migrationManifest = [
   [53, "PullRequestFilesViewed"],
   [54, "ProjectionThreadsAutoSettleDisabledAt"],
   [56, "RemoveRedundantProjectionIndexes"],
   ...migrationManifest.filter(([id]) => id > 56),
-] as const;
+];
 
 const seedPreview = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
