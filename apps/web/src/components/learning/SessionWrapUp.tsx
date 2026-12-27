@@ -15,6 +15,7 @@ import {
   nextReview,
   openLessonCard,
   shortDate,
+  readableArithmetic,
   takeawayText,
 } from "./lesson.logic";
 import { sessionPath } from "./lessonMap.logic";
@@ -71,7 +72,7 @@ export function SessionWrapUp(props: SessionProps & { readonly onKeepGoing: () =
           </div>
         </div>
       ) : last?.conclusion ? (
-        <ChatMarkdown text={last.conclusion.verdict} cwd={undefined} />
+        <ChatMarkdown text={readableArithmetic(last.conclusion.verdict)} cwd={undefined} />
       ) : null}
       <p className="text-sm leading-relaxed text-muted-foreground">
         You can return to this lesson from Home or History.
@@ -92,6 +93,7 @@ export interface ApplicationProps extends SessionProps {
   readonly state: LearningThreadState;
   readonly problem: LearningProblemView;
   readonly cue: string | null;
+  readonly finishing: boolean;
   readonly markdownCwd: string | undefined;
   readonly onPractice: (() => Promise<void>) | undefined;
 }
@@ -155,16 +157,34 @@ export function ApplicationResult(props: ApplicationProps) {
       </div>
       {problem.conclusion && (
         <ChatMarkdown
-          text={problem.conclusion.verdict}
+          text={readableArithmetic(problem.conclusion.verdict)}
           cwd={markdownCwd}
           className="text-base leading-relaxed"
         />
       )}
-      {cue && cue.trim() !== problem.conclusion?.verdict.trim() && (
-        <div className="rounded-2xl bg-info/8 px-4 py-3">
-          <Kicker className="mb-1.5 text-info">Take it with you</Kicker>
-          <ChatMarkdown text={cue} cwd={markdownCwd} className="text-base leading-relaxed" />
-        </div>
+      {props.finishing ? (
+        <p
+          role="status"
+          className="flex min-h-20 items-center gap-2 rounded-2xl bg-info/8 px-4 py-3 text-sm text-muted-foreground"
+        >
+          <span
+            className="size-2 rounded-full bg-logo-spark motion-safe:animate-pulse"
+            aria-hidden
+          />
+          Finishing your takeaway…
+        </p>
+      ) : (
+        cue &&
+        cue.trim() !== problem.conclusion?.verdict.trim() && (
+          <div className="rounded-2xl bg-info/8 px-4 py-3">
+            <Kicker className="mb-1.5 text-info">Take it with you</Kicker>
+            <ChatMarkdown
+              text={readableArithmetic(cue)}
+              cwd={markdownCwd}
+              className="text-base leading-relaxed"
+            />
+          </div>
+        )
       )}
       <div className="flex flex-wrap items-center gap-2">
         <Button size="lg" variant="press" render={<Link to="/" />} ref={focusOnMount}>
@@ -193,7 +213,7 @@ export function ApplicationResult(props: ApplicationProps) {
             See your solution
           </summary>
           <div className="flex min-w-0 flex-col gap-3 pt-2 pb-3 text-sm">
-            <ChatMarkdown text={problem.statement} cwd={markdownCwd} />
+            <ChatMarkdown text={readableArithmetic(problem.statement)} cwd={markdownCwd} />
             <SubmittedWork
               problem={problem}
               markdownCwd={markdownCwd}
@@ -202,7 +222,12 @@ export function ApplicationResult(props: ApplicationProps) {
             />
           </div>
         </details>
-        <Button size="sm" variant="ghost-muted" onClick={() => void copy()}>
+        <Button
+          size="sm"
+          variant="ghost-muted"
+          disabled={props.finishing}
+          onClick={() => void copy()}
+        >
           {copied === "done" ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
           <span aria-live="polite">{copied === "done" ? "Copied" : "Copy takeaway"}</span>
         </Button>

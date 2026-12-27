@@ -33,6 +33,7 @@ import {
   resolveWebAssetBrandForChannel,
   type WebAssetBrand,
 } from "./lib/brand-assets.ts";
+import { buildRevision } from "./lib/build-revision.ts";
 import { getDefaultBuildArch } from "./lib/build-target-arch.ts";
 import {
   findInlinedExternalPackages,
@@ -1412,6 +1413,9 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  // Capture Git before this command temporarily aligns release manifests. A clean
+  // checkout would otherwise be stamped dirty until the manifests are restored.
+  const revision = buildRevision(repoRoot);
   const spawnCommand = yield* resolveSpawnCommand("vp", ["run", "build:desktop"]);
   yield* Effect.acquireUseRelease(
     Effect.forEach(releasePackageFiles, (relativePath) =>
@@ -1434,7 +1438,7 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
           ChildProcess.make(spawnCommand.command, spawnCommand.args, {
             cwd: repoRoot,
             shell: spawnCommand.shell,
-            env: { APP_VERSION: appVersion },
+            env: { APP_VERSION: appVersion, APRENDE_DESKTOP_SOURCE_REVISION: revision ?? "" },
             extendEnv: true,
           }),
           { label: "vp run build:desktop", verbose },

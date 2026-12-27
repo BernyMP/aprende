@@ -491,7 +491,10 @@ it("keeps an answer draft through history, help and interruptions until the answ
   await screen.rerender(
     workspace(threadRefA, graded, { isWorking: true, runningRunId: RunId.make("grade") }),
   );
-  expect(answerField.checkVisibility()).toBe(false);
+  // While the learning record catches up, the old form holds its place but cannot submit again.
+  expect(answerField.checkVisibility()).toBe(true);
+  expect(answerField.closest("[inert][aria-busy=true]")).not.toBeNull();
+  await expect.element(screen.getByText("Recording your answer…")).toBeVisible();
   expect(screen.container.textContent).not.toContain(learningAnswerMessageHeader(recall.id));
   setup([[threadRefA, { ...state, questions: [{ ...answeredCheck, id: recall.id }] }]]);
   await screen.rerender(workspace(threadRefA, graded));
@@ -550,6 +553,11 @@ it("keeps the submitted work and its verdict together even when the answer prece
       concludedAt: at,
     },
   });
+  await screen.rerender(workspace(threadRefB, grading, { isWorking: true, runningRunId: grade }));
+  const applied = region.getByRole("region", { name: "Applied independently" });
+  const resultNode = applied.element();
+  await expect.element(applied.getByText("The factor is right.")).toBeVisible();
+  await expect.element(applied.getByRole("button", { name: "Copy takeaway" })).toBeDisabled();
   await screen.rerender(
     workspace(threadRefB, [...grading, message("Try another vector.", grade)], {
       onSendAppMessage: vi.fn(),
@@ -557,7 +565,8 @@ it("keeps the submitted work and its verdict together even when the answer prece
   );
   await expect.element(region.getByText("The factor is right.")).toBeVisible();
   await expect.element(region.getByText("Try another vector.")).toBeVisible();
-  const applied = region.getByRole("region", { name: "Applied independently" });
+  expect(applied.element()).toBe(resultNode);
+  await expect.element(applied.getByRole("button", { name: "Copy takeaway" })).toBeEnabled();
   await expect.element(applied.getByRole("button", { name: "Try another" })).toBeVisible();
   await userEvent.click(applied.getByText("See your solution"));
   await expect.element(applied.getByText("Two copies")).toBeVisible();
@@ -640,6 +649,27 @@ it("keeps one opening while the tutor streams, then shows one exercise", async (
   await expect.element(screen.getByRole("radiogroup")).toBeVisible();
   expect(screen.container.textContent).not.toContain("Preparing your first try");
   expect(screen.container.querySelector('[aria-current="step"]')?.textContent).toBe("Understand");
+});
+
+it("leaves the worked example one click away when the next question already holds its own frame", async () => {
+  const solved = { ...answeredCheck, purpose: "measure" as const, id: "initial" };
+  const next = { ...openQuestion, purpose: "predict" as const, id: "predict" };
+  const grade = RunId.make("next-case");
+  setup([[threadRefA, makeThreadState(threadRefA.threadId, { questions: [solved, next] })]]);
+  await using screen = await render(
+    workspace(threadRefA, [
+      { ...card, recordId: solved.id },
+      message(learningAnswerMessageHeader(solved.id), grade, "user"),
+      message("Four quarters make a whole.", grade),
+      { ...card, id: "predict", recordId: next.id, runId: grade },
+    ]),
+  );
+  const walkthrough = screen.getByText("Four quarters make a whole.");
+  await expect.element(walkthrough).not.toBeVisible();
+  await expect.element(screen.getByRole("radio").first()).toBeVisible();
+  await userEvent.click(screen.getByText("Review your answer"));
+  await expect.element(walkthrough).toBeVisible();
+  expect(screen.container.querySelectorAll("[data-waiting-card]")).toHaveLength(1);
 });
 
 it("restores the correction after a restart and keeps it available when a new situation arrives", async () => {

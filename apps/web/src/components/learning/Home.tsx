@@ -398,11 +398,21 @@ function LeadGoal(
 ) {
   const { project, rest } = props;
   const state = useGoalState({ project, sessions: props.sessionsOf(project) });
+  const lesson = useLessonReturn(project.environmentId, state.listed[0], state.suggested);
+  // Never show an actionable next topic until we know whether there is a draft to resume.
+  if (lesson.loading) {
+    return (
+      <p role="status" className="py-6 text-muted-foreground">
+        Opening your work…
+      </p>
+    );
+  }
   return (
     <>
       <ContinueCard
         project={project}
         state={state}
+        lesson={lesson}
         actionRef={props.actionRef}
         tutorReady={props.tutorReady}
         onHeldBack={props.onHeldBack}
@@ -439,15 +449,12 @@ function ContinueCard(
   props: StartGuard & {
     readonly project: EnvironmentProject;
     readonly state: ReturnType<typeof useGoalState>;
+    readonly lesson: ReturnType<typeof useLessonReturn>;
     readonly actionRef: RefObject<HTMLElement | null>;
   },
 ) {
   const { project, state, actionRef } = props;
-  const { step, pending, preview, lastResult, resultTitle } = useLessonReturn(
-    project.environmentId,
-    state.listed[0],
-    state.suggested,
-  );
+  const { step, pending, preview, lastResult, resultTitle } = props.lesson;
   const next = goalNext(step);
   const headline = goalHeadline(next, goalTitle(project), state.topics);
   const destination = { environmentId: project.environmentId, projectId: project.id };

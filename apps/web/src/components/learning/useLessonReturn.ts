@@ -1,8 +1,14 @@
 import type { EnvironmentThreadShell } from "@aprende/client-runtime/state/models";
 import type { EnvironmentId } from "@aprende/contracts";
-import { applicationTitle, cardTitle, latestApplication, openLessonCard } from "./lesson.logic";
+import {
+  applicationTitle,
+  cardTitle,
+  latestApplication,
+  lessonPreview,
+  openLessonCard,
+} from "./lesson.logic";
 import type { NotebookNextStep } from "./notebook.logic";
-import { useLearningThread } from "./useLearningThread";
+import { useLearningThreadQuery } from "./useLearningThread";
 
 /** Only the goal in front needs live lesson data. An unfinished exercise takes priority,
  * even on an already completed topic or before the first map is ready. */
@@ -12,8 +18,10 @@ export function useLessonReturn(
   suggested: NotebookNextStep,
 ) {
   const session = suggested.kind === "resume" ? suggested.lesson : null;
-  const record = useLearningThread(recent ? { environmentId, threadId: recent.id } : null);
-  const older = useLearningThread(
+  const { data: record, isPending: loadingRecent } = useLearningThreadQuery(
+    recent ? { environmentId, threadId: recent.id } : null,
+  );
+  const { data: older, isPending: loadingOlder } = useLearningThreadQuery(
     session && session.id !== recent?.id ? { environmentId, threadId: session.id } : null,
   );
   const current = openLessonCard(record);
@@ -59,7 +67,8 @@ export function useLessonReturn(
   return {
     step,
     pending,
-    preview,
+    preview: preview ? lessonPreview(preview) : null,
+    loading: (loadingRecent && !record) || (loadingOlder && !older && !current),
     lastResult,
     resultTitle,
     movedAhead,

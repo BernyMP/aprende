@@ -24,6 +24,7 @@ import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { flushFileSaveFolder } from "../files/fileSaveSessions";
 import { toastManager } from "../ui/toast";
 import { Badge } from "../ui/badge";
+import { readableArithmetic } from "./lesson.logic";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { CritiqueOpen, CritiqueReviewed } from "./CritiqueProblem";
@@ -105,7 +106,7 @@ export function ProblemCard(props: {
             </Badge>
           ) : null
         }
-        prompt={problem.statement}
+        prompt={readableArithmetic(problem.statement)}
         cwd={props.markdownCwd}
       />
       {problem.workspace !== null && !props.reviewOnly ? (
@@ -906,7 +907,7 @@ function ConcludedProblem(props: {
             {outcome.label}
           </Badge>
           <span id={verdictId} className="font-semibold">
-            <LabelMarkdown text={conclusion.verdict} />
+            <LabelMarkdown text={readableArithmetic(conclusion.verdict)} />
           </span>
           {retest}
         </div>
@@ -923,13 +924,13 @@ function ConcludedProblem(props: {
             {badge}
             {retest}
           </div>
-          <ChatMarkdown text={conclusion.verdict} cwd={props.markdownCwd} />
+          <ChatMarkdown text={readableArithmetic(conclusion.verdict)} cwd={props.markdownCwd} />
         </div>
       )}
       {problem.modelSolution !== null ? (
         <div>
           <p className="font-medium">A complete solution</p>
-          <ChatMarkdown text={problem.modelSolution} cwd={props.markdownCwd} />
+          <ChatMarkdown text={readableArithmetic(problem.modelSolution)} cwd={props.markdownCwd} />
         </div>
       ) : null}
       {problem.targets.length > 0 && (

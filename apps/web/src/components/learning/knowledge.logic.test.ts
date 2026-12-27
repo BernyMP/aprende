@@ -42,6 +42,16 @@ describe("propositionMatches", () => {
 });
 
 describe("buildPracticeMessage", () => {
+  it("asks for a new decision on the recalled idea, with a hidden solution", () => {
+    const message = buildPracticeMessage(
+      [{ id: "p-1", name: "Base", statement: "Choose the whole." }],
+      "apply",
+    );
+    expect(message).toContain("new situation");
+    expect(message).toContain("pose_problem in compose mode");
+    expect(message).toContain("Wait for my work");
+    expect(message).toContain("- p-1: Base: Choose the whole.");
+  });
   it("lists each proposition on one line by id, name and statement", () => {
     expect(
       buildPracticeMessage([

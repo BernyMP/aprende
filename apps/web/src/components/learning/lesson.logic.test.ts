@@ -10,10 +10,32 @@ import {
   applicationTitle,
   cardTitle,
   latestApplication,
+  lessonPreview,
+  readableArithmetic,
   nextReview,
   takeawayText,
   waitingCard,
 } from "./lesson.logic";
+
+it("previews a question after a worked table without showing its Markdown", () => {
+  expect(
+    lessonPreview("A quarter.\n\n|a|b|\n|--|--|\n|10|10|\n\nWhich **coupon** saves more?"),
+  ).toBe("Which coupon saves more?");
+  expect(lessonPreview("The backpack is $40. What if it is $80?")).toBe(
+    "The backpack is $40. What if it is $80?",
+  );
+});
+
+it("makes simple arithmetic readable while preserving prices, code and complex formulas", () => {
+  expect(readableArithmetic("Your $60 \\div 4 = 15$ explains it.")).toBe(
+    "Your 60 ÷ 4 = 15 explains it.",
+  );
+  expect(readableArithmetic("$10 \\times 2 = 20$ vs $5 \\times 3 = 15$")).toBe(
+    "10 × 2 = 20 vs 5 × 3 = 15",
+  );
+  for (const text of ["$40 or $12", "$\\frac{a}{b}$", "\x60$4 \\div 2$\x60"])
+    expect(readableArithmetic(text)).toBe(text);
+});
 
 const threadId = ThreadId.make("thread-1");
 const at = "2026-12-01T10:00:00.000Z";

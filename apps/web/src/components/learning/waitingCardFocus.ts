@@ -15,7 +15,7 @@ const within = (rect: DOMRect, box: Pick<DOMRect, "top" | "bottom">) =>
 function waitingCardControl(threadId: string): HTMLElement | null {
   const card = [
     ...document.querySelectorAll<HTMLElement>(`[data-waiting-card="${CSS.escape(threadId)}"]`),
-  ].find((element) => element.checkVisibility());
+  ].find((element) => element.checkVisibility() && !element.closest("[inert]"));
   const control = [...(card?.querySelectorAll<HTMLElement>(ANSWER_CONTROL) ?? [])].find(
     (element) => element.tabIndex >= 0,
   );

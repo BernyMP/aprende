@@ -1,6 +1,4 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Vite config runs before any Effect runtime.
-import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Vite config runs before any Effect runtime.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeZlib from "node:zlib";
 
@@ -20,6 +18,7 @@ import {
   DEV_PROXIED_PATH_PREFIXES,
 } from "@aprende/shared/devProxy";
 
+import { buildRevision } from "../../scripts/lib/build-revision";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { excalidrawFontsPlugin } from "./vite/excalidrawFonts";
@@ -204,11 +203,8 @@ const devProxyTarget = resolveDevProxyTarget(process.env.APRENDE_PORT, configure
 // Stamp the served HTML at build time so recordings can be traced to the code that produced them.
 // Source archives without Git metadata stay unlabelled. An edited checkout cannot pass as clean.
 function buildIdentityPlugin(): Plugin {
-  const revision = NodeChildProcess.spawnSync(
-    "git",
-    ["describe", "--always", "--abbrev=40", "--exclude", "*", "--dirty"],
-    { cwd: import.meta.dirname, encoding: "utf8" },
-  ).stdout?.trim();
+  const revision =
+    process.env.APRENDE_DESKTOP_SOURCE_REVISION || buildRevision(import.meta.dirname);
   return {
     name: "aprende:build-identity",
     transformIndexHtml() {

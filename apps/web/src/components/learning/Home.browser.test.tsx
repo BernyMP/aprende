@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   config: null as unknown,
   notebooks: {} as Record<string, unknown>,
   lesson: null as unknown,
+  lessonLoading: false,
   study: null as unknown,
   createNew: vi.fn(),
   setOpeningContext: vi.fn(),
@@ -76,7 +77,7 @@ vi.mock(import("./useNotebook"), async (original) => ({
     state.notebooks[projectId] ?? null) as never,
 }));
 vi.mock(import("./useLearningThread"), () => ({
-  useLearningThread: (() => state.lesson) as never,
+  useLearningThreadQuery: (() => ({ data: state.lesson, isPending: state.lessonLoading })) as never,
 }));
 vi.mock(import("./useStudyToday"), () => ({ useStudyToday: (() => state.study) as never }));
 vi.mock(import("./HomeChrome"), () => ({
@@ -139,6 +140,7 @@ function setup({ providers = READY }: { providers?: ReadonlyArray<unknown> } = {
   }).pipe(Atom.keepAlive);
   state.notebooks = {};
   state.lesson = null;
+  state.lessonLoading = false;
   state.study = null;
   state.createNew.mockReset();
   state.setOpeningContext.mockReset().mockResolvedValue(AsyncResult.success(undefined));
@@ -519,11 +521,18 @@ it("resumes a first question after a long break and a new attempt on a completed
     proposal: null,
   };
   state.notebooks = { math: notebook };
+  state.lessonLoading = true;
+  await using screen = await mount({ goals: [subject], sessions });
+  await expect.element(screen.getByText("Opening your work…")).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "Continue", exact: true }))
+    .not.toBeInTheDocument();
+  state.lessonLoading = false;
   state.lesson = {
     questions: [{ id: "q", status: "open", prompt: "Which sale saves more?" }],
     problems: [],
   };
-  await using screen = await mount({ goals: [subject], sessions });
+  await screen.rerender(home({ goals: [subject], sessions }));
   await expect.element(screen.getByText("Which sale saves more?")).toBeVisible();
   notebook.outline.topics.push(topic("a", "Find a quarter", "learned"), topic("b", "Growth"));
   notebook.lessons.push({ threadId: "quarter", topicId: "a" });

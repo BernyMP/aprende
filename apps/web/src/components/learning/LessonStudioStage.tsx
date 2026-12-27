@@ -153,7 +153,6 @@ export function LessonStudioStage({
       ? () => send(NEW_SITUATION)
       : undefined;
   const application =
-    !busy &&
     !failed &&
     current?.tool === "pose_problem" &&
     current.card.status === "concluded" &&
@@ -203,8 +202,18 @@ export function LessonStudioStage({
     repeat &&
     !step?.replyId &&
     step?.content.every((entry) => entry.kind === "message" && entry.message.role === "assistant");
+  // The answer already showed its correction, and a prediction carries its own worked
+  // frame. Keep the previous walkthrough with that answer, out of the way of the new task.
+  const inReview =
+    canCover &&
+    !step.replyId &&
+    submitted?.tool === "ask_question" &&
+    current?.tool === "ask_question" &&
+    current.card.purpose === "predict" &&
+    step.content.every((entry) => entry.kind === "message" && entry.message.role === "assistant");
   const framed =
     hasContext &&
+    !inReview &&
     (!canCover || (explanation?.key === explanationKey ? explanation.shown : !fromMemory));
   const explanationLabel = `${framed ? "Hide" : "Show"} ${repeat && fromMemory ? "feedback" : "explanation"}`;
   const tab = (value: Panel, label: string) => (
@@ -337,7 +346,7 @@ export function LessonStudioStage({
     );
   }
   const context =
-    framed &&
+    (framed || inReview) &&
     step?.content.map((entry) => (
       <div
         key={entry.id}
@@ -387,7 +396,7 @@ export function LessonStudioStage({
                 <MessageCircleReplyIcon aria-hidden />
               </Button>
             )}
-            {canCover && (overflowing || !framed || repeat) && (
+            {canCover && !inReview && (overflowing || !framed || repeat) && (
               <Button
                 size="xs"
                 variant="ghost-muted"
@@ -413,7 +422,12 @@ export function LessonStudioStage({
                   state={state}
                   project={project}
                   problem={application}
-                  cue={closing?.kind === "message" ? closing.message.text.trim() || null : null}
+                  finishing={busy}
+                  cue={
+                    !busy && closing?.kind === "message"
+                      ? closing.message.text.trim() || null
+                      : null
+                  }
                   markdownCwd={markdownCwd}
                   onPractice={next}
                 />
@@ -426,25 +440,29 @@ export function LessonStudioStage({
                 />
               ) : null}
               {waiting && !repeat && submitted?.tool === "ask_question" && (
-                <details className="group rounded-xl border border-border/70 bg-card/55 px-4 text-sm">
+                <details
+                  key={submitted.card.id}
+                  className="group rounded-xl border border-border/70 bg-card/55 px-4 text-sm"
+                >
                   <summary className="cursor-pointer py-2.5 font-medium text-muted-foreground hover:text-foreground">
                     Review your answer
                   </summary>
                   <QuestionCard {...cardProps} question={submitted.card} reviewOnly />
+                  {inReview && <div className="flex flex-col gap-3 pb-4 text-base">{context}</div>}
                 </details>
               )}
-              {waiting && context}
+              {waiting && !inReview && context}
               {!completed && (
                 <div
                   key="work"
                   ref={attachWork}
                   tabIndex={-1}
                   data-current-step
+                  aria-busy={!!recording}
+                  inert={!!recording}
                   className="min-w-0 scroll-mt-5 outline-none"
                 >
-                  {recording ? (
-                    <p role="status">Recording your answer…</p>
-                  ) : current.tool === "pose_problem" ? (
+                  {current.tool === "pose_problem" ? (
                     <ProblemCard {...cardProps} problem={current.card} onNextProblem={next} />
                   ) : current.tool === "ask_question" ? (
                     <QuestionCard {...cardProps} question={current.card} />
@@ -472,7 +490,7 @@ export function LessonStudioStage({
       ) : null}
       {panel === "active" && (
         <div className="max-h-[25dvh] shrink-0 overflow-y-auto">
-          {busy && !recording && (
+          {busy && !completed && (
             <p
               role="status"
               className="chat-content-lane flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground"
@@ -481,11 +499,13 @@ export function LessonStudioStage({
                 className="size-1.5 rounded-full bg-logo-spark motion-safe:animate-pulse"
                 aria-hidden
               />
-              {current?.card.status === "submitted"
-                ? "Checking your work…"
-                : waiting
-                  ? "Thinking it through…"
-                  : "Preparing your next step…"}
+              {recording
+                ? "Recording your answer…"
+                : current?.card.status === "submitted"
+                  ? "Checking your work…"
+                  : waiting
+                    ? "Thinking it through…"
+                    : "Preparing your next step…"}
             </p>
           )}
           {footer}

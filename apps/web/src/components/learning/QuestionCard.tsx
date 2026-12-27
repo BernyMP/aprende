@@ -16,6 +16,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
+import { readableArithmetic } from "./lesson.logic";
 import { Button } from "../ui/button";
 import { AnswerOption } from "../ui/answer-option";
 import { Textarea } from "../ui/textarea";
@@ -101,7 +102,7 @@ export function QuestionCard(props: {
       <TaskPrompt
         label={question.status === "answered" ? "Your answer" : PURPOSE_LABEL[question.purpose]}
         active={question.status === "open"}
-        prompt={question.prompt}
+        prompt={readableArithmetic(question.prompt)}
         cwd={props.markdownCwd}
       />
       {question.status === "open" ? (
@@ -520,7 +521,7 @@ function AnsweredQuestion(props: {
           <Kicker className="mb-1">Why</Kicker>
           <ChatMarkdown
             className="text-base"
-            text={question.reveal.explanation}
+            text={readableArithmetic(question.reveal.explanation)}
             cwd={props.markdownCwd}
           />
         </div>

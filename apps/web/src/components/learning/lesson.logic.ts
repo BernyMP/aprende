@@ -79,6 +79,52 @@ export function nextReview(ideas: ReadonlyArray<LearningThreadIdea>) {
   );
 }
 
+const OPERATORS: Record<string, string> = {
+  div: "÷",
+  times: "×",
+  cdot: "·",
+  le: "≤",
+  leq: "≤",
+  ge: "≥",
+  geq: "≥",
+  neq: "≠",
+  "%": "%",
+};
+
+/** Arithmetic in tutor feedback stays readable even with typesetting off. Only convert a
+ * complete numeric expression, never a pair of currency signs, a code span or richer TeX. */
+export function readableArithmetic(text: string) {
+  return text.replace(
+    /\x60[^\x60]*\x60|\$((?:[\d\s.,()+\-*/=<>%]|\\(?:div|times|cdot|leq?|geq?|neq|%))+)\$/g,
+    (original: string, expression?: string) => {
+      if (!expression || !/\\/.test(expression)) return original;
+      const simple = expression.replace(
+        /\\([a-z]+|%)/g,
+        (op: string, key: string) => OPERATORS[key] ?? op,
+      );
+      return /^[\d\s.,()+\-*/=<>×÷·≤≥≠%]+$/.test(simple) ? simple : original;
+    },
+  );
+}
+
+/** Preview the decision, without leaking markdown table separators or a long worked frame. */
+export function lessonPreview(text: string) {
+  const lines = text.split("\n").filter((line) => !/^\s*\|.*\|\s*$/.test(line));
+  const clean = lines.join("\n").trim();
+  const question = clean.split(/\n\s*\n/).at(-1);
+  const excerpt =
+    question &&
+    /[?？]/.test(question) &&
+    (clean.length > 180 || lines.length !== text.split("\n").length)
+      ? question
+      : clean;
+  return readableArithmetic(excerpt)
+    .replace(/\*\*([^*\n]+)\*\*/g, "$1")
+    .replace(/[\x60]([^\x60\n]+)[\x60]/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** Plain text for the learner's own notes. Keep the model solution separate from their work. */
 export function takeawayText(input: {
   readonly title: string;
@@ -91,7 +137,13 @@ export function takeawayText(input: {
     problem.attempt?.answers
       ?.map((answer, i) => [problem.parts[i], answer].filter(Boolean).join("\n"))
       .join("\n");
-  return [title, problem.statement, work && `My answer\n${work}`, problem.conclusion?.verdict, cue]
+  return [
+    title,
+    readableArithmetic(problem.statement),
+    work && `My answer\n${work}`,
+    problem.conclusion && readableArithmetic(problem.conclusion.verdict),
+    cue && readableArithmetic(cue),
+  ]
     .filter(Boolean)
     .join("\n\n");
 }

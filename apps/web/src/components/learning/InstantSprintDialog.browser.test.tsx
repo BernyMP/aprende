@@ -2,7 +2,8 @@ import { EnvironmentId, ProjectId, type LearningSprint } from "@aprende/contract
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../../test/render";
+import "~/index.css";
+import { render } from "../../../test/render";
 import { InstantSprintDialog } from "./InstantSprintDialog";
 
 interface MockState {
@@ -77,6 +78,55 @@ function setup(sprint: LearningSprint, refreshedPerCall = 2) {
 }
 
 describe("InstantSprintDialog", () => {
+  it("keeps a self-rating distinct from application and offers real practice after recall", async () => {
+    const project = { id: PROJECT_ID, environmentId: ENV_ID, title: "Discounts" } as never;
+    setup(
+      {
+        cards: [
+          {
+            propositionId: "percent-id",
+            name: "Which base?",
+            statement: "Identify the original price first.",
+            retrievability: 0.5,
+            coversCount: 0,
+            coversNames: [],
+            fragilePremiseNames: [],
+          },
+        ],
+        totalDue: 1,
+        frontierCount: 1,
+        coveredByFrontier: 0,
+      },
+      0,
+    );
+    const onOpenChange = vi.fn();
+    await using screen = await render(
+      <InstantSprintDialog
+        open
+        onOpenChange={onOpenChange}
+        environmentId={ENV_ID}
+        project={project}
+        projectId={PROJECT_ID}
+        title="Discounts"
+      />,
+      { router: false },
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Reveal answer" }));
+    await userEvent.keyboard("3");
+    await expect
+      .element(screen.getByText(/Your rating was saved.*Next review on Home/))
+      .toBeVisible();
+    await expect.element(screen.getByText("Identify the original price first.")).toBeVisible();
+    expect(mockState.startPractice).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Try a new situation" }));
+    expect(mockState.startPractice).toHaveBeenCalledWith(
+      project,
+      [{ id: "percent-id", name: "Which base?", statement: "Identify the original price first." }],
+      "apply",
+    );
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
   it("runs a 0ms keyboard-driven FIRe sprint and offers tutor repair for missed ideas", async () => {
     setup({
       cards: [
@@ -153,7 +203,7 @@ describe("InstantSprintDialog", () => {
     // Repair button launches tutor only for the missed idea.
     const repairButton = screen.getByRole("button", { name: "Practice with tutor (1)" });
     await expect.element(repairButton).toBeInTheDocument();
-    await act(async () => (repairButton.element() as HTMLButtonElement).click());
+    await userEvent.click(repairButton);
     expect(mockState.startPractice).toHaveBeenCalledWith(
       expect.objectContaining({ id: PROJECT_ID }),
       [
