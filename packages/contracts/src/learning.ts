@@ -1543,6 +1543,12 @@ export const learningSequenceMessageHeader = (sequenceId: string) => `[Sequence 
 export const learningSequenceMessageId = (text: string): string | null =>
   SEQUENCE_MESSAGE_PATTERN.exec(text)?.[1] ?? null;
 
+/** The two explicit follow-ups from the lesson, also recognized when an interrupted turn resumes. */
+export const LEARNING_GUIDED_TRY =
+  "Walk me through that example, then let me predict what changes when you change one thing.";
+export const LEARNING_NEW_SITUATION =
+  "Give me a fresh situation where I can use this idea on my own.";
+
 const SESSION_START_HEADER = "[Session start]";
 
 /** The app's opening message for a session, sent for the learner when they start a lesson. */

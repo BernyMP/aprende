@@ -2,6 +2,8 @@ import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
 import { scopedThreadKey } from "@aprende/client-runtime/environment";
 import {
   isLearningSessionStartMessage,
+  LEARNING_GUIDED_TRY as GUIDED_TRY,
+  LEARNING_NEW_SITUATION as NEW_SITUATION,
   type LearningThreadState,
   type ProjectId,
   type ScopedThreadRef,
@@ -50,9 +52,6 @@ import { landOnWaitingCard } from "./waitingCardFocus";
 
 type Panel = "active" | "history";
 const RETRY_OPENING = "Give me one short question I can try now.";
-const NEW_SITUATION = "Give me a fresh situation where I can use this idea on my own.";
-const GUIDED_TRY =
-  "Walk me through that example, then let me predict what changes when you change one thing.";
 interface StageProps extends StepContentProps {
   readonly entries: ReadonlyArray<TimelineEntry>;
   readonly busy: boolean;
@@ -323,47 +322,53 @@ export function LessonStudioStage({
       const replies = after.filter(
         (entry) => entry.kind === "message" && entry.message.role === "assistant",
       );
+      const resume = (
+        <PracticeNext
+          key={messageKey}
+          send={send}
+          label={retryOpening ? "Retry lesson" : starting ? "Try a question" : "Try using it"}
+          request={retryOpening ? message : starting ? RETRY_OPENING : NEW_SITUATION}
+        />
+      );
       return (
-        <div
-          data-lesson-view="active"
-          className="chat-content-lane flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pt-10"
-        >
-          <div className="flex items-center justify-between gap-3">
-            <Kicker>{retryOpening ? "Tutor connected" : "Keep learning"}</Kicker>
-            <Button size="sm" variant="ghost-muted" onClick={() => select("history")}>
-              History
-            </Button>
+        <>
+          <div
+            data-lesson-view="active"
+            className="chat-content-lane flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pt-10"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <Kicker>{retryOpening ? "Tutor connected" : "Keep learning"}</Kicker>
+              <Button size="sm" variant="ghost-muted" onClick={() => select("history")}>
+                History
+              </Button>
+            </div>
+            {replies.map((entry, index) => {
+              if (entry.kind !== "message") return null;
+              const previousReply = replies[index - 1];
+              if (
+                previousReply?.kind === "message" &&
+                previousReply.message.text.trim() === entry.message.text.trim()
+              )
+                return null;
+              return (
+                <div key={entry.id} className={READING_TYPE}>
+                  <LessonStepContent entry={entry} {...content} />
+                </div>
+              );
+            })}
+            {retryOpening ? (
+              <p>
+                Your lesson paused at sign-in. Retry to send your original goal and any sources you
+                added.
+              </p>
+            ) : replies.length === 0 ? (
+              <p>Your exercise didn’t load. Try a short question to get started.</p>
+            ) : null}
+            {!narrow && resume}
+            {footer}
           </div>
-          {replies.map((entry, index) => {
-            if (entry.kind !== "message") return null;
-            const previousReply = replies[index - 1];
-            if (
-              previousReply?.kind === "message" &&
-              previousReply.message.text.trim() === entry.message.text.trim()
-            )
-              return null;
-            return (
-              <div key={entry.id} className={READING_TYPE}>
-                <LessonStepContent entry={entry} {...content} />
-              </div>
-            );
-          })}
-          {retryOpening ? (
-            <p>
-              Your lesson paused at sign-in. Retry to send your original goal and any sources you
-              added.
-            </p>
-          ) : replies.length === 0 ? (
-            <p>Your exercise didn’t load. Try a short question to get started.</p>
-          ) : null}
-          <PracticeNext
-            key={messageKey}
-            send={send}
-            label={retryOpening ? "Retry lesson" : starting ? "Try a question" : "Try using it"}
-            request={retryOpening ? message : starting ? RETRY_OPENING : NEW_SITUATION}
-          />
-          {footer}
-        </div>
+          {narrow && <div className="chat-composer-lane shrink-0 py-2">{resume}</div>}
+        </>
       );
     }
   }

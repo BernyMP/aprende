@@ -887,6 +887,27 @@ it("keeps a guided try in reach when a phone lesson stops at an explanation afte
   );
   await expect.element(screen.getByText("Preparing a worked example…")).toBeVisible();
   await expect.element(help).not.toBeInTheDocument();
+  // Even another text-only turn can be longer than the available phone screen.
+  await screen.rerender(
+    workspace(
+      threadRefA,
+      [
+        ...entries,
+        message(send.mock.calls[0]![0], next, "user"),
+        message("Step through the comparison. ".repeat(55), next),
+      ],
+      { onSendAppMessage: send },
+    ),
+  );
+  const practice = screen.getByRole("button", { name: "Try using it" });
+  await expect.element(practice).toBeVisible();
+  const rect = practice.element().getBoundingClientRect();
+  expect(
+    practice
+      .element()
+      .contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
+  ).toBe(true);
+  expect(send).toHaveBeenCalledOnce();
 });
 
 it("restores the correction after a restart and keeps it available when a new situation arrives", async () => {
