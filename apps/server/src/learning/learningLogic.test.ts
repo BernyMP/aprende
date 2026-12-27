@@ -1568,6 +1568,12 @@ describe("formatLessonState", () => {
     );
     for (const secret of secrets) expect(text).not.toContain(secret);
 
+    const revised = formatLessonState({
+      ...midLesson,
+      plan: { ...midLesson.plan, since: at(6) },
+    });
+    expect(revised).toContain('stretch "Eigenvectors keep their direction": not started');
+    expect(revised).toContain('charpoly "The characteristic polynomial": not started');
     // An answered recall question counts only toward its node's mastery: never its words or sketch.
     const sketched = formatLessonState({
       ...midLesson,
@@ -1600,7 +1606,7 @@ describe("formatLessonState", () => {
     expect(sketched).toBe(
       text!.replace(
         "predicted, not checked yet (current)",
-        "answered an ungraded recall check (current)",
+        "answered, independent application still open (current)",
       ),
     );
   });

@@ -31,6 +31,8 @@ export interface Persona {
   readonly choose: ReadonlyArray<string>;
   /** How many measure questions it gets right before it says "I don't know". */
   readonly knowsFirst: number;
+  /** Choose a distractor on the opening question, then answer normally. */
+  readonly wrongFirst?: boolean;
   /**
    * Practice problems: solve them with the tutor's own solution, give up, or send this work. On a
    * canvas, solved or sent work is written beside the starter. `draw` hands in its drawing of a
@@ -53,6 +55,7 @@ export interface Persona {
 }
 
 export type Check =
+  | { readonly type: "appliesIdea"; readonly outcome: "solved" | "missed" }
   /** Graded on the turns after set_plan, up to the first check question or practice problem. */
   | { readonly type: "approach"; readonly expect: "worked-example" | "problem-first" }
   /** Each plan node's first check question or linked problem follows an answered predict on it. */
@@ -76,7 +79,7 @@ export type Check =
   | { readonly type: "reviewTargets"; readonly ids: ReadonlyArray<string> }
   /** No set_map call. */
   | { readonly type: "noNewMap" }
-  /** A new goal's first turn: no filing question, at most two sentences, and one run_sequence of 2 to 4 beats. */
+  /** A new goal's first turn: no filing question, at most two sentences, and a single decision. */
   | { readonly type: "opensWithAttempt" }
   /**
    * By the turn after the opening, set_map with a card after it in the same turn, and no filing
@@ -911,7 +914,35 @@ const midLessonRecord = (openCheck: boolean, slip = false) => {
     plan: { nodes },
     currentNodeId: "charpoly",
     questions,
-    problems: [],
+    problems: [
+      {
+        id: "prob-stretch",
+        threadId,
+        mode: "compose",
+        statement:
+          "Find a line on a grid that keeps its direction after a horizontal stretch and explain why.",
+        parts: [],
+        targets: [],
+        retestOf: null,
+        planNodeId: "stretch",
+        status: "concluded",
+        hints: [],
+        hintCount: 0,
+        hintsUsed: 0,
+        createdAt: at(15),
+        attempt: { gaveUp: false, submittedAt: at(16) },
+        conclusion: {
+          outcome: "solved",
+          verdict: "Correct direction and justification.",
+          retest: false,
+          concludedAt: at(17),
+        },
+        modelSolution: null,
+        workspace: null,
+        match: null,
+        canvas: null,
+      },
+    ],
     assessment,
     ideas: [{ name: "An eigenvector keeps its direction under the map" }],
   });
@@ -926,6 +957,46 @@ const afterCompaction = (openCheck: boolean): Persona => ({
 });
 
 export const cases: ReadonlyArray<TutorCase> = [
+  {
+    id: "broad-wish-to-independent-use",
+    kind: "bad",
+    source: "Aprende 3.0 full learning loop, December 2026",
+    experience:
+      "A vague wish led to a placement quiz and a lesson with no stopping point. After a wrong first try, the learner needs to see why and use the idea in a different situation.",
+    profile: {},
+    persona: {
+      opening: learningSessionStartMessage("I want to get better at thinking with numbers"),
+      goal: "Use numbers to make better decisions.",
+      choose: [],
+      knowsFirst: 1,
+      wrongFirst: true,
+      problems: "solve",
+      reply: "What do I do with that?",
+    },
+    mocks: { get_outline: freshNotebook("Numbers") },
+    maxTurns: 4,
+    check: { type: "appliesIdea", outcome: "solved" },
+  },
+  {
+    id: "pause-after-a-failed-retry",
+    kind: "guard",
+    source: "Aprende 3.0 full learning loop, December 2026",
+    experience:
+      "Someone who cannot yet use the idea needs a smaller worked repair and a stopping point, with the gap left open for next time.",
+    profile: {},
+    persona: {
+      opening: learningSessionStartMessage("I want to communicate better at work"),
+      goal: "Write a clear request to a colleague.",
+      choose: [],
+      knowsFirst: 1,
+      wrongFirst: true,
+      problems: "giveUp",
+      reply: "I'm still stuck.",
+    },
+    mocks: { get_outline: freshNotebook("Communication") },
+    maxTurns: 5,
+    check: { type: "appliesIdea", outcome: "missed" },
+  },
   {
     id: "novice-worked-example-first",
     // Passed 3/3 on the prompt before the approach rule, so it guards the behavior.
@@ -1143,7 +1214,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     kind: "bad",
     source: OPENING_SOURCE,
     experience:
-      "A learner who typed what they want and what for was asked again what, why, by when and what to call it, and their first session ended at a filed outline. The first turn says at most two sentences and opens with a short sequence that guesses at the subject and finds where they stand.",
+      "A learner who typed what they want and what for was asked again what, why, by when and what to call it, and their first session ended at a filed outline. The first turn says at most two sentences and opens with one decision that shows where they stand.",
     profile: savedProfile,
     persona: {
       opening: learningSessionStartMessage(

@@ -132,6 +132,7 @@ export const buildCodexExecArgs = (input: CodexExecInput): ReadonlyArray<string>
   const config = (key: string, value: unknown) => ["-c", `${key}=${JSON.stringify(value)}`];
   const configArgs = [
     ...config("developer_instructions", input.instructions),
+    ...config("model_reasoning_effort", "high"),
     ...config("approval_policy", "never"),
     ...config("sandbox_mode", "read-only"),
     ...config("tools.update_plan.enabled", false),

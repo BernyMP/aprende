@@ -14,7 +14,7 @@ export const LEARN_TOOL_MESSAGES = {
   pose_problem:
     "The learner reads everything you write in this turn, including anything you write now, and then the problem below it. They cannot read your thinking. If your reply or your teaching is still unwritten, write it now. If it is written, add one short sentence at most, with nothing about the card, the problem or how to solve it. Their work arrives as their next message.",
   conclude_problem:
-    "The learner sees your verdict and the model solution now. After a miss, repair before the next problem.",
+    "The learner sees your verdict and the solution. After independent success, close without another task. After a gap, repair the missing move. One fresh try at most.",
   run_sequence:
     "The learner reads everything you write in this turn, then runs these beats below it. Write your words for them now, after this call: what they need before the beats, in two short sentences at most, with nothing about the beats or how to answer, and no fact a beat asks for. Their trace arrives as their next message.",
   replaced:
@@ -22,13 +22,14 @@ export const LEARN_TOOL_MESSAGES = {
   finish_measuring: "Recorded and shown to the learner. Plan next with set_plan.",
   finish_measuring_new:
     "Recorded and shown to the learner. Plan next with set_plan: mark worked the nodes they have nothing to attempt with yet, and problem the ones they can attempt from what they hold.",
-  set_plan: "The learner sees this plan now.",
+  set_plan: "The learner sees the plan. Pose the linked application now, before ending this turn.",
   set_plan_worked:
-    "The learner sees this plan now. A worked node's check or problem waits until the learner answers its predict.",
+    "On a fresh worked step, use ask_question with purpose predict this turn. Work through the opening case in your reply. After they answer, explain and pose the linked application.",
   set_map:
     "The learner sees the change now, with an Undo. Do not describe the map; go on teaching.",
   set_map_shown: "The learner sees the map now, with an Undo.",
-  set_map_done: "Every topic on it is learned: check the goal itself with a new case.",
+  set_map_done:
+    "No topics are left to do. A known topic is still unchecked. Let the learner choose whether to continue.",
   set_map_kept: "Saved. The map is unchanged.",
   set_map_same: "That is the map already there, so nothing changed.",
   set_map_ids: "To revise the map, send it whole and give each topic you keep its id.",
@@ -67,7 +68,7 @@ export const setMapMessage = (result: {
   const topic = `This session teaches “${result.lessonTopic.title}” [${result.lessonTopic.id}].`;
   if (result.unchanged) return `${LEARN_TOOL_MESSAGES.set_map_same}${date}${map || " "}${topic}`;
   return result.first
-    ? `${LEARN_TOOL_MESSAGES.set_map_shown}${date}${map || " "}${topic} In this same turn, without describing the map: set_plan for this topic, resolve your opening prediction, and start its first step with a card.`
+    ? `${LEARN_TOOL_MESSAGES.set_map_shown}${date}${map || " "}${topic} In this same turn, use their attempt to teach this topic. Call finish_measuring if needed, then set_plan and give them one thing to try. Do not describe the map.`
     : `${LEARN_TOOL_MESSAGES.set_map}${date}${map || " "}${topic}`;
 };
 

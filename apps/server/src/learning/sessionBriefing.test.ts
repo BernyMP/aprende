@@ -402,7 +402,7 @@ describe("openingBriefing", () => {
     });
     expect(text.split("\n").slice(2)).toEqual([
       "The map, in order (this session teaches topic 3):",
-      "1. “Vectors and spans” [t-vectors]: the learner says they know it, unchecked",
+      "1. “Vectors and spans” [t-vectors]: known, not checked",
       "2. “Matrices as linear maps” [t-maps]: learned",
       "3. “Eigenvectors” [t-eigen]: in progress <- this session",
       "4. “Diagonalization” [t-diag]: to do",

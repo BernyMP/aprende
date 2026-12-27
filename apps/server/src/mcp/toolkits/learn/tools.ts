@@ -55,7 +55,7 @@ const AskQuestionTool = Tool.make("ask_question", {
   parameters: Schema.Struct({
     purpose: LearningQuestionPurpose.annotate({
       description:
-        "measure: probe what they hold. predict: a guess before a step is taught, on a case nothing you wrote settles. check: apply a step after teaching it. predict and check need a plan node. goal: ungraded, rarely needed.",
+        "measure: the opening decision. predict: a guess about a changed condition before the reveal. check: quick practice. In lessons predict and check need a plan node. No question verifies independent application. goal: ungraded.",
     }),
     format: LearningQuestionFormat.annotate({
       description: "choice: options the app grades. recall: free text you grade next turn.",
@@ -85,7 +85,7 @@ const AskQuestionTool = Tool.make("ask_question", {
     explanation: Schema.optional(
       Text.annotate({
         description:
-          "Why the answer is right, shown after they answer. Required unless purpose is goal.",
+          "One short reason shown after they answer. Save feedback specific to their choice for your reply. Required unless purpose is goal.",
       }),
     ),
     planNodeId: Schema.optional(
@@ -110,7 +110,7 @@ const PoseProblemTool = Tool.make("pose_problem", {
   parameters: Schema.Struct({
     mode: LearningProblemMode.annotate({
       description:
-        "recall from memory, discriminate between similar cases, or compose ideas in a new situation.",
+        "compose: independently apply the idea to a different realistic situation. Change the decision or constraints, not just names or numbers. recall retrieves from memory. discriminate tells similar cases apart.",
     }),
     statement: Text.annotate({
       description:
@@ -139,7 +139,7 @@ const PoseProblemTool = Tool.make("pose_problem", {
       }),
     ),
     targets: Schema.Array(Text).annotate({
-      description: "Proposition ids, or short names for ideas outside the graph.",
+      description: "At least one target. Use a short idea name if no proposition id exists yet.",
     }),
     modelSolution: Text.annotate({
       description:
@@ -156,7 +156,8 @@ const PoseProblemTool = Tool.make("pose_problem", {
     ),
     planNodeId: Schema.optional(
       Schema.String.annotate({
-        description: "Optional plan node id this problem practices.",
+        description:
+          "For a lesson, link the step this tests. Only a solved compose problem on that step, without hints, match or faded steps, verifies it. Omit outside a plan.",
       }),
     ),
     workspace: Schema.optional(
@@ -221,11 +222,11 @@ const ConcludeProblemTool = Tool.make("conclude_problem", {
     problemId: Schema.String,
     outcome: LearningProblemOutcome.annotate({
       description:
-        "solved: right and complete. partial: the right idea with a gap or an error. missed: wrong, or no real attempt.",
+        "solved: correct and complete, including any reasoning requested. partial: the right idea with a gap or an error. missed: wrong, or no real attempt.",
     }),
     verdict: Text.annotate({
       description:
-        "State the outcome and why, citing their work. With parts, add a short numbered judgment per answer in order. Use Markdown. The model solution follows automatically.",
+        "Cite the decisive part of their work and why it holds or the first place it breaks. With parts, add a short numbered judgment per answer in order. Use Markdown. The model solution follows automatically.",
     }),
     missType: Schema.optional(
       LearningMissType.annotate({
@@ -240,7 +241,7 @@ const ConcludeProblemTool = Tool.make("conclude_problem", {
       }),
     ),
     retest: Schema.Boolean.annotate({
-      description: "true to pose it again in a new form before practice ends, after a miss.",
+      description: "true when one fresh attempt would help after a gap. Never loop on a retest.",
     }),
   }),
   success: Schema.Struct({ message: Schema.String }),
@@ -258,13 +259,13 @@ const FinishMeasuringTool = Tool.make("finish_measuring", {
   description:
     "Record where the learner's understanding ends, as their starting point. Write each phrase as the idea itself in ten words or fewer, never as a report on the learner: `Narrowing a union with typeof`, not `Doesn't know how to narrow`.",
   parameters: Schema.Struct({
-    goal: Text.annotate({ description: "The concrete goal, in a sentence." }),
+    goal: Text.annotate({ description: "The one action this lesson will teach, in a sentence." }),
     strands: Schema.Array(
       Schema.Struct({
         name: Text.annotate({ description: "The idea or skill, in a few words." }),
         level: LearningStrandLevel.annotate({
           description:
-            "solid: it holds. partial: part holds and part does not. new: they have not met it.",
+            "solid: demonstrated. partial: some grounding. new: no foothold, requires a worked step. Leave untested strands out.",
         }),
         solid: Schema.optional(
           Schema.String.annotate({
@@ -308,7 +309,7 @@ const FinishMeasuringTool = Tool.make("finish_measuring", {
 
 const SetPlanTool = Tool.make("set_plan", {
   description:
-    "Set or replace this session's steps for its topic: a dependency map from what the learner holds. An edge from A to B means A comes before B; acyclic. Keep node ids stable when you revise it.",
+    "Plan this lesson around one action the learner can demonstrate. A single step takes edges: []. On a larger plan an edge from A to B puts A first. Keep ids stable on revision.",
   parameters: Schema.Struct({
     nodes: Schema.Array(
       Schema.Struct({
@@ -438,7 +439,7 @@ const SetProfileTool = Tool.make("set_profile", {
 
 const GetOutlineTool = Tool.make("get_outline", {
   description:
-    "Re-read the map mid-session: the topics in order, each todo, learned or known (the learner's unchecked claim), with lessons so far, and this session's topic. The session's opening message already carries it.",
+    "Re-read the map mid-session: the topics in order, each todo, learned or known (unchecked placement), with lessons so far, and this session's topic. The session's opening message already carries it.",
   parameters: Tool.EmptyParams,
   success: Schema.Struct({
     inNotebook: Schema.Boolean.annotate({
@@ -496,7 +497,8 @@ const SetMapTool = Tool.make("set_map", {
           summary: Schema.optional(Schema.String.check(Schema.isMaxLength(1_000))),
           held: Schema.optional(
             Schema.Boolean.annotate({
-              description: "true when their answers in this session show they already hold it.",
+              description:
+                "Skip as known but unverified when they explicitly want to skip it. Never from a guess. Only completed work can mark a topic learned.",
             }),
           ),
         }),

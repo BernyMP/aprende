@@ -7,8 +7,8 @@ the picture a guess needs given before the tutor asks for it, without its answer
 hints kept whatever the learner profile says, no learning-styles talk, no turn spent asking
 about the learner, review problems that name the due propositions, searches and reviews kept to
 the lesson's notebook unless the learner asks for every one, a new goal opened in at most two
-sentences and a short sequence with no question about the goal, its purpose, a date or a name, the
-map set and its first topic taught in the turn after that sequence, a returning session opened with
+sentences and one concrete choice with no setup questions, the
+map set and its first topic taught in the turn after that decision, a returning session opened with
 a warm-up of at most three beats on its due ideas, checks kept when the learner asks to just be
 told, no new map where one fits or outside a notebook, a starting point written in short levelled
 phrases, coding
@@ -34,6 +34,13 @@ second turn, that a visual subject is drawn, that the tutor's words never talk a
 that the right option is not usually the longest, that a check tests only what was taught, and that
 no question runs ahead of the map topic the session is on.
 
+The full lesson cases start from a broad wish and deliberately pick a distractor. The tutor
+must teach from that mistake, show the reasoning, and ask for independent work in a new setting
+by its third reply. A simulated solver submits the committed solution as a stand-in for correct
+work. A second learner gives up twice. The first session should end with one demonstrated idea,
+the second with a specific gap and a way to return. The grader checks the linked problem and
+verdict first, then a judge reads the feedback, example, change of situation and closing claim.
+
 Each sample runs your own `claude` or `codex` CLI, with your login, once per tutor turn, resuming
 the same session. The tutor prompt plus the learner profile's section, composed by the same code
 the adapters use, is Claude's system prompt and Codex's developer instructions. A stub MCP server
@@ -46,9 +53,9 @@ record gets it in its first `get_outline` result instead. The scripted learner r
 `run_sequence` too, reported as the server's trace: on the session's first one it holds the first
 beats its persona knows and skips the rest as not known yet. A case with a `resume` record starts mid-session: the stub's log
 holds that record, and the first turn gets the lesson state the server's `formatLessonState` writes
-for it through a SessionStart hook. The Claude adapter uses that channel after a compaction; here
-the hook fires at startup, in a fresh session with no earlier turns and no compaction summary.
-These cases run on Claude only. The stub decodes each call with the tool's own codec, as the server
+for it. Claude receives it through a SessionStart hook. Codex gets the same quoted
+`external_lesson_state` context the adapter restores, prepended to the learner message for CLI
+execution. Both run in fresh sessions with no earlier turns and no compaction summary. The stub decodes each call with the tool's own codec, as the server
 does, and refuses one that fails. It refuses more of what the server refuses, with the server's
 own message, by running its checks on each question, sequence, problem, plan and verdict: a draft the
 server rejects (a right option far longer than the rest or already said before it is answered
@@ -78,7 +85,11 @@ Built-in tools are off, as are your settings and CLAUDE.md. Codex runs read-only
 approval and has its plan tool off, as the app runs it; unlike the app, web search is off too. Your
 `config.toml` and rules are ignored, but Codex still loads your global `AGENTS.md`, skills and
 plugins, so Codex scores can differ between machines. Each sample's Codex session is deleted when
-the sample ends. The judge is always Claude, so both providers are graded alike.
+the sample ends. The judge defaults to Claude. Set `--judge-provider codex` for a Codex judge. Codex runs at high effort in either role.
+
+Each results row with an accepted task reports `firstAttemptMs`, from launching the first tutor
+turn to the stub accepting its first question, sequence or problem. This includes CLI startup
+and any refused calls. It does not measure rendering in the app.
 
 ## Run
 
@@ -87,12 +98,12 @@ cd evals
 pnpm tutor-teaching --case novice-worked-example-first --samples 1 --out runs/check
 pnpm tutor-teaching --out runs/haiku
 pnpm tutor-teaching --model claude-opus-5-5 --out runs/opus
-pnpm tutor-teaching --provider codex --out runs/codex
+pnpm tutor-teaching --provider codex --judge-provider codex --case broad-wish-to-independent-use --out runs/codex
 ```
 
 - Flags: `--provider claude|codex` (default `claude`), `--model` (default `claude-haiku-5-5`, or
   `gpt-6-luna` for Codex), `--codex-bin <path>` (default `CODEX_BIN`, then `codex` on `PATH`),
-  `--judge-model` (default `claude-haiku-5-5`),
+  `--judge-model` (defaults to the chosen judge provider’s model, using the tutor model when both are Codex),
   `--case <id>` (repeatable), `--samples <n>` (default 3; a case fails when half or more fail),
   `--concurrency <n>` (default 4), `--no-lesson-state` (a resumed case without its lesson state,
   for the fails-before baseline).
@@ -101,7 +112,7 @@ pnpm tutor-teaching --provider codex --out runs/codex
   whole file imports modules that are not there), then add `--prompt-module runs/old/tutorPrompt.ts`, and
   `--no-profile-section` when the old app had no profile. The tools stay this checkout's.
 - Cost: runs count against your Claude or ChatGPT plan, not an API key. Codex reports tokens, not
-  dollars, so a Codex summary prices only the judge. A full run is every case at three samples, several
+  dollars, so the summary only prices Claude calls. A full run is every case at three samples, several
   hundred CLI turns, so run the cases a change touches with `--case`.
 
 ## Add a case

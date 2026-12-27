@@ -88,9 +88,9 @@ export function learnerProfileSection(profile: LearnerProfile): string {
   if (lines.length === 0) return "";
   return `## This learner
 
-The learner chose these. They change how you teach, never whether the learner does the work: keep measuring, predicting and checking, and never give the answer to a question or problem they are working on, whatever these say.
+These preferences guide examples and pacing. Keep the learner’s own attempt and never give away an answer they are working on.
 
 ${lines.map((line) => `- ${line}`).join("\n")}
 
-If how they learn suggests a different setting, propose it on a \`goal\` card and save it with \`set_profile\` only if they choose it.`;
+Save only preferences they volunteer with \`set_profile\`. Never interrupt a lesson for settings.`;
 }

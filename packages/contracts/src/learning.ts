@@ -171,7 +171,7 @@ export type LearningAssessment = typeof LearningAssessment.Type;
 
 /**
  * What a practice problem asks for. `recall` produces a fact, definition or derivation from
- * memory. `discriminate` tells apart cases that look alike. `compose` combines several ideas.
+ * memory. `discriminate` tells apart cases that look alike. `compose` applies ideas in a new situation.
  */
 export const LearningProblemMode = Schema.Literals(["recall", "discriminate", "compose"]);
 export type LearningProblemMode = typeof LearningProblemMode.Type;
@@ -508,9 +508,8 @@ export const LearningProblemView = Schema.Struct({
 export type LearningProblemView = typeof LearningProblemView.Type;
 
 /**
- * How far a plan node holds. `started` has only predictions; `answered` passed an ungraded
- * recall check; `verified` passed a graded check or a solved problem; `shaky` failed one, or
- * the learner did not know, and needs repair.
+ * A prediction starts a step. Checks and guided work can reach answered. Only independent
+ * application verifies it, and a later miss makes it shaky again.
  */
 export const LearningPlanNodeMastery = Schema.Literals([
   "ahead",
@@ -527,36 +526,54 @@ type MasteryQuestion = Pick<
 > & {
   readonly answer: Pick<LearningAnswer, "correct" | "dontKnow" | "answeredAt"> | null;
 };
-type MasteryProblem = Pick<LearningProblemView, "planNodeId" | "status"> & {
+type MasteryProblem = Pick<
+  LearningProblemView,
+  "planNodeId" | "status" | "mode" | "hintsUsed" | "match" | "faded"
+> & {
+  readonly attempt: Pick<LearningProblemAttempt, "gaveUp" | "critiqueCorrect" | "text"> | null;
   readonly conclusion: Pick<LearningProblemConclusion, "outcome" | "concludedAt"> | null;
 };
 
+/** The tutor judges whether the new situation calls for the idea. The record shows how it was solved. */
+export function isIndependentApplication(problem: MasteryProblem): boolean {
+  return (
+    problem.mode === "compose" &&
+    problem.status === "concluded" &&
+    problem.conclusion?.outcome === "solved" &&
+    problem.attempt?.gaveUp === false &&
+    (problem.attempt.critiqueCorrect === undefined ||
+      (problem.attempt.critiqueCorrect && !!problem.attempt.text?.trim())) &&
+    problem.hintsUsed === 0 &&
+    problem.match === null &&
+    problem.faded == null
+  );
+}
+
 /** The plan nodes with an answered predict, "I don't know" included; a skipped one does not count. */
-export function predictedPlanNodes(questions: ReadonlyArray<MasteryQuestion>): ReadonlySet<string> {
+export function predictedPlanNodes(
+  questions: ReadonlyArray<MasteryQuestion>,
+  since?: string,
+): ReadonlySet<string> {
   const predicted = new Set<string>();
   for (const question of questions)
     if (
       question.purpose === "predict" &&
       question.planNodeId !== null &&
       question.status === "answered" &&
-      question.answer !== null
+      question.answer !== null &&
+      (since === undefined || question.answer.answeredAt >= since)
     )
       predicted.add(question.planNodeId);
   return predicted;
 }
 
-/**
- * Each plan node's mastery from its checks and problems, in the order they were answered. One
- * right choice right after the teaching could be recognition, so a node is verified by a solved
- * problem or a second graded pass with no failure between; a graded failure starts the count
- * over. Nodes with nothing answered are absent, so `ahead`. Given `since`, earlier work is left out.
- */
+/** The latest evidence for each step since this topic's plan began, in answer order. */
 export function planNodeMastery(
   questions: ReadonlyArray<MasteryQuestion>,
   problems: ReadonlyArray<MasteryProblem>,
   since?: string,
 ): ReadonlyMap<string, LearningPlanNodeMastery> {
-  type Result = "solved" | "pass" | "fail" | "recall" | "recallUnknown";
+  type Result = "applied" | "pass" | "fail" | "recall" | "recallUnknown";
   const results = new Map<string, Array<{ readonly at: string; readonly result: Result }>>();
   const add = (nodeId: string, at: string, result: Result) => {
     if (since === undefined || at >= since)
@@ -578,28 +595,33 @@ export function planNodeMastery(
   for (const problem of problems) {
     const { conclusion, planNodeId } = problem;
     if (planNodeId === null || problem.status !== "concluded" || conclusion === null) continue;
-    add(planNodeId, conclusion.concludedAt, conclusion.outcome === "solved" ? "solved" : "fail");
+    add(
+      planNodeId,
+      conclusion.concludedAt,
+      isIndependentApplication(problem)
+        ? "applied"
+        : conclusion.outcome === "solved"
+          ? "pass"
+          : "fail",
+    );
   }
 
   const mastery = new Map<string, LearningPlanNodeMastery>();
-  for (const nodeId of predictedPlanNodes(questions)) mastery.set(nodeId, "started");
+  for (const nodeId of predictedPlanNodes(questions, since)) mastery.set(nodeId, "started");
   for (const [nodeId, events] of results) {
     let state: LearningPlanNodeMastery = "ahead";
     let gradedFailed = false;
-    let passes = 0;
     // A stable sort, so results answered at the same moment keep their order.
     for (const { result } of events.toSorted((a, b) => a.at.localeCompare(b.at))) {
-      if (result === "solved" || result === "pass") {
-        passes = result === "solved" ? 2 : passes + 1;
-        state = passes >= 2 ? "verified" : "answered";
+      if (result === "applied" || result === "pass") {
+        if (result === "applied") state = "verified";
+        else if (state !== "verified") state = "answered";
         gradedFailed = false;
       } else if (result === "fail") {
         state = "shaky";
         gradedFailed = true;
-        passes = 0;
       } else if (result === "recallUnknown") {
         state = "shaky";
-        passes = 0;
       } else if (!gradedFailed && state !== "verified") state = "answered";
     }
     mastery.set(nodeId, state);
@@ -613,8 +635,8 @@ const TopicSummary = Schema.String.check(Schema.isMaxLength(1_000));
 const TopicId = TrimmedNonEmptyString.check(Schema.isMaxLength(80));
 
 /**
- * Where a notebook topic stands. `known` is the learner's own claim, not something a lesson
- * checked; `learned` is set by the tutor once a lesson's checks pass. A `todo` topic with lessons
+ * Where a notebook topic stands. `known` skips a topic without verifying it.
+ * `learned` follows a lesson with independent application. A `todo` topic with lessons
  * is in progress; that is derived, not stored.
  */
 export const LearningTopicStatus = Schema.Literals(["todo", "learned", "known"]);

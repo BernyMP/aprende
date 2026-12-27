@@ -921,9 +921,9 @@ export const layer = Layer.effect(
       return { cadence, nowMs, reviews, dueAtMs };
     });
 
-    const readPredictedNodes = (threadId: ThreadId) =>
+    const readPredictedNodes = (threadId: ThreadId, since?: string) =>
       sql<QuestionRow>`SELECT * FROM learning_questions WHERE thread_id = ${threadId}`.pipe(
-        Effect.map((rows) => predictedPlanNodes(rows.map(questionView))),
+        Effect.map((rows) => predictedPlanNodes(rows.map(questionView), since)),
         Effect.mapError(dbError("Could not read the questions.")),
       );
 
@@ -933,7 +933,7 @@ export const layer = Layer.effect(
       plan: LearningPlan | null,
       planNodeId: string | undefined,
     ) =>
-      readPredictedNodes(threadId).pipe(
+      readPredictedNodes(threadId, plan?.since).pipe(
         Effect.map((predicted) => predictFirstProblem(plan, predicted, planNodeId)),
       );
 
@@ -1000,10 +1000,12 @@ export const layer = Layer.effect(
         Effect.map((rows) => rows.map((row) => row.thread_id as ThreadId)),
       );
 
-    /** Each lesson's topic, for lessons still in the notebook. */
-    const topicOfLessons = (projectId: ProjectId) =>
+    // Older releases moved a session ahead on completion. Its evidence belongs to its plan.
+    const evidenceTopics = (projectId: ProjectId) =>
       sql<{ thread_id: string; topic_id: string }>`
-        SELECT l.thread_id, l.topic_id FROM learning_lesson_topics l
+        SELECT l.thread_id, COALESCE(json_extract(p.plan_json, '$.topicId'), l.topic_id) AS topic_id
+        FROM learning_lesson_topics l
+        LEFT JOIN learning_plans p ON p.thread_id = l.thread_id
         LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = l.thread_id
         WHERE l.project_id = ${projectId} AND (t.project_id IS NULL OR t.project_id = l.project_id)
       `.pipe(Effect.map((rows) => new Map(rows.map((row) => [row.thread_id, row.topic_id]))));
@@ -1312,7 +1314,7 @@ export const layer = Layer.effect(
           input.nodes,
           strands,
           previous,
-          yield* readPredictedNodes(threadId),
+          yield* readPredictedNodes(threadId, previous?.since),
         );
         if (unworked !== undefined) return yield* fail(unworked);
         const lesson = yield* lessonOf(threadId).pipe(
@@ -1329,8 +1331,11 @@ export const layer = Layer.effect(
         if ("problem" in own) return yield* fail(own.problem);
         const nodes = placePlanSteps(input.nodes, topics, own.topicId);
         if ("problem" in nodes) return yield* fail(nodes.problem);
-        // Unlinked, the session takes its first step's topic.
-        const topic = topics.find((entry) => entry.id === (own.topicId ?? nodes[0]?.topicId));
+        // Stay with the learner's work until a plan actually starts a different topic. An old
+        // link outside the new plan must not lend yesterday's verified steps to the new subject.
+        const keepsTopic = !!named || nodes.some((node) => node.topicId === own.topicId);
+        const plannedTopicId = keepsTopic ? own.topicId : nodes[0]?.topicId;
+        const topic = topics.find((entry) => entry.id === plannedTopicId);
         const topicId = topic?.id;
         const updatedAt = yield* nowIso;
         // A revised plan that still covers its topic keeps what was checked; a plan for a new topic starts over.
@@ -1893,10 +1898,10 @@ export const layer = Layer.effect(
     const poseProblem: LearningService["Service"]["poseProblem"] = Effect.fn(
       "LearningService.poseProblem",
     )(function* (threadId, posed) {
-      const { draft, note } = problemAsMeant(posed);
       const plan = yield* readPlan(threadId).pipe(
         Effect.mapError(dbError("Could not read the plan.")),
       );
+      const { draft, note } = problemAsMeant(posed, plan?.nodes);
       const problem = problemDraftProblem(
         draft,
         plan === null ? null : new Set(plan.nodes.map((node) => node.id)),
@@ -2887,7 +2892,7 @@ export const layer = Layer.effect(
       projectId: ProjectId,
       topicIds: ReadonlySet<string>,
     ) {
-      const topicOf = yield* topicOfLessons(projectId);
+      const topicOf = yield* evidenceTopics(projectId);
       if (topicOf.size === 0) return [];
       const lifecycle = yield* loadLifecycle();
       const sources = (yield* sql<{ proposition_id: string; thread_id: string }>`
@@ -3139,7 +3144,7 @@ export const layer = Layer.effect(
       projectId: ProjectId,
       outline: TutorOutline,
     ) {
-      const topicOf = yield* topicOfLessons(projectId);
+      const topicOf = yield* evidenceTopics(projectId);
       // Earlier sessions only: this one's record is already in the tutor's context.
       const assessments = (yield* sql<{ thread_id: string; assessment_json: string }>`
         SELECT a.thread_id, a.assessment_json FROM learning_assessments a
@@ -3183,6 +3188,13 @@ export const layer = Layer.effect(
               : { ...conclusion, failedTargets: conclusion.failedTargets.map(lifecycle.canonical) },
         };
       });
+      const [application] = yield* sql<ProblemRow>`
+        SELECT p.* FROM learning_problems p
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = p.thread_id
+        WHERE t.project_id = ${projectId} AND t.deleted_at IS NULL AND p.thread_id != ${threadId}
+          AND p.plan_node_id IS NOT NULL AND p.mode = 'compose' AND p.status = 'concluded'
+        ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1
+      `;
       const graph = everything.filter((entry) => entry.notebookIds.includes(projectId));
       const { nowMs, reviews } = yield* reviewsOf(
         graph.map((entry) => entry.view.id),
@@ -3197,6 +3209,7 @@ export const layer = Layer.effect(
         goal: outline.goal ?? {},
         today: calendarDay(nowMs, zone),
         assessments,
+        ...(application === undefined ? {} : { lastApplication: problemView(application) }),
         propositions: graph.flatMap(({ view }) => {
           const state = review.get(view.id);
           if (state === undefined) return [];
@@ -3404,9 +3417,8 @@ export const layer = Layer.effect(
     });
 
     /**
-     * The topics the plan finished, each by the steps that name it (an unplaced plan by its own
-     * topic), with the tutor's line and the change to apply once it arrives: mark them learned
-     * and, if the session's topic is one, move to the next topic left to do.
+     * Mark only the topics demonstrated by this work. Keep the session attached to that work.
+     * A suggestion for next time must not move its answers, drafts or review to a different topic.
      */
     const topicSettlement = Effect.fn("LearningService.topicSettlement")(function* (
       threadId: ThreadId,
@@ -3425,7 +3437,7 @@ export const layer = Layer.effect(
         : topics.filter((topic) => topic.id === (plan.topicId ?? lesson.topic.id));
       const settled = candidates.filter(
         (topic) =>
-          topic.status === "todo" &&
+          topic.status !== "learned" &&
           lessonPlanChecked({ ...plan, nodes: stepsOf(topic.id) }, mastery),
       );
       if (settled.length === 0) return undefined;
@@ -3433,12 +3445,9 @@ export const layer = Layer.effect(
       const after = topics.map((topic) =>
         settledIds.has(topic.id) ? { ...topic, status: "learned" as const } : topic,
       );
-      const moves = settledIds.has(lesson.topic.id);
-      // As followMap picks it: the first topic left to do after the session's, wrapping round.
-      const next = moves ? nextTodoTopic(after, lesson.topic.id) : undefined;
-      const planned = next !== undefined && plan.nodes.some((node) => node.topicId === next.id);
-      // An unplaced plan keeps the topic it settled, so it cannot settle the next one too.
-      const stampedTopicId = !placed ? settled[0]!.id : planned ? next!.id : plan.topicId;
+      const completedHere = settledIds.has(lesson.topic.id);
+      const next = completedHere ? nextTodoTopic(after, lesson.topic.id) : undefined;
+      const stampedTopicId = placed ? plan.topicId : settled[0]!.id;
       const apply = Effect.gen(function* () {
         yield* changeOutline(
           lesson.projectId,
@@ -3449,7 +3458,6 @@ export const layer = Layer.effect(
           })),
           { strict: false },
         );
-        if (next !== undefined) yield* linkLesson(threadId, lesson.projectId, next.id);
         if (stampedTopicId !== plan.topicId)
           yield* sql`
             UPDATE learning_plans SET plan_json = ${encodePlan({ ...plan, topicId: stampedTopicId })}
@@ -3458,16 +3466,14 @@ export const layer = Layer.effect(
         yield* notebookChanged(lesson.projectId, [threadId]);
       });
       const titles = settled.map((topic) => `“${topic.title}”`).join(" and ");
-      const learned = `Every step of ${titles} is checked, so ${settled.length === 1 ? "it is" : "they are"} marked learned.`;
+      const learned = `Independent application recorded for ${titles}. Close with what their work showed. Wait for them to ask before starting more work.`;
       return {
         apply,
-        note: !moves
+        note: !completedHere
           ? `${learned} The session stays on “${lesson.topic.title}”.`
           : next === undefined
-            ? `${learned} Every topic on the map is done: check the goal itself with a new case.`
-            : planned
-              ? `${learned} This session now teaches “${next.title}”; go on with its steps.`
-              : `${learned} This session now teaches “${next.title}”: set_plan for it, then go on.`,
+            ? `${learned} No topics are left to do.`
+            : `${learned} Next time: “${next.title}” [${next.id}].`,
       };
     });
 
@@ -3485,13 +3491,16 @@ export const layer = Layer.effect(
       if (yield* managedFolders.isScratchProject(projectId))
         return openingBriefing({ inNotebook: false, today });
       const view = yield* tutorOutline(threadId);
-      const recorded = yield* briefingFor(threadId, projectId, view).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Could not build the session briefing.", cause).pipe(
-            Effect.as(undefined),
-          ),
-        ),
-      );
+      const recorded =
+        view.topics.length === 0
+          ? undefined
+          : yield* briefingFor(threadId, projectId, view).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Could not build the session briefing.", cause).pipe(
+                  Effect.as(undefined),
+                ),
+              ),
+            );
       return openingBriefing({
         inNotebook: true,
         today,

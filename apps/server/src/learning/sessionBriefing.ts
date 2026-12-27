@@ -1,11 +1,13 @@
 import {
   isBlankStrandPhrase,
   isEmptyNotebookGoal,
+  isIndependentApplication,
   type LearnerGoalKind,
   type LearningNotebookGoal,
   type LearningOutlineTopic,
   type LearningProblemConclusion,
   type LearningProblemTarget,
+  type LearningProblemView,
   type LearningStrand,
   type LearningTopicStatus,
 } from "@aprende/contracts";
@@ -36,6 +38,7 @@ export interface BriefingInput {
   readonly goal: LearningNotebookGoal;
   /** The learner's calendar day, YYYY-MM-DD. */
   readonly today: string;
+  readonly lastApplication?: LearningProblemView;
   /** Starting points earlier sessions in this notebook recorded. */
   readonly assessments: ReadonlyArray<{
     readonly threadId: string;
@@ -126,6 +129,18 @@ export const clip = (text: string, max: number) => {
 };
 /** Quoted, with any quote marks inside made plain so the quote ends where it should. */
 const quote = (text: string, max: number) => `“${clip(text.replace(/[“”"]/g, "'"), max)}”`;
+
+/** Keep only the task and the evidence. No answer, verdict, model solution or hints. */
+export function applicationLine(problem: LearningProblemView): string {
+  const result = isIndependentApplication(problem)
+    ? "solved independently"
+    : problem.attempt?.gaveUp
+      ? "gave up"
+      : problem.conclusion?.outcome === "solved"
+        ? "solved with support"
+        : (problem.conclusion?.outcome ?? "not yet judged");
+  return `Last application (${result}): ${quote(problem.statement, 160)}`;
+}
 
 const STATUS: Record<LearningTopicStatus, string> = {
   todo: "to do",
@@ -321,12 +336,13 @@ const bytes = (lines: ReadonlyArray<string>) => Buffer.byteLength(lines.join("\n
 /**
  * What earlier sessions in this notebook recorded. Past `BRIEFING_MAX_BYTES` the lowest-priority
  * section loses its last line first, a heading left alone goes, and the opening and guard stay.
- * Highest first: goal, fading, starting point, misconceptions, nearby topics, other ideas.
+ * Highest first: goal, fading, application, starting point, misconceptions, nearby topics, other ideas.
  * Nothing recorded and no goal gives none: the outline already says where the lesson sits.
  */
 export function sessionBriefing(input: BriefingInput): string | undefined {
   if (
     isEmptyNotebookGoal(input.goal) &&
+    input.lastApplication === undefined &&
     input.assessments.length === 0 &&
     input.propositions.length === 0 &&
     input.misconceptions.length === 0
@@ -335,16 +351,21 @@ export function sessionBriefing(input: BriefingInput): string | undefined {
   const { fading, held } = propositionSections(input);
   const goal = { lines: goalLines(input), headed: false };
   const warmUp = { lines: fading, headed: true };
+  const application = {
+    lines: input.lastApplication === undefined ? [] : [applicationLine(input.lastApplication)],
+    headed: false,
+  };
   const assessment = { lines: assessmentLines(input), headed: true };
   const misconceptions = { lines: misconceptionLines(input), headed: true };
   const position = { lines: positionLines(input), headed: false };
   const recorded = { lines: held, headed: true };
-  const byPriority = [goal, warmUp, assessment, misconceptions, position, recorded];
+  const byPriority = [goal, warmUp, application, assessment, misconceptions, position, recorded];
   const all = () => [
     ...openingLines(input),
     ...position.lines,
     ...goal.lines,
     ...assessment.lines,
+    ...application.lines,
     ...warmUp.lines,
     ...misconceptions.lines,
     ...recorded.lines,
@@ -359,12 +380,6 @@ export function sessionBriefing(input: BriefingInput): string | undefined {
   }
   return all().join("\n");
 }
-
-const TOPIC_STATE: Record<LearningTopicStatus, string> = {
-  todo: "to do",
-  learned: "learned",
-  known: "the learner says they know it, unchecked",
-};
 
 /**
  * What the app tells the tutor with a session's opening message: the goal, the map with each
@@ -417,9 +432,7 @@ export function mapLines(
     ...topics.map(
       (topic, index) =>
         `${index + 1}. ${quote(topic.title, CLIP.listTitle)} [${topic.id}]: ${
-          topic.status === "todo" && (topic.lessons ?? 0) > 0
-            ? "in progress"
-            : TOPIC_STATE[topic.status]
+          topic.status === "todo" && (topic.lessons ?? 0) > 0 ? "in progress" : STATUS[topic.status]
         }${index === here ? " <- this session" : ""}`,
     ),
   ];

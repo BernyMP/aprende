@@ -35,6 +35,7 @@ export interface StubCall {
   readonly input: Readonly<Record<string, unknown>>;
   readonly result: unknown;
   readonly refused?: true;
+  readonly acceptedAt?: number;
 }
 
 /** Written by run.ts before a turn whose message answers this card: question, problem or sequence. */
@@ -84,6 +85,7 @@ const decoders = new Map(
 export function decodeToolInput(
   name: string,
   input: unknown,
+  log: ReadonlyArray<StubLogEntry> = [],
 ):
   | { readonly input: Readonly<Record<string, unknown>>; readonly note?: string | undefined }
   | { readonly refusal: string } {
@@ -94,7 +96,13 @@ export function decodeToolInput(
     return { refusal: `Invalid parameters for ${name}: ${decoded.failure.message}` };
   if (name !== "pose_problem")
     return { input: decoded.success as Readonly<Record<string, unknown>> };
-  const meant = problemAsMeant(decoded.success as ProblemDraft);
+  const plan = log.findLast(
+    (entry): entry is StubCall => "name" in entry && entry.name === "set_plan" && !entry.refused,
+  );
+  const meant = problemAsMeant(
+    decoded.success as ProblemDraft,
+    listed<LearningPlanNode>(plan?.input.nodes),
+  );
   return { input: meant.draft as unknown as Readonly<Record<string, unknown>>, note: meant.note };
 }
 

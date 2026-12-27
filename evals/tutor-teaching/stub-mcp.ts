@@ -8,6 +8,8 @@ import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 
 import type { LearningOutlineTopic } from "@aprende/contracts";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
 
 import { draftMapTopics } from "../../apps/server/src/learning/learningLogic.ts";
 import { savedExamNote } from "../../apps/server/src/learning/notebookGoals.ts";
@@ -94,6 +96,13 @@ const resultFor = (
 ): unknown => {
   const number = log.length + 1;
   const replaced = leavesCardOpen(log);
+  if (name === "graph_record")
+    return {
+      propositions: listed(input, "propositions").map(({ key, sameAs }, index) => ({
+        key,
+        id: sameAs ?? `p-${number}-${index + 1}`,
+      })),
+    };
   if (name === "ask_question")
     return {
       questionId: `q-${number}`,
@@ -205,12 +214,12 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
       return send({ jsonrpc: "2.0", id: request.id, result: { tools: config.tools } });
     case "tools/call": {
       const name = request.params?.name ?? "";
-      const decoded = decodeToolInput(name, request.params?.arguments);
+      const log = readLog();
+      const decoded = decodeToolInput(name, request.params?.arguments, log);
       const input =
         "input" in decoded
           ? decoded.input
           : ((request.params?.arguments ?? {}) as Readonly<Record<string, unknown>>);
-      const log = readLog();
       const refusal =
         "refusal" in decoded
           ? decoded.refusal
@@ -231,7 +240,9 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
         name,
         input,
         result,
-        ...(refusal === undefined ? {} : { refused: true }),
+        ...(refusal === undefined
+          ? { acceptedAt: Effect.runSync(Clock.currentTimeMillis) }
+          : { refused: true }),
       };
       NodeFS.appendFileSync(logFile, `${JSON.stringify(call)}\n`);
       return send({

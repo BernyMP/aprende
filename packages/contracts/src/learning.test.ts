@@ -70,6 +70,11 @@ describe("planNodeMastery", () => {
     planNodeId: string | null = "n",
   ) => ({
     kind: "problem" as const,
+    mode: "compose" as const,
+    hintsUsed: 0,
+    match: null,
+    faded: null,
+    attempt: { gaveUp: false },
     planNodeId,
     status,
     conclusion: outcome === null ? null : { outcome, concludedAt: at() },
@@ -80,7 +85,9 @@ describe("planNodeMastery", () => {
     question("check", "choice", { correct, dontKnow });
   const recall = (dontKnow: boolean) => question("check", "recall", { dontKnow });
 
-  type Event = ReturnType<typeof question> | ReturnType<typeof problem>;
+  type Event =
+    | ReturnType<typeof question>
+    | (Parameters<typeof planNodeMastery>[1][number] & { kind: "problem" });
   it.each<readonly [string, string, () => ReadonlyArray<Event>]>([
     ["no activity", "ahead", () => []],
     ["an open question", "ahead", () => [question("check", "choice", null)]],
@@ -96,7 +103,7 @@ describe("planNodeMastery", () => {
     ["a recall check they did not know", "shaky", () => [recall(true)]],
     ["a repaired recall check", "answered", () => [recall(true), recall(false)]],
     ["a correct choice check", "answered", () => [choice(true)]],
-    ["two correct choice checks", "verified", () => [choice(true), choice(true)]],
+    ["two correct choice checks", "answered", () => [choice(true), choice(true)]],
     [
       "a right check, a wrong one, then a right one",
       "answered",
@@ -117,7 +124,54 @@ describe("planNodeMastery", () => {
       "answered",
       () => [choice(true), recall(true), choice(true)],
     ],
-    ["a solved problem", "verified", () => [problem("solved")]],
+    ["a solved application", "verified", () => [problem("solved")]],
+    [
+      "a pick without a critique",
+      "answered",
+      () => [{ ...problem("solved"), attempt: { gaveUp: false, critiqueCorrect: true } }],
+    ],
+    [
+      "a critique of the wrong step",
+      "answered",
+      () => [
+        {
+          ...problem("solved"),
+          attempt: { gaveUp: false, critiqueCorrect: false, text: "The basis changed." },
+        },
+      ],
+    ],
+    [
+      "an explained critique",
+      "verified",
+      () => [
+        {
+          ...problem("solved"),
+          attempt: { gaveUp: false, critiqueCorrect: true, text: "The basis changed." },
+        },
+      ],
+    ],
+    ["a hinted solve", "answered", () => [{ ...problem("solved"), hintsUsed: 1 }]],
+    [
+      "a solved match",
+      "answered",
+      () => [{ ...problem("solved"), match: { options: [], items: [] } }],
+    ],
+    ["a faded example", "answered", () => [{ ...problem("solved"), faded: { steps: [] } }]],
+    ["a solved recall", "answered", () => [{ ...problem("solved"), mode: "recall" }]],
+    ["a solved discrimination", "answered", () => [{ ...problem("solved"), mode: "discriminate" }]],
+    ["a solve without a submission", "answered", () => [{ ...problem("solved"), attempt: null }]],
+    [
+      "giving up despite a solved verdict",
+      "answered",
+      () => [{ ...problem("solved"), attempt: { gaveUp: true } }],
+    ],
+    ["a right check after applying", "verified", () => [problem("solved"), choice(true)]],
+    ["a miss after applying", "shaky", () => [problem("solved"), choice(false)]],
+    [
+      "a check after a later miss",
+      "answered",
+      () => [problem("solved"), choice(false), choice(true)],
+    ],
     ["a partial problem", "shaky", () => [problem("partial")]],
     ["a missed problem", "shaky", () => [problem("missed")]],
     ["a partial problem, then a recall check", "shaky", () => [problem("partial"), recall(false)]],
@@ -151,14 +205,18 @@ describe("planNodeMastery", () => {
 
   it("orders questions and problems by when they were answered", () => {
     clock = 0;
+    const earlierPrediction = predict(true);
     const early = choice(true);
     const missed = problem("missed");
     const late = choice(true);
+    expect(planNodeMastery([earlierPrediction], [], early.answer!.answeredAt).has("n")).toBe(false);
     expect(planNodeMastery([early], [missed]).get("n")).toBe("shaky");
     expect(planNodeMastery([late], [missed]).get("n")).toBe("answered");
     // Work from before the plan began, such as an earlier topic's plan reusing the id, is left out.
-    expect(planNodeMastery([early, late], []).get("n")).toBe("verified");
-    expect(planNodeMastery([early, late], [], late.answer!.answeredAt).get("n")).toBe("answered");
+    const applied = problem("solved");
+    const later = choice(true);
+    expect(planNodeMastery([later], [applied]).get("n")).toBe("verified");
+    expect(planNodeMastery([later], [applied], later.answer!.answeredAt).get("n")).toBe("answered");
   });
 
   it("keeps each plan node apart", () => {

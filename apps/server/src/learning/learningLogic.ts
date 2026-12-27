@@ -68,7 +68,7 @@ import {
   planNodeMastery,
 } from "@aprende/contracts";
 
-import { clip, recordedMisconceptions } from "./sessionBriefing.ts";
+import { applicationLine, clip, recordedMisconceptions } from "./sessionBriefing.ts";
 
 export interface QuestionDraft {
   readonly purpose: LearningQuestionPurpose;
@@ -760,13 +760,21 @@ const droppedSize = (element: {
   `${(["w", "h"] as const).filter((side) => element[side] !== undefined).join(" and ")} from "${element.id}"`;
 
 /**
- * The draft with what changes nothing dropped rather than refused: empty axes on a background that
- * is not axes, and a size on text, which sizes to its words. `note` tells the tutor a size went.
+ * A linked application already names its skill through the step. Canvas text sizes itself
+ * and only an axes canvas uses axes. Normalize those cases before validation.
  */
-export function problemAsMeant(draft: ProblemDraft): {
+export function problemAsMeant(
+  posed: ProblemDraft,
+  steps: ReadonlyArray<LearningPlanNode> = [],
+): {
   readonly draft: ProblemDraft;
   readonly note: string | undefined;
 } {
+  const step =
+    posed.mode === "compose" && posed.targets.length === 0
+      ? steps.find((node) => node.id === posed.planNodeId)
+      : undefined;
+  const draft = step === undefined ? posed : { ...posed, targets: [step.title] };
   const { canvas } = draft;
   if (canvas === undefined) return { draft, note: undefined };
   const { axes, elements, ...rest } = canvas;
@@ -1471,8 +1479,7 @@ const sameTitle = (title: string) => title.trim().toLowerCase().replace(/\s+/g, 
 
 /**
  * The map set_map asks for, in its order. A topic kept by id, or by its title when the draft
- * names no id the map has, keeps its status, which only a `held` claim raises to learned; a new
- * topic starts todo, or learned when held.
+ * names no id the map has, keeps its status. A placement claim can skip a topic, never verify it.
  */
 export function draftMapTopics(
   current: ReadonlyArray<LearningOutlineTopic>,
@@ -1504,7 +1511,7 @@ export function draftMapTopics(
     const summary = draft.summary?.trim() || existing?.summary;
     const status =
       draft.held === true && (existing === undefined || existing.status === "todo")
-        ? "learned"
+        ? "known"
         : (existing?.status ?? "todo");
     if (existing !== undefined) kept.add(existing.id);
     topics.push({
@@ -1518,8 +1525,7 @@ export function draftMapTopics(
 }
 
 /**
- * Whether a lesson's plan is done: every step checked or answered, and at least one checked by a
- * graded pass. Reading, predicting or a missed check never completes it.
+ * One independent application can demonstrate a whole topic once its other steps are answered.
  */
 export function lessonPlanChecked(
   plan: LearningPlan | null,
@@ -1617,7 +1623,7 @@ const LESSON_STATE_MAX_MISCONCEPTIONS = 5;
 export interface LessonStateInput {
   readonly mode: LearningSessionMode;
   readonly phase: LearningPhase;
-  readonly plan: { readonly nodes: ReadonlyArray<LearningPlanNode> } | null;
+  readonly plan: Pick<LearningPlan, "nodes" | "since"> | null;
   readonly currentNodeId: string | null;
   readonly questions: ReadonlyArray<LearningQuestionView>;
   readonly problems: ReadonlyArray<LearningProblemView>;
@@ -1640,8 +1646,8 @@ const phaseLine = (phase: LearningPhase, questions: ReadonlyArray<LearningQuesti
 const MASTERY_WORDS: Record<LearningPlanNodeMastery, string> = {
   ahead: "not started",
   started: "predicted, not checked yet",
-  answered: "answered an ungraded recall check",
-  verified: "verified",
+  answered: "answered, independent application still open",
+  verified: "verified by independent application",
   shaky: "shaky, needs repair",
 };
 
@@ -1674,7 +1680,7 @@ export function formatLessonState(input: LessonStateInput): string | undefined {
   );
   if (input.mode === "lesson") header.push(phaseLine(input.phase, input.questions));
 
-  const mastery = planNodeMastery(input.questions, input.problems);
+  const mastery = planNodeMastery(input.questions, input.problems, input.plan?.since);
   const nodes = input.plan?.nodes ?? [];
   const nodeLine = (node: LearningPlanNode) =>
     `- ${node.id} "${clip(node.title, 120)}": ${MASTERY_WORDS[mastery.get(node.id) ?? "ahead"]}${node.id === input.currentNodeId ? " (current)" : ""}`;
@@ -1699,6 +1705,15 @@ export function formatLessonState(input: LessonStateInput): string | undefined {
       card.push(
         `Problem ${problem.id}${nodeLabel(problem.planNodeId)} was handed in and waits for your verdict with conclude_problem.`,
       );
+
+  const application = input.problems.findLast(
+    (problem) =>
+      problem.mode === "compose" &&
+      problem.status === "concluded" &&
+      problem.planNodeId !== null &&
+      (input.plan?.since === undefined || problem.createdAt >= input.plan.since),
+  );
+  if (application !== undefined) card.push(applicationLine(application));
 
   const recorded = recordedMisconceptions({
     problems: input.problems.flatMap((problem) =>
