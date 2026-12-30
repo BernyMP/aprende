@@ -64,19 +64,19 @@ export function getProviderStatusMessage(status: ServerProvider): string {
   if (status.message) return status.message;
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
   if (!status.installed && hasProviderSetup(status)) {
-    return `Open provider setup to install ${formatProviderDriverKindLabel(status.driver)} on this environment.`;
+    return `Open tutor setup to install ${formatProviderDriverKindLabel(status.driver)} on this computer.`;
   }
   if (status.auth.status === "unauthenticated") {
     if (hasProviderSetup(status)) {
-      return "Open provider setup to sign in.";
+      return "Open tutor setup to sign in.";
     }
     return "Sign in via the CLI to authenticate again.";
   }
   return status.status === "ready"
-    ? "No models are available for this provider."
+    ? "This tutor has nothing it can run right now."
     : status.status === "error"
-      ? `${providerName} provider is unavailable.`
-      : `${providerName} provider has limited availability.`;
+      ? `${providerName} is unavailable.`
+      : `${providerName} has limited availability.`;
 }
 
 export const ProviderStatusBanner = memo(function ProviderStatusBanner({
@@ -92,7 +92,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
 }) {
   const canRefresh = useAtomValue(serverEnvironment.refreshProviders.permissionAtom(environmentId));
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
-    label: "Refresh provider status",
+    label: "Check your tutor again",
   });
   const refreshingRef = useRef(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -157,14 +157,14 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
             <div className="flex flex-wrap items-center justify-end gap-3">
               {onOpenProviderSetup && hasProviderSetup(status) ? (
                 <InlineButton onClick={() => onOpenProviderSetup(status.instanceId)}>
-                  Open provider setup
+                  Open tutor setup
                 </InlineButton>
               ) : null}
               <Button render={<Link to="/settings/tutor" />} size="xs" variant="outline">
                 Open Tutor settings
               </Button>
               <Button
-                aria-label={`Refresh ${providerName} provider status`}
+                aria-label={`Check ${providerName} again`}
                 disabled={!canRefresh || isRefreshing}
                 onClick={() => void refresh()}
                 size="xs"
@@ -178,7 +178,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
         </AlertDescription>
         <AlertAction>
           <Button
-            aria-label={`Dismiss ${providerName} provider ${status.status}`}
+            aria-label={`Dismiss ${providerName} ${status.status}`}
             onClick={onDismiss}
             size="icon-xs"
             variant="ghost-muted"

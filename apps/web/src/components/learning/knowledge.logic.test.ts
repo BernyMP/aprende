@@ -13,10 +13,10 @@ import {
   defaultPracticeProjectId,
   frontierDueForReview,
   frontierReviewLabel,
-  knowledgeSubject,
   propositionMatches,
   reviewDueLabel,
   reviewMinutes,
+  reviewSummary,
   studyTodayCounts,
   taughtInSubject,
   todaysStudy,
@@ -42,6 +42,27 @@ describe("propositionMatches", () => {
 });
 
 describe("buildPracticeMessage", () => {
+  it("asks for help on an idea already rated instead of starting another due review", () => {
+    const text = buildPracticeMessage(
+      [{ id: "p-1", name: "Quarter", statement: "Divide the whole by four." }],
+      "repair",
+    );
+    expect(text).toContain("short worked example");
+    expect(text).toContain("ask_question with purpose predict");
+    expect(text).toContain("Wait for my answer");
+    expect(text).toContain("compose mode");
+    expect(text).not.toContain("due for review");
+  });
+  it("asks for a new decision on the recalled idea, with a hidden solution", () => {
+    const message = buildPracticeMessage(
+      [{ id: "p-1", name: "Base", statement: "Choose the whole." }],
+      "apply",
+    );
+    expect(message).toContain("new situation");
+    expect(message).toContain("pose_problem in compose mode");
+    expect(message).toContain("Wait for my work");
+    expect(message).toContain("- p-1: Base: Choose the whole.");
+  });
   it("lists each proposition on one line by id, name and statement", () => {
     expect(
       buildPracticeMessage([
@@ -199,25 +220,25 @@ describe("frontierReviewLabel", () => {
       frontier: 3,
       covered: 14,
       due: 17,
-      expected: "3 frontier checks · refreshes 14 underlying ideas",
+      expected: "3 checks · refreshes 14 related ideas",
     },
     {
       frontier: 1,
       covered: 1,
       due: 2,
-      expected: "1 frontier check · refreshes 1 underlying idea",
+      expected: "1 check · refreshes 1 related idea",
     },
     {
       frontier: 1,
       covered: 5,
       due: 6,
-      expected: "1 frontier check · refreshes 5 underlying ideas",
+      expected: "1 check · refreshes 5 related ideas",
     },
     {
       frontier: 2,
       covered: 1,
       due: 3,
-      expected: "2 frontier checks · refreshes 1 underlying idea",
+      expected: "2 checks · refreshes 1 related idea",
     },
     { frontier: 4, covered: 0, due: 4, expected: "4 ideas to review" },
     { frontier: 0, covered: 4, due: 24, expected: "10 of 24 ideas to review" },
@@ -293,10 +314,23 @@ describe("review estimate", () => {
     expect(reviewMinutes(1, 30)).toBe(1);
     expect(reviewMinutes(3, 30)).toBe(2);
   });
+
+  it("sums a finished review from one set of grades: asked plus related is reviewed", () => {
+    const grade = (propositionId: string, grade: "missed" | "shaky" | "solid" | "instant") => ({
+      propositionId,
+      grade,
+    });
+    // p2 was also asked, and r1 is behind two cards: each idea counts once.
+    expect(
+      reviewSummary(
+        [grade("p1", "solid"), grade("p2", "instant"), grade("p3", "shaky")],
+        ["r1", "r2", "p2", "r1", "r3"],
+      ),
+    ).toEqual({ recalled: 3, clean: 2, needsRepair: 1, related: 3, reviewed: 6 });
+  });
 });
 
 describe("the knowledge page's subject", () => {
-  const subjects = [{ id: "algebra" }, { id: "chemistry" }];
   const session = (threadId: string, projectId: string) => ({
     threadId: ThreadId.make(threadId),
     projectId: ProjectId.make(projectId),
@@ -304,21 +338,20 @@ describe("the knowledge page's subject", () => {
     createdAt: "2026-01-01T00:00:00.000Z",
   });
 
-  it.each([
-    ["algebra", "algebra"],
-    // Archived, deleted or never taught here: every subject instead.
-    ["history", null],
-    [undefined, null],
-  ])("%s in the URL keeps to %s", (requested, expected) => {
-    expect(knowledgeSubject(requested, subjects)).toBe(expected);
-  });
-
   it("keeps the ideas a session in the subject taught", () => {
-    const sessions = [session("t-algebra", "algebra"), session("t-chemistry", "chemistry")];
+    const sessions = new Map(
+      [session("t-algebra", "algebra"), session("t-chemistry", "chemistry")].map((item) => [
+        item.threadId,
+        item,
+      ]),
+    );
     const idea = { sourceThreadIds: [ThreadId.make("t-algebra")] };
     expect(
       [null, "algebra", "chemistry"].map((subject) => taughtInSubject(idea, subject, sessions)),
-    ).toEqual([true, true, false]);
+    ).toEqual([false, true, false]);
+    expect(taughtInSubject({ sourceThreadIds: [ThreadId.make("missing")] }, null, sessions)).toBe(
+      true,
+    );
   });
 });
 

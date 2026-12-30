@@ -4,7 +4,7 @@ import { EnvironmentId, ThreadId, type LearningProblemView } from "@aprende/cont
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { fakeTimers, render } from "../../../test/render";
 import { shouldTypeToFocusComposer } from "../chat/composerFocusRedirect";
 
 const state = vi.hoisted(() => ({
@@ -102,6 +102,52 @@ const renderCard = (id: string, width: number) => {
     { container },
   );
 };
+
+it("keeps the work, submit button and confirmation in reach when a hint grows a phone-sized card", async () => {
+  setup();
+  const container = document.createElement("div");
+  container.style.cssText = "width: 344px; overflow-y: auto;";
+  const card = (shown: boolean) => (
+    <ProblemCard
+      problem={{
+        ...problem,
+        id: "hint-viewport",
+        mode: "compose",
+        match: null,
+        hintCount: 2,
+        statement:
+          "You have room for 36 liters. Can a quarter of that hold a meal and snacks if the meal needs seven liters and the snacks need two? Explain your decision.",
+        hintsUsed: shown ? 1 : 0,
+        hints: shown ? ["How many liters would use exactly a quarter of the bag?"] : [],
+      }}
+      threadRef={{ environmentId: EnvironmentId.make("environment"), threadId: problem.threadId }}
+      markdownCwd={undefined}
+      onNextProblem={undefined}
+    />
+  );
+  await using screen = await render(card(false), { container });
+  const hint = screen.getByRole("button", { name: "Get a hint" });
+  const field = screen.getByRole("textbox", { name: "Your work" });
+  const submit = screen.getByRole("button", { name: "Submit" });
+  const bottom = () => container.getBoundingClientRect().bottom;
+  container.style.height =
+    Math.ceil(
+      hint.element().getBoundingClientRect().bottom - container.getBoundingClientRect().top + 6,
+    ) + "px";
+  await userEvent.fill(field, "A quarter of 36 is 9 liters.");
+  await userEvent.click(hint);
+  await screen.rerender(card(true));
+  await expect.element(screen.getByText("Hint 1")).toBeVisible();
+  await expect.element(field).toHaveValue("A quarter of 36 is 9 liters.");
+  expect(submit.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(bottom());
+  expect(field.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    container.getBoundingClientRect().top,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Show me how" }));
+  const keep = screen.getByRole("button", { name: "Keep working" });
+  await expect.element(keep).toBeVisible();
+  expect(keep.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(bottom());
+});
 
 /**
  * Whether the chat would type a key pressed now into its composer. Its listener runs on the
@@ -323,6 +369,74 @@ const canvasCard = (view: LearningProblemView) => (
   />
 );
 
+it("keeps Submit above the composer when a written answer grows to another paragraph", async () => {
+  const { command } = setup();
+  const panel = document.createElement("div");
+  panel.dataset.lessonStudioPanel = "active";
+  panel.style.cssText = "width: 530px; overflow-y: auto; scroll-padding-bottom: 16px;";
+  await using screen = await render(
+    canvasCard({ ...problem, id: "long-answer", mode: "compose", match: null }),
+    { container: panel },
+  );
+  const field = screen.getByRole("textbox", { name: "Your work" });
+  const submit = screen.getByRole("button", { name: "Submit" });
+  const box = () => panel.getBoundingClientRect();
+  panel.style.height =
+    Math.ceil(submit.element().getBoundingClientRect().bottom - box().top + 2) + "px";
+  const message =
+    "Maya, please approve the headline by 2 pm Thursday.\nOr send the exact replacement.\n\nThe original lets her read it\nwithout sending a decision.";
+  await userEvent.fill(field, message);
+  await expect
+    .poll(() => submit.element().getBoundingClientRect().bottom)
+    .toBeLessThanOrEqual(box().bottom);
+  expect(field.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(box().top);
+  expect(field.element()).toHaveFocus();
+  await userEvent.click(submit);
+  expect(command).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ input: expect.objectContaining({ text: message }) }),
+  );
+});
+
+it("leaves room for the active paragraph if the lesson is too short to show Submit as well", async () => {
+  setup();
+  const panel = document.createElement("div");
+  panel.dataset.lessonStudioPanel = "active";
+  panel.style.cssText = "width: 340px; height: 150px; overflow-y: auto;";
+  await using screen = await render(
+    canvasCard({ ...problem, id: "short-viewport", mode: "compose", match: null }),
+    { container: panel },
+  );
+  const field = screen.getByRole("textbox", { name: "Your work" });
+  using _timers = fakeTimers();
+  field.element().scrollIntoView({ block: "start" });
+  await userEvent.fill(field, "First line\nOne\nTwo\nThree\nFour\nLast line");
+  vi.advanceTimersToNextFrame();
+  expect(field.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    panel.getBoundingClientRect().top - 1,
+  );
+  expect(field.element()).toHaveFocus();
+});
+
+it("keeps the draft until the learner confirms they want a worked solution", async () => {
+  const { command } = setup();
+  await using screen = await render(
+    canvasCard({ ...problem, id: "draft-example", mode: "compose", match: null }),
+  );
+  const work = screen.getByRole("textbox", { name: "Your work" });
+  await userEvent.fill(work, "I can start by finding a quarter.");
+  await userEvent.click(screen.getByRole("button", { name: "Show me how" }));
+  expect(command).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Keep working" }));
+  await expect.element(work).toHaveValue("I can start by finding a quarter.");
+  await userEvent.click(screen.getByRole("button", { name: "Show me how" }));
+  await userEvent.click(screen.getByRole("button", { name: "See solution" }));
+  expect(command).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      input: expect.objectContaining({ gaveUp: true, text: "I can start by finding a quarter." }),
+    }),
+  );
+});
+
 it("answers a canvas problem from the canvas, with first focus on Open canvas", async () => {
   setup();
   offerFirstFocus(problem.threadId);
@@ -331,7 +445,7 @@ it("answers a canvas problem from the canvas, with first focus on Open canvas", 
 
   await expect.element(screen.getByRole("button", { name: "Open canvas" })).toHaveFocus();
   await expect.element(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
-  await expect.element(screen.getByRole("button", { name: "Give up" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Show me how" })).toBeVisible();
   expect(screen.container.querySelector("textarea")).toBeNull();
 
   // Submit reads the sketch as saved, not edits still waiting to be written, with the canvas
@@ -387,7 +501,7 @@ it("refuses to hand in a drawing too large to save, and gives up with the one la
 
   // Giving up hands in what the file holds. Once it is in, the canvas stays view only: the
   // problem's new state can arrive after the reply.
-  await userEvent.click(screen.getByRole("button", { name: "Give up" }));
+  await userEvent.click(screen.getByRole("button", { name: "Show me how" }));
   await vi.waitFor(() =>
     expect(command).toHaveBeenCalledWith({
       environmentId: "environment",
@@ -395,7 +509,7 @@ it("refuses to hand in a drawing too large to save, and gives up with the one la
     }),
   );
   using _settled = { [Symbol.dispose]: () => setSketchSubmitting(sketch, false) };
-  await expect.element(screen.getByRole("button", { name: "Give up" })).toBeEnabled();
+  await expect.element(screen.getByRole("button", { name: "Show me how" })).toBeEnabled();
   expect(sketchSubmitting(sketch)).toBe(true);
 });
 
@@ -411,7 +525,7 @@ it("keeps the canvas closed without write access, and gives up without a folder"
     />,
   );
   await expect.element(screen.getByRole("button", { name: "Open canvas" })).toBeDisabled();
-  await userEvent.click(screen.getByRole("button", { name: "Give up" }));
+  await userEvent.click(screen.getByRole("button", { name: "Show me how" }));
   await vi.waitFor(() =>
     expect(state.command).toHaveBeenCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ gaveUp: true }) }),

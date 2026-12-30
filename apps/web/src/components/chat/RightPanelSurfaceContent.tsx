@@ -5,7 +5,6 @@ import type {
   ScopedThreadRef,
 } from "@aprende/contracts";
 import { lazy, Suspense } from "react";
-import { LessonCompanion } from "../learning/LessonCompanion";
 import { loadPracticeCanvasPanel } from "../learning/practiceCanvasSketch";
 import SideChatPane from "./SideChatPane";
 import type { DraftId } from "../../composerDraftStore";
@@ -35,14 +34,10 @@ export function RightPanelSurfaceContent(props: {
   readonly workspaceMutationId: string | null;
   readonly onCloseSurface: (surface: RightPanelSurface) => void;
   readonly files: RightPanelFileProps;
-  /** The notebook folder the Lesson panel links to; null outside a notebook. */
-  readonly notebookFolder: string | null;
 }) {
   const { surface, threadRef, visible, onCloseSurface } = props;
   if (surface === null) return null;
   switch (surface.kind) {
-    case "lesson":
-      return <LessonCompanion threadRef={threadRef} notebookFolder={props.notebookFolder} />;
     case "side-chat":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

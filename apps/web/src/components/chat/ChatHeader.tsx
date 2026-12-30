@@ -5,7 +5,8 @@ import {
   type ThreadId,
 } from "@aprende/contracts";
 import { scopeThreadRef } from "@aprende/client-runtime/environment";
-import { newSessionLabel, SCRATCH_PROJECT_LABEL } from "@aprende/client-runtime/state/projects";
+import { useDeveloperMode } from "~/hooks/useSettings";
+import { newSessionLabel, goalTitle } from "@aprende/client-runtime/state/projects";
 import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -21,6 +22,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
+import { LessonProgress } from "../learning/LessonProgress";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -30,7 +32,6 @@ import { readLocalApi } from "~/localApi";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import { useLearningThread } from "../learning/useLearningThread";
 import { ProjectFavicon } from "../ProjectFavicon";
 import {
   WorkspaceBreadcrumb,
@@ -56,6 +57,8 @@ interface ChatHeaderProps {
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  /** Asks the tutor to wrap the lesson up; absent while it cannot. */
+  onWrapUp?: (() => void) | undefined;
 }
 
 function resolveRenameCommit(input: {
@@ -86,18 +89,22 @@ export const ChatHeader = memo(function ChatHeader({
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
+  onWrapUp,
 }: ChatHeaderProps) {
-  const activeProjectName = activeProject?.isScratch ? SCRATCH_PROJECT_LABEL : activeProject?.title;
-  const activeProjectCwd = activeProject?.workspaceRoot ?? null;
+  const developerMode = useDeveloperMode();
+  const activeProjectName = activeProject ? goalTitle(activeProject) : undefined;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
   const navigate = useNavigate();
   const notebook = activeProject !== null && !activeProject.isScratch ? activeProject : null;
-  const topic = useLearningThread(isServerThread && notebook ? activeThreadRef : null)?.topic;
-  // A lesson started from a topic is titled after it; the crumb would repeat the title.
-  const lessonTopic = topic && topic.title !== activeThreadTitle ? topic : null;
+  // Keep one title in a lesson. The notebook button and path give access to its context.
+  const shownTitle = activeThreadTitle;
+  const goalNamed =
+    (!isServerThread || developerMode || !notebook) &&
+    !!activeProjectName &&
+    activeProjectName !== activeThreadTitle;
   const openNotebook = () => {
     if (notebook === null) return;
     void navigate({
@@ -194,7 +201,7 @@ export const ChatHeader = memo(function ChatHeader({
       originalTitle: renamingTitle ?? activeThreadTitle,
     });
     if (resolution.action === "reject-empty") {
-      toastManager.add({ type: "warning", title: "Lesson title cannot be empty" });
+      toastManager.add({ type: "warning", title: "Session title cannot be empty" });
       return;
     }
     if (resolution.action === "noop") return;
@@ -206,7 +213,7 @@ export const ChatHeader = memo(function ChatHeader({
         const error = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
-          title: "Failed to rename lesson",
+          title: "Could not rename session",
           description: error instanceof Error ? error.message : "An error occurred.",
         });
       }
@@ -214,7 +221,6 @@ export const ChatHeader = memo(function ChatHeader({
   };
   const { openMenu, closeMenu } = useThreadActionMenu({
     threadRef: isServerThread ? activeThreadRef : null,
-    projectCwd: activeProjectCwd,
     onStartRename: startRename,
     onFind: onFindInThread,
   });
@@ -264,14 +270,14 @@ export const ChatHeader = memo(function ChatHeader({
   };
   const handleHeaderContextMenu = (event: ReactMouseEvent) => {
     if (renamingTitle !== null) return;
-    if (!isServerThread && onOpenProjectSettings === undefined) return;
+    if (!isServerThread && (!developerMode || onOpenProjectSettings === undefined)) return;
     cancelPendingTitleMenu();
     event.preventDefault();
     if (!isServerThread) {
       const api = readLocalApi();
       if (!api) return;
       void api.contextMenu
-        .show([{ id: "project-settings", label: "Notebook settings", icon: "settings" }], {
+        .show([{ id: "project-settings", label: "Goal settings", icon: "settings" }], {
           x: event.clientX,
           y: event.clientY,
         })
@@ -297,17 +303,18 @@ export const ChatHeader = memo(function ChatHeader({
       ref={breadcrumbContainerRef}
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : "pr-24",
+        // The corner holds the maximize toggle beside an open panel, or developer mode's toggle.
+        rightPanelOpen ? "pr-10" : developerMode && "pr-24",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
       <WorkspaceBreadcrumb
-        ariaLabel="Lesson breadcrumb"
+        ariaLabel="Session navigation"
         className="flex-1 overflow-clip [overflow-clip-margin:2px]"
       >
         {activeProject ? (
           <>
-            <WorkspaceBreadcrumbItem className="shrink">
+            <WorkspaceBreadcrumbItem className="min-w-3.5 shrink-100">
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -315,7 +322,7 @@ export const ChatHeader = memo(function ChatHeader({
                       type="button"
                       aria-label={
                         notebook
-                          ? `Open ${activeProjectName} notebook`
+                          ? `Open ${activeProjectName}`
                           : newSessionLabel(
                               activeProjectName ?? "",
                               activeProject.isScratch === true,
@@ -327,39 +334,24 @@ export const ChatHeader = memo(function ChatHeader({
                   }
                 >
                   <ProjectFavicon project={activeProject} className="size-3.5" />
-                  <WorkspaceBreadcrumbText className="max-w-40">
-                    {activeProjectName}
-                  </WorkspaceBreadcrumbText>
+                  {goalNamed ? (
+                    <WorkspaceBreadcrumbText className="max-w-40">
+                      {activeProjectName}
+                    </WorkspaceBreadcrumbText>
+                  ) : null}
                 </TooltipTrigger>
                 <TooltipPopup side="top">
                   {notebook
-                    ? "Open notebook"
+                    ? `Open ${activeProjectName}`
                     : newSessionLabel(activeProjectName ?? "", activeProject.isScratch === true)}
                 </TooltipPopup>
               </Tooltip>
             </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator>
-              <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
-            </WorkspaceBreadcrumbSeparator>
-          </>
-        ) : null}
-        {lessonTopic ? (
-          <>
-            <WorkspaceBreadcrumbItem className="shrink">
-              <button
-                type="button"
-                aria-label={`Topic: ${lessonTopic.title}. Open notebook`}
-                onClick={openNotebook}
-                className={CRUMB_BUTTON_CLASS_NAME}
-              >
-                <WorkspaceBreadcrumbText className="max-w-40">
-                  {lessonTopic.title}
-                </WorkspaceBreadcrumbText>
-              </button>
-            </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator>
-              <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
-            </WorkspaceBreadcrumbSeparator>
+            {goalNamed ? (
+              <WorkspaceBreadcrumbSeparator>
+                <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+              </WorkspaceBreadcrumbSeparator>
+            ) : null}
           </>
         ) : null}
         {parentThreadLink ? (
@@ -370,7 +362,7 @@ export const ChatHeader = memo(function ChatHeader({
                   render={
                     <button
                       type="button"
-                      aria-label={`Open parent lesson: ${parentThreadLink.title}`}
+                      aria-label={`Open original session: ${parentThreadLink.title}`}
                       onClick={() => onOpenThread(parentThreadLink.threadId)}
                       className={CRUMB_BUTTON_CLASS_NAME}
                     />
@@ -396,12 +388,12 @@ export const ChatHeader = memo(function ChatHeader({
             </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
-        <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+        <WorkspaceBreadcrumbItem current className="min-w-10 flex-auto">
           {renamingTitle !== null ? (
             <input
               autoFocus
               dir="auto"
-              aria-label="Lesson title"
+              aria-label="Session title"
               className="min-w-0 flex-1 rounded-sm bg-transparent text-sm font-medium text-foreground outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring"
               defaultValue={renamingTitle}
               onBlur={(event) => {
@@ -425,7 +417,7 @@ export const ChatHeader = memo(function ChatHeader({
                   <button
                     ref={titleButtonRef}
                     type="button"
-                    aria-label={`Lesson actions for ${activeThreadTitle}`}
+                    aria-label={`Session actions for ${activeThreadTitle}`}
                     aria-haspopup="menu"
                     onClick={openMenuFromTitle}
                     onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
@@ -434,16 +426,16 @@ export const ChatHeader = memo(function ChatHeader({
                   />
                 }
               >
-                <h2 className="min-w-0 font-display" dir={textDirection(activeThreadTitle)}>
-                  <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
+                <h2 className="min-w-0 font-display" dir={textDirection(shownTitle)}>
+                  <WorkspaceBreadcrumbText>{shownTitle}</WorkspaceBreadcrumbText>
                 </h2>
                 <ChevronDownIcon
                   aria-hidden
                   data-thread-title-chevron
-                  className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100"
+                  className="size-3.5 shrink-0 text-muted-foreground"
                 />
               </TooltipTrigger>
-              <TooltipPopup side="top">{activeThreadTitle}</TooltipPopup>
+              <TooltipPopup side="top">{shownTitle}</TooltipPopup>
             </Tooltip>
           ) : (
             <Tooltip>
@@ -473,6 +465,13 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {isServerThread ? (
+        <LessonProgress
+          threadRef={activeThreadRef}
+          projectId={notebook?.id ?? null}
+          onWrapUp={onWrapUp}
+        />
+      ) : null}
     </div>
   );
 });

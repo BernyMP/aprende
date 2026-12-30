@@ -125,7 +125,8 @@ export type LearningCardTool =
   | "publish_field_guide"
   | "propose_outline"
   | "finish_measuring"
-  | "set_plan";
+  | "set_plan"
+  | "set_map";
 
 function learningCardFor(learning: {
   readonly tool: LearningToolName;
@@ -143,6 +144,7 @@ function learningCardFor(learning: {
         : { tool: learning.tool, recordId: learning.recordId };
     case "finish_measuring":
     case "set_plan":
+    case "set_map":
       return { tool: learning.tool, recordId: null };
     default:
       return undefined;
@@ -417,7 +419,7 @@ export function providerErrorPresentation(
       label:
         item.failure.class === "usage_limit"
           ? "Usage limit reached"
-          : item.title?.trim() || "Provider error",
+          : item.title?.trim() || "Tutor error",
       detail: item.failure.message,
     };
   }
@@ -427,12 +429,12 @@ export function providerErrorPresentation(
       : `${item.retry.attempt}/${item.retry.maxAttempts}`;
   const label =
     item.status === "running"
-      ? `Retrying provider (${progress})`
+      ? `Retrying your tutor (${progress})`
       : item.status === "completed"
-        ? `Provider recovered (${progress} retries)`
+        ? `Your tutor recovered (${progress} retries)`
         : item.status === "failed"
-          ? `${item.failure.class === "usage_limit" ? "Usage limit reached" : "Provider error"} after ${progress} retries`
-          : `Provider retry stopped (${progress})`;
+          ? `${item.failure.class === "usage_limit" ? "Usage limit reached" : "Tutor error"} after ${progress} retries`
+          : `Stopped retrying your tutor (${progress})`;
   const retryDelay =
     item.status === "running" && item.retry.retryDelayMs !== null && item.retry.retryDelayMs > 0
       ? item.retry.retryDelayMs < 1_000
@@ -464,7 +466,7 @@ function projectedWorkEntry(row: OrchestrationV2ProjectedTurnItem): WorkLogEntry
     case "thread_created":
       return {
         ...common,
-        label: "Created thread",
+        label: "Started a session",
       };
     case "compaction":
       return {
@@ -845,7 +847,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     }
   }
 
-  for (const tool of ["set_plan", "finish_measuring"] as const) {
+  for (const tool of ["set_plan", "finish_measuring", "set_map"] as const) {
     const index = entries.findLastIndex(
       (entry) => entry.kind === "learning" && entry.tool === tool,
     );

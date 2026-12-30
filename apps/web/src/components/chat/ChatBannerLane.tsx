@@ -6,6 +6,7 @@ import type {
   ThreadId,
 } from "@aprende/contracts";
 import type { Dispatch, SetStateAction } from "react";
+import { isTutorSignInFailure } from "./tutorSignIn";
 import { ProviderStatusBanner } from "./ProviderStatusBanner";
 import { dismissThreadErrorBannerForSession, ThreadErrorBanner } from "./ThreadErrorBanner";
 
@@ -38,22 +39,35 @@ export function ChatBannerLane(props: {
     setThreadError,
     setThreadErrorBannerDismissTick,
   } = props;
+  const signedOut =
+    providerStatus?.status === "error" && providerStatus.auth.status === "unauthenticated";
+  const combined = signedOut && isTutorSignInFailure(threadErrorClass, threadError);
+  const dismissError = () => {
+    setThreadError(threadId, null);
+    dismissThreadErrorBannerForSession(threadErrorBannerKey);
+    setThreadErrorBannerDismissTick((tick) => tick + 1);
+  };
   return (
-    <div className="chat-banner-lane pointer-events-none absolute top-0 z-30 flex flex-col">
+    <div
+      className={
+        signedOut
+          ? "flex max-h-[45dvh] shrink-0 flex-col overflow-y-auto pb-2"
+          : "chat-banner-lane pointer-events-none absolute top-0 z-30 flex flex-col"
+      }
+    >
       <ProviderStatusBanner
         environmentId={props.environmentId}
         status={providerStatus}
-        onDismiss={() => setDismissedProviderStatusBannerKey(providerStatusBannerKey)}
+        onDismiss={() => {
+          setDismissedProviderStatusBannerKey(providerStatusBannerKey);
+          if (combined) dismissError();
+        }}
         onOpenProviderSetup={onOpenProviderSetup}
       />
       <ThreadErrorBanner
-        error={threadError}
+        error={combined ? null : threadError}
         errorClass={threadErrorClass}
-        onDismiss={() => {
-          setThreadError(threadId, null);
-          dismissThreadErrorBannerForSession(threadErrorBannerKey);
-          setThreadErrorBannerDismissTick((tick) => tick + 1);
-        }}
+        onDismiss={dismissError}
       />
     </div>
   );

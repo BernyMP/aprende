@@ -168,7 +168,7 @@ it("returns to full density when hidden items make the content fit", async () =>
   using fixture = setup();
   useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", true);
   await using screen = await render(<Card threadRef={threadB} inline fixture={fixture} rows={6} />);
-  const card = page.getByRole("region", { name: "Lesson details" });
+  const card = page.getByRole("region", { name: "Session details" });
   await expect.element(card).toHaveAttribute("data-density", "compact");
 
   await screen.rerender(<Card threadRef={threadB} inline fixture={fixture} rows={2} />);
@@ -183,7 +183,7 @@ it("keeps full density when many side chats make the content tall", async () => 
   );
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
   await expect
-    .element(page.getByRole("region", { name: "Lesson details" }))
+    .element(page.getByRole("region", { name: "Session details" }))
     .toHaveAttribute("data-density", "full");
 });
 
@@ -194,6 +194,6 @@ it("stays full while expanded server rows overflow", async () => {
     <Card threadRef={threadB} inline fixture={fixture} rows={2} serverOverflowRows={4} />,
   );
   await expect
-    .element(page.getByRole("region", { name: "Lesson details" }))
+    .element(page.getByRole("region", { name: "Session details" }))
     .toHaveAttribute("data-density", "full");
 });

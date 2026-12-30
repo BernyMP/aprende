@@ -16,7 +16,7 @@ describe("navigateAfterThreadDeletion", () => {
     expect(addToast).toHaveBeenCalledOnce();
     expect(addToast).toHaveBeenCalledWith(
       expect.objectContaining({
-        title: "Lesson deleted, but navigation failed",
+        title: "Session deleted, but the next page did not open",
         description: "route unavailable",
       }),
     );

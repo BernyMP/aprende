@@ -44,7 +44,6 @@ import {
   releasePersistedAttachmentUpload,
   verifyStashedAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
-import { remainingComposerAttachmentSlots } from "./composerThreadImport";
 import { replaceComposerContextReferences } from "@aprende/shared/composerContextReferences";
 import { resizeSnapShotSource } from "../../lib/snapShotSource";
 import { registerCommands } from "../../shortcuts/dispatcher";
@@ -68,6 +67,8 @@ import { useStableCallback } from "../../hooks/useStableCallback";
  * and the stash shortcut. Its state lives here so the composer body only wires it up.
  */
 export function useComposerStash(input: {
+  /** Off, Mod+S saves nothing aside; entries already stashed stay reachable. */
+  readonly canStash: boolean;
   readonly environmentId: EnvironmentId;
   readonly composerDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly promptRef: ChatComposerProps["promptRef"];
@@ -86,7 +87,6 @@ export function useComposerStash(input: {
   readonly isComposerDraftTargetOpen: (targetKey: string) => boolean;
   readonly composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
   readonly isRevertingCheckpoint: () => boolean;
-  readonly pendingThreadImportsRef: RefObject<Map<string, number>>;
   readonly setComposerCursor: Dispatch<SetStateAction<number>>;
   readonly setComposerTrigger: ReturnType<typeof useComposerTriggerState>["setTrigger"];
   readonly importContextRecords: (
@@ -115,7 +115,6 @@ export function useComposerStash(input: {
     isComposerDraftTargetOpen,
     composerEditorRef,
     isRevertingCheckpoint,
-    pendingThreadImportsRef,
     setComposerCursor,
     setComposerTrigger,
     importContextRecords,
@@ -157,8 +156,8 @@ export function useComposerStash(input: {
     if (filesToVerify.some((file) => file.environmentId !== environmentId)) {
       toastManager.add({
         type: "error",
-        title: "Stashed files belong to another environment",
-        description: "Restore this prompt in the environment that received its files.",
+        title: "Stashed files belong to another computer",
+        description: "Restore this on the computer that received its files.",
       });
       return;
     }
@@ -299,9 +298,10 @@ export function useComposerStash(input: {
         }
         appendedFiles.push(restored);
       }
-      const capacity = remainingComposerAttachmentSlots(
-        readAttachmentDraft().images.length + composerFilesNow.length,
-        pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
+      const capacity = Math.max(
+        0,
+        PROVIDER_SEND_TURN_MAX_ATTACHMENTS -
+          (readAttachmentDraft().images.length + composerFilesNow.length),
       );
       const filesToAppend = appendedFiles.slice(0, capacity);
       const skippedFiles = appendedFiles.slice(capacity);
@@ -355,9 +355,10 @@ export function useComposerStash(input: {
           (image) => `${image.mimeType}\0${image.sizeBytes}\0${image.name}`,
         ),
       );
-      const capacity = remainingComposerAttachmentSlots(
-        attachmentDraft.images.length + attachmentDraft.files.length + restoredFileCount,
-        pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
+      const capacity = Math.max(
+        0,
+        PROVIDER_SEND_TURN_MAX_ATTACHMENTS -
+          (attachmentDraft.images.length + attachmentDraft.files.length + restoredFileCount),
       );
       const pending = entry.attachments.filter(
         (attachment) =>
@@ -673,7 +674,7 @@ export function useComposerStash(input: {
     // even when the composer is in a state that can't stash.
     event.preventDefault();
     event.stopPropagation();
-    if (isCommandPaletteOpen() || isRevertingCheckpoint()) return;
+    if (!input.canStash || isCommandPaletteOpen() || isRevertingCheckpoint()) return;
     if (pendingUserInputs.length > 0) {
       setIsStashMenuOpen((open) => !open);
       return;

@@ -11,8 +11,6 @@ import {
   LEARNING_MAX_FADED_GIVEN,
   LEARNING_MAX_FADED_LABEL_CHARS,
   LEARNING_MAX_FADED_STEPS,
-  LEARNING_MAX_GUIDE_INVARIANTS,
-  LEARNING_MAX_GUIDE_TRAPS,
   LEARNING_MAX_LAB_GOAL_CHARS,
   LEARNING_MAX_LAB_HTML_CHARS,
   LEARNING_MAX_LAB_TITLE_CHARS,
@@ -36,7 +34,6 @@ import {
   type LearningAnswer,
   type LearningCheckRun,
   type LearningFadedStep,
-  type LearningFieldGuideTrap,
   type LearningLabSubmission,
   type LearningMissType,
   type LearningOutlineOp,
@@ -56,6 +53,7 @@ import {
   type LearningSequenceBeatView,
   type LearningAssessment,
   type LearningPhase,
+  type LearningPlan,
   type LearningPlanApproach,
   type LearningPlanEdge,
   type LearningPlanNode,
@@ -70,11 +68,13 @@ import {
   planNodeMastery,
 } from "@aprende/contracts";
 
-import { clip, recordedMisconceptions } from "./sessionBriefing.ts";
+import { applicationLine, clip, recordedMisconceptions } from "./sessionBriefing.ts";
 
 export interface QuestionDraft {
   readonly purpose: LearningQuestionPurpose;
   readonly format: LearningQuestionFormat;
+  /** What the learner needs to reason it out, shown on the card above the question. */
+  readonly frame?: string | undefined;
   readonly question: string;
   readonly options?: ReadonlyArray<string> | undefined;
   readonly correctOptions?: ReadonlyArray<number> | undefined;
@@ -122,6 +122,13 @@ export function questionDraftProblem(
     if (!graded && correct.length > 0) return "Goal questions are not graded; omit correctOptions.";
     if (correct.length > 1 && draft.allowMultiple !== true)
       return "More than one correct option needs allowMultiple.";
+    if (graded) {
+      const tell = optionsTell(options, correct, [
+        { text: draft.frame ?? "", where: "The frame" },
+        { text: draft.question, where: "The question", requirePhrase: draft.purpose === "measure" },
+      ]);
+      if (tell !== undefined) return tell;
+    }
   } else {
     if ((draft.options ?? []).length > 0) return "Recall questions take no options.";
     if (graded && (draft.modelAnswer ?? "").trim().length === 0)
@@ -133,13 +140,127 @@ export function questionDraftProblem(
     return draft.purpose === "predict"
       ? `A ${MODE_NAME[mode]} has no plan to predict on: ask check questions with no planNodeId.`
       : planNodeIdProblem(draft.planNodeId, planNodeIds, mode);
+  // A missed review can start with a worked example and a prediction. With no node,
+  // this earns no plan progress and cannot satisfy a later node's prediction.
+  if (draft.purpose === "predict" && planNodeIds === null)
+    return planNodeIdProblem(draft.planNodeId, planNodeIds, mode);
   if (draft.purpose === "predict" || draft.purpose === "check") {
     if (planNodeIds === null)
-      return "Teach after planning: call finish_measuring, then set_plan, then ask predict and check questions on its nodes. Use measure questions until then.";
+      return "For a check, call finish_measuring and set_plan first. Use measure for a first try or predict after a review example.";
     if (draft.planNodeId === undefined)
       return "Predict and check questions need the planNodeId they teach.";
   }
   return planNodeIdProblem(draft.planNodeId, planNodeIds, mode);
+}
+
+// Words that say nothing about an answer, so sharing them never gives one away.
+const FILLER_WORDS = new Set(
+  (
+    "a an and are as at be been but by can do does for from has have how if in into is it its " +
+    "more most no not of on one or so than that the their them then there these they this to " +
+    "was were what when which while who why will with you your " +
+    "al con de del el en es la las lo los no para por que se su sus un una y"
+  ).split(" "),
+);
+
+const stem = (word: string) => {
+  if (/^\d/.test(word) || word.length <= 3) return word;
+  const bare = word
+    .replace(/ies$/, "y")
+    .replace(/(ingly|edly|ing|ed|ly)$/, "")
+    .replace(/([^s])s$/, "$1");
+  return bare.length > 3 ? bare.replace(/e$/, "") : bare;
+};
+
+/** A text's content words, lowercased and roughly stemmed, so "turns" meets "turn". */
+function contentWords(text: string): ReadonlySet<string> {
+  const words = text.toLowerCase().match(/\p{L}+|\p{N}+(?:[.,]\p{N}+)?/gu) ?? [];
+  return new Set(
+    words.flatMap((word) =>
+      FILLER_WORDS.has(word) || (word.length < 2 && !/\p{N}/u.test(word)) ? [] : [stem(word)],
+    ),
+  );
+}
+
+/**
+ * The words only this option uses. Short words are left out: in a language the filler list
+ * does not cover they are mostly articles, which say nothing.
+ */
+function ownWords(option: string, others: ReadonlyArray<string>): ReadonlyArray<string> {
+  const shared = new Set(others.flatMap((other) => [...contentWords(other)]));
+  return [...contentWords(option)].filter(
+    (word) => !shared.has(word) && (word.length > 3 || /\p{N}/u.test(word)),
+  );
+}
+
+/**
+ * Whether a text says the right option: most of the words only the right option uses, at least
+ * two of them, and more of them than of any wrong option's own words. Words the options share
+ * prove nothing, and a question that names the options, such as "A or B?", settles nothing.
+ */
+function givesAwayOption(text: string, right: string, wrong: ReadonlyArray<string>): boolean {
+  const said = contentWords(text);
+  const coverage = (words: ReadonlyArray<string>) =>
+    words.filter((word) => said.has(word)).length / words.length;
+  const telling = ownWords(right, wrong);
+  const hits = telling.filter((word) => said.has(word)).length;
+  if (hits < 2 || coverage(telling) < 0.6) return false;
+  return !wrong.some((option, index) => {
+    const own = ownWords(option, [right, ...wrong.filter((_, other) => other !== index)]);
+    return own.length > 0 && coverage(own) >= coverage(telling);
+  });
+}
+
+// Conspicuously longest: by this factor and by this many characters over the longest wrong option.
+const LONGEST_OPTION_FACTOR = 1.3;
+const LONGEST_OPTION_MARGIN = 12;
+
+/**
+ * Why a single-answer choice can be solved without the idea, or undefined: its right option is
+ * conspicuously the longest, or one of `texts`, read before answering, already says it.
+ */
+function optionsTell(
+  options: ReadonlyArray<string>,
+  correct: ReadonlyArray<number>,
+  texts: ReadonlyArray<{
+    readonly text: string;
+    readonly where: string;
+    readonly requirePhrase?: boolean;
+  }>,
+  leakFix = "Leave the answer out of everything they read before answering, or ask about a case it does not settle",
+): string | undefined {
+  if (correct.length !== 1) return undefined;
+  const rightIndex = correct[0]!;
+  const right = options[rightIndex];
+  if (right === undefined) return undefined;
+  const wrong = options.filter((_, index) => index !== rightIndex);
+  const length = (option: string) => option.trim().replace(/\s+/g, " ").length;
+  const longestWrong = Math.max(0, ...wrong.map(length));
+  if (
+    length(right) >= longestWrong * LONGEST_OPTION_FACTOR &&
+    length(right) - longestWrong >= LONGEST_OPTION_MARGIN
+  )
+    return `The right option is the longest by far (${length(right)} characters; the longest wrong one has ${longestWrong}), so it can be picked without knowing the idea. Make every wrong option a mistake learners really make, as specific and as long as the right one, or shorten the right one, then ask again.`;
+  // A first decision may ask how to express the facts in the scenario.
+  // Word overlap alone would reject a good paraphrase. Still block a direct
+  // copy, including changes to case and punctuation. Frames and later checks
+  // keep the stricter overlap test.
+  const phrase = (value: string) =>
+    " " +
+    value
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim() +
+    " ";
+  const telling = texts.find(
+    (entry) =>
+      givesAwayOption(entry.text, right, wrong) &&
+      (!entry.requirePhrase || phrase(entry.text).includes(phrase(right))),
+  );
+  return telling === undefined
+    ? undefined
+    : `${telling.where} already says the right option, so answering only repeats it. ${leakFix}, then ask again.`;
 }
 
 function planNodeIdProblem(
@@ -165,13 +286,7 @@ export const MODE_NAME: Record<LearningSessionMode, string> = {
 };
 
 /** What only a lesson does: measure, plan, and change the notebook. */
-const LESSON_ONLY_TOOLS = [
-  "finish_measuring",
-  "set_plan",
-  "propose_outline",
-  "mark_topic_learned",
-  "name_notebook",
-] as const;
+const LESSON_ONLY_TOOLS = ["finish_measuring", "set_plan", "set_map"] as const;
 
 /** The learn tools a session in this mode refuses. */
 export const sessionModeRefusedTools = (mode: LearningSessionMode): ReadonlyArray<string> =>
@@ -269,6 +384,75 @@ export function planProblem(
     if (problem !== undefined) return problem;
   }
   return undefined;
+}
+
+type MapTopic = Pick<LearningOutlineTopic, "id" | "title" | "status">;
+
+/** The map topic a tutor names, by its id or its title. */
+const findTopic = <T extends MapTopic>(topics: ReadonlyArray<T>, named: string) =>
+  topics.find((topic) => topic.id === named.trim()) ??
+  topics.find((topic) => sameTitle(topic.title) === sameTitle(named));
+
+const offMap = (named: string, topics: ReadonlyArray<MapTopic>) =>
+  topics.length === 0
+    ? "This session has no map yet, so leave out topicId."
+    : `topicId "${named}" is not on the map. Its topics: ${topics.map((topic) => `${topic.title} [${topic.id}]`).join(", ")}.`;
+
+/**
+ * Each plan step's map topic, or why one cannot be placed: a step names its topic by id or title,
+ * or is titled like one. On a map every step must, so "you are here" can follow the work; off a
+ * map a step takes the plan's topic, if any.
+ */
+export function placePlanSteps<N extends Pick<LearningPlanNode, "id" | "title" | "topicId">>(
+  nodes: ReadonlyArray<N>,
+  topics: ReadonlyArray<MapTopic>,
+  planTopicId: string | undefined,
+): ReadonlyArray<N> | { readonly problem: string } {
+  const placed: Array<N> = [];
+  const unplaced: Array<string> = [];
+  for (const node of nodes) {
+    const named = node.topicId?.trim();
+    const topic =
+      named === undefined || named.length === 0
+        ? (findTopic(topics, node.title)?.id ?? (topics.length === 0 ? planTopicId : undefined))
+        : findTopic(topics, named)?.id;
+    if (named !== undefined && named.length > 0 && topic === undefined)
+      return { problem: offMap(named, topics) };
+    if (topic === undefined && topics.length > 0) unplaced.push(node.id);
+    const { topicId: _named, ...rest } = node;
+    placed.push((topic === undefined ? rest : { ...rest, topicId: topic }) as N);
+  }
+  return unplaced.length === 0
+    ? placed
+    : {
+        problem: `Give each step the map topic it teaches in its topicId (${unplaced.join(", ")} have none). The map: ${topics.map((topic) => `${topic.title} [${topic.id}]`).join(", ")}.`,
+      };
+}
+
+/** The plan's own topic as set_plan names it, or why it is off the map. */
+export function planTopic(
+  topics: ReadonlyArray<MapTopic>,
+  named: string | undefined,
+  current: string | undefined,
+): { readonly topicId: string | undefined } | { readonly problem: string } {
+  if (named === undefined || named.trim().length === 0) return { topicId: current };
+  const topic = findTopic(topics, named);
+  return topic === undefined ? { problem: offMap(named, topics) } : { topicId: topic.id };
+}
+
+/**
+ * The topic work on a plan step moves the session to: the step's own topic when it is left to do
+ * and comes later on the map than the session's, so "you are here" follows the lesson forward.
+ */
+export function topicAhead(
+  topics: ReadonlyArray<MapTopic>,
+  currentId: string | undefined,
+  stepTopicId: string | undefined,
+): string | undefined {
+  if (stepTopicId === undefined || stepTopicId === currentId) return undefined;
+  const at = topics.findIndex((topic) => topic.id === currentId);
+  const to = topics.findIndex((topic) => topic.id === stepTopicId);
+  return to > at && topics[to]!.status === "todo" ? stepTopicId : undefined;
 }
 
 /** A plan node as set_plan takes it; nodes of plans saved before approaches carry none. */
@@ -421,7 +605,19 @@ export function formatAnswerMessage(question: StoredQuestion, answer: LearningAn
   } else {
     lines.push(`Their answer: ${answer.text}`, "Their sketch is attached as an image.");
   }
-  if (answer.correct === true) {
+  // Choosing help is a request to teach, with no attempted reasoning to diagnose.
+  // Keep the handoff local to the turn that needs the next exercise.
+  if (answer.dontKnow && (question.purpose === "measure" || question.purpose === "predict")) {
+    lines.push("", "[From aprende, not shown to the learner]");
+    if (question.format === "choice")
+      lines.push(`Already shown: ${describeOptions(question, question.correctOptions)}`);
+    if (question.explanation) lines.push(question.explanation);
+    lines.push(
+      question.purpose === "measure"
+        ? "The first question is closed. They asked for a worked example. Finish measuring, plan one worked step and show the reasoning. End this turn with one change to predict using ask_question (purpose predict)."
+        : "The prediction is closed. Start this turn by calling pose_problem (mode compose) on this same step. Give them a small decision in a new setting to try on their own. In your text above it, show why the previous prediction works.",
+    );
+  } else if (answer.correct === true) {
     lines.push("Result: correct.");
   } else if (answer.correct === false) {
     lines.push(`Result: incorrect. Correct: ${describeOptions(question, question.correctOptions)}`);
@@ -600,13 +796,21 @@ const droppedSize = (element: {
   `${(["w", "h"] as const).filter((side) => element[side] !== undefined).join(" and ")} from "${element.id}"`;
 
 /**
- * The draft with what changes nothing dropped rather than refused: empty axes on a background that
- * is not axes, and a size on text, which sizes to its words. `note` tells the tutor a size went.
+ * A linked application already names its skill through the step. Canvas text sizes itself
+ * and only an axes canvas uses axes. Normalize those cases before validation.
  */
-export function problemAsMeant(draft: ProblemDraft): {
+export function problemAsMeant(
+  posed: ProblemDraft,
+  steps: ReadonlyArray<LearningPlanNode> = [],
+): {
   readonly draft: ProblemDraft;
   readonly note: string | undefined;
 } {
+  const step =
+    posed.mode === "compose" && posed.targets.length === 0
+      ? steps.find((node) => node.id === posed.planNodeId)
+      : undefined;
+  const draft = step === undefined ? posed : { ...posed, targets: [step.title] };
   const { canvas } = draft;
   if (canvas === undefined) return { draft, note: undefined };
   const { axes, elements, ...rest } = canvas;
@@ -1298,6 +1502,79 @@ export function formatSolutionMessage(
   return lines.join("\n");
 }
 
+export interface MapTopicDraft {
+  /** A topic's id from the map keeps it, with its lessons and status; any other id is ignored. */
+  readonly id?: string | undefined;
+  readonly title: string;
+  readonly summary?: string | undefined;
+  /** This session's evidence shows the learner already holds it. */
+  readonly held?: boolean | undefined;
+}
+
+const sameTitle = (title: string) => title.trim().toLowerCase().replace(/\s+/g, " ");
+
+/**
+ * The map set_map asks for, in its order. A topic kept by id, or by its title when the draft
+ * names no id the map has, keeps its status. A placement claim can skip a topic, never verify it.
+ */
+export function draftMapTopics(
+  current: ReadonlyArray<LearningOutlineTopic>,
+  drafts: ReadonlyArray<MapTopicDraft>,
+  newTopicId: () => string,
+): { readonly topics: ReadonlyArray<LearningOutlineTopic> } | { readonly problem: string } {
+  if (drafts.length === 0) return { problem: "A map needs at least one topic." };
+  if (drafts.length > LEARNING_MAX_OUTLINE_TOPICS)
+    return { problem: `A map holds at most ${LEARNING_MAX_OUTLINE_TOPICS} topics.` };
+  const byId = new Map(current.map((topic) => [topic.id, topic]));
+  const named = new Set(drafts.flatMap((draft) => draft.id?.trim() ?? []));
+  const kept = new Set<string>();
+  const topics: Array<LearningOutlineTopic> = [];
+  for (const draft of drafts) {
+    const id = draft.id?.trim();
+    const existing =
+      (id === undefined ? undefined : byId.get(id)) ??
+      current.find(
+        (topic) =>
+          !named.has(topic.id) &&
+          !kept.has(topic.id) &&
+          sameTitle(topic.title) === sameTitle(draft.title),
+      );
+    if (existing !== undefined && kept.has(existing.id))
+      return { problem: `Topic id "${existing.id}" appears twice. Give each topic once.` };
+    const title = draft.title.trim();
+    if (title.length === 0) return { problem: "Every topic needs a title." };
+    // A kept topic keeps its summary, which may be the learner's, unless the draft gives one.
+    const summary = draft.summary?.trim() || existing?.summary;
+    const status =
+      draft.held === true && (existing === undefined || existing.status === "todo")
+        ? "known"
+        : (existing?.status ?? "todo");
+    if (existing !== undefined) kept.add(existing.id);
+    topics.push({
+      id: existing?.id ?? newTopicId(),
+      title,
+      ...(summary ? { summary } : {}),
+      status,
+    });
+  }
+  return { topics };
+}
+
+/**
+ * One independent application can demonstrate a whole topic once its other steps are answered.
+ */
+export function lessonPlanChecked(
+  plan: LearningPlan | null,
+  mastery: ReadonlyMap<string, LearningPlanNodeMastery>,
+): boolean {
+  if (plan === null || plan.nodes.length === 0) return false;
+  const states = plan.nodes.map((node) => mastery.get(node.id) ?? "ahead");
+  return (
+    states.every((state) => state === "verified" || state === "answered") &&
+    states.includes("verified")
+  );
+}
+
 /**
  * Applies outline changes in order. An op whose topic is gone is skipped with a reason, so a
  * proposal accepted after the learner edited the outline still applies what it can.
@@ -1382,7 +1659,7 @@ const LESSON_STATE_MAX_MISCONCEPTIONS = 5;
 export interface LessonStateInput {
   readonly mode: LearningSessionMode;
   readonly phase: LearningPhase;
-  readonly plan: { readonly nodes: ReadonlyArray<LearningPlanNode> } | null;
+  readonly plan: Pick<LearningPlan, "nodes" | "since"> | null;
   readonly currentNodeId: string | null;
   readonly questions: ReadonlyArray<LearningQuestionView>;
   readonly problems: ReadonlyArray<LearningProblemView>;
@@ -1405,8 +1682,8 @@ const phaseLine = (phase: LearningPhase, questions: ReadonlyArray<LearningQuesti
 const MASTERY_WORDS: Record<LearningPlanNodeMastery, string> = {
   ahead: "not started",
   started: "predicted, not checked yet",
-  answered: "answered an ungraded recall check",
-  verified: "verified",
+  answered: "answered, independent application still open",
+  verified: "verified by independent application",
   shaky: "shaky, needs repair",
 };
 
@@ -1439,7 +1716,7 @@ export function formatLessonState(input: LessonStateInput): string | undefined {
   );
   if (input.mode === "lesson") header.push(phaseLine(input.phase, input.questions));
 
-  const mastery = planNodeMastery(input.questions, input.problems);
+  const mastery = planNodeMastery(input.questions, input.problems, input.plan?.since);
   const nodes = input.plan?.nodes ?? [];
   const nodeLine = (node: LearningPlanNode) =>
     `- ${node.id} "${clip(node.title, 120)}": ${MASTERY_WORDS[mastery.get(node.id) ?? "ahead"]}${node.id === input.currentNodeId ? " (current)" : ""}`;
@@ -1457,13 +1734,22 @@ export function formatLessonState(input: LessonStateInput): string | undefined {
   if (open !== undefined)
     card.push(
       open,
-      "While it is open, pose no new question or problem unless the learner asks to move on, and do not remind them of it.",
+      "While it is open, pose no new question or problem unless the learner asks to move on, and do not remind them of it. If it is wrong, pose a fixed one and say only what is right, never a word about the card or your slip.",
     );
   for (const problem of input.problems)
     if (problem.status === "submitted")
       card.push(
         `Problem ${problem.id}${nodeLabel(problem.planNodeId)} was handed in and waits for your verdict with conclude_problem.`,
       );
+
+  const application = input.problems.findLast(
+    (problem) =>
+      problem.mode === "compose" &&
+      problem.status === "concluded" &&
+      problem.planNodeId !== null &&
+      (input.plan?.since === undefined || problem.createdAt >= input.plan.since),
+  );
+  if (application !== undefined) card.push(applicationLine(application));
 
   const recorded = recordedMisconceptions({
     problems: input.problems.flatMap((problem) =>
@@ -1578,6 +1864,22 @@ export function sequenceDraftProblem(
           beat.correct >= beat.options.length
         )
           return `${label} (choice) correct must be a 0-based index into options.`;
+        {
+          // Each earlier beat's explanation shows before this beat is answered.
+          const tell = optionsTell(
+            beat.options,
+            [beat.correct],
+            [
+              { text: beat.prompt, where: `${label}'s prompt` },
+              ...draft.beats.slice(0, index).map((earlier, at) => ({
+                text: earlier.explanation,
+                where: `Beat ${at + 1}'s explanation, shown before ${label} is answered,`,
+              })),
+            ],
+            "Order the beats from the background up, or keep each explanation to its own beat",
+          );
+          if (tell !== undefined) return `${label}: ${tell}`;
+        }
         break;
       case "order":
         if (beat.items.length < 3 || beat.items.length > LEARNING_MAX_ORDER_ITEMS)
@@ -1598,9 +1900,9 @@ export function sequenceDraftProblem(
           return `${label} (spot_flaw) flawedStep must be a 0-based index into steps.`;
         break;
       case "faded_blank":
-        if (beat.given.length === 0 || beat.given.length > LEARNING_MAX_FADED_GIVEN)
-          return `${label} (faded_blank) needs 1 to ${LEARNING_MAX_FADED_GIVEN} given steps.`;
-        if (beat.given.some((step) => step.trim().length === 0))
+        if ((beat.given?.length ?? 0) > LEARNING_MAX_FADED_GIVEN)
+          return `${label} (faded_blank) allows at most ${LEARNING_MAX_FADED_GIVEN} given steps.`;
+        if (beat.given?.some((step) => step.trim().length === 0))
           return `${label} (faded_blank) has an empty given step.`;
         if (beat.blankPrompt.trim().length === 0)
           return `${label} (faded_blank) needs a blankPrompt.`;
@@ -1667,25 +1969,33 @@ export function compileSequenceBeats(
           ...target,
         };
       case "faded_blank":
-        return {
-          kind: "faded_blank" as const,
-          prompt: beat.prompt.trim(),
-          given: beat.given.map((step) => step.trim()),
-          blankPrompt: beat.blankPrompt.trim(),
+      case "predict": {
+        const grading = {
           accepted: (beat.accepted ?? []).map((entry) => entry.trim()).filter(Boolean),
           modelAnswer: beat.modelAnswer.trim(),
           explanation: beat.explanation.trim(),
           ...target,
         };
-      case "predict":
+        if (beat.kind === "faded_blank" && beat.given?.length) {
+          return {
+            kind: "faded_blank" as const,
+            prompt: beat.prompt.trim(),
+            given: beat.given.map((step) => step.trim()),
+            blankPrompt: beat.blankPrompt.trim(),
+            ...grading,
+          };
+        }
+        // A blank with no worked steps is a short-answer question. Keep both pieces of
+        // the question without putting the answer or its explanation in the prompt.
         return {
           kind: "predict" as const,
-          prompt: beat.prompt.trim(),
-          accepted: (beat.accepted ?? []).map((entry) => entry.trim()).filter(Boolean),
-          modelAnswer: beat.modelAnswer.trim(),
-          explanation: beat.explanation.trim(),
-          ...target,
+          prompt:
+            beat.kind === "faded_blank"
+              ? [beat.prompt.trim(), beat.blankPrompt.trim()].join("\n\n")
+              : beat.prompt.trim(),
+          ...grading,
         };
+      }
     }
   });
 }
@@ -1713,6 +2023,31 @@ export function sequenceSubmissionProblem(
   return undefined;
 }
 
+const PACE_WINDOW = 10;
+
+/**
+ * How the learner's recent beats went on the first try, oldest first, with what the pace rules
+ * ask of the tutor; undefined until there are a few to go on. Skipped beats do not count.
+ */
+export function sequencePaceLine(
+  results: ReadonlyArray<LearningSequenceBeatResult>,
+): string | undefined {
+  const tried = results.filter((result) => result.skipped !== true);
+  if (tried.length < 3) return undefined;
+  const clean = (result: LearningSequenceBeatResult) => result.passed && result.attempts <= 1;
+  const recent = tried.slice(-PACE_WINDOW);
+  const right = recent.filter(clean).length;
+  const lastClean = clean(tried.at(-1)!);
+  let streak = 0;
+  for (let index = tried.length - 1; index >= 0 && clean(tried[index]!) === lastClean; index--)
+    streak++;
+  const rate = `Pace: ${right} of the last ${recent.length} beats right on the first try (aim for 80 to 90%).`;
+  if (!lastClean && streak >= 2)
+    return `${rate} ${streak} missed in a row: take smaller steps, with worked examples.`;
+  if (lastClean && streak >= 3) return `${rate} ${streak} clean in a row: take a bigger step.`;
+  return right / recent.length < 0.8 ? `${rate} Below the aim: take smaller steps.` : rate;
+}
+
 /** Diagnostic trace handed back to the tutor after a 0ms sequence finishes or pauses. */
 export function formatSequenceMessage(input: {
   readonly id: string;
@@ -1722,6 +2057,8 @@ export function formatSequenceMessage(input: {
   readonly results: ReadonlyArray<LearningSequenceBeatResult>;
   readonly pausedAtBeat: number | null;
   readonly note?: string | undefined;
+  /** sequencePaceLine over this session's beats, this sequence's included. */
+  readonly pace?: string | undefined;
 }): string {
   const passed = input.results.filter((r) => r.passed).length;
   const lines = [
@@ -1748,6 +2085,7 @@ export function formatSequenceMessage(input: {
     );
   }
   if (input.note?.trim()) lines.push(`Learner asked while pausing: ${input.note.trim()}`);
+  if (input.pace !== undefined) lines.push(input.pace);
   lines.push(
     input.pausedAtBeat !== null
       ? "The learner paused to clear up a stick point. Repair the exact confusion briefly, then continue."
@@ -1756,31 +2094,6 @@ export function formatSequenceMessage(input: {
         : "Repair the missed beats briefly before moving on.",
   );
   return lines.join("\n");
-}
-
-export interface FieldGuideDraft {
-  readonly title: string;
-  readonly summary: string;
-  readonly invariants: ReadonlyArray<string>;
-  readonly traps?: ReadonlyArray<LearningFieldGuideTrap> | undefined;
-  /** Optional problemId of an interactive lab in this lesson to pin inside the Field Guide. */
-  readonly labProblemId?: string | undefined;
-}
-
-export function fieldGuideDraftProblem(draft: FieldGuideDraft): string | undefined {
-  if (draft.title.trim().length === 0) return "Give the field guide a title.";
-  if (draft.summary.trim().length === 0) return "Give the field guide a short summary.";
-  if (draft.invariants.length === 0 || draft.invariants.length > LEARNING_MAX_GUIDE_INVARIANTS)
-    return `Include 1 to ${LEARNING_MAX_GUIDE_INVARIANTS} core invariants.`;
-  if (draft.invariants.some((inv) => inv.trim().length === 0)) return "An invariant is empty.";
-  const traps = draft.traps ?? [];
-  if (traps.length > LEARNING_MAX_GUIDE_TRAPS)
-    return `Include at most ${LEARNING_MAX_GUIDE_TRAPS} traps.`;
-  for (const trap of traps) {
-    if (trap.mistake.trim().length === 0 || trap.fix.trim().length === 0)
-      return "Each trap needs both a mistake and a fix.";
-  }
-  return undefined;
 }
 
 /** The text cut to `max` UTF-8 bytes on a character boundary, ending in an ellipsis when cut. */

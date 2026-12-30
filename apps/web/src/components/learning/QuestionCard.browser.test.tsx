@@ -1,8 +1,11 @@
 import "~/index.css";
 
+import { scopedThreadKey } from "@aprende/client-runtime/environment";
 import { EnvironmentId, ThreadId, type LearningQuestionView } from "@aprende/contracts";
+import { RegistryContext } from "@effect/atom-react";
+import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 
@@ -73,6 +76,12 @@ function setup() {
 
 const environmentId = EnvironmentId.make("environment");
 const threadRef = { environmentId, threadId: ThreadId.make("thread-1") };
+const threadKey = scopedThreadKey(threadRef);
+const ownSketchPanel = () => ({
+  [Symbol.dispose]() {
+    useRightPanelStore.getState().closeAllSurfaces(threadRef);
+  },
+});
 const question: LearningQuestionView = {
   id: "q-cache",
   threadId: threadRef.threadId,
@@ -99,13 +108,14 @@ const card = (view: LearningQuestionView) => (
 
 it("offers a sketch beside a recall answer the tutor grades, and opens it only when asked", async () => {
   setup();
+  using _panel = ownSketchPanel();
   await using screen = await render(card({ ...question, id: "q-offer" }));
   await expect.element(screen.getByRole("textbox", { name: "Your answer" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Answer" })).toBeDisabled();
-  expect(useRightPanelStore.getState().byThreadKey).toEqual({});
+  expect(useRightPanelStore.getState().byThreadKey[threadKey]).toBeUndefined();
 
   await userEvent.click(screen.getByRole("button", { name: "Sketch" }));
-  expect(Object.values(useRightPanelStore.getState().byThreadKey)[0]?.surfaces).toEqual([
+  expect(useRightPanelStore.getState().byThreadKey[threadKey]?.surfaces).toEqual([
     {
       id: "practice-canvas:q-offer",
       kind: "practice-canvas",
@@ -175,7 +185,7 @@ it("answers with a sketch alone, with words, or with words alone when nothing is
   const reads = vi.fn(async () => null);
   state.readSketch = reads;
   await userEvent.type(words.getByRole("textbox"), "Before the database.");
-  await userEvent.click(words.getByRole("button", { name: "Answer" }));
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
   await vi.waitFor(() =>
     expect(command).toHaveBeenLastCalledWith({
       environmentId,
@@ -287,10 +297,10 @@ it("answers with a sketch alone, with words, or with words alone when nothing is
   );
   setSketchSubmitting(canvasFile, false);
 
-  // "I don't know" goes alone, whatever is drawn.
+  // "I don't know yet" goes alone, whatever is drawn.
   await using dunno = await render(card({ ...question, id: "q-dunno" }));
   noteSketchDrawn(sketchOf("q-dunno"), true);
-  await userEvent.click(dunno.getByRole("button", { name: "I don't know" }));
+  await userEvent.click(dunno.getByRole("button", { name: "I don't know yet" }));
   await vi.waitFor(() =>
     expect(command).toHaveBeenLastCalledWith({
       environmentId,
@@ -345,6 +355,7 @@ it("answers in words when the sketch cannot be read, unless its canvas is open",
 
   // With its canvas open a sketch may be there, and it does not go missing without a word.
   command.mockClear();
+  using _panel = ownSketchPanel();
   await using open = await render(card({ ...question, id: "q-unread-open" }));
   await userEvent.click(open.getByRole("button", { name: "Sketch" }));
   await userEvent.type(open.getByRole("textbox"), "Before the database.");
@@ -400,6 +411,25 @@ it("keeps the sketch closed without write access, answering in words", async () 
   expect(read).not.toHaveBeenCalled();
 });
 
+it("restores an unsent answer on reopen until the tutor replaces the question", async () => {
+  setup();
+  const view = { ...question, id: "q-replaced" };
+  await using screen = await render(card(view));
+  const answer = screen.getByRole("textbox", { name: "Your answer" });
+  await userEvent.type(answer, "Between the two");
+
+  using registries = new DisposableStack();
+  const reopen = () => {
+    const registry = registries.adopt(AtomRegistry.make(), (value) => value.dispose());
+    return screen.rerender(<RegistryContext value={registry}>{card(view)}</RegistryContext>);
+  };
+  await reopen();
+  await expect.element(answer).toHaveValue("Between the two");
+  await screen.rerender(card({ ...view, status: "skipped" }));
+  await reopen();
+  await expect.element(answer).toHaveValue("");
+});
+
 it("shows an answered sketch as a picture, beside the words", async () => {
   setup();
   await using screen = await render(
@@ -422,7 +452,7 @@ it("shows an answered sketch as a picture, beside the words", async () => {
   await expect.element(screen.getByRole("button", { name: "Sketch" })).not.toBeInTheDocument();
 });
 
-it("picks a choice with its letter or number and answers with Enter", async () => {
+it("takes the keys as it arrives, leaves them to a question being typed, and answers with Enter", async () => {
   const { command } = setup();
   const choice: LearningQuestionView = {
     ...question,
@@ -432,8 +462,37 @@ it("picks a choice with its letter or number and answers with Enter", async () =
     prompt: "Which line logs first?",
     options: ["The first", "The second", "The third"],
   };
+  const composer = document.createElement("div");
+  composer.dataset.testid = "composer-editor";
+  composer.contentEditable = "true";
+  composer.style.minHeight = "2rem";
+  document.body.append(composer);
+  using _composer = { [Symbol.dispose]: () => composer.remove() };
+  // The keys hint is for screens wide enough to have a keyboard.
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(1024, 768);
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
   await using screen = await render(card(choice));
   const options = screen.getByRole("radio");
+  const keysHint = screen.getByText("A–C to choose · Enter to answer");
+  // Nothing is being typed as the card arrives, so it has the keyboard and says so.
+  await expect.element(options.nth(0)).toHaveFocus();
+  await expect.element(keysHint).toBeVisible();
+  await userEvent.keyboard("3");
+  await expect.element(options.nth(2)).toHaveAttribute("aria-checked", "true");
+  await expect.element(options.nth(2)).toHaveFocus();
+  // A side question started in the composer keeps every key: it may start with a letter or a number.
+  await userEvent.click(composer);
+  await userEvent.keyboard("2x");
+  expect(composer.textContent).toBe("2x");
+  await expect.element(options.nth(1)).toHaveAttribute("aria-checked", "false");
+  await expect.element(keysHint).not.toBeVisible();
+  // The next card arrives mid-question: focus and keys stay with the question.
+  await screen.rerender(card({ ...choice, id: "q-keys-next" }));
+  await userEvent.keyboard("a");
+  expect(composer.textContent).toBe("2xa");
+  await expect.element(options.nth(0)).toHaveAttribute("aria-checked", "false");
+  composer.textContent = "";
   await userEvent.click(options.nth(0));
   await userEvent.keyboard("c");
   await expect.element(options.nth(2)).toHaveAttribute("aria-checked", "true");
@@ -450,9 +509,9 @@ it("picks a choice with its letter or number and answers with Enter", async () =
   await vi.waitFor(() =>
     expect(command).toHaveBeenCalledWith(
       expect.objectContaining({
-        input: expect.objectContaining({ questionId: "q-keys", selectedOptions: [1] }),
+        input: expect.objectContaining({ questionId: "q-keys-next", selectedOptions: [1] }),
       }),
     ),
   );
-  await expect.element(screen.getByRole("region", { name: "Predict" })).toHaveFocus();
+  await expect.element(screen.getByRole("region", { name: "What would happen?" })).toHaveFocus();
 });

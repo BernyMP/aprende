@@ -44,7 +44,7 @@ it("cancels on Escape, back to the button that opened it, and never saves half a
   const open = screen.getByRole("button", { name: "Set a goal or exam date" });
   await open.click();
   await userEvent.keyboard("{Escape}");
-  await expect.element(screen.getByRole("form", { name: "Notebook goal" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("form", { name: "Your goal" })).not.toBeInTheDocument();
   await expect.element(open).toHaveFocus();
 
   await open.click();

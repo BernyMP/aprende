@@ -13,6 +13,7 @@ import {
   type DirectoryRecord,
 } from "@electron/asar";
 
+import { cliReleaseChannelOf } from "@aprende/shared/cliRelease";
 import { fromYaml } from "@aprende/shared/schemaYaml";
 import * as HostProcess from "@aprende/shared/HostProcess";
 import { resolveSpawnCommand } from "@aprende/shared/shell";
@@ -32,6 +33,7 @@ import {
   resolveWebAssetBrandForChannel,
   type WebAssetBrand,
 } from "./lib/brand-assets.ts";
+import { buildRevision } from "./lib/build-revision.ts";
 import { getDefaultBuildArch } from "./lib/build-target-arch.ts";
 import {
   findInlinedExternalPackages,
@@ -1411,6 +1413,9 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  // Capture Git before this command temporarily aligns release manifests. A clean
+  // checkout would otherwise be stamped dirty until the manifests are restored.
+  const revision = buildRevision(repoRoot);
   const spawnCommand = yield* resolveSpawnCommand("vp", ["run", "build:desktop"]);
   yield* Effect.acquireUseRelease(
     Effect.forEach(releasePackageFiles, (relativePath) =>
@@ -1433,7 +1438,7 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
           ChildProcess.make(spawnCommand.command, spawnCommand.args, {
             cwd: repoRoot,
             shell: spawnCommand.shell,
-            env: { APP_VERSION: appVersion },
+            env: { APP_VERSION: appVersion, APRENDE_DESKTOP_SOURCE_REVISION: revision ?? "" },
             extendEnv: true,
           }),
           { label: "vp run build:desktop", verbose },
@@ -2300,6 +2305,14 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
   return `${trimmed.slice(0, versionSeparator)}/${trimmed.slice(versionSeparator + 1)}`;
 }
 
+// Electron reads the staged package name before the main process applies its branding.
+// Keep the preview's early app identity separate, including its native storage namespace.
+export function desktopPackageName(platform: typeof BuildPlatform.Type, version: string): string {
+  return platform === "mac" && cliReleaseChannelOf(version) === "preview"
+    ? "aprende-preview"
+    : "aprende";
+}
+
 export function resolveDesktopProductName(version: string): string {
   return resolveDesktopUpdateChannel(version) === "nightly"
     ? "aprende (Nightly)"
@@ -2317,10 +2330,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
 ) {
+  const macPreview = desktopPackageName(platform, version) === "aprende-preview";
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
-    appId: DESKTOP_APP_ID,
-    productName: resolveDesktopProductName(version),
+    appId: macPreview ? `${DESKTOP_APP_ID}.preview` : DESKTOP_APP_ID,
+    productName: macPreview
+      ? `Aprende ${version.split(".").slice(0, 2).join(".")} (Preview)`
+      : resolveDesktopProductName(version),
     copyright:
       "Copyright (c) 2026 Berny Peralta. A fork of T3 Code, copyright (c) 2026 T3 Tools Inc.",
     artifactName: "aprende-${version}-${arch}.${ext}",
@@ -2383,12 +2399,15 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         NSMicrophoneUsageDescription:
           "aprende lets commands run by terminals and coding agents use the microphone.",
       },
-      protocols: [
-        {
-          name: "aprende",
-          schemes: ["aprende", "aprende-dev"],
-        },
-      ],
+      // The installed app keeps handling external pairing links.
+      protocols: macPreview
+        ? []
+        : [
+            {
+              name: "aprende",
+              schemes: ["aprende", "aprende-dev"],
+            },
+          ],
       ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : {}),
       ...(macEntitlementsPath ? { entitlements: macEntitlementsPath } : {}),
     };
@@ -3343,7 +3362,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
   const stagePackageJson: StagePackageJson = {
-    name: "aprende",
+    name: desktopPackageName(options.platform, appVersion),
     version: appVersion,
     buildVersion: appVersion,
     aprendeCommitHash: commitHash,

@@ -38,6 +38,22 @@ const makeEnvironment = (
 ) => DesktopEnvironment.DesktopEnvironment.pipe(Effect.provide(layerEnvironment(overrides, env)));
 
 describe("DesktopEnvironment", () => {
+  it.effect(
+    "keeps a Mac preview out of the installed app's Chromium profile and lesson store",
+    () =>
+      Effect.gen(function* () {
+        const preview = yield* makeEnvironment(
+          { isPackaged: true, appVersion: "3.0.0-preview.20261227.1" },
+          { APRENDE_HOME: "/Users/alice/.aprende" },
+        );
+        const beta = yield* makeEnvironment({ isPackaged: true });
+        assert.equal(preview.branding.stageLabel, "Preview");
+        assert.equal(preview.stateDir, "/Users/alice/.aprende-preview/userdata");
+        assert.equal(preview.appDataDirectory, "/Users/alice/.aprende-preview/desktop");
+        assert.equal(beta.stateDir, "/Users/alice/.aprende/userdata");
+        assert.equal(beta.appDataDirectory, "/Users/alice/Library/Application Support");
+      }),
+  );
   it.effect("uses the packaged Windows server sidecar as the backend root", () =>
     Effect.gen(function* () {
       const environment = yield* makeEnvironment({

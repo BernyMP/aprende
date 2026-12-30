@@ -1044,7 +1044,11 @@ function layerClaudeProviderAdapterRegistryReplay(
               config: DEFAULT_CLAUDE_SETTINGS,
             },
             {},
-          ).pipe(Effect.map((adapter) => [adapter])),
+          ).pipe(
+            Effect.map((adapter) => [adapter]),
+            // A home without .claude keeps the developer's own Claude settings out of replays.
+            Effect.provideService(HostProcess.HomeDirectory, tmpRoot),
+          ),
         ),
       ),
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

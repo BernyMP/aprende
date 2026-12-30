@@ -1,7 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router";
-
-import { ArchivedThreadsPanel } from "../components/settings/ArchivedThreadsPanel";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/_chat/settings/archived")({
-  component: ArchivedThreadsPanel,
+  beforeLoad: () => {
+    throw redirect({ to: "/history", search: { archived: true }, replace: true });
+  },
 });

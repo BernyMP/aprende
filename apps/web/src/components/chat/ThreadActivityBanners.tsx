@@ -127,7 +127,7 @@ export function runStopNowItem(input: {
     ) : (
       <CircleStopIcon />
     ),
-    title: unresponsive ? "Agent not responding to Stop" : "Stopping",
+    title: unresponsive ? "Your tutor is not responding to Stop" : "Stopping",
     description: unresponsive
       ? "It may be short on memory. Force stop kills its processes."
       : undefined,

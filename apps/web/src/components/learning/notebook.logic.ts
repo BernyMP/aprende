@@ -68,29 +68,14 @@ export function describeOutlineOp(
   }
 }
 
-/** The topic to study next: the first one in progress, else the first one not started. */
-export function nextTopic(
-  topics: ReadonlyArray<LearningOutlineTopic>,
-  startedTopicIds: ReadonlySet<string>,
-): LearningOutlineTopic | undefined {
-  const todo = topics.filter((topic) => topic.status === "todo");
-  return todo.find((topic) => startedTopicIds.has(topic.id)) ?? todo[0];
-}
+export const lastUsed = (
+  session: Pick<EnvironmentThreadShell, "latestUserMessageAt" | "createdAt">,
+) => session.latestUserMessageAt ?? session.createdAt;
 
-const isListedLesson = (
+export const isListedLesson = (
   thread: Pick<EnvironmentThreadShell, "archivedAt" | "deletedAt" | "lineage">,
 ) =>
   thread.archivedAt === null && thread.deletedAt === null && isListedThreadLineage(thread.lineage);
-
-/** The notebook to pick up from: the first, of notebooks given most recent first, with a lesson still listed. */
-export function notebookToResume<Notebook>(
-  notebooks: ReadonlyArray<Notebook>,
-  threadsOf: (
-    notebook: Notebook,
-  ) => ReadonlyArray<Pick<EnvironmentThreadShell, "archivedAt" | "deletedAt" | "lineage">>,
-): Notebook | undefined {
-  return notebooks.find((notebook) => threadsOf(notebook).some(isListedLesson));
-}
 
 /**
  * The quick questions the learner is still using, latest first. A settled one is done: the
@@ -102,7 +87,6 @@ export function listedQuickQuestions<
     "archivedAt" | "deletedAt" | "lineage" | "settledOverride" | "latestUserMessageAt" | "createdAt"
   >,
 >(threads: ReadonlyArray<Thread>, isQuickQuestion: (thread: Thread) => boolean): Thread[] {
-  const lastUsed = (thread: Thread) => thread.latestUserMessageAt ?? thread.createdAt;
   return threads
     .filter(
       (thread) =>
@@ -123,7 +107,7 @@ export type NotebookNextStep =
   | { readonly kind: "firstLesson" }
   | { readonly kind: "done" };
 
-/** Without topics, the latest lesson is where the tutor is still planning them. */
+/** Lessons come from notebookLessons, in order of last use. All entry points use this order. */
 export function notebookNextStep(notebook: {
   readonly topics: ReadonlyArray<LearningOutlineTopic>;
   readonly hasProposal: boolean;
@@ -139,61 +123,28 @@ export function notebookNextStep(notebook: {
       ? { kind: "firstLesson" }
       : { kind: "resume", lesson: latest, topic: null };
   }
-  const topic = nextTopic(topics, notebook.startedTopicIds);
-  if (topic === undefined) return { kind: "done" };
-  const lesson = lessons.find((thread) => notebook.topicOfLesson.get(thread.id) === topic.id);
-  return lesson === undefined ? { kind: "start", topic } : { kind: "resume", lesson, topic };
-}
-
-/** What a notebook card says about its next step. */
-export function notebookStepLine(step: NotebookNextStep, unnamed: boolean): string {
-  switch (step.kind) {
-    case "review":
-      return "The tutor suggested topics to study.";
-    case "firstLesson":
-      return "Start your first lesson.";
-    case "done":
-      return "Every topic is done.";
-    case "start":
-    case "resume":
-      if (step.topic !== null) return `Next: ${step.topic.title}`;
-      return unnamed ? "Still being set up." : "No topics yet.";
+  const todo = new Map(
+    topics.filter((topic) => topic.status === "todo").map((topic) => [topic.id, topic]),
+  );
+  for (const lesson of lessons) {
+    const topic = todo.get(notebook.topicOfLesson.get(lesson.id) ?? "");
+    if (topic) return { kind: "resume", lesson, topic };
   }
-}
-
-export type HomePathState = "done" | "now" | "todo";
-
-/** A notebook's topics as Home's path: what is behind the learner, where they are, what is ahead. */
-export function homeTopicPath(
-  topics: ReadonlyArray<LearningOutlineTopic>,
-  currentTopicId: string | null,
-): ReadonlyArray<{ readonly id: string; readonly title: string; readonly state: HomePathState }> {
-  return topics.map((topic) => ({
-    id: topic.id,
-    title: topic.title,
-    state: topic.status !== "todo" ? "done" : topic.id === currentTopicId ? "now" : "todo",
-  }));
-}
-
-/** The greeting for an hour of the learner's local day. */
-export function greeting(hour: number): string {
-  if (hour < 12) return "Good morning";
-  if (hour < 18) return "Good afternoon";
-  return "Good evening";
+  const topic = todo.values().next().value;
+  if (!topic) return { kind: "done" };
+  // A map can arrive after the first question but before its session is linked.
+  if (todo.size === topics.length && notebook.startedTopicIds.size === 0 && lessons.length) {
+    const opening = lessons.reduce((a, b) => (b.createdAt < a.createdAt ? b : a));
+    return { kind: "resume", lesson: opening, topic: null };
+  }
+  return { kind: "start", topic };
 }
 
 export function buildLessonMessage(topic: LearningOutlineTopic, notebook: string): string {
-  const lines = [`I want to learn “${topic.title}” next, in my ${notebook} notebook.`];
+  const lines = [`I want to learn “${topic.title}” next, toward my goal: ${notebook}.`];
   if (topic.summary) lines.push("", topic.summary);
   return lines.join("\n");
 }
-
-/** What starting a new notebook asks the tutor for; the tutor takes it from there. */
-export const NEW_NOTEBOOK_MESSAGE = "I want to start a new notebook.";
-
-/** A new notebook's opening: what the learner typed, word for word, or the plain ask without it. */
-export const newNotebookOpening = (topic: string | undefined): string =>
-  topic === undefined || topic.trim() === "" ? NEW_NOTEBOOK_MESSAGE : topic;
 
 /** Where `topicId` lands when it moves one place up or down, as a `move` op's `after`. */
 export function neighborPlacement(
@@ -211,7 +162,7 @@ export function neighborPlacement(
 }
 
 /**
- * A notebook's lessons: its listed, unarchived threads, newest first, with their topic links.
+ * A notebook's lessons: its listed, unarchived threads, most recently used first, with their topic links.
  * Only lessons that exist count as started, so a start that failed leaves no topic in progress.
  */
 export function notebookLessons(
@@ -229,7 +180,7 @@ export function notebookLessons(
         thread.projectId === notebook.projectId &&
         isListedLesson(thread),
     )
-    .toSorted((left, right) => right.createdAt.localeCompare(left.createdAt));
+    .toSorted((left, right) => lastUsed(right).localeCompare(lastUsed(left)));
   const topicOfLesson: ReadonlyMap<string, string> = new Map(
     notebook.links.map((link) => [link.threadId, link.topicId]),
   );

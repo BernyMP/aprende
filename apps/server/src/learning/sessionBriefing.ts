@@ -1,10 +1,13 @@
 import {
   isBlankStrandPhrase,
   isEmptyNotebookGoal,
+  isIndependentApplication,
   type LearnerGoalKind,
   type LearningNotebookGoal,
+  type LearningOutlineTopic,
   type LearningProblemConclusion,
   type LearningProblemTarget,
+  type LearningProblemView,
   type LearningStrand,
   type LearningTopicStatus,
 } from "@aprende/contracts";
@@ -17,7 +20,7 @@ import type { ReviewFreshness } from "./reviewSchedule.ts";
 export const BRIEFING_MAX_BYTES = 1_600;
 
 const MAX_PROPOSITIONS = 8;
-const MAX_FADING = 5;
+const MAX_FADING = 3;
 const MAX_STRANDS = 4;
 const MAX_MISCONCEPTIONS = 3;
 const MAX_TOPICS_BEFORE = 3;
@@ -35,6 +38,7 @@ export interface BriefingInput {
   readonly goal: LearningNotebookGoal;
   /** The learner's calendar day, YYYY-MM-DD. */
   readonly today: string;
+  readonly lastApplication?: LearningProblemView;
   /** Starting points earlier sessions in this notebook recorded. */
   readonly assessments: ReadonlyArray<{
     readonly threadId: string;
@@ -126,6 +130,18 @@ export const clip = (text: string, max: number) => {
 /** Quoted, with any quote marks inside made plain so the quote ends where it should. */
 const quote = (text: string, max: number) => `“${clip(text.replace(/[“”"]/g, "'"), max)}”`;
 
+/** Keep only the task and the evidence. No answer, verdict, model solution or hints. */
+export function applicationLine(problem: LearningProblemView): string {
+  const result = isIndependentApplication(problem)
+    ? "solved independently"
+    : problem.attempt?.gaveUp
+      ? "gave up"
+      : problem.conclusion?.outcome === "solved"
+        ? "solved with support"
+        : (problem.conclusion?.outcome ?? "not yet judged");
+  return `Last application (${result}): ${quote(problem.statement, 160)}`;
+}
+
 const STATUS: Record<LearningTopicStatus, string> = {
   todo: "to do",
   learned: "learned",
@@ -173,7 +189,7 @@ function positionLines(input: BriefingInput): Array<string> {
   return lines;
 }
 
-function goalLines(input: BriefingInput): Array<string> {
+function goalLines(input: Pick<BriefingInput, "goal" | "today">): Array<string> {
   const { goal } = input;
   const lines: Array<string> = [];
   const kind = goal.goalKind === undefined ? undefined : GOAL_KIND[goal.goalKind];
@@ -276,10 +292,10 @@ function propositionSections(input: BriefingInput) {
       fading.length === 0
         ? []
         : [
-            hasTopic
-              ? "Fading prerequisites this topic builds on. Make your first measure question ask them to recall one, without restating it first; repair a miss before teaching:"
-              : "Fading ideas from this notebook. Make your first measure question ask them to recall one, without restating it first; repair a miss before teaching:",
-            ...fading.map((proposition) => `- ${quote(proposition.name, CLIP.name)}`),
+            `${hasTopic ? "Due for a warm-up, ideas this topic builds on." : "Due for a warm-up."} Open with a short review on ${fading.length === 1 ? "it, two beats" : "them, one beat each"}, before anything new, and repair a miss first:`,
+            ...fading.map(
+              (proposition) => `- ${quote(proposition.name, CLIP.name)} (${proposition.id})`,
+            ),
           ],
     held:
       held.length === 0 ? [] : ["Also recorded in this notebook, most relevant first:", ...held],
@@ -313,19 +329,20 @@ function misconceptionLines(input: BriefingInput): Array<string> {
 }
 
 const GUARD =
-  "This is no substitute for measuring: it is what was recorded, not what they hold today. Measure as usual before you teach; known and learned topics are claims, not checks.";
+  "This is what was recorded, not what they hold today: an idea counts again only once they show it.";
 
 const bytes = (lines: ReadonlyArray<string>) => Buffer.byteLength(lines.join("\n"), "utf8");
 
 /**
  * What earlier sessions in this notebook recorded. Past `BRIEFING_MAX_BYTES` the lowest-priority
  * section loses its last line first, a heading left alone goes, and the opening and guard stay.
- * Highest first: goal, fading, starting point, misconceptions, nearby topics, other ideas.
+ * Highest first: goal, fading, application, starting point, misconceptions, nearby topics, other ideas.
  * Nothing recorded and no goal gives none: the outline already says where the lesson sits.
  */
 export function sessionBriefing(input: BriefingInput): string | undefined {
   if (
     isEmptyNotebookGoal(input.goal) &&
+    input.lastApplication === undefined &&
     input.assessments.length === 0 &&
     input.propositions.length === 0 &&
     input.misconceptions.length === 0
@@ -334,16 +351,21 @@ export function sessionBriefing(input: BriefingInput): string | undefined {
   const { fading, held } = propositionSections(input);
   const goal = { lines: goalLines(input), headed: false };
   const warmUp = { lines: fading, headed: true };
+  const application = {
+    lines: input.lastApplication === undefined ? [] : [applicationLine(input.lastApplication)],
+    headed: false,
+  };
   const assessment = { lines: assessmentLines(input), headed: true };
   const misconceptions = { lines: misconceptionLines(input), headed: true };
   const position = { lines: positionLines(input), headed: false };
   const recorded = { lines: held, headed: true };
-  const byPriority = [goal, warmUp, assessment, misconceptions, position, recorded];
+  const byPriority = [goal, warmUp, application, assessment, misconceptions, position, recorded];
   const all = () => [
     ...openingLines(input),
     ...position.lines,
     ...goal.lines,
     ...assessment.lines,
+    ...application.lines,
     ...warmUp.lines,
     ...misconceptions.lines,
     ...recorded.lines,
@@ -357,4 +379,77 @@ export function sessionBriefing(input: BriefingInput): string | undefined {
     if (lowest.headed && lowest.lines.length === 1) lowest.lines.pop();
   }
   return all().join("\n");
+}
+
+/**
+ * What the app tells the tutor with a session's opening message: the goal, the map with each
+ * topic's state and this session's topic, and what earlier sessions recorded. A notebook with no
+ * map says so, so the first turn opens with an attempt instead of an interview.
+ */
+export function openingBriefing(
+  input:
+    | { readonly inNotebook: false; readonly today: string }
+    | {
+        readonly inNotebook: true;
+        readonly today: string;
+        readonly topics: BriefingInput["topics"];
+        readonly lessonTopicId: string | null;
+        readonly goal: LearningNotebookGoal;
+        /** sessionBriefing's text, when earlier sessions recorded anything. */
+        readonly recorded?: string;
+      },
+): string {
+  const lines = ["[From aprende, not shown to the learner]", `Today is ${input.today}.`];
+  if (!input.inNotebook) {
+    lines.push("This session is a quick question outside any goal: there is no map to set.");
+    return lines.join("\n");
+  }
+  if (input.topics.length === 0) {
+    lines.push(
+      "A new goal with no map yet. The learner's words above are the goal: open with an attempt, and set the map from what it shows.",
+    );
+    lines.push(...goalLines(input));
+    return lines.join("\n");
+  }
+  lines.push(...mapLines(input.topics, input.lessonTopicId));
+  if (input.recorded === undefined) lines.push(...goalLines(input));
+  else lines.push(input.recorded);
+  return lines.join("\n");
+}
+
+/** The map as the tutor reads it, with the ids that keep each topic when it revises the map. */
+export function mapLines(
+  topics: ReadonlyArray<
+    Pick<LearningOutlineTopic, "id" | "title" | "status"> & { readonly lessons?: number }
+  >,
+  lessonTopicId: string | null,
+): ReadonlyArray<string> {
+  const here = topics.findIndex((topic) => topic.id === lessonTopicId);
+  return [
+    here === -1
+      ? "The map, in order (this session is on no topic yet):"
+      : `The map, in order (this session teaches topic ${here + 1}):`,
+    ...topics.map(
+      (topic, index) =>
+        `${index + 1}. ${quote(topic.title, CLIP.listTitle)} [${topic.id}]: ${
+          topic.status === "todo" && (topic.lessons ?? 0) > 0 ? "in progress" : STATUS[topic.status]
+        }${index === here ? " <- this session" : ""}`,
+    ),
+  ];
+}
+
+/** Tells the tutor, with its next message, that the learner undid its map change. */
+export function mapUndoneNote(input: {
+  readonly reason: string;
+  readonly topics: Parameters<typeof mapLines>[0];
+  readonly lessonTopicId: string | null;
+}): string {
+  return [
+    "[From aprende, not shown to the learner]",
+    `The learner undid your last map change (${quote(input.reason, CLIP.phrase)}).`,
+    ...(input.topics.length === 0
+      ? ["The map is empty again."]
+      : mapLines(input.topics, input.lessonTopicId)),
+    "Build on this map, and do not make that change again unless the learner asks for it.",
+  ].join("\n");
 }

@@ -50,6 +50,7 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as LearningService from "../learning/LearningService.ts";
+import * as SessionOpening from "../learning/SessionOpening.ts";
 import * as PracticeRuntimes from "../learning/PracticeRuntimes.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
@@ -333,21 +334,27 @@ export const layer = Layer.mergeAll(
   layerLegacyV1ThreadImporterProvided,
 );
 
+const layerLearningServiceProvided = LearningService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerThreadManagementProvided,
+      layerProjectService,
+      layerManagedProjectFoldersProvided,
+      PracticeRuntimes.layer,
+    ),
+  ),
+);
+
 export const layerProduction = Layer.mergeAll(
-  layer.pipe(Layer.provide(layerProjectService)),
+  // Turns that open a session carry its briefing; the same learning service, built once.
+  layer.pipe(
+    Layer.provide(layerProjectService),
+    Layer.provide(SessionOpening.layer.pipe(Layer.provide(layerLearningServiceProvided))),
+  ),
   layerProjectService,
   layerManagedProjectFoldersProvided,
   layerThreadLaunchProvided,
-  LearningService.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        layerThreadManagementProvided,
-        layerProjectService,
-        layerManagedProjectFoldersProvided,
-        PracticeRuntimes.layer,
-      ),
-    ),
-  ),
+  layerLearningServiceProvided,
   layerScratchThreadPromotionProvided,
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(

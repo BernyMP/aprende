@@ -4,11 +4,14 @@ import * as DateTime from "effect/DateTime";
 
 import {
   canonicalChains,
+  decodeMergeSnapshot,
+  encodeMergeSnapshot,
   makeLifecycle,
   mergeReviews,
   type MergeSnapshot,
   unmergeReviews,
 } from "./propositionLifecycle.ts";
+import { applyImplicitReview } from "./fire.ts";
 import { NEW_REVIEW, type ReviewRow, reviewView } from "./reviewSchedule.ts";
 
 const created = "2026-11-01T00:00:00.000Z";
@@ -110,6 +113,8 @@ describe("mergeReviews", () => {
       ]),
     ).toEqual({
       box: 3,
+      implicitBoosts: 0,
+      lastImplicitAt: null,
       stability: 6,
       difficulty: 7,
       reps: 4,
@@ -118,6 +123,22 @@ describe("mergeReviews", () => {
       lastLapseAt: "2026-11-03T00:00:00.000Z",
       snoozedUntil: "2026-11-04T00:00:00.000Z",
     });
+  });
+
+  it("keeps the most recent reinforcement without moving the next review back", () => {
+    const last = "2026-11-07T00:00:00.000Z";
+    const early = reviewedRow({ implicitBoosts: 3, lastImplicitAt: created });
+    const recent = reviewedRow({ implicitBoosts: 2, lastImplicitAt: last, lastReviewedAt: last });
+    const combined = mergeReviews([
+      { row: recent, dueAtMs: 20 },
+      { row: early, dueAtMs: 10 },
+    ]);
+    expect(combined).toEqual({ ...early, lastImplicitAt: last });
+    const touch = { row: combined!, createdAt: created, weight: 0.1, cadence: "daily" as const };
+    expect(applyImplicitReview({ ...touch, now: "2026-11-07T06:00:00.000Z" })).toBeNull();
+    expect(applyImplicitReview({ ...touch, now: "2026-11-08T06:00:00.000Z" })?.implicitBoosts).toBe(
+      4,
+    );
   });
 
   it("lets the reviewed ideas decide, and stays unreviewed or without a row when none was", () => {
@@ -198,6 +219,16 @@ describe("unmergeReviews", () => {
     mergedAt,
     order,
     survivorReviewBefore: row,
+  });
+
+  it("round trips reinforcement history and still loads older snapshots", () => {
+    const row = { ...before, implicitBoosts: 3, lastImplicitAt: created };
+    const saved = snapshot("2026-11-05T00:00:00.000Z", 0, row);
+    expect(decodeMergeSnapshot(encodeMergeSnapshot(saved))).toEqual(saved);
+    const legacy = JSON.stringify(saved, (key, value) =>
+      key === "implicitBoosts" || key === "lastImplicitAt" ? undefined : value,
+    );
+    expect(decodeMergeSnapshot(legacy).survivorReviewBefore?.lastReviewedAt).toBe(created);
   });
 
   it("restores the review from before the merge, merging again any idea merged in later", () => {

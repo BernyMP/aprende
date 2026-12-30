@@ -7,11 +7,12 @@ import type {
   ProjectId,
 } from "@aprende/contracts";
 import { AlertTriangleIcon, CheckIcon, SparklesIcon, ZapIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { Textarea } from "../ui/textarea";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -23,6 +24,8 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Kicker } from "./Folio";
+import { reviewSummary } from "./knowledge.logic";
+import { readableArithmetic, shortDate } from "./lesson.logic";
 import { usePracticeSession } from "./usePracticeSession";
 
 export interface InstantSprintDialogProps {
@@ -38,18 +41,18 @@ export interface InstantSprintDialogProps {
 interface GradedEntry {
   readonly card: LearningSprintCard;
   readonly grade: LearningSprintGrade;
+  readonly nextDueAt: string;
 }
 
 const GRADE_OPTIONS: ReadonlyArray<{
   readonly grade: LearningSprintGrade;
   readonly key: string;
   readonly label: string;
-  readonly variant: "outline" | "secondary" | "default";
 }> = [
-  { grade: "missed", key: "1", label: "Missed", variant: "outline" },
-  { grade: "shaky", key: "2", label: "Shaky", variant: "outline" },
-  { grade: "solid", key: "3", label: "Solid", variant: "secondary" },
-  { grade: "instant", key: "4", label: "Instant", variant: "default" },
+  { grade: "missed", key: "1", label: "Missed" },
+  { grade: "shaky", key: "2", label: "Shaky" },
+  { grade: "solid", key: "3", label: "Solid" },
+  { grade: "instant", key: "4", label: "Instant" },
 ];
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -63,13 +66,11 @@ function isEditableTarget(target: EventTarget | null): boolean {
  * self-grading and 1-click tutor handoff for any missed ideas.
  */
 export function InstantSprintDialog(props: InstantSprintDialogProps) {
-  const sessionKey = `${props.environmentId}:${props.projectId ?? ""}:${(props.propositionIds ?? []).join(",")}`;
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogPopup>
         {props.open ? (
           <InstantSprintBody
-            key={sessionKey}
             environmentId={props.environmentId}
             title={props.title}
             project={props.project}
@@ -92,10 +93,11 @@ function InstantSprintBody(props: {
   readonly onClose: () => void;
 }) {
   const buildSprint = useAtomCommand(serverEnvironment.buildLearningSprint, {
-    label: "build instant sprint",
+    label: "build a quick review",
   });
   const gradeSprintCard = useAtomCommand(serverEnvironment.gradeLearningSprintCard, {
-    label: "grade sprint card",
+    label: "save your review",
+    reportFailure: false,
   });
   const startPractice = usePracticeSession();
 
@@ -104,64 +106,81 @@ function InstantSprintBody(props: {
   const [sprint, setSprint] = useState<LearningSprint | null>(null);
   const [index, setIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const grading = useRef(false);
   const [graded, setGraded] = useState<ReadonlyArray<GradedEntry>>([]);
-  const [refreshedCount, setRefreshedCount] = useState(0);
+  const [relatedIds, setRelatedIds] = useState<ReadonlyArray<string>>([]);
   const [lastBoostNote, setLastBoostNote] = useState<string | null>(null);
-  const [repairing, setRepairing] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [startFailed, setStartFailed] = useState(false);
 
-  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- loads the latest FIRe sprint on dialog mount
-  useEffect(() => {
-    let active = true;
-    void buildSprint({
+  const loadReview = useEffectEvent(() =>
+    buildSprint({
       environmentId: props.environmentId,
       input: {
         ...(props.projectId !== undefined ? { projectId: props.projectId } : {}),
-        ...(props.propositionIds !== undefined && props.propositionIds.length > 0
-          ? { propositionIds: [...props.propositionIds] }
-          : {}),
+        ...(props.propositionIds?.length ? { propositionIds: [...props.propositionIds] } : {}),
       },
-    }).then((result) => {
+    }),
+  );
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- the dialog key defines one review, independent of grade-triggered refreshes
+  useEffect(() => {
+    let active = true;
+    void loadReview().then((result) => {
       if (!active) return;
       setLoading(false);
       if (result._tag === "Success") {
         setSprint(result.value);
       } else {
-        setError("Could not load your frontier sprint.");
+        setError("Could not load your review.");
       }
     });
     return () => {
       active = false;
     };
-  }, [buildSprint, props.environmentId, props.projectId, props.propositionIds]);
+  }, []);
 
   const cards = sprint?.cards ?? [];
   const totalCards = cards.length;
   const done = sprint !== null && !loading && (totalCards === 0 || index >= totalCards);
   const card = !done && index < totalCards ? cards[index] : undefined;
 
-  const submitGrade = (grade: LearningSprintGrade) => {
-    if (card === undefined) return;
-    const currentCard = card;
-    setGraded((previous) => [...previous, { card: currentCard, grade }]);
+  // Advance only after the grade has changed the learner's review schedule. Keep a rejected
+  // grade on this card with both answers visible so it can be retried without guessing again.
+  const submitGrade = async (grade: LearningSprintGrade) => {
+    if (!card || !revealed || grading.current) return;
+    grading.current = true;
+    setSaving(true);
+    setSaveFailed(false);
+    const result = await gradeSprintCard({
+      environmentId: props.environmentId,
+      input: { propositionId: card.propositionId, grade },
+    })
+      .catch(() => null)
+      .finally(() => {
+        grading.current = false;
+        setSaving(false);
+      });
+    if (result?._tag !== "Success") {
+      setSaveFailed(true);
+      return;
+    }
+    setGraded((previous) => [...previous, { card, grade, nextDueAt: result.value.nextDueAt }]);
+    setDraft("");
     setRevealed(false);
     setIndex((previous) => previous + 1);
-    setLastBoostNote(null);
-
-    void gradeSprintCard({
-      environmentId: props.environmentId,
-      input: { propositionId: currentCard.propositionId, grade },
-    }).then((result) => {
-      if (result._tag !== "Success") return;
-      const premiseCount = result.value.refreshedPremises.length;
-      if (premiseCount > 0) {
-        setRefreshedCount((previous) => previous + premiseCount);
-        setLastBoostNote(
-          premiseCount === 1
-            ? "FIRe refreshed 1 underlying premise"
-            : `FIRe refreshed ${premiseCount} underlying premises`,
-        );
-      }
-    });
+    const premises = result.value.refreshedPremises;
+    const count = premises.length;
+    setRelatedIds((previous) => [...previous, ...premises.map((entry) => entry.propositionId)]);
+    setLastBoostNote(
+      count === 0
+        ? null
+        : count === 1
+          ? "Reviewed 1 related idea"
+          : `Reviewed ${count} related ideas`,
+    );
   };
 
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- binds Space/Enter and 1-4 keyboard shortcuts while a sprint card is active
@@ -171,6 +190,11 @@ function InstantSprintBody(props: {
       if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
       if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
       if (!revealed) {
+        if (
+          event.target instanceof HTMLElement &&
+          event.target.closest("button:not([data-reveal])")
+        )
+          return;
         if (event.key === " " || event.key === "Enter") {
           event.preventDefault();
           setRevealed(true);
@@ -180,32 +204,49 @@ function InstantSprintBody(props: {
       const picked = GRADE_OPTIONS.find((option) => option.key === event.key);
       if (picked !== undefined) {
         event.preventDefault();
-        submitGrade(picked.grade);
+        void submitGrade(picked.grade);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
+  const idea = (entry: GradedEntry) => ({
+    id: entry.card.propositionId,
+    name: entry.card.name,
+    statement: entry.card.statement,
+  });
   const needsRepair = graded
     .filter((entry) => entry.grade === "missed" || entry.grade === "shaky")
-    .map((entry) => ({
-      id: entry.card.propositionId,
-      name: entry.card.name,
-      statement: entry.card.statement,
-    }));
+    .map(idea);
+  // Practice one idea at a time. If none needs repair, give a less certain
+  // recall first use in a new situation. Keep review order as the tie breaker.
+  const candidate = graded.find((entry) => entry.grade === "solid") ?? graded[0];
+  const recalled =
+    needsRepair.length === 0 && candidate && (graded.length === 1 || props.project)
+      ? idea(candidate)
+      : null;
+  const practiceIdeas = recalled ? [recalled] : needsRepair;
 
-  const solidCount = graded.filter(
-    (entry) => entry.grade === "solid" || entry.grade === "instant",
-  ).length;
-  const totalIdeasRefreshed = solidCount + refreshedCount;
+  const summary = reviewSummary(
+    graded.map((entry) => ({ propositionId: entry.card.propositionId, grade: entry.grade })),
+    relatedIds,
+  );
 
-  const repairWithTutor = async () => {
-    if (props.project === undefined || needsRepair.length === 0) return;
-    setRepairing(true);
-    const started = await startPractice(props.project, needsRepair, "review");
-    setRepairing(false);
+  const nextDueAt = graded.map((entry) => entry.nextDueAt).sort()[0];
+
+  const practiceWithTutor = async () => {
+    if (props.project === undefined || practiceIdeas.length === 0 || starting) return;
+    setStarting(true);
+    setStartFailed(false);
+    const started = await startPractice(
+      props.project,
+      practiceIdeas,
+      recalled ? "apply" : "repair",
+    ).catch(() => false);
+    setStarting(false);
     if (started) props.onClose();
+    else setStartFailed(true);
   };
 
   return (
@@ -213,29 +254,27 @@ function InstantSprintBody(props: {
       <DialogHeader>
         <div className="flex items-center gap-2">
           <ZapIcon className="size-4 text-info" aria-hidden />
-          <Kicker>Quick sprint · 0ms</Kicker>
+          <Kicker>Quick review</Kicker>
         </div>
         <DialogTitle>{props.title}</DialogTitle>
-        {sprint !== null && totalCards > 0 ? (
+        {!done && sprint !== null && totalCards > 0 ? (
           <DialogDescription>
             {sprint.coveredByFrontier > 0
-              ? `${totalCards} frontier ${totalCards === 1 ? "check" : "checks"} covering ${sprint.totalDue} due ideas`
-              : `${totalCards} ${totalCards === 1 ? "idea" : "ideas"} ready for instant recall`}
+              ? `${totalCards} ${totalCards === 1 ? "check" : "checks"} covering ${sprint.totalDue} due ideas`
+              : "Recall the idea first, then compare it with your notes."}
           </DialogDescription>
         ) : null}
       </DialogHeader>
 
       <DialogPanel>
         {loading ? (
-          <p className="text-muted-foreground text-sm">Loading frontier cards…</p>
+          <p className="text-muted-foreground text-sm">Loading your review…</p>
         ) : error !== null ? (
           <p className="text-destructive text-sm">{error}</p>
         ) : totalCards === 0 ? (
           <div className="flex flex-col gap-2 py-2">
-            <p className="font-medium text-foreground text-sm">Everything here is sharp.</p>
-            <p className="text-muted-foreground text-sm">
-              No ideas are due for review right now. Come back when your next review window opens.
-            </p>
+            <p className="font-medium text-foreground text-sm">You’re up to date.</p>
+            <p className="text-muted-foreground text-sm">Your next review will appear on Home.</p>
           </div>
         ) : done ? (
           <div className="flex flex-col gap-4 py-1" data-sprint-complete="true">
@@ -244,26 +283,33 @@ function InstantSprintBody(props: {
                 <CheckIcon className="size-4" aria-hidden />
               </span>
               <div className="flex flex-col">
-                <span className="font-medium text-foreground text-base">Sprint complete</span>
+                <span className="font-medium text-foreground text-base">Review complete</span>
                 <span className="text-muted-foreground text-xs">
-                  {solidCount} of {graded.length} recalled cleanly
-                  {refreshedCount > 0 ? ` · +${refreshedCount} underlying premises boosted` : ""}
+                  {summary.recalled === 1
+                    ? "Your rating was saved."
+                    : `You rated ${summary.recalled} ideas.`}
+                  {summary.related > 0
+                    ? ` You also reviewed ${summary.related} related ${summary.related === 1 ? "idea" : "ideas"}.`
+                    : ""}
+                  {nextDueAt ? ` Next review on Home · ${shortDate(nextDueAt)}` : ""}
                 </span>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="rounded-xl border border-border bg-muted/30 px-3.5 py-2.5">
-                <p className="text-muted-foreground text-xs">Ideas kept sharp</p>
-                <p className="font-semibold text-foreground text-lg">{totalIdeasRefreshed}</p>
+            {recalled ? (
+              <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-muted/20 px-3.5 py-3">
+                {graded.length > 1 && <Kicker>Try this one next</Kicker>}
+                <h3 className="font-medium text-sm">{recalled.name}</h3>
+                <p className="text-sm leading-relaxed">{readableArithmetic(recalled.statement)}</p>
               </div>
-              <div className="rounded-xl border border-border bg-muted/30 px-3.5 py-2.5">
-                <p className="text-muted-foreground text-xs">Needs repair</p>
-                <p className="font-semibold text-foreground text-lg">{needsRepair.length}</p>
-              </div>
-            </div>
+            ) : null}
+            {startFailed && (
+              <p role="alert" className="text-destructive text-sm">
+                Your rating is saved. Couldn’t open practice. Try again.
+              </p>
+            )}
             {needsRepair.length > 0 ? (
               <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-muted/20 px-3.5 py-3">
-                <Kicker>Flagged for repair</Kicker>
+                <Kicker>{needsRepair.length === 1 ? "Try this again" : "Try these again"}</Kicker>
                 <ul className="flex flex-col gap-1 text-sm">
                   {needsRepair.map((item) => (
                     <li key={item.id} className="text-foreground">
@@ -288,7 +334,7 @@ function InstantSprintBody(props: {
               ) : null}
             </div>
 
-            <div className="flex gap-1" role="group" aria-label="Sprint progress">
+            <div className="flex gap-1" role="group" aria-label="Review progress">
               {cards.map((entry, entryIndex) => {
                 const past = graded[entryIndex];
                 const state =
@@ -321,13 +367,14 @@ function InstantSprintBody(props: {
               <div className="flex flex-wrap items-center gap-1.5">
                 {card.coversCount > 0 ? (
                   <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/50 px-2 py-0.5 text-muted-foreground text-xs">
-                    Refreshes +{card.coversCount} {card.coversCount === 1 ? "premise" : "premises"}
+                    Also reviews {card.coversCount} related{" "}
+                    {card.coversCount === 1 ? "idea" : "ideas"}
                   </span>
                 ) : null}
                 {card.fragilePremiseNames.length > 0 ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-warning text-xs">
                     <AlertTriangleIcon className="size-3" aria-hidden />
-                    Shaky foundation: {card.fragilePremiseNames.slice(0, 2).join(", ")}
+                    Worth revisiting: {card.fragilePremiseNames.slice(0, 2).join(", ")}
                   </span>
                 ) : null}
               </div>
@@ -335,12 +382,32 @@ function InstantSprintBody(props: {
               <h3 className="type-display text-display-sm text-foreground">{card.name}</h3>
 
               {!revealed ? (
-                <p className="text-muted-foreground text-sm">
-                  Recall the core rule and why it holds, then reveal to check yourself.
-                </p>
+                <>
+                  <p className="text-muted-foreground text-sm">
+                    How does it work? Think of a time you’d use it.
+                  </p>
+                  <Textarea
+                    aria-label="Your explanation"
+                    size="lg"
+                    placeholder="Write it here, or say it out loud…"
+                    value={draft}
+                    onChange={(event) => setDraft(event.target.value)}
+                  />
+                </>
               ) : (
                 <div className="flex flex-col gap-2.5 border-t border-border/70 pt-3">
-                  <p className="text-foreground text-sm leading-relaxed">{card.statement}</p>
+                  {draft.trim() && (
+                    <>
+                      <Kicker>Your explanation</Kicker>
+                      <blockquote className="whitespace-pre-wrap wrap-anywhere text-sm">
+                        {draft.trim()}
+                      </blockquote>
+                    </>
+                  )}
+                  <Kicker className="text-info">From the lesson</Kicker>
+                  <p className="text-foreground text-base leading-relaxed">
+                    {readableArithmetic(card.statement)}
+                  </p>
                   {card.coversNames.length > 0 ? (
                     <p className="text-muted-foreground text-xs">
                       Also refreshes: {card.coversNames.join(", ")}
@@ -352,29 +419,45 @@ function InstantSprintBody(props: {
 
             {!revealed ? (
               <div className="flex items-center justify-between gap-2">
-                <span className="text-muted-foreground text-xs">Press Space or Enter</span>
-                <Button autoFocus size="sm" onClick={() => setRevealed(true)}>
+                <span className="text-muted-foreground text-xs">
+                  {draft.trim() ? "Only your rating is saved." : "Space or Enter to reveal"}
+                </span>
+                <Button
+                  data-reveal
+                  autoFocus
+                  variant="press"
+                  size="lg"
+                  onClick={() => setRevealed(true)}
+                >
                   Reveal answer
                 </Button>
               </div>
             ) : (
               <div className="flex flex-col gap-2">
+                <p className="text-sm font-medium">How much came back to you?</p>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {GRADE_OPTIONS.map((option) => (
                     <Button
                       key={option.grade}
                       size="sm"
-                      variant={option.variant}
-                      onClick={() => submitGrade(option.grade)}
+                      variant="outline"
+                      disabled={saving}
+                      onClick={() => void submitGrade(option.grade)}
                     >
                       <span className="font-mono text-xs opacity-70">{option.key}</span>
                       {option.label}
                     </Button>
                   ))}
                 </div>
-                <p className="text-muted-foreground text-xs">
-                  Press 1 to 4 for instant grading and automatic FIRe refresh.
-                </p>
+                {saveFailed ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    Your rating didn’t save. Choose it again to retry.
+                  </p>
+                ) : (
+                  <p className="text-muted-foreground text-xs">
+                    {saving ? "Saving…" : "Your rating sets the next review."}
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -382,12 +465,23 @@ function InstantSprintBody(props: {
       </DialogPanel>
 
       <DialogFooter>
-        {done && needsRepair.length > 0 && props.project !== undefined ? (
-          <Button size="sm" disabled={repairing} onClick={() => void repairWithTutor()}>
-            {repairing ? "Starting…" : `Repair with tutor (${needsRepair.length})`}
+        {done && practiceIdeas.length > 0 && props.project !== undefined ? (
+          <Button size="sm" disabled={starting} onClick={() => void practiceWithTutor()}>
+            {starting
+              ? "Starting…"
+              : recalled
+                ? "Try a new situation"
+                : needsRepair.length === 1
+                  ? "Practice with your tutor"
+                  : `Practice ${needsRepair.length} ideas with your tutor`}
           </Button>
         ) : null}
-        <Button size="sm" variant={done ? "secondary" : "outline"} onClick={props.onClose}>
+        <Button
+          size="sm"
+          variant={done ? "secondary" : "outline"}
+          disabled={starting}
+          onClick={props.onClose}
+        >
           {done ? "Done" : "Close"}
         </Button>
       </DialogFooter>

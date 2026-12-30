@@ -1,28 +1,16 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 
-import {
-  type CommandPaletteUiAction,
-  type CommandPaletteUiState,
-  reduceCommandPaletteUiState,
-} from "./components/CommandPalette.logic";
 import { getWorkspaceFocusRequestVersion } from "./lib/workspaceFocus";
 
-const INITIAL_STATE: CommandPaletteUiState = {
-  open: false,
-  mode: "command",
-  openIntent: null,
-  session: 0,
-};
-
-export const useCommandPaletteStore = create<CommandPaletteUiState>(() => INITIAL_STATE);
+const INITIAL_STATE = { open: false, query: "", session: 0 };
+export const useCommandPaletteStore = create(() => INITIAL_STATE);
 
 let returnFocus: { element: HTMLElement | null; href: string; focusRequest: number } | null = null;
 
-export function dispatchCommandPalette(action: CommandPaletteUiAction): void {
+export function dispatchCommandPalette(open: boolean, query = ""): void {
   const state = useCommandPaletteStore.getState();
-  const next = reduceCommandPaletteUiState(state, action);
-  if (!state.open && next.open) {
+  if (!state.open && open) {
     // The workspace turns inert before the popup mounts, which blurs the opener.
     returnFocus = {
       element: document.activeElement instanceof HTMLElement ? document.activeElement : null,
@@ -30,7 +18,7 @@ export function dispatchCommandPalette(action: CommandPaletteUiAction): void {
       focusRequest: getWorkspaceFocusRequestVersion(),
     };
   }
-  useCommandPaletteStore.setState(next, true);
+  useCommandPaletteStore.setState({ open, query, session: state.session + (open ? 1 : 0) }, true);
 }
 
 /**
