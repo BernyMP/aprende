@@ -384,7 +384,7 @@ then by a unique match in another enabled environment. An outside OAuth client
 cannot render `t3-thread://` links, so it
 gets the link Copy thread copies, `https://app.aprende.invalid/threads/<environmentId>/<threadId>`
 on the server's `APRENDE_HOSTED_APP_URL`, for threads in this environment. The
-hosted app offers the desktop app, the mobile app, or itself.
+hosted app offers the desktop app or itself.
 
 List and read results report `snoozed` and `snoozedUntil`, and
 `t3_thread_list` filters on `snoozed`. The server's `isSnoozed` follows the

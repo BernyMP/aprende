@@ -23,6 +23,11 @@ const isRepoRootTestRun = process.cwd() === import.meta.dirname;
 
 const RESTRICTED_IMPORT_PATHS = [
   {
+    name: "effect",
+    message:
+      'Import the Effect module as a namespace from its subpath: `import * as Effect from "effect/Effect"`.',
+  },
+  {
     name: "@aprende/client-runtime",
     message:
       "Import from an explicit @aprende/client-runtime/* subpath. The package has no root export.",
@@ -31,6 +36,14 @@ const RESTRICTED_IMPORT_PATHS = [
     name: "@pierre/diffs/react",
     importNames: ["CodeView"],
     message: "Use StyledDiffCodeView so web diff surfaces share styling and virtualized geometry.",
+  },
+];
+
+const RESTRICTED_IMPORT_PATTERNS = [
+  {
+    group: ["**/.repos/**", ".repos/**"],
+    message:
+      ".repos/ is vendored reference code to read, not to run. Import the published package it mirrors instead.",
   },
 ];
 
@@ -241,7 +254,10 @@ export default defineConfig({
       "typescript/unbound-method": "off",
       "eslint/no-restricted-imports": [
         "error",
-        { paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS] },
+        {
+          paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+          patterns: RESTRICTED_IMPORT_PATTERNS,
+        },
       ],
       "aprende/no-global-process-runtime": "error",
       "aprende/no-inline-schema-compile": "error",
@@ -258,6 +274,7 @@ export default defineConfig({
       "aprende/no-unscoped-has": "error",
       "aprende/no-wall-clock-in-tests": "error",
       "aprende/namespace-node-imports": "error",
+      "aprende/namespace-service-imports": "error",
       "aprende/prefer-catch-tags": "error",
       "aprende/prefer-effect-fn": "error",
       "aprende/require-centered-scroll-gutter": "error",
@@ -343,14 +360,32 @@ export default defineConfig({
             "error",
             {
               paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
-              patterns: RESTRICTED_UI_VARIANT_PATTERNS,
+              patterns: [...RESTRICTED_IMPORT_PATTERNS, ...RESTRICTED_UI_VARIANT_PATTERNS],
             },
           ],
         },
       },
       {
         files: ["apps/web/src/components/pullRequest/pullRequestIcons.tsx"],
-        rules: { "eslint/no-restricted-imports": ["error", { paths: RESTRICTED_IMPORT_PATHS }] },
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            { paths: RESTRICTED_IMPORT_PATHS, patterns: RESTRICTED_IMPORT_PATTERNS },
+          ],
+        },
+      },
+      {
+        // Services return Effects; only these named adapters run them as Promises.
+        files: ["apps/server/src/**", "packages/*/src/**"],
+        excludeFiles: [
+          "**/*.{test,spec,testkit,bench}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+          "**/{testUtils,testkit,testing}/**",
+          "packages/provider-testing/**",
+          // A stdio bridge process and the client's Atom runtime.
+          "apps/server/src/mcp/AcpMcpStdioBridge.ts",
+          "packages/client-runtime/src/state/runtime.ts",
+        ],
+        rules: { "aprende/no-imperative-effect-runtime": "error" },
       },
       {
         // Raw ResizeObserver state commits miss the paint; observeResize flushes derived layout together.

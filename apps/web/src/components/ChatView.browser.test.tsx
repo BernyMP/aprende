@@ -203,6 +203,7 @@ it("uses the compact tutor field before an existing goal has received its next e
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
   await router.load();
+  // AppRoot already mounts its own RouterProvider.
   await using _app = await render(<AppRoot router={router} />, { router: false });
   await expect
     .element(page.getByTestId("composer-editor"))
