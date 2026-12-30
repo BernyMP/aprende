@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <!-- Drawn on the 16px grid: a 3px stem and flat edges on whole pixels, larger in the tile than
+       the app icon so it holds at tab size. Flat colour: gradients turn to mud at 16px. -->
+  <rect width="16" height="16" rx="3.5" fill="#187F55"/>
+  <path fill="#FFFFFF" d="M13 14V6.5A4.5 4.5 0 0 0 4 6.5H7A1.5 1.5 0 0 1 10 6.5V14Z"/>
+  <circle fill="#FFB01F" cx="6.25" cy="10.75" r="3.25"/>
+</svg>

@@ -32,17 +32,13 @@ import type {
   ThreadId,
 } from "@aprende/contracts";
 import {
-  EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
   clampManagedRuntimeMode,
   managedRuntimeModeDenial,
   ProviderDriverKind,
   ProviderInstanceId,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@aprende/contracts";
 import type { EnvironmentConnectionPresentation } from "@aprende/client-runtime/connection";
-import { settlePromise, squashAtomCommandFailure } from "@aprende/client-runtime/state/runtime";
-import * as Schema from "effect/Schema";
 import { isPasteAsTextShortcut } from "@aprende/client-runtime/text-paste";
 import { serializeComposerFileLink } from "@aprende/shared/composerTrigger";
 import { folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
@@ -53,7 +49,6 @@ import {
   memo,
   use,
   useEffect,
-  useEffectEvent,
   useId,
   useImperativeHandle,
   useLayoutEffect,
@@ -75,8 +70,9 @@ import {
   extendReplacementRangeForTrailingSpace,
   replaceTextRange,
 } from "../../composer-logic";
-import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
-import { useWaitingCard } from "../learning/useLearningThread";
+import { ASK_COMPOSER_PLACEHOLDER, DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
+import { useOpeningSessionStore } from "../learning/openingSession";
+import { useInLesson } from "../learning/useLearningThread";
 import { joinVoiceTranscript } from "../learning/useVoiceInput";
 import { VoiceThinkButton } from "../learning/VoiceThinkButton";
 import {
@@ -178,11 +174,9 @@ import {
   environmentContextReference,
 } from "~/lib/composerContextRecords";
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
-import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { readThreadShell } from "~/state/entities";
 import { encodeComposerContextFragment } from "@aprende/shared/composerContextClipboard";
 import type { ComposerContextRecord } from "@aprende/contracts";
-import { threadContextAttachment } from "~/lib/threadContextAttachment";
 import {
   type ComposerCommandItem,
   ComposerCommandMenu,
@@ -221,10 +215,8 @@ import {
 } from "./composerSubmission";
 import { ComposerPromptLengthValidation } from "./ComposerPromptLengthValidation";
 import { pendingDraftWork } from "./pendingDraftWork";
-import { importComposerThreadAttachment } from "./composerThreadImport";
 import { observeResize } from "~/lib/observeResize";
 
-const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 import { BuildingIcon, PlayIcon } from "lucide-react";
 import { Button } from "../ui/button";
@@ -341,6 +333,7 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  startingLesson: boolean;
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
@@ -1023,7 +1016,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const mobileComposerExpandFrameRef = useRef<number | null>(null);
   const mobileComposerExpandReleaseFrameRef = useRef<number | null>(null);
   const mobileComposerExpandInFlightRef = useRef(false);
-  const pendingThreadImportsRef = useRef<Map<string, number>>(new Map());
   const isRevertingCheckpointRef = useRef(isRevertingCheckpoint);
   // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- publishes the committed checkpoint revert flag to a ref read by async handlers
   useLayoutEffect(() => {
@@ -1150,12 +1142,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const isChoiceOnlyPendingQuestion =
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
-  const waitingCard = useWaitingCard(
-    typeof composerDraftTarget === "string" ? null : composerDraftTarget,
+  const lessonRef = typeof composerDraftTarget === "string" ? null : composerDraftTarget;
+  const inLesson = useInLesson(lessonRef);
+  const opening = useOpeningSessionStore(
+    (state) =>
+      !!lessonRef &&
+      state.opening?.threadId === lessonRef.threadId &&
+      state.opening.environmentId === lessonRef.environmentId,
   );
+  // Keep the compact help field stable while the tutor works on the card.
   const cardWaits =
-    waitingCard != null && !isComposerApprovalState && activePendingProgress === null;
-  const waitingCardPlaceholder = cardWaits ? `Stuck? Ask about this ${waitingCard}…` : null;
+    (inLesson || opening || props.startingLesson) &&
+    !isComposerApprovalState &&
+    activePendingProgress === null;
+  const waitingCardPlaceholder = cardWaits ? ASK_COMPOSER_PLACEHOLDER : null;
   // The card is where the learner answers; the composer stays usable for a side question.
   const stepsBackForCard = cardWaits && !composerSendState.hasSendableContent;
   const showComposerTopDrawer =
@@ -1218,7 +1218,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentUnavailable !== null ||
     (!composerSendState.hasSendableContent && !showResumeAction);
   const collapsedComposerPrimaryActionLabel = showResumeAction
-    ? "Resume thread"
+    ? "Resume session"
     : props.resumeCompactionTokens !== null && !props.keepFullHistory
       ? "Open composer to compact and send"
       : "Send message";
@@ -1325,9 +1325,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const buildContextClipboardFragmentStable = useStableCallback(buildContextClipboardFragment);
   const {
-    loadThreadTranscript,
     countReservedAttachments,
-    countReservedAttachmentsStable,
     importContextRecords,
     importContextFragment,
     importContextFragmentStable,
@@ -1343,9 +1341,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pendingUserInputs,
     composerContextRecords,
     composerImages,
-    composerFilesRef,
     promptRef,
-    pendingThreadImportsRef,
     addComposerFilesToDraft,
   });
 
@@ -2188,6 +2184,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     deleteStashEntryStable,
     toggleStashMenuStable,
   } = useComposerStash({
+    canStash: settings.developerMode,
     environmentId,
     composerDraftTarget,
     promptRef,
@@ -2209,7 +2206,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isComposerDraftTargetOpen: (key) => composerDraftTargetKeyRef.current === key,
     composerEditorRef,
     isRevertingCheckpoint: () => isRevertingCheckpointRef.current,
-    pendingThreadImportsRef,
     setComposerCursor,
     setComposerTrigger,
     importContextRecords,
@@ -2531,110 +2527,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         description: "The composer is busy; try again once it is ready.",
       });
     },
-  });
-
-  const attachDroppedThreadFile = useEffectEvent((file: File) => addComposerAttachments([file]));
-  const importDroppedThread = useEffectEvent(
-    async (ref: ScopedThreadRef, isActive: () => boolean) => {
-      const targetKey = attachmentTargetKey;
-      pendingDraftWork.begin(targetKey);
-      const loadingToast = toastManager.add({
-        type: "loading",
-        title: "Loading thread context…",
-        timeout: 0,
-        data: { threadRef: routeThreadRef, hideCopyButton: true },
-      });
-      const importResult = await settlePromise(() =>
-        importComposerThreadAttachment({
-          targetKey,
-          pendingImports: pendingThreadImportsRef.current,
-          countReservedAttachments: countReservedAttachmentsStable,
-          load: async () => {
-            const result = await loadThreadTranscript({
-              environmentId: ref.environmentId,
-              input: { threadId: ref.threadId },
-            });
-            if (result._tag !== "Success") {
-              throw squashAtomCommandFailure(result);
-            }
-            return threadContextAttachment(ref.environmentId, result.value);
-          },
-          isActive,
-          attach: attachDroppedThreadFile,
-          onLimitReached: () => {
-            if (activeThreadId) {
-              setThreadError(
-                activeThreadId,
-                `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message.`,
-              );
-            }
-          },
-        }),
-      );
-      if (importResult._tag === "Failure" && isActive()) {
-        const error = squashAtomCommandFailure(importResult);
-        toastManager.add({
-          type: "error",
-          title: "Unable to read the dropped thread",
-          description:
-            isEnvironmentRequestInvalidError(error) &&
-            error.reason === "thread_transcript_too_large"
-              ? "This thread exceeds the attachment size limit. Try a shorter thread."
-              : "Check that its environment is connected and up to date, then try again.",
-        });
-      }
-      toastManager.close(loadingToast);
-      pendingDraftWork.end(targetKey);
-    },
-  );
-
-  useThreadContextDrop(composerFormRef, environmentId, attachmentTargetKey, (refs, isActive) => {
-    const records = refs.flatMap((ref) => {
-      // The agent reads only its own machine's threads; another machine's comes in as its transcript.
-      if (ref.environmentId !== environmentId) {
-        void importDroppedThread(
-          ref,
-          () => isActive() && attachmentTargetKeyRef.current === attachmentTargetKey,
-        );
-        return [];
-      }
-      const shell = readThreadShell(ref);
-      return shell ? [threadContextRecord(ref, shell.title)] : [];
-    });
-    if (records.length === 0) return;
-    if (questionAttachmentTarget !== null) {
-      const canAnswer =
-        canOperateThread &&
-        !activePendingIsResponding &&
-        activePendingProgress?.activeQuestion?.allowCustomAnswer !== false;
-      const text = `${records
-        .map((record) => formatInlineContextReference(threadContextReference(record)))
-        .join(" ")} `;
-      const snapshot = readComposerSnapshotStable();
-      const cursor = snapshot.expandedCursor;
-      const leadingSpace = cursor > 0 && !/\s/.test(snapshot.value[cursor - 1] ?? "");
-      const inserted =
-        canAnswer &&
-        applyPromptReplacementStable(
-          cursor,
-          extendReplacementRangeForTrailingSpace(snapshot.value, cursor, text),
-          leadingSpace ? ` ${text}` : text,
-        );
-      if (!inserted) {
-        toastManager.add({
-          type: "error",
-          title: "Unable to add thread",
-          description: "The composer is busy; try again once it is ready.",
-        });
-        return;
-      }
-      addComposerDraftThreadContexts(questionAttachmentTarget, records, {
-        appendReference: false,
-      });
-      if (isComposerCollapsedMobile) expandMobileComposerStable();
-    } else {
-      addComposerDraftThreadContexts(composerDraftTarget, records);
-    }
   });
 
   const onComposerMentionDragLeaveCapture = (event: React.DragEvent<HTMLFormElement>) => {
@@ -3096,7 +2988,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }}
       className="mx-auto w-full min-w-0 max-w-(--chat-content-max-width)"
       data-chat-composer-form="true"
-      {...threadContextDropTargetProps()}
     >
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
@@ -3131,12 +3022,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             </ComposerBanner.Attachment>
           ) : null}
         </ComposerBanner.Column>
-        <ComposerStashBadge
-          count={stashQueue.length}
-          menuOpen={isStashMenuOpen}
-          pulseKey={stashPulseKey}
-          onToggleMenu={toggleStashMenuStable}
-        />
+        {settings.developerMode || stashQueue.length > 0 ? (
+          <ComposerStashBadge
+            count={stashQueue.length}
+            menuOpen={isStashMenuOpen}
+            pulseKey={stashPulseKey}
+            onToggleMenu={toggleStashMenuStable}
+          />
+        ) : null}
       </ComposerBanner.Dock>
       <div className="relative">
         <ComposerSurface.Main
@@ -3147,12 +3040,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           <div
             ref={composerSurfaceRef}
             data-chat-composer-surface="true"
+            data-lesson-help={
+              cardWaits && !isComposerCollapsedMobile && !showComposerTopDrawer ? "" : undefined
+            }
+            data-card-waits={cardWaits ? "" : undefined}
+            data-lesson-empty={stepsBackForCard ? "" : undefined}
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
             className={cn(
               "rounded-2xl transition-[background-color,opacity] duration-200",
               // Focus is read in CSS: the composer's own focus state only clears on a phone.
               stepsBackForCard ? "opacity-60 focus-within:opacity-100" : null,
-              "in-data-[thread-context-over]:bg-accent/45 in-data-[thread-context-over]:ring-1 in-data-[thread-context-over]:ring-inset in-data-[thread-context-over]:ring-primary/70",
               isDragOverComposer ? "bg-accent/45 ring-1 ring-inset ring-primary/70" : null,
               projectSelectionRequired ? "opacity-75" : null,
               composerProviderState.composerSurfaceClassName,
@@ -3173,8 +3070,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 >
                   {prompt.trim() ||
                     (showProviderUnavailable
-                      ? "Enable a provider in Settings"
-                      : (waitingCardPlaceholder ?? "Ask the tutor anything..."))}
+                      ? "Set up your tutor in Settings"
+                      : ASK_COMPOSER_PLACEHOLDER)}
                 </button>
                 {collapsedComposerImagePreviews}
                 <button
@@ -3324,7 +3221,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       isComposerApprovalState
                         ? activePendingApproval?.supportsFeedback
                           ? "Send feedback to decline this request"
-                          : "Send a message to decline and redirect the agent"
+                          : "Send a message to decline and redirect your tutor"
                         : activePendingProgress
                           ? isChoiceOnlyPendingQuestion
                             ? "Choose an option above"
@@ -3332,10 +3229,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           : showPlanFollowUpPrompt && activeProposedPlan
                             ? "Add feedback to refine the plan, or leave this blank to implement it"
                             : projectSelectionRequired
-                              ? "Choose a notebook above to start a lesson"
+                              ? "Choose a goal above to start a session"
                               : showProviderUnavailable
-                                ? "Enable a provider in Settings to send a message"
-                                : (waitingCardPlaceholder ?? DEFAULT_COMPOSER_PLACEHOLDER)
+                                ? "Set up your tutor in Settings to send a message"
+                                : (waitingCardPlaceholder ??
+                                  (routeKind === "server"
+                                    ? ASK_COMPOSER_PLACEHOLDER
+                                    : DEFAULT_COMPOSER_PLACEHOLDER))
                     }
                     disabled={
                       projectSelectionRequired ||
@@ -3476,7 +3376,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             )}
             {showInlineRestingControls ? (
-              <div className="h-8">
+              <div
+                className={cn(
+                  "h-8",
+                  cardWaits && "has-[[data-chat-composer-resting-controls]:empty]:h-0",
+                )}
+              >
                 <div
                   ref={setInlineRestingControlsHost}
                   className="absolute bottom-2 inset-x-4 min-w-0"

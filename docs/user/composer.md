@@ -76,7 +76,7 @@ Use `Cmd+Shift+Enter` on macOS or `Ctrl+Shift+Enter` on Windows and Linux to sen
 the oldest queued message as a steer. This leaves the current draft intact and
 requires an active turn that supports steering. If that shortcut sends the opposite
 action for your draft, move focus outside the composer to steer the queued message. Change
-`thread.steerQueuedMessage` in **Settings → Keybindings** to use another shortcut.
+`thread.steerQueuedMessage` in the [shortcuts file](./keybindings.md#edit-the-configuration-file) to use another shortcut.
 
 Press `Option+Up` on macOS or `Alt+Up` on Windows and Linux with the cursor at the
 start of the composer to edit the most recently queued message. Change
@@ -153,7 +153,7 @@ into a normal draft.
 
 ## Edit an earlier prompt
 
-On web and desktop, choose **Edit from here** beneath a sent message to rewind
+With developer mode on, choose **Edit from here** beneath a sent message to rewind
 the conversation to before that message, then confirm with **Rewind**. The selected prompt and
 its attachments return to the composer for editing and resending. Any unsent draft stays above the
 restored prompt.
@@ -165,8 +165,9 @@ rewind.
 
 ## Prompt stash
 
-On web and desktop, press `Cmd+S` on macOS or `Ctrl+S` on Windows and Linux to save
-the current prompt and its attachments for later. Wait for uploads to finish first.
+With developer mode on, press `Cmd+S` on macOS or `Ctrl+S` on Windows and Linux to save
+the current prompt and its attachments for later. Prompts stashed earlier stay in the stash menu
+either way. Wait for uploads to finish first.
 With an empty composer, the same shortcut restores a single stash or opens the
 stash menu when there are several.
 
@@ -243,7 +244,7 @@ provider. On mobile, both are also available before starting a thread on
 
 The slash menu also includes skills enabled for the provider.
 
-After you add or change skills, plugins, or MCP servers, turn on
+After you add or change skills, turn on
 [developer options](./learning.md#developer-options) and use **Restart tutor session** in the
 command palette on web and desktop. The conversation continues, and your next message starts the
 tutor again with the new setup.

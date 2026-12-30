@@ -18,10 +18,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 export function PairingPendingSurface() {
   return (
     <StandalonePage>
-      <StandalonePageHeader
-        title="Pairing with this environment"
-        description="Validating the pairing link and preparing your session."
-      />
+      <StandalonePageHeader title="Opening aprende" description="Connecting to your lessons…" />
     </StandalonePage>
   );
 }
@@ -33,10 +30,10 @@ export function PairingRouteSurface({
 }: {
   auth: AuthSessionState["auth"];
   initialErrorMessage?: string;
-  onAuthenticated: () => void;
+  onAuthenticated: (result: { reload: boolean }) => void;
 }) {
   const [autoPairToken] = useState(peekPairingTokenFromUrl);
-  const [credential, setCredential] = useState(autoPairToken ?? "");
+  const [credential, setCredential] = useState("");
   const [errorMessage, setErrorMessage] = useState(initialErrorMessage ?? "");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const autoSubmitAttemptedRef = useRef(false);
@@ -45,20 +42,16 @@ export function PairingRouteSurface({
     setIsSubmitting(true);
     setErrorMessage("");
 
-    const submitError = await submitServerAuthCredential(nextCredential).then(
-      () => null,
-      (error) => errorMessageFromUnknown(error),
-    );
+    const result = await submitServerAuthCredential(nextCredential).catch(errorMessageFromUnknown);
 
-    setIsSubmitting(false);
-
-    if (submitError) {
-      setErrorMessage(submitError);
+    if (typeof result === "string") {
+      setIsSubmitting(false);
+      setErrorMessage(result);
       return;
     }
 
     startTransition(() => {
-      onAuthenticated();
+      onAuthenticated(result);
     });
   };
 
@@ -82,6 +75,9 @@ export function PairingRouteSurface({
     autoSubmit(autoPairToken);
   }, [autoPairToken]);
 
+  // A link is submitted automatically. Never put its one-time credential in the page.
+  if (autoPairToken && !errorMessage) return <PairingPendingSurface />;
+
   return (
     <StandalonePage>
       <StandalonePageHeader
@@ -96,6 +92,7 @@ export function PairingRouteSurface({
           </label>
           <Input
             id="pairing-token"
+            type="password"
             autoCapitalize="none"
             autoComplete="off"
             autoCorrect="off"

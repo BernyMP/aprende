@@ -23,7 +23,6 @@ import {
   type SlashCommand as ClaudeSlashCommand,
   type SDKControlGetUsageResponse,
   type SDKUserMessage,
-  type SettingSource,
 } from "@anthropic-ai/claude-agent-sdk";
 
 import {
@@ -37,8 +36,16 @@ import {
   type ServerProviderDraft,
 } from "@aprende/provider-core/server/snapshotProbe";
 import { resolveClaudeSdkExecutablePath } from "./Drivers/ClaudeExecutable.ts";
-import { hasClaudeManagedMcpConfig, makeClaudeEnvironment } from "./Drivers/ClaudeHome.ts";
-import { discoverClaudeSkills, readClaudeSettingsEnv } from "./Drivers/ClaudeSkills.ts";
+import {
+  hasClaudeManagedMcpConfig,
+  makeClaudeEnvironment,
+  resolveClaudeHomePath,
+} from "./Drivers/ClaudeHome.ts";
+import {
+  discoverClaudeSkills,
+  readClaudeLoginSettings,
+  readClaudeSettingsEnv,
+} from "./Drivers/ClaudeSkills.ts";
 import type { ProviderWorkspaceSnapshot } from "@aprende/provider-core/server/driver";
 import { makeUnavailableUsageLimits } from "@aprende/provider-core/server/usageLimits";
 import {
@@ -191,26 +198,23 @@ const CAPABILITIES_PROBE_TIMEOUT_MS = 25_000;
 // Native CLI startup on Windows can exceed the shared probe deadline.
 const CLAUDE_VERSION_CHECK_TIMEOUT_MS = 20_000;
 
-const CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES = [
-  "user",
-  "project",
-  "local",
-] as const satisfies ReadonlyArray<SettingSource>;
-
 export function buildClaudeCapabilitiesProbeQueryOptions(input: {
   readonly executablePath: string;
   readonly abortController: AbortController;
   readonly environment: NodeJS.ProcessEnv;
   readonly cwd: string | undefined;
   readonly managedMcpConfig: boolean;
+  /** From readClaudeLoginSettings, as lessons get it, so a login lessons lack is not reported healthy. */
+  readonly loginSettings: Readonly<Record<string, unknown>>;
 }): ClaudeQueryOptions {
   return {
     persistSession: false,
     pathToClaudeCodeExecutable: input.executablePath,
     abortController: input.abortController,
-    settingSources: [...CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES],
-    // Keep settings for slash-command discovery, but disable hooks so health checks do not run SessionStart repeatedly.
-    settings: { disableAllHooks: true },
+    // Lessons read no setting sources; the probe signs in the same way.
+    settingSources: [],
+    // Disable hooks so health checks do not run SessionStart repeatedly.
+    settings: { ...input.loginSettings, disableAllHooks: true },
     allowedTools: [],
     // Exclude filesystem MCP servers; omit strict mode when managed-mcp.json already excludes them and forbids the flag.
     mcpServers: {},
@@ -362,6 +366,9 @@ const probeClaudeCapabilities = (
       claudeEnvironment,
     );
     const managedMcpConfig = yield* hasClaudeManagedMcpConfig();
+    const loginSettings = yield* readClaudeLoginSettings(
+      yield* resolveClaudeHomePath(claudeSettings, claudeEnvironment),
+    );
     // Workspace probes (no usage) discard models; the machine probe refreshes the shared cache.
     const graceMs = includeUsage
       ? claudeGatewayDiscoveryGraceMs({
@@ -382,6 +389,7 @@ const probeClaudeCapabilities = (
             environment: claudeEnvironment,
             cwd,
             managedMcpConfig,
+            loginSettings,
           }),
         });
         const init = await q.initializationResult();

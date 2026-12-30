@@ -118,6 +118,10 @@ export function mergeReviews(entries: ReadonlyArray<ReviewEntry>): ReviewRow | n
   const counters = {
     box: Math.max(...rows.map((row) => row.box)),
     reps: Math.max(...rows.map((row) => row.reps)),
+    // One solution can reinforce both ideas. Like explicit repetitions, keep the
+    // larger count. Keep the latest touch separately for the spacing check.
+    implicitBoosts: Math.max(...rows.map((row) => row.implicitBoosts ?? 0)),
+    lastImplicitAt: latest(rows.map((row) => row.lastImplicitAt ?? null)),
     lapses: rows.reduce((sum, row) => sum + row.lapses, 0),
     lastLapseAt: latest(rows.map((row) => row.lastLapseAt)),
     snoozedUntil: earliest.snoozedUntil,
@@ -149,6 +153,9 @@ const StoredReviewRow = Schema.Struct({
   lastReviewedAt: Schema.NullOr(Schema.String),
   lastLapseAt: Schema.NullOr(Schema.String),
   snoozedUntil: Schema.NullOr(Schema.String),
+  // Snapshots saved before indirect practice was tracked have neither field.
+  implicitBoosts: Schema.optional(Schema.Int),
+  lastImplicitAt: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 /**

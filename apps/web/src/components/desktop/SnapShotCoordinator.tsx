@@ -347,7 +347,7 @@ export function SnapShotCoordinator() {
               "missing-project",
               stackedThreadToast({
                 type: "error",
-                title: "Snapshot taken, but no project is available",
+                title: "Snapshot taken, but there is no goal to attach it to",
                 description: "Add a project, then capture the window again.",
               }),
             );

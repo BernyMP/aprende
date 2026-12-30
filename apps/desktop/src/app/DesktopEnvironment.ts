@@ -15,7 +15,7 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
 import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
-import { isNightlyDesktopVersion } from "../updates/updateChannels.ts";
+import { cliReleaseChannelOf } from "@aprende/shared/cliRelease";
 import type { OtlpProtocol } from "@aprende/shared/observability";
 
 export interface MakeDesktopEnvironmentInput {
@@ -95,7 +95,8 @@ function resolveDesktopAppStageLabel(input: {
     return "Dev";
   }
 
-  return isNightlyDesktopVersion(input.appVersion) ? "Nightly" : "Beta";
+  const track = cliReleaseChannelOf(input.appVersion);
+  return track === "preview" ? "Preview" : track === "nightly" ? "Nightly" : "Beta";
 }
 
 export function resolveDesktopAppBranding(input: {
@@ -148,7 +149,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
   const homeDirectory = input.homeDirectory;
   const devServerUrl = config.devServerUrl;
   const isDevelopment = Option.isSome(devServerUrl);
-  const appDataDirectory =
+  const platformDataDirectory =
     input.platform === "win32"
       ? Option.getOrElse(config.appDataDirectory, () =>
           path.join(homeDirectory, "AppData", "Roaming"),
@@ -156,11 +157,21 @@ const make = Effect.fn("desktop.environment.make")(function* (
       : input.platform === "darwin"
         ? path.join(homeDirectory, "Library", "Application Support")
         : Option.getOrElse(config.xdgConfigHome, () => path.join(homeDirectory, ".config"));
-  const baseDir = resolveDesktopBaseDir({
-    homeDirectory,
-    joinPath: path.join,
-    t3Home: config.t3Home,
-  });
+  // A packaged Mac preview runs alongside the installed app. Both Electron's lock and
+  // its draft storage need isolation, as do the server's SQLite database and settings.
+  const preview =
+    input.platform === "darwin" &&
+    input.isPackaged &&
+    !isDevelopment &&
+    cliReleaseChannelOf(input.appVersion) === "preview";
+  const baseDir = preview
+    ? path.join(homeDirectory, ".aprende-preview")
+    : resolveDesktopBaseDir({
+        homeDirectory,
+        joinPath: path.join,
+        t3Home: config.t3Home,
+      });
+  const appDataDirectory = preview ? path.join(baseDir, "desktop") : platformDataDirectory;
   const rootDir = path.resolve(input.dirname, "../../..");
   const appRoot = input.isPackaged ? input.appPath : rootDir;
   const serverRoot =

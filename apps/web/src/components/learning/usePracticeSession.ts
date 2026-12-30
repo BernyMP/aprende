@@ -13,7 +13,9 @@ export function usePracticeSession() {
     propositions: ReadonlyArray<Pick<LearningProposition, "id" | "name" | "statement">>,
     kind: PracticeKind = "practice",
   ): Promise<boolean> => {
-    const label = kind === "review" ? "Review" : "Practice";
+    const label = { review: "Review", practice: "Practice", apply: "Apply", repair: "Practice" }[
+      kind
+    ];
     return startSession(project, {
       title:
         propositions.length === 1

@@ -1,21 +1,23 @@
-import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@aprende/contracts";
 import { isWindowsAbsolutePath } from "@aprende/shared/path";
 import { useState } from "react";
 
-import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useTheme } from "~/hooks/useTheme";
 import { getLocalFileManagerName, isWindowsPlatform } from "~/lib/utils";
 import { CommandPaletteContent } from "../CommandPaletteContent";
-import type { CommandPaletteActionItem } from "../CommandPalette.logic";
-import { CommandPaletteResults } from "../CommandPaletteResults";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import {
   getProjectFilePickerMatches,
   PROJECT_FILE_PICKER_RESULT_LIMIT,
 } from "../files/ProjectFilePicker.logic";
 import { useProjectFilePickerQuery } from "../files/projectFilesQueryState";
-import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "../ui/command";
+import {
+  CommandDialog,
+  CommandDialogPopup,
+  CommandFooterAction,
+  CommandItem,
+  CommandList,
+} from "../ui/command";
 import { toastManager } from "../ui/toast";
 import { ProjectFaviconThumbnail } from "./ProjectFaviconThumbnail";
 
@@ -38,7 +40,6 @@ export function ProjectFaviconPickerDialog(props: {
   readonly projectName: string;
 }) {
   const [query, setQuery] = useState("");
-  const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
   const [isPickingExternal, setIsPickingExternal] = useState(false);
   const result = useProjectFilePickerQuery(
     props.environmentId,
@@ -48,15 +49,11 @@ export function ProjectFaviconPickerDialog(props: {
     { imageOnly: true },
   );
   const { resolvedTheme } = useTheme();
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { onPickExternal: pickExternal, onSelect } = props;
   const fileManagerName = getLocalFileManagerName(
     typeof navigator === "undefined" ? "" : navigator.platform,
   );
-  const items: CommandPaletteActionItem[] = getProjectFilePickerMatches(
-    result.entries,
-    result.matchedQuery,
-  ).map((match) => ({
+  const items = getProjectFilePickerMatches(result.entries, result.matchedQuery).map((match) => ({
     kind: "action",
     value: `project-favicon:${match.path}`,
     searchTerms: [match.name, match.path],
@@ -115,33 +112,31 @@ export function ProjectFaviconPickerDialog(props: {
             }
             inputProps={{ placeholder: "Search image files…" }}
             mode="none"
-            onItemHighlighted={(value) => {
-              setHighlightedItemValue(typeof value === "string" ? value : null);
-            }}
-            onValueChange={(value) => {
-              setHighlightedItemValue(null);
-              setQuery(value);
-            }}
+            onValueChange={setQuery}
             panelSize="tall-list"
             testId="project-favicon-picker"
             value={query}
           >
-            <CommandPaletteResults
-              groups={
-                items.length > 0
-                  ? [{ value: "project-favicon-files", label: props.projectName, items }]
-                  : []
-              }
-              highlightedItemValue={highlightedItemValue}
-              isActionsOnly={false}
-              keybindings={keybindings}
-              onExecuteItem={(item) => {
-                if (item.kind !== "action") return;
-                props.onOpenChange(false);
-                void item.run();
-              }}
-              emptyStateMessage={emptyMessage(query, result.error, result.isPending)}
-            />
+            <CommandList>
+              {items.map((item) => (
+                <CommandItem
+                  key={item.value}
+                  value={item.value}
+                  onClick={() => {
+                    props.onOpenChange(false);
+                    void item.run();
+                  }}
+                >
+                  {item.icon}
+                  <span className="truncate">{item.description}</span>
+                </CommandItem>
+              ))}
+            </CommandList>
+            {items.length === 0 ? (
+              <p role="status" className="p-4 text-sm text-muted-foreground">
+                {emptyMessage(query, result.error, result.isPending)}
+              </p>
+            ) : null}
           </CommandPaletteContent>
         </CommandDialogPopup>
       ) : null}

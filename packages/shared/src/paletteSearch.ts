@@ -1097,8 +1097,6 @@ export function rankMessageMatches<
 /** Palette limits shared by web and mobile. */
 export const PALETTE_THREAD_LIMIT = 20;
 export const PALETTE_MESSAGE_LIMIT = 10;
-/** Next to matching threads, other groups show only their best few rows. */
-export const PALETTE_SECONDARY_LIMIT = 3;
 
 // Whole words and prefixes share a class so "Compact" does not lift settings over "Compaction".
 function matchClass(quality: number): number {

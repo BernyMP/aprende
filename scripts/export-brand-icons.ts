@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Renders every brand icon from assets/<variant>/icon.svg. Needs `rsvg-convert` (librsvg) on PATH.
+// Renders every brand icon from assets/<variant>/icon.svg and favicon.svg. Needs `rsvg-convert` (librsvg) on PATH.
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -20,6 +20,7 @@ class IconRenderError extends Data.TaggedError("IconRenderError")<{
 const VARIANTS = [
   {
     source: BRAND_ASSET_PATHS.developmentIconSvg,
+    smallSource: "assets/dev/favicon.svg",
     ios: BRAND_ASSET_PATHS.developmentIosIconPng,
     macos: BRAND_ASSET_PATHS.developmentDesktopIconPng,
     universal: BRAND_ASSET_PATHS.developmentUniversalIconPng,
@@ -31,6 +32,7 @@ const VARIANTS = [
   },
   {
     source: BRAND_ASSET_PATHS.nightlyIconSvg,
+    smallSource: "assets/nightly/favicon.svg",
     ios: BRAND_ASSET_PATHS.nightlyIosIconPng,
     macos: BRAND_ASSET_PATHS.nightlyMacIconPng,
     universal: BRAND_ASSET_PATHS.nightlyLinuxIconPng,
@@ -42,6 +44,7 @@ const VARIANTS = [
   },
   {
     source: BRAND_ASSET_PATHS.productionIconSvg,
+    smallSource: "assets/prod/favicon.svg",
     ios: BRAND_ASSET_PATHS.productionIosIconPng,
     macos: BRAND_ASSET_PATHS.productionMacIconPng,
     universal: BRAND_ASSET_PATHS.productionLinuxIconPng,
@@ -53,14 +56,15 @@ const VARIANTS = [
   },
 ] as const;
 
-// icon.svg is the macOS tile: an 824px rounded body inset 100px. These views reuse it.
+// icon.svg is the macOS tile: an 824px rounded body inset 100px. The full-bleed view reuses it.
 const TILE_VIEW_BOX = 'viewBox="0 0 1024 1024"';
 const fullBleed = (svg: string) =>
   svg.replace(
     /<rect x="100" y="100" width="824" height="824" rx="\d+"/,
     '<rect width="1024" height="1024"',
   );
-const cropped = (svg: string) => svg.replace(TILE_VIEW_BOX, 'viewBox="100 100 824 824"');
+// At 48px and below the scaled tile goes soft, so those sizes render favicon.svg, drawn on the 16px grid.
+const SMALL_ICON_MAX_SIZE = 48;
 
 const exportBrandIcons = Effect.fn("exportBrandIcons")(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -88,6 +92,7 @@ const exportBrandIcons = Effect.fn("exportBrandIcons")(function* () {
 
   for (const variant of VARIANTS) {
     const tile = yield* fs.readFileString(path.join(root, variant.source));
+    const small = yield* fs.readFileString(path.join(root, variant.smallSource));
     if (!tile.includes(TILE_VIEW_BOX)) {
       return yield* new IconRenderError({
         message: `${variant.source} must use ${TILE_VIEW_BOX}.`,
@@ -99,14 +104,17 @@ const exportBrandIcons = Effect.fn("exportBrandIcons")(function* () {
     yield* write(variant.appleTouch, yield* render(fullBleed(tile), 180));
     const favicons = [];
     for (const size of [16, 32, 48]) {
-      favicons.push({ size, contents: yield* render(cropped(tile), size) });
+      favicons.push({ size, contents: yield* render(small, size) });
     }
     yield* write(variant.favicon16, favicons[0]!.contents);
     yield* write(variant.favicon32, favicons[1]!.contents);
     yield* write(variant.faviconIco, encodePngIco(favicons));
     const windows = [];
     for (const size of WINDOWS_ICON_SIZES) {
-      windows.push({ size, contents: yield* render(size <= 48 ? cropped(tile) : tile, size) });
+      windows.push({
+        size,
+        contents: yield* render(size <= SMALL_ICON_MAX_SIZE ? small : tile, size),
+      });
     }
     yield* write(variant.windowsIco, encodePngIco(windows));
   }

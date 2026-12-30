@@ -2,11 +2,14 @@
 // Launches a packaged desktop app against a seeded aprende home, opens a thread, and checks its
 // messages render. Release jobs run it so a build whose backend or bundle cannot start fails
 // before it is published.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
+import * as HostProcess from "@aprende/shared/HostProcess";
+import { cliReleaseChannelOf } from "@aprende/shared/cliRelease";
 import { _electron, type ElectronApplication } from "playwright-core";
 
 // A snapshot from an older build on purpose: the packaged server must migrate it forward, as it
@@ -27,8 +30,27 @@ if (!executable)
   throw new Error("Usage: smoke-desktop-app.ts --executable <app> [--artifacts-dir <dir>]");
 const artifactsDir = NodePath.resolve(values["artifacts-dir"] ?? "desktop-launch-check");
 
+// Packaged Mac previews deliberately ignore APRENDE_HOME. Match the app's channel check
+// before launching so the fixture and Electron profile both live inside the temporary home.
+const hostPlatform = HostProcess.Platform.defaultValue();
+const macPreview =
+  hostPlatform === "darwin" &&
+  cliReleaseChannelOf(
+    NodeChildProcess.execFileSync(
+      "/usr/bin/plutil",
+      [
+        "-extract",
+        "CFBundleShortVersionString",
+        "raw",
+        "-o",
+        "-",
+        NodePath.resolve(NodePath.dirname(NodeFS.realpathSync(executable)), "..", "Info.plist"),
+      ],
+      { encoding: "utf8" },
+    ).trim(),
+  ) === "preview";
 const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-launch-"));
-const t3Home = NodePath.join(home, "t3");
+const t3Home = NodePath.join(home, macPreview ? ".aprende-preview" : "t3");
 NodeFS.mkdirSync(NodePath.join(t3Home, "userdata"), { recursive: true });
 NodeFS.copyFileSync(FIXTURE_DB, NodePath.join(t3Home, "userdata/statev2.sqlite"));
 
@@ -38,11 +60,11 @@ try {
   app = await _electron.launch({
     executablePath: executable,
     // Linux CI runners do not allow the Chromium sandbox's user namespaces.
-    args: ["--no-sandbox"],
-    // HOME stays real: on macOS a fake HOME has no login keychain, and safeStorage blocks the
-    // main process on a keychain dialog. macOS keeps its Electron profile in the runner's HOME.
+    args: hostPlatform === "linux" ? ["--no-sandbox"] : [],
     env: {
       ...process.env,
+      // Other Mac channels need the login keychain. The preview can start with no saved keys.
+      ...(macPreview ? { HOME: home } : {}),
       XDG_CONFIG_HOME: NodePath.join(home, ".config"),
       XDG_DATA_HOME: NodePath.join(home, ".local/share"),
       APRENDE_HOME: t3Home,
@@ -56,8 +78,12 @@ try {
   step = "waiting for the first window";
   const page = await app.firstWindow({ timeout: STEP_TIMEOUT_MS });
   try {
-    step = `finding "${THREAD_TITLE}" in the sidebar`;
-    const thread = page.locator("li[data-thread-item]", { hasText: THREAD_TITLE });
+    step = "opening History";
+    await page
+      .getByRole("link", { name: "History", exact: true })
+      .click({ timeout: STEP_TIMEOUT_MS });
+    step = `finding "${THREAD_TITLE}" in History`;
+    const thread = page.getByRole("link", { name: THREAD_TITLE, exact: true });
     await thread.waitFor({ timeout: STEP_TIMEOUT_MS });
     step = "opening the thread";
     await thread.click();

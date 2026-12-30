@@ -1,131 +1,30 @@
 import type { AnyRouter } from "@tanstack/react-router";
-
-import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
-import { useComposerDraftStore } from "../composerDraftStore";
+import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
-import { shouldCreateNewThreadInCurrentProject } from "../components/Sidebar.logic";
-import { createNewThreadHandler, resolveDefaultProjectRef } from "../hooks/useHandleNewThread";
-import { createScratchProjectActions } from "../hooks/useScratchProject";
-import { getClientSettings } from "../hooks/useSettings";
-import { startNewThreadFromContext } from "../lib/chatThreadActions";
-import { selectProjectGroupingSettings } from "@aprende/client-runtime/state/project-grouping";
-import { appAtomRegistry } from "../rpc/atomRegistry";
-import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
-import { readProjects, readThreadShell } from "../state/entities";
-import { environmentPresentations } from "../state/presentation";
-import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { useThreadSelectionStore } from "../threadSelectionStore";
-import { resolveThreadRouteTarget } from "../threadRoutes";
-import { useUiStateStore } from "../uiStateStore";
+import { requestWorkspaceFocus } from "../lib/workspaceFocus";
 import { type CommandHandler, registerCommands } from "./dispatcher";
 
-const CHAT_ROUTE_ID = "/_chat";
-
-/**
- * New-thread and preview commands, live while a chat route is showing and no
- * modal page (Settings, Usage) covers it. Everything is read at event time, so
- * the scope is registered once instead of re-registering on every store change.
- */
-export function installChatRouteCommands(router: AnyRouter): () => void {
-  const handleNewThread = createNewThreadHandler(router);
-  const scratch = createScratchProjectActions({
-    environments: () =>
-      [...appAtomRegistry.get(environmentPresentations.presentationsAtom)].map(
-        ([environmentId, presentation]) => ({ ...presentation, environmentId }),
-      ),
-    primaryEnvironmentId: () => appAtomRegistry.get(primaryEnvironmentIdAtom),
-    registry: appAtomRegistry,
-    handleNewThread,
+export async function focusStart(router: AnyRouter) {
+  await router.navigate({ to: "/" });
+  requestWorkspaceFocus({
+    area: "home",
+    selector: 'textarea, input[type="text"], input:not([type]), [contenteditable="true"]',
   });
+}
 
-  const readRouteTarget = () => resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
-  const readThreadContext = () => {
-    const target = readRouteTarget();
-    const drafts = useComposerDraftStore.getState();
-    const activeThread = target?.kind === "server" ? readThreadShell(target.threadRef) : null;
-    const activeDraftThread = target
-      ? target.kind === "server"
-        ? drafts.getDraftThread(target.threadRef)
-        : drafts.getDraftSession(target.draftId)
-      : null;
-    return {
-      activeDraftThread,
-      activeThread: activeThread ?? undefined,
-      defaultProjectRef: resolveDefaultProjectRef(
-        readProjects(),
-        useUiStateStore.getState().projectOrder,
-      ),
-      handleNewThread,
-    };
-  };
-  // Grouped like the sidebar, so the shortcut and the New lesson button agree.
-  const readProjectGroups = () =>
-    buildSidebarProjectSnapshots({
-      projects: readProjects(),
-      groupScratchProjects: true,
-      settings: selectProjectGroupingSettings(getClientSettings()),
-      primaryEnvironmentId: appAtomRegistry.get(primaryEnvironmentIdAtom),
-      resolveEnvironmentLabel: () => null,
-    });
-  const claim = (event: KeyboardEvent) => {
+export function installChatRouteCommands(router: AnyRouter) {
+  const start: CommandHandler = (event) => {
     event.preventDefault();
     event.stopPropagation();
+    if (!event.repeat) void focusStart(router);
   };
-
-  const startNewLocal: CommandHandler = (event) => {
-    claim(event);
-    // With no current or open project, such as when every project is archived, pick one.
-    void startNewThreadFromContext(readThreadContext()).then((started) => {
-      if (!started) openCommandPalette({ open: "new-thread-in" });
-    });
-  };
-
   return registerCommands(
-    {
-      // A developer option; learners start lessons from a notebook or with chat.new.
-      "chat.newLocal": (event) => {
-        if (!getClientSettings().developerMode) return false;
-        startNewLocal(event);
-      },
-      "chat.newWithoutProject": (event) => {
-        const { activeThread, activeDraftThread } = readThreadContext();
-        const environmentId = scratch.scratchEnvironmentId(
-          activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null,
-        );
-        if (environmentId === null) return;
-        claim(event);
-        void scratch.startScratchThread(environmentId);
-      },
-      "chat.new": (event) => {
-        const { legacySidebarEnabled } = getClientSettings();
-        const groups = readProjectGroups();
-        if (
-          !legacySidebarEnabled &&
-          !shouldCreateNewThreadInCurrentProject(
-            false,
-            groups.filter((group) => !group.archived).length,
-            groups.length,
-          )
-        ) {
-          claim(event);
-          openCommandPalette({ open: "new-thread-in" });
-          return;
-        }
-        startNewLocal(event);
-      },
-    },
+    { "chat.new": start, "chat.newLocal": start, "chat.newWithoutProject": start },
     {
       when: () =>
-        router.state.matches.some((match) => match.routeId === CHAT_ROUTE_ID) &&
+        router.state.matches.some((match) => match.routeId === "/_chat") &&
         !router.state.matches.some((match) => isAppModalPage(match.pathname)) &&
         !isCommandPaletteOpen(),
-      onKeyDown: (event) => {
-        if (event.key !== "Escape") return false;
-        const selection = useThreadSelectionStore.getState();
-        if (selection.selectedThreadKeys.size === 0) return false;
-        event.preventDefault();
-        selection.clearSelection();
-      },
     },
   );
 }

@@ -1,14 +1,20 @@
 import type { SVGProps } from "react";
 
 // Drawn on the 1024 app-icon canvas, the same shapes as assets/*/icon.svg.
-const MARK_PATH =
-  "M306 718V357.5A360.5 360.5 0 0 1 666.5 718Z M663.7 284A76.3 76.3 0 1 1 663.7 436.6A76.3 76.3 0 1 1 663.7 284Z";
+const ARCH_PATH = "M716 752V464A192 192 0 0 0 332 464H452A72 72 0 0 1 596 464V752Z";
+const DISC = { cx: 440, cy: 620, r: 132 };
 
-/** aprende's mark, "Frontier": a quarter disc of what you know and a dot just past its edge, in the current text colour. */
-export function AppMark(props: SVGProps<SVGSVGElement>) {
+interface AppMarkProps extends SVGProps<SVGSVGElement> {
+  /** One ink for both pieces, where the mark stands in for a glyph and marigold would mislead. */
+  readonly mono?: boolean;
+}
+
+/** aprende's mark: a lowercase a from an arch and a disc, which also reads as a study lamp. The arch takes the text colour; the disc stays marigold. */
+export function AppMark({ mono = false, ...props }: AppMarkProps) {
   return (
-    <svg {...props} viewBox="258.9 266 499.2 499.2" xmlns="http://www.w3.org/2000/svg">
-      <path fill="currentColor" d={MARK_PATH} />
+    <svg {...props} viewBox="272 272 480 480" xmlns="http://www.w3.org/2000/svg">
+      <path fill="currentColor" d={ARCH_PATH} />
+      <circle {...DISC} {...(mono ? { fill: "currentColor" } : { className: "fill-logo-spark" })} />
     </svg>
   );
 }
@@ -17,8 +23,9 @@ export function AppMark(props: SVGProps<SVGSVGElement>) {
 export function AppLogo(props: SVGProps<SVGSVGElement>) {
   return (
     <svg {...props} viewBox="100 100 824 824" xmlns="http://www.w3.org/2000/svg">
-      <rect x="100" y="100" width="824" height="824" rx="196" className="fill-logo" />
-      <path className="fill-logo-foreground" d={MARK_PATH} />
+      <rect x="100" y="100" width="824" height="824" rx="186" className="fill-logo" />
+      <path className="fill-logo-foreground" d={ARCH_PATH} />
+      <circle {...DISC} className="fill-logo-spark" />
     </svg>
   );
 }

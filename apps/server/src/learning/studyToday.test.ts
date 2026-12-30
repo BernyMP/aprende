@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { assignDueToNotebooks, secondsPerIdea, studiedDays } from "./studyToday.ts";
+import { assignDueToNotebooks, secondsPerIdea, studiedDays, studiedWeek } from "./studyToday.ts";
 
 const MINUTE = 60_000;
 
@@ -56,6 +56,16 @@ describe("studied days", () => {
       null,
     ];
     expect(studiedDays(times, now, DateTime.zoneMakeOffset(0))).toBe(3);
+    // Oldest first: Nov 25, then four empty days, Nov 30 and today.
+    expect(studiedWeek(times, now, DateTime.zoneMakeOffset(0))).toEqual([
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+    ]);
   });
 
   it("counts the learner's own calendar day", () => {

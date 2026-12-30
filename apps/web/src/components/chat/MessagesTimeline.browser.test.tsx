@@ -562,7 +562,7 @@ describe("MessagesTimeline messages", () => {
   });
 });
 
-function usageLimitEntries(resetAt: string) {
+function failedEntries(resetAt: string, signInMessage?: string) {
   const threadId = ThreadId.make("usage-limit-thread");
   const at = DateTime.makeUnsafe(CREATED_AT);
   return deriveTimelineEntriesFromVisibleTurnItems({
@@ -588,13 +588,20 @@ function usageLimitEntries(resetAt: string) {
           updatedAt: at,
           type: "error",
           status: "failed",
-          failure: {
-            class: "usage_limit",
-            message: "You've hit your usage limit.",
-            code: null,
-            retryable: true,
-            resetAt,
-          },
+          failure: signInMessage
+            ? {
+                class: "provider_error",
+                message: signInMessage,
+                code: "httpConnectionFailed",
+                retryable: null,
+              }
+            : {
+                class: "usage_limit",
+                message: "You've hit your usage limit.",
+                code: null,
+                retryable: true,
+                resetAt,
+              },
         },
       },
     ],
@@ -602,9 +609,22 @@ function usageLimitEntries(resetAt: string) {
   });
 }
 
+it("keeps sign-in diagnostics out of the lesson until requested", async () => {
+  const text = "unexpected status 401 Unauthorized: provider account signed out";
+  await using screen = await renderTimeline(failedEntries("2026-03-17T19:30:00.000Z", text));
+  expect(screen.text()).toContain("Paused at sign-in");
+  const details = screen.container.querySelector<HTMLDetailsElement>("details");
+  expect(details?.open).toBe(false);
+  const trigger = details?.querySelector("summary");
+  expect(trigger).toBeDefined();
+  await click(trigger!);
+  expect(details?.open).toBe(true);
+  expect(details?.textContent).toContain(text);
+});
+
 describe("MessagesTimeline usage limit notice", () => {
   it("labels the retry time with the viewer's timezone", async () => {
-    await using screen = await renderTimeline(usageLimitEntries("2026-03-17T19:30:00.000Z"));
+    await using screen = await renderTimeline(failedEntries("2026-03-17T19:30:00.000Z"));
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     expect(screen.text()).toMatch(/Usage limit reached\. Retry after .+\./);
     expect(screen.text()).toContain(`(${timeZone})`);
@@ -616,10 +636,10 @@ describe("MessagesTimeline usage limit notice", () => {
     await session.send("Emulation.setTimezoneOverride", { timezoneId: "Europe/Madrid" });
     try {
       {
-        await using _madrid = await renderTimeline(usageLimitEntries(resetAt));
+        await using _madrid = await renderTimeline(failedEntries(resetAt));
       }
       await session.send("Emulation.setTimezoneOverride", { timezoneId: "America/New_York" });
-      await using screen = await renderTimeline(usageLimitEntries(resetAt));
+      await using screen = await renderTimeline(failedEntries(resetAt));
       const newYorkTime = new Date(resetAt).toLocaleTimeString(undefined, {
         hour: "numeric",
         minute: "2-digit",
@@ -827,11 +847,11 @@ describe("MessagesTimeline agent messages", () => {
     expect(row.textContent).toContain("Review finished");
     expect(row.getAttribute("aria-expanded")).toBe("false");
     expect(screen.text()).not.toContain("drops the index");
-    expect(screen.buttons("Open thread")).toHaveLength(0);
+    expect(screen.buttons("Open session")).toHaveLength(0);
 
     await click(row);
     expect(screen.text()).toContain("The migration drops the index before backfilling it.");
-    await click(screen.button("Open thread"));
+    await click(screen.button("Open session"));
     expect(onOpenThread).toHaveBeenCalledWith(SENDER_THREAD_ID);
 
     await click(screen.button(/^Agent/));
@@ -1449,7 +1469,7 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     ui({ pendingApprovals: [{ ...approvals[0]!, responseCapability: "not_resumable" }] }),
   );
   await expect
-    .element(screen.getByText("Provider process is gone. Interrupt or restart the run to respond."))
+    .element(screen.getByText("Your tutor stopped. Stop this turn or start it again to respond."))
     .toBeVisible();
   await vi.waitFor(() => expect(screen.buttons("Approve")).toHaveLength(0));
   await screen.rerender(

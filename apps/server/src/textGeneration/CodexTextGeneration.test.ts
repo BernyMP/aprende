@@ -172,7 +172,8 @@ function withFakeCodexEnv<A, E, R>(
     const config = decodeCodexSettings({ binaryPath: codexPath, launchArgs: input.launchArgs });
     const textGeneration = yield* makeCodexTextGeneration(
       config,
-      input.environment === undefined ? undefined : { ...process.env, ...input.environment },
+      // A Codex home of its own keeps the developer's config.toml out of the run.
+      { ...process.env, CODEX_HOME: tempDir, ...input.environment },
       Effect.succeed(
         (input.models ?? []).map((slug) => ({
           slug,

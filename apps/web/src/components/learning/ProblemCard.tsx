@@ -1,17 +1,17 @@
 import {
   type ChatImageAttachment,
   type EnvironmentId,
+  isIndependentApplication,
   LEARNING_CHECK_TIMEOUT_SECONDS,
   type LearningCheckOutcome,
   type LearningCheckRun,
-  type LearningLabSubmission,
   type LearningProblemView,
   type LearningProblemWorkspace,
   type ScopedThreadRef,
 } from "@aprende/contracts";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { FolderOpenIcon, PencilLineIcon, PlayIcon, SquareTerminalIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -24,25 +24,35 @@ import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { flushFileSaveFolder } from "../files/fileSaveSessions";
 import { toastManager } from "../ui/toast";
 import { Badge } from "../ui/badge";
+import { readableArithmetic } from "./lesson.logic";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { CritiqueOpen, CritiqueReviewed } from "./CritiqueProblem";
 import { FadedWorkedProblem } from "./FadedWorkedProblem";
+import {
+  EMPTY_DRAFT,
+  lastRuns,
+  useClearClosedDraft,
+  workDrafts,
+  type WorkDraft,
+} from "./lessonDraft";
 import { HandedInPicture } from "./HandedInPicture";
 import { LabProblem, LabSubmitted } from "./LabProblem";
 import { MatchGraded, MatchOpen } from "./MatchProblem";
 import { DRAWING_WORDING } from "./practiceCanvas.logic";
 import { practiceCanvasTarget } from "./practiceCanvasSketch";
+import { SendFailure, useSendFailure } from "./SendFailure";
 import { handInSketch } from "./sketchHandIn";
-import { fadedBlankCount, toggleCritiqueStep, type MatchPick } from "./ProblemCard.logic";
+import { fadedBlankCount, toggleCritiqueStep } from "./ProblemCard.logic";
 import { LabelMarkdown } from "./QuestionCard";
-import { waitingCardProps } from "./waitingCardFocus";
+import { TaskPrompt, SubmitKeys } from "./TaskPrompt";
+import { useArrivingCardFocus, waitingCardProps } from "./waitingCardFocus";
 import { SHEET_CLASS } from "./Folio";
 
 const MODE_LABEL: Record<LearningProblemView["mode"], string> = {
-  recall: "Recall",
-  discriminate: "Tell apart",
-  compose: "Put it together",
+  recall: "From memory",
+  discriminate: "Spot the difference",
+  compose: "Use what you learned",
 };
 
 const OUTCOME = {
@@ -51,36 +61,9 @@ const OUTCOME = {
   missed: { label: "Missed", variant: "secondary" },
 } as const;
 
-interface WorkDraft {
-  readonly text: string;
-  /** One per part, for a problem with parts. */
-  readonly answers: ReadonlyArray<string>;
-  /** One per item, for a match; undefined until the learner picks. */
-  readonly picks: ReadonlyArray<MatchPick | undefined>;
-  /** One per blank step, for a faded worked example. */
-  readonly fadedAnswers: ReadonlyArray<string>;
-  /** 0-based indexes of steps flagged as flawed, for a critique problem. */
-  readonly critiqueSteps: ReadonlyArray<number>;
-  /** Latest reported state from an interactive micro-lab. */
-  readonly lab: LearningLabSubmission | null;
-}
-
-const EMPTY_DRAFT: WorkDraft = {
-  text: "",
-  answers: [],
-  picks: [],
-  fadedAnswers: [],
-  critiqueSteps: [],
-  lab: null,
-};
-
-// The timeline unmounts rows scrolled out of view; keep unsent work until it is submitted.
-const workDrafts = new Map<string, WorkDraft>();
-// And keep the last check run of each problem, for the same reason.
-const lastRuns = new Map<string, LearningCheckRun>();
-
 export function ProblemCard(props: {
   readonly problem: LearningProblemView;
+  readonly reviewOnly?: boolean;
   readonly threadRef: ScopedThreadRef;
   readonly markdownCwd: string | undefined;
   /** Set on the newest concluded problem when the learner can ask for another. */
@@ -88,17 +71,10 @@ export function ProblemCard(props: {
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
   const { problem } = props;
+  useClearClosedDraft(props.threadRef, "problem", problem);
   const lab = problem.lab ?? null;
   const faded = problem.faded ?? null;
   const critique = problem.critique ?? null;
-  const [liveLab, setLiveLab] = useState<LearningLabSubmission | null>(
-    () => workDrafts.get(problem.id)?.lab ?? null,
-  );
-  const handleLabState = (next: LearningLabSubmission) => {
-    const current = workDrafts.get(problem.id) ?? EMPTY_DRAFT;
-    workDrafts.set(problem.id, { ...current, lab: next });
-    setLiveLab(next);
-  };
   // Set when a match is submitted with focus in this card: the open card, Submit included, goes
   // away, so the graded outcome takes focus when it mounts.
   const outcomeFocus = useRef(false);
@@ -113,28 +89,27 @@ export function ProblemCard(props: {
   return (
     <section
       className={cn(
-        SHEET_CLASS,
-        "px-5 py-4 sm:px-6 sm:py-5",
+        !props.reviewOnly && SHEET_CLASS,
+        props.reviewOnly ? "" : "p-4 sm:px-6 sm:py-5",
         problem.status === "skipped" && "opacity-60",
       )}
       aria-label="Practice problem"
       data-problem={problem.id}
     >
-      <div className="flex items-center gap-2">
-        <p className="font-semibold font-ui text-kicker text-muted-foreground uppercase">
-          Practice · {MODE_LABEL[problem.mode]}
-        </p>
-        {problem.retestOf !== null ? (
-          <Badge size="sm" variant="accent">
-            Retest
-          </Badge>
-        ) : null}
-      </div>
-      <p className="mb-2 text-muted-foreground text-xs">
-        Practices {problem.targets.map((target) => target.name).join(" · ")}
-      </p>
-      <ChatMarkdown text={problem.statement} cwd={props.markdownCwd} />
-      {problem.workspace !== null ? (
+      <TaskPrompt
+        label={MODE_LABEL[problem.mode]}
+        active={problem.status === "open"}
+        detail={
+          problem.retestOf !== null ? (
+            <Badge size="sm" variant="accent">
+              Fresh try
+            </Badge>
+          ) : null
+        }
+        prompt={readableArithmetic(problem.statement)}
+        cwd={props.markdownCwd}
+      />
+      {problem.workspace !== null && !props.reviewOnly ? (
         <Workspace
           problem={problem}
           workspace={problem.workspace}
@@ -142,22 +117,14 @@ export function ProblemCard(props: {
           cwd={props.markdownCwd}
         />
       ) : null}
-      {lab !== null ? (
-        <LabProblem
-          lab={lab}
-          environmentId={props.threadRef.environmentId}
-          threadRef={props.threadRef}
-          locked={problem.status !== "open"}
-          liveState={liveLab}
-          onLabState={problem.status === "open" ? handleLabState : undefined}
-        />
+      {lab !== null && !props.reviewOnly ? (
+        <ProblemLab problem={problem} lab={lab} threadRef={props.threadRef} />
       ) : null}
       {problem.status === "open" ? (
         <OpenProblem
           problem={problem}
           threadRef={props.threadRef}
           markdownCwd={props.markdownCwd}
-          liveLab={liveLab}
           holdOutcomeFocus={holdOutcomeFocus}
         />
       ) : problem.status === "submitted" ? (
@@ -168,7 +135,7 @@ export function ProblemCard(props: {
             markdownCwd={props.markdownCwd}
             onImageExpand={props.onImageExpand}
           />
-          <p className="text-muted-foreground">Waiting for the tutor's verdict.</p>
+          <p className="text-muted-foreground">Your work is saved.</p>
         </div>
       ) : problem.status === "concluded" ? (
         <ConcludedProblem
@@ -264,13 +231,13 @@ function HintList(props: {
 }) {
   if (props.hints.length === 0) return null;
   return (
-    <ol className="flex flex-col gap-1.5 text-sm">
+    <ol aria-live="polite" className="flex flex-col gap-1.5 text-sm">
       {props.hints.map((hint, index) => (
         // Hints never reorder, so the position names one.
         // oxlint-disable-next-line react/no-array-index-key
         <li key={index} className="rounded-lg border bg-muted/40 px-3 py-2">
           <span className="font-medium text-muted-foreground text-xs">Hint {index + 1}</span>
-          <ChatMarkdown text={hint} cwd={props.markdownCwd} />
+          <ChatMarkdown text={readableArithmetic(hint)} cwd={props.markdownCwd} />
         </li>
       ))}
     </ol>
@@ -315,12 +282,13 @@ function Workspace(props: {
   readonly cwd: string | undefined;
 }) {
   const { problem, workspace, threadRef } = props;
-  const [run, setRun] = useState(() => lastRuns.get(problem.id) ?? null);
+  const [run, setRun] = useAtom(lastRuns(threadRef, problem.id));
   const [running, setRunning] = useState(false);
   const canRun = useAtomValue(
     serverEnvironment.runLearningCheck.permissionAtom(threadRef.environmentId),
   );
   const runCheck = useAtomCommand(serverEnvironment.runLearningCheck, { label: "run the check" });
+  const check = useSendFailure<null>();
   const canOpenTerminal = useAtomValue(
     serverEnvironment.openPracticeTerminal.permissionAtom(threadRef.environmentId),
   );
@@ -333,13 +301,14 @@ function Workspace(props: {
       setRunning(false);
       return;
     }
-    const result = await runCheck({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, problemId: problem.id },
-    });
+    const result = await check.attempt(null, () =>
+      runCheck({
+        environmentId: threadRef.environmentId,
+        input: { threadId: threadRef.threadId, problemId: problem.id },
+      }),
+    );
     setRunning(false);
     if (result._tag !== "Success") return;
-    lastRuns.set(problem.id, result.value);
     setRun(result.value);
   };
 
@@ -394,6 +363,11 @@ function Workspace(props: {
           terminal would.
         </p>
       ) : null}
+      <SendFailure
+        failed={running ? null : check.failed}
+        message="The check did not run. Your files are as you left them."
+        onRetry={() => void runIt()}
+      />
       {run !== null ? <CheckOutput run={run} /> : null}
     </div>
   );
@@ -422,17 +396,37 @@ function CheckOutput(props: { readonly run: LearningCheckRun }) {
   );
 }
 
+function ProblemLab(props: {
+  readonly problem: LearningProblemView;
+  readonly lab: NonNullable<LearningProblemView["lab"]>;
+  readonly threadRef: ScopedThreadRef;
+}) {
+  const { problem, lab, threadRef } = props;
+  const [draft, setDraft] = useAtom(workDrafts(threadRef, problem.id));
+  return (
+    <LabProblem
+      lab={lab}
+      environmentId={threadRef.environmentId}
+      threadRef={threadRef}
+      locked={problem.status !== "open"}
+      liveState={problem.attempt?.lab ?? draft.lab}
+      onLabState={
+        problem.status === "open"
+          ? (next) => setDraft((current) => ({ ...current, lab: next }))
+          : undefined
+      }
+    />
+  );
+}
+
 function OpenProblem(props: {
   readonly problem: LearningProblemView;
   readonly threadRef: ScopedThreadRef;
   readonly markdownCwd: string | undefined;
-  readonly liveLab: LearningLabSubmission | null;
   readonly holdOutcomeFocus: (hold: boolean) => void;
 }) {
   const { problem } = props;
-  const [draft, setDraftState] = useState<WorkDraft>(
-    () => workDrafts.get(problem.id) ?? EMPTY_DRAFT,
-  );
+  const [draft, setDraftState] = useAtom(workDrafts(props.threadRef, problem.id));
   const [pending, setPending] = useState(false);
   const [revealing, setRevealing] = useState(false);
   const revealHint = useAtomCommand(serverEnvironment.revealLearningHint, {
@@ -445,27 +439,51 @@ function OpenProblem(props: {
     label: "submit your drawing",
     reportFailure: false,
   });
+  const send = useSendFailure<{ readonly gaveUp: boolean }>();
+  const hint = useSendFailure<null>();
   const canDraw = useAtomValue(
     projectEnvironment.writeFile.permissionAtom(props.threadRef.environmentId),
   );
+  const [confirmExample, setConfirmExample] = useState(false);
+  const actions = useRef<HTMLDivElement>(null);
+  const confirmation = useRef<HTMLDivElement>(null);
+  const requestedHint = useRef<number | null>(null);
+  // Only move on a local request. A background refresh or an old hint should never take
+  // the learner away from a part of the problem they are reading.
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- keep newly expanded answer controls inside the lesson scroll area
+  useLayoutEffect(() => {
+    const added = requestedHint.current !== null && problem.hintsUsed > requestedHint.current;
+    if (!added && !confirmExample) return;
+    if (added) requestedHint.current = null;
+    const row = actions.current;
+    if (!row) return;
+    const target = confirmExample ? confirmation.current : row.closest("form");
+    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (!confirmExample) row.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [problem.hintsUsed, confirmExample]);
   const [canvasError, setCanvasError] = useState<string | null>(null);
   const setDraft = (patch: Partial<WorkDraft> | ((current: WorkDraft) => Partial<WorkDraft>)) => {
-    // The stored draft, not this render's, so changes made in one tick all land.
-    const current = workDrafts.get(problem.id) ?? draft;
-    const next = { ...current, ...(typeof patch === "function" ? patch(current) : patch) };
-    workDrafts.set(problem.id, next);
-    setDraftState(next);
+    setConfirmExample(false);
+    setDraftState((current) => ({
+      ...current,
+      ...(typeof patch === "function" ? patch(current) : patch),
+    }));
   };
   const target = { threadId: props.threadRef.threadId, problemId: problem.id };
 
   const showHint = async () => {
     if (revealing) return;
     setRevealing(true);
-    await revealHint({ environmentId: props.threadRef.environmentId, input: target });
+    requestedHint.current = problem.hintsUsed;
+    const result = await hint.attempt(null, () =>
+      revealHint({ environmentId: props.threadRef.environmentId, input: target }),
+    );
+    if (result._tag === "Failure") requestedHint.current = null;
     setRevealing(false);
   };
 
   const coding = problem.workspace !== null;
+  useArrivingCardFocus(props.threadRef.threadId, coding ? null : problem.id);
   const { match, canvas } = problem;
   const lab = problem.lab ?? null;
   const faded = problem.faded ?? null;
@@ -486,7 +504,7 @@ function OpenProblem(props: {
       : match !== null
         ? unanswered === 0
         : lab !== null
-          ? props.liveLab !== null || draft.text.trim().length > 0
+          ? draft.lab !== null || draft.text.trim().length > 0
           : faded !== null
             ? fadedAnswers.some((answer) => answer.trim().length > 0)
             : critique !== null
@@ -499,7 +517,7 @@ function OpenProblem(props: {
     const { environmentId } = props.threadRef;
     const cwd = props.markdownCwd;
     if (cwd === undefined && !gaveUp) {
-      setCanvasError("Open the notebook's folder to hand in a drawing.");
+      setCanvasError("Open the goal's folder to hand in a drawing.");
       return;
     }
     const handIn = async (canvasImage: ChatImageAttachment | undefined) => {
@@ -541,40 +559,40 @@ function OpenProblem(props: {
       setPending(false);
       return;
     }
-    const result = await submitSolution({
-      environmentId: props.threadRef.environmentId,
-      input: {
-        ...target,
-        gaveUp,
-        ...(match !== null
-          ? gaveUp
-            ? {}
-            : { picks: picks.map((pick) => (pick === "dontKnow" ? null : (pick ?? null))) }
-          : lab !== null
-            ? {
-                ...(props.liveLab !== null ? { lab: props.liveLab } : {}),
-                ...(draft.text.trim() ? { text: draft.text } : {}),
-              }
-            : faded !== null
-              ? { fadedAnswers }
-              : critique !== null
-                ? gaveUp
-                  ? {
-                      ...(critiqueSteps.length > 0 ? { critiqueSteps } : {}),
-                      ...(draft.text.trim() ? { text: draft.text } : {}),
-                    }
-                  : { critiqueSteps, text: draft.text }
-                : hasParts
-                  ? { answers }
-                  : draft.text.trim()
-                    ? { text: draft.text }
-                    : {}),
-      },
-    });
+    const input = {
+      ...target,
+      gaveUp,
+      ...(match !== null
+        ? gaveUp
+          ? {}
+          : { picks: picks.map((pick) => (pick === "dontKnow" ? null : (pick ?? null))) }
+        : lab !== null
+          ? {
+              ...(draft.lab !== null ? { lab: draft.lab } : {}),
+              ...(draft.text.trim() ? { text: draft.text } : {}),
+            }
+          : faded !== null
+            ? { fadedAnswers }
+            : critique !== null
+              ? gaveUp
+                ? {
+                    ...(critiqueSteps.length > 0 ? { critiqueSteps } : {}),
+                    ...(draft.text.trim() ? { text: draft.text } : {}),
+                  }
+                : { critiqueSteps, text: draft.text }
+              : hasParts
+                ? { answers }
+                : draft.text.trim()
+                  ? { text: draft.text }
+                  : {}),
+    };
+    const result = await send.attempt({ gaveUp }, () =>
+      submitSolution({ environmentId: props.threadRef.environmentId, input }),
+    );
     if (result._tag === "Failure") {
       props.holdOutcomeFocus(false);
       setPending(false);
-    } else workDrafts.delete(problem.id);
+    } else setDraftState(EMPTY_DRAFT);
   };
 
   const hintsLeft = problem.hintCount - problem.hintsUsed;
@@ -662,13 +680,20 @@ function OpenProblem(props: {
         <Textarea
           aria-label="Your work"
           size="lg"
-          placeholder="Work it through here"
+          placeholder="Show how you’d work it out…"
           value={draft.text}
           onChange={(event) => setDraft({ text: event.target.value })}
         />
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" type="submit" disabled={(!coding && !hasWork) || pending}>
+      <div ref={actions} className="flex flex-wrap items-center gap-2 pt-1">
+        <Button
+          variant="press"
+          size="xl"
+          className="min-w-28"
+          type="submit"
+          aria-keyshortcuts="Control+Enter Meta+Enter"
+          disabled={(!coding && !hasWork) || pending}
+        >
           {pending && (problem.workspace?.checkCommand ?? null) !== null
             ? "Running the check…"
             : pending && canvas !== null
@@ -678,27 +703,83 @@ function OpenProblem(props: {
         {unanswered > 0 ? (
           <span className="text-muted-foreground text-xs">Answer {unanswered} more to submit</span>
         ) : null}
-        <Button
-          size="sm"
-          type="button"
-          variant="outline"
-          disabled={hintsLeft === 0 || revealing || pending}
-          onClick={() => void showHint()}
-        >
-          {hintsLeft === 0
-            ? "No hints left"
-            : `Hint ${problem.hintsUsed + 1} of ${problem.hintCount}`}
-        </Button>
+        {hintsLeft > 0 && (
+          <Button
+            size="sm"
+            type="button"
+            variant="outline"
+            disabled={revealing || pending}
+            onClick={() => void showHint()}
+          >
+            {problem.hintsUsed > 0 ? "Another hint" : "Get a hint"}
+          </Button>
+        )}
         <Button
           size="sm"
           type="button"
           variant="ghost"
           disabled={pending}
-          onClick={() => void submit(true)}
+          onClick={() => {
+            if (
+              draft.text.trim() ||
+              draft.lab ||
+              answers.some((answer) => answer.trim()) ||
+              picks.some((pick) => pick !== undefined) ||
+              fadedAnswers.some((answer) => answer.trim()) ||
+              critiqueSteps.length
+            )
+              setConfirmExample(true);
+            else void submit(true);
+          }}
         >
-          Give up
+          Show me how
         </Button>
+        {!coding && !canvas && !match ? <SubmitKeys /> : null}
       </div>
+      {confirmExample && (
+        <div
+          className="flex flex-wrap items-center gap-2 rounded-xl bg-muted px-4 py-3 text-sm"
+          ref={confirmation}
+          role="group"
+          aria-label="End this attempt"
+        >
+          <p className="basis-full">
+            Seeing the solution ends this attempt. You can try another problem afterward.
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            type="button"
+            onClick={() => setConfirmExample(false)}
+          >
+            Keep working
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            type="button"
+            disabled={pending}
+            onClick={() => void submit(true)}
+          >
+            See solution
+          </Button>
+        </div>
+      )}
+      {problem.mode === "compose" && problem.hintsUsed > 0 && (
+        <p className="text-sm text-muted-foreground">
+          You’re practicing with a hint. You can try a fresh problem on your own afterward.
+        </p>
+      )}
+      <SendFailure
+        failed={pending ? null : send.failed}
+        message="That did not reach your tutor. Your work is still here."
+        onRetry={(sent) => void submit(sent.gaveUp)}
+      />
+      <SendFailure
+        failed={revealing ? null : hint.failed}
+        message="The hint did not load."
+        onRetry={() => void showHint()}
+      />
       {canvasError !== null ? (
         <p role="alert" className="text-destructive text-sm">
           {canvasError}
@@ -708,7 +789,7 @@ function OpenProblem(props: {
   );
 }
 
-function SubmittedWork(props: {
+export function SubmittedWork(props: {
   readonly problem: LearningProblemView;
   readonly environmentId: EnvironmentId;
   readonly markdownCwd: string | undefined;
@@ -754,15 +835,20 @@ function SubmittedWork(props: {
         />
       ) : null}
       {attempt.text !== undefined ? (
-        <blockquote className="whitespace-pre-wrap border-l-2 pl-3">{attempt.text}</blockquote>
+        <div className="rounded-xl bg-muted/50 px-4 py-3">
+          <p className="mb-1 font-medium text-muted-foreground text-xs">Your answer</p>
+          <blockquote className="whitespace-pre-wrap leading-relaxed wrap-anywhere">
+            {attempt.text}
+          </blockquote>
+        </div>
       ) : null}
       <p className="text-muted-foreground">
         {[
-          attempt.gaveUp ? "You gave up on this one." : null,
+          attempt.gaveUp ? "You ended this attempt early." : null,
           attempt.check === undefined
             ? null
             : `Check on submit: ${checkLabel(attempt.check).label}.`,
-          props.problem.hintCount === 0
+          props.problem.hintsUsed === 0
             ? null
             : `You used ${props.problem.hintsUsed} of ${props.problem.hintCount} hints.`,
         ]
@@ -784,21 +870,36 @@ function ConcludedProblem(props: {
 }) {
   const { problem } = props;
   const [asked, setAsked] = useState(false);
+  const [failed, setFailed] = useState(false);
   const conclusion = problem.conclusion;
   if (conclusion === null) return null;
   const outcome = OUTCOME[conclusion.outcome];
   const askNext = async () => {
     if (props.onNextProblem === undefined || asked) return;
     setAsked(true);
-    await props.onNextProblem().catch(() => setAsked(false));
+    setFailed(false);
+    await props.onNextProblem().catch(() => {
+      setAsked(false);
+      setFailed(true);
+    });
   };
   // A match's verdict is the app's score, short enough to sit beside the outcome and head the
   // graded picks.
   const graded = problem.match !== null;
   const retest = conclusion.retest ? (
-    <span className="text-muted-foreground text-xs">You'll get another try later.</span>
+    <span className="text-muted-foreground text-xs">Try it again in a new situation.</span>
   ) : null;
-  const badge = <Badge variant={outcome.variant}>{outcome.label}</Badge>;
+  const badge = (
+    <Badge variant={outcome.variant}>
+      {isIndependentApplication(problem)
+        ? "Solved on your own"
+        : problem.attempt?.gaveUp
+          ? "Worked example"
+          : problem.hintsUsed && conclusion.outcome === "solved"
+            ? "Solved with help"
+            : outcome.label}
+    </Badge>
+  );
   const outcomeId = `${problem.id}-outcome`;
   const verdictId = `${problem.id}-verdict`;
   return (
@@ -825,7 +926,7 @@ function ConcludedProblem(props: {
             {outcome.label}
           </Badge>
           <span id={verdictId} className="font-semibold">
-            <LabelMarkdown text={conclusion.verdict} />
+            <LabelMarkdown text={readableArithmetic(conclusion.verdict)} />
           </span>
           {retest}
         </div>
@@ -842,15 +943,20 @@ function ConcludedProblem(props: {
             {badge}
             {retest}
           </div>
-          <ChatMarkdown text={conclusion.verdict} cwd={props.markdownCwd} />
+          <ChatMarkdown text={readableArithmetic(conclusion.verdict)} cwd={props.markdownCwd} />
         </div>
       )}
       {problem.modelSolution !== null ? (
         <div>
           <p className="font-medium">A complete solution</p>
-          <ChatMarkdown text={problem.modelSolution} cwd={props.markdownCwd} />
+          <ChatMarkdown text={readableArithmetic(problem.modelSolution)} cwd={props.markdownCwd} />
         </div>
       ) : null}
+      {problem.targets.length > 0 && (
+        <p className="text-muted-foreground text-xs leading-relaxed wrap-anywhere">
+          Ideas used · {problem.targets.map((target) => target.name).join(" · ")}
+        </p>
+      )}
       {problem.hints.length > 0 ? (
         <details>
           <summary className="cursor-pointer font-medium">Hints</summary>
@@ -861,9 +967,14 @@ function ConcludedProblem(props: {
       ) : null}
       {props.onNextProblem !== undefined ? (
         <div>
-          <Button size="sm" variant="outline" disabled={asked} onClick={() => void askNext()}>
-            Next problem
+          <Button size="lg" variant="press" disabled={asked} onClick={() => void askNext()}>
+            {asked ? "Preparing a new problem…" : "Try a new situation"}
           </Button>
+          {failed && (
+            <p role="alert" className="mt-2 text-sm text-destructive">
+              Couldn’t start the next problem. Try again.
+            </p>
+          )}
         </div>
       ) : null}
     </div>

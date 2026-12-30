@@ -74,7 +74,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       replace: true,
     }).catch(() => null);
     if (opened === null) {
-      setState({ status: "failed", message: "aprende could not open a new thread." });
+      setState({ status: "failed", message: "aprende could not start a session." });
       return;
     }
     setState({ status: "opened" });
@@ -112,7 +112,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     if (project === null) {
       setState({
         status: "failed",
-        message: "None of your machines can start a thread without a project right now.",
+        message: "None of your machines can start a quick question right now.",
       });
       return;
     }
@@ -187,10 +187,10 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       return (
         <LinkPage
           title={`You don't have ${name}`}
-          description="Add its folder as a project to work on it here, or start without a project."
+          description="Open the folder in Settings → Your data, or ask a quick question without it."
         >
           <Button size="sm" onClick={openWithoutProject}>
-            Use without project
+            Ask a quick question
           </Button>
         </LinkPage>
       );

@@ -126,12 +126,16 @@ export interface CodexExecInput {
   readonly threadId?: string;
 }
 
+/** Supported by both the pinned desktop CLI and older system installations. */
+export const CODEX_EFFORT_ARGS = ["-c", 'model_reasoning_effort="high"'] as const;
+
 /** `codex exec` arguments for one tutor turn; every turn repeats the same config overrides. */
 export const buildCodexExecArgs = (input: CodexExecInput): ReadonlyArray<string> => {
   // -c values are TOML; a JSON string or array of strings is also valid TOML.
   const config = (key: string, value: unknown) => ["-c", `${key}=${JSON.stringify(value)}`];
   const configArgs = [
     ...config("developer_instructions", input.instructions),
+    ...CODEX_EFFORT_ARGS,
     ...config("approval_policy", "never"),
     ...config("sandbox_mode", "read-only"),
     ...config("tools.update_plan.enabled", false),

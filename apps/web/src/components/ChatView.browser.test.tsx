@@ -1,6 +1,15 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef, scopeThreadRef } from "@aprende/client-runtime/environment";
-import { RunId, ThreadId, type LearningQuestionView } from "@aprende/contracts";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@aprende/client-runtime/environment";
+import {
+  RunId,
+  ThreadId,
+  learningSessionStartMessage,
+  type LearningQuestionView,
+} from "@aprende/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@aprende/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
@@ -13,7 +22,7 @@ import "~/components/ChatView";
 import "~/index.css";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -150,15 +159,11 @@ it.each(["open", "answered"] as const)(
     await expect.element(page.getByText("What does an edge mean?")).toBeVisible();
     if (status === "answered") {
       await expect.element(composer).toHaveFocus();
-      await expect
-        .element(composer)
-        .toHaveAttribute("aria-placeholder", "What do you want to understand?");
+      await expect.element(composer).toHaveAttribute("aria-placeholder", "Ask your tutor…");
       return;
     }
     await expect.element(page.getByRole("radio", { name: /A must come before B/ })).toHaveFocus();
-    await expect
-      .element(composer)
-      .toHaveAttribute("aria-placeholder", "Stuck? Ask about this question…");
+    await expect.element(composer).toHaveAttribute("aria-placeholder", "Ask your tutor…");
     // Stepped back, not shut: the learner can still ask something.
     await userEvent.click(composer);
     await userEvent.keyboard("Why?");
@@ -172,6 +177,37 @@ async function desktopViewport(): Promise<AsyncDisposable> {
   await page.viewport(1400, 900);
   return { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
 }
+
+it("uses the compact tutor field before an existing goal has received its next exercise", async () => {
+  await using _viewport = await desktopViewport();
+  const fixture = lessonThread("open", "return-application");
+  const thread = {
+    ...fixture,
+    learning: { ...fixture.learning!, questions: [] },
+    items: [
+      userItem(
+        fixture.id,
+        fixture.runs[0]!.id,
+        `${fixture.id}-user`,
+        0,
+        learningSessionStartMessage("Give me a new situation."),
+      ),
+    ],
+  };
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect
+    .element(page.getByTestId("composer-editor"))
+    .toHaveAttribute("aria-placeholder", "Ask your tutor…");
+});
 
 it("returning to the window focuses the waiting card, or the composer when it holds a draft", async () => {
   await using _viewport = await desktopViewport();
@@ -207,7 +243,8 @@ it("returning to the window focuses the waiting card, or the composer when it ho
 
 it.each([
   { learner: "has done nothing", focus: "the card" },
-  { learner: "pressed a key that types nothing", focus: "the composer" },
+  // A card that arrives while nothing is being typed has the keys its hint names.
+  { learner: "pressed a key that types nothing", focus: "the card" },
   { learner: "left a draft earlier", focus: "the composer" },
 ] as const)(
   "a card that scrolls into view after a lesson opens gives first focus to $focus when the learner $learner",
@@ -266,16 +303,9 @@ const PLAN = {
   updatedAt: "2026-03-17T19:12:28.000Z",
 };
 
-it.each([
-  { opensWith: "no plan", panel: "opens the Lesson panel", opened: "lesson" },
-  { opensWith: "a plan", panel: "leaves the panel shut", opened: undefined },
-])("a plan arriving in a lesson opened with $opensWith $panel", async ({ opensWith, opened }) => {
+it("a plan arriving while a learner works stays available without moving the exercise", async () => {
   await using _viewport = await desktopViewport();
-  const fixture = lessonThread("open", opensWith.replace(" ", "-"));
-  const thread =
-    opensWith === "a plan"
-      ? { ...fixture, learning: { ...fixture.learning!, plan: PLAN } }
-      : fixture;
+  const thread = lessonThread("open", "no-plan");
   using _environment = installFakeEnvironment([thread]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -291,21 +321,85 @@ it.each([
   });
   // The card comes from the learning record, so the record has loaded.
   await expect.element(page.getByText("What does an edge mean?")).toBeVisible();
+  const map = page.getByRole("navigation", { name: "Your path" });
+  await expect.element(map).not.toBeInTheDocument();
 
-  const learning = thread.learning!;
-  await pushLearning({
-    ...learning,
-    plan: { ...PLAN, version: 2 },
-    questions: learning.questions.map((question) => ({ ...question, prompt: "And a path?" })),
+  const work = page.getByRole("radiogroup");
+  const before = work.element().getBoundingClientRect();
+  await pushLearning({ ...thread.learning!, plan: PLAN, currentNodeId: "edges" });
+  const path = page.getByRole("button", { name: "Your path" });
+  await expect.element(path).toBeVisible();
+  expect(work.element().getBoundingClientRect().left).toBe(before.left);
+  await expect.element(map).not.toBeInTheDocument();
+  await userEvent.click(path);
+  await expect.element(map.getByRole("listitem").filter({ hasText: "Edges" })).toBeVisible();
+  const key = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  expect(useRightPanelStore.getState().byThreadKey[key]).toBeUndefined();
+});
+
+it("a lesson shows one path with one place, and wraps up at once with no turn spent", async () => {
+  await using _viewport = await desktopViewport();
+  const lesson = lessonThread("open", "path");
+  const topic = (id: string, status: "todo" | "learned" = "todo") => ({ id, title: id, status });
+  const topics = [topic("Nodes", "learned"), topic("Edges"), topic("Cycles"), topic("Trees")];
+  const thread = {
+    ...lesson,
+    learning: {
+      ...lesson.learning!,
+      topic: topics[1]!,
+      // The tutor often names a step after a topic; it must not show as a second row.
+      plan: {
+        ...PLAN,
+        nodes: [
+          { id: "nodes", title: "Nodes" },
+          { id: "direction", title: "Direction" },
+        ],
+      },
+      currentNodeId: "direction",
+    },
+  };
+  using _environment = installFakeEnvironment([thread], {
+    outline: { projectId: PROJECT_ID, topics, updatedAt: null },
+    lessons: [{ threadId: thread.id, topicId: "Edges" }],
+    proposal: null,
+    goal: { goalText: "Read a graph", goalKind: null, examDate: null },
+    topicReviews: [],
+  } as never);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  await expect.element(page.getByText("And a path?")).toBeVisible();
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const answer = page.getByRole("radio", { name: /A must come before B/ });
+  await expect.element(answer).toHaveFocus();
+
+  // The topic count belongs inside the path, away from the exercise.
+  await userEvent.click(page.getByRole("button", { name: "Your path" }));
+  const map = page.getByRole("navigation", { name: "Your path" });
+  await expect.element(map.getByText("Topic 2 of 4")).toBeVisible();
+  await vi.waitFor(() => expect(page.getByText("Topic 2 of 4").elements()).toHaveLength(1));
+  expect(map.getByRole("listitem").filter({ hasText: "Nodes" }).elements()).toHaveLength(1);
   await expect
-    .poll(
-      () =>
-        selectActiveRightPanelSurface(
-          useRightPanelStore.getState().byThreadKey,
-          scopeThreadRef(ENVIRONMENT_ID, thread.id),
-        )?.id,
-    )
-    .toBe(opened);
+    .element(map.getByRole("list", { name: "Steps" }).getByRole("listitem"))
+    .toMatchTextContent("DirectionYou are here");
+
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(page.getByRole("button", { name: "Pause" }));
+  const wrapUp = page.getByRole("region", { name: "Wrap-up" });
+  await expect.element(wrapUp).toMatchTextContent("What does an edge mean?");
+  await expect.element(wrapUp.getByRole("heading", { name: "Direction" })).toBeVisible();
+  await expect.element(wrapUp.getByRole("link", { name: "Back home" })).toHaveFocus();
+  await expect.element(answer).not.toBeInTheDocument();
+  // Nothing was said for the learner, so no tutor turn was spent.
+  expect(document.body.textContent).not.toContain("wrap up here");
+
+  await userEvent.click(wrapUp.getByRole("button", { name: "Keep going" }));
+  await expect.element(answer).toHaveFocus();
 });

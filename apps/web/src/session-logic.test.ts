@@ -157,11 +157,11 @@ describe("V2 session presentation", () => {
       optimisticMessages: [],
     });
     if (recoveredEntry?.kind !== "work") throw new Error("Expected recovered provider work");
-    expect(recoveredEntry.entry.label).toBe("Provider recovered (2/10 retries)");
+    expect(recoveredEntry.entry.label).toBe("Your tutor recovered (2/10 retries)");
     expect(recoveredEntry.entry.sourceActivityKind).not.toBe("runtime.warning");
     expect(workEntryDisplayIndicatesToolFailure(recoveredEntry.entry)).toBe(false);
     expect(providerErrorPresentation(retryItem)).toEqual({
-      label: "Retrying provider (2/10)",
+      label: "Retrying your tutor (2/10)",
       detail: "Claude API overloaded. Retrying in 1.5s.",
     });
     expect(
@@ -170,7 +170,7 @@ describe("V2 session presentation", () => {
         status: "completed",
         completedAt: now,
       }),
-    ).toMatchObject({ label: "Provider recovered (2/10 retries)" });
+    ).toMatchObject({ label: "Your tutor recovered (2/10 retries)" });
     expect(
       providerErrorPresentation({
         ...retryItem,
@@ -178,7 +178,7 @@ describe("V2 session presentation", () => {
         retry: { ...retryItem.retry, attempt: 10 },
         completedAt: now,
       }),
-    ).toMatchObject({ label: "Provider error after 10/10 retries" });
+    ).toMatchObject({ label: "Tutor error after 10/10 retries" });
   });
 
   it("assigns run rollback to the turn-start message instead of a later steer", () => {
@@ -558,7 +558,7 @@ describe("V2 session presentation", () => {
     expect(errorEntry?.kind).toBe("work");
     if (errorEntry?.kind === "work") {
       expect(errorEntry.entry.projectedItem).toBe(visibleTurnItems[5]);
-      expect(errorEntry.entry.label).toBe("Provider error");
+      expect(errorEntry.entry.label).toBe("Tutor error");
       expect(errorEntry.entry.detail).toBe("Invalid reasoning effort.");
       expect(errorEntry.entry.tone).toBe("info");
       expect(errorEntry.entry.toolLifecycleStatus).toBe("failed");
@@ -1372,18 +1372,19 @@ describe("HTML renders in the timeline", () => {
     [
       "pose_problem",
       { content: [{ type: "text", text: "Give 1 to 3 hints" }], isError: true },
-      null,
+      undefined,
     ],
-    ["conclude_problem", { structuredContent: { message: "Shown." }, content: [] }, null],
+    ["conclude_problem", { structuredContent: { message: "Shown." }, content: [] }, undefined],
     ["propose_outline", { structuredContent: { proposalId: "op-1" }, content: [] }, "op-1"],
-    ["get_outline", { structuredContent: { topics: [] }, content: [] }, null],
-  ] as const)("shows %s as a card only when it stored one", (tool, output, recordId) => {
+    ["get_outline", { structuredContent: { topics: [] }, content: [] }, undefined],
+    ["set_map", { structuredContent: { message: "Path set." }, content: [] }, null],
+  ] as const)("shows %s as a card only when it has one to show", (tool, output, recordId) => {
     const call = renderCall("completed", output);
     const entries = turn(
       call.type === "dynamic_tool" ? { ...call, toolName: `mcp__aprende__${tool}` } : call,
     );
     const card = entries.find((entry) => entry.kind === "learning");
-    if (recordId === null) expect(card).toBeUndefined();
+    if (recordId === undefined) expect(card).toBeUndefined();
     else expect(card).toMatchObject({ tool, recordId });
   });
 });

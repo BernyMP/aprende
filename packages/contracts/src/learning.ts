@@ -11,20 +11,27 @@ export const LEARNING_TOOL_NAMES = [
   "pose_problem",
   "conclude_problem",
   "run_sequence",
-  "publish_field_guide",
   "finish_measuring",
   "set_plan",
+  "set_map",
   "graph_search",
   "graph_record",
   "review_due",
   "set_profile",
   "get_outline",
+] as const;
+
+/** Tools earlier tutors called. Sessions that called them still render their cards. */
+export const RETIRED_LEARNING_TOOL_NAMES = [
+  "publish_field_guide",
   "propose_outline",
   "mark_topic_learned",
   "name_notebook",
   "set_notebook_goal",
 ] as const;
-export type LearningToolName = (typeof LEARNING_TOOL_NAMES)[number];
+export type LearningToolName =
+  | (typeof LEARNING_TOOL_NAMES)[number]
+  | (typeof RETIRED_LEARNING_TOOL_NAMES)[number];
 
 /** The MCP tools a tutor session can see; the CLI and outside agents see the rest too. */
 export const TUTOR_MCP_TOOL_NAMES: ReadonlyArray<string> = [
@@ -96,6 +103,8 @@ export const LearningPlanNode = Schema.Struct({
   title: BoundedText,
   summary: Schema.optional(Schema.String),
   approach: Schema.optional(LearningPlanApproach),
+  /** The notebook topic this step belongs to; steps saved before this carry none. */
+  topicId: Schema.optional(Schema.String),
 });
 export type LearningPlanNode = typeof LearningPlanNode.Type;
 
@@ -110,6 +119,10 @@ export const LearningPlan = Schema.Struct({
   edges: Schema.Array(LearningPlanEdge),
   version: Schema.Int,
   updatedAt: IsoDateTime,
+  /** The notebook topic the plan teaches; plans saved before this carry none. */
+  topicId: Schema.optional(Schema.String),
+  /** When the plan began for its topic; only work answered since counts toward its steps. */
+  since: Schema.optional(IsoDateTime),
 });
 export type LearningPlan = typeof LearningPlan.Type;
 
@@ -158,7 +171,7 @@ export type LearningAssessment = typeof LearningAssessment.Type;
 
 /**
  * What a practice problem asks for. `recall` produces a fact, definition or derivation from
- * memory. `discriminate` tells apart cases that look alike. `compose` combines several ideas.
+ * memory. `discriminate` tells apart cases that look alike. `compose` applies ideas in a new situation.
  */
 export const LearningProblemMode = Schema.Literals(["recall", "discriminate", "compose"]);
 export type LearningProblemMode = typeof LearningProblemMode.Type;
@@ -495,9 +508,8 @@ export const LearningProblemView = Schema.Struct({
 export type LearningProblemView = typeof LearningProblemView.Type;
 
 /**
- * How far a plan node holds. `started` has only predictions; `answered` passed an ungraded
- * recall check; `verified` passed a graded check or a solved problem; `shaky` failed one, or
- * the learner did not know, and needs repair.
+ * A prediction starts a step. Checks and guided work can reach answered. Only independent
+ * application verifies it, and a later miss makes it shaky again.
  */
 export const LearningPlanNodeMastery = Schema.Literals([
   "ahead",
@@ -514,36 +526,59 @@ type MasteryQuestion = Pick<
 > & {
   readonly answer: Pick<LearningAnswer, "correct" | "dontKnow" | "answeredAt"> | null;
 };
-type MasteryProblem = Pick<LearningProblemView, "planNodeId" | "status"> & {
+type MasteryProblem = Pick<
+  LearningProblemView,
+  "planNodeId" | "status" | "mode" | "hintsUsed" | "match" | "faded"
+> & {
+  readonly attempt: Pick<LearningProblemAttempt, "gaveUp" | "critiqueCorrect" | "text"> | null;
   readonly conclusion: Pick<LearningProblemConclusion, "outcome" | "concludedAt"> | null;
 };
 
+/** The tutor judges whether the new situation calls for the idea. The record shows how it was solved. */
+export function isIndependentApplication(problem: MasteryProblem): boolean {
+  return (
+    problem.mode === "compose" &&
+    problem.status === "concluded" &&
+    problem.conclusion?.outcome === "solved" &&
+    problem.attempt?.gaveUp === false &&
+    (problem.attempt.critiqueCorrect === undefined ||
+      (problem.attempt.critiqueCorrect && !!problem.attempt.text?.trim())) &&
+    problem.hintsUsed === 0 &&
+    problem.match === null &&
+    problem.faded == null
+  );
+}
+
 /** The plan nodes with an answered predict, "I don't know" included; a skipped one does not count. */
-export function predictedPlanNodes(questions: ReadonlyArray<MasteryQuestion>): ReadonlySet<string> {
+export function predictedPlanNodes(
+  questions: ReadonlyArray<MasteryQuestion>,
+  since?: string,
+): ReadonlySet<string> {
   const predicted = new Set<string>();
   for (const question of questions)
     if (
       question.purpose === "predict" &&
       question.planNodeId !== null &&
       question.status === "answered" &&
-      question.answer !== null
+      question.answer !== null &&
+      (since === undefined || question.answer.answeredAt >= since)
     )
       predicted.add(question.planNodeId);
   return predicted;
 }
 
-/**
- * Each plan node's mastery from its checks and problems, in the order they were answered. Only
- * a graded pass clears a graded failure; nodes with nothing answered are absent, so `ahead`.
- */
+/** The latest evidence for each step since this topic's plan began, in answer order. */
 export function planNodeMastery(
   questions: ReadonlyArray<MasteryQuestion>,
   problems: ReadonlyArray<MasteryProblem>,
+  since?: string,
 ): ReadonlyMap<string, LearningPlanNodeMastery> {
-  type Result = "pass" | "fail" | "recall" | "recallUnknown";
+  type Result = "applied" | "pass" | "fail" | "recall" | "recallUnknown";
   const results = new Map<string, Array<{ readonly at: string; readonly result: Result }>>();
-  const add = (nodeId: string, at: string, result: Result) =>
-    results.set(nodeId, [...(results.get(nodeId) ?? []), { at, result }]);
+  const add = (nodeId: string, at: string, result: Result) => {
+    if (since === undefined || at >= since)
+      results.set(nodeId, [...(results.get(nodeId) ?? []), { at, result }]);
+  };
   for (const question of questions) {
     const { answer, planNodeId } = question;
     if (planNodeId === null || question.status !== "answered" || answer === null) continue;
@@ -560,24 +595,34 @@ export function planNodeMastery(
   for (const problem of problems) {
     const { conclusion, planNodeId } = problem;
     if (planNodeId === null || problem.status !== "concluded" || conclusion === null) continue;
-    add(planNodeId, conclusion.concludedAt, conclusion.outcome === "solved" ? "pass" : "fail");
+    add(
+      planNodeId,
+      conclusion.concludedAt,
+      isIndependentApplication(problem)
+        ? "applied"
+        : conclusion.outcome === "solved"
+          ? "pass"
+          : "fail",
+    );
   }
 
   const mastery = new Map<string, LearningPlanNodeMastery>();
-  for (const nodeId of predictedPlanNodes(questions)) mastery.set(nodeId, "started");
+  for (const nodeId of predictedPlanNodes(questions, since)) mastery.set(nodeId, "started");
   for (const [nodeId, events] of results) {
     let state: LearningPlanNodeMastery = "ahead";
     let gradedFailed = false;
     // A stable sort, so results answered at the same moment keep their order.
     for (const { result } of events.toSorted((a, b) => a.at.localeCompare(b.at))) {
-      if (result === "pass") {
-        state = "verified";
+      if (result === "applied" || result === "pass") {
+        if (result === "applied") state = "verified";
+        else if (state !== "verified") state = "answered";
         gradedFailed = false;
       } else if (result === "fail") {
         state = "shaky";
         gradedFailed = true;
-      } else if (result === "recallUnknown") state = "shaky";
-      else if (!gradedFailed && state !== "verified") state = "answered";
+      } else if (result === "recallUnknown") {
+        state = "shaky";
+      } else if (!gradedFailed && state !== "verified") state = "answered";
     }
     mastery.set(nodeId, state);
   }
@@ -590,8 +635,8 @@ const TopicSummary = Schema.String.check(Schema.isMaxLength(1_000));
 const TopicId = TrimmedNonEmptyString.check(Schema.isMaxLength(80));
 
 /**
- * Where a notebook topic stands. `known` is the learner's own claim, not something a lesson
- * checked; `learned` is set by the tutor once a lesson's checks pass. A `todo` topic with lessons
+ * Where a notebook topic stands. `known` skips a topic without verifying it.
+ * `learned` follows a lesson with independent application. A `todo` topic with lessons
  * is in progress; that is derived, not stored.
  */
 export const LearningTopicStatus = Schema.Literals(["todo", "learned", "known"]);
@@ -670,6 +715,29 @@ export const LearningOutlineProposal = Schema.Struct({
   createdAt: IsoDateTime,
 });
 export type LearningOutlineProposal = typeof LearningOutlineProposal.Type;
+
+/**
+ * The tutor's latest change to a notebook's map. It applied at once; until anything else changes
+ * the outline, the learner can undo it, which restores the outline from before it.
+ */
+export const LearningMapChange = Schema.Struct({
+  projectId: ProjectId,
+  /** The session that made it. */
+  threadId: Schema.NullOr(ThreadId),
+  /** One sentence the learner reads: what changed and why. */
+  reason: Schema.String,
+  /** The notebook had no topics before it. */
+  first: Schema.Boolean,
+  changedAt: IsoDateTime,
+});
+export type LearningMapChange = typeof LearningMapChange.Type;
+
+/** `changedAt` names the change the learner saw, so a newer one is never undone in its place. */
+export const LearningUndoMapChangeInput = Schema.Struct({
+  projectId: ProjectId,
+  changedAt: IsoDateTime,
+});
+export type LearningUndoMapChangeInput = typeof LearningUndoMapChangeInput.Type;
 
 /** A lesson's link to the outline topic it teaches. */
 export const LearningLessonTopic = Schema.Struct({
@@ -797,8 +865,8 @@ export const LearningSequenceBeat = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("faded_blank"),
     prompt: BoundedText,
-    /** Worked steps shown above the blank. */
-    given: Schema.Array(BoundedText),
+    /** Worked steps above a blank. Without steps, compile the question as a prediction. */
+    given: Schema.optional(Schema.Array(BoundedText)),
     blankPrompt: BoundedText,
     /** Optional accepted short answers checked locally (case/whitespace insensitive). */
     accepted: Schema.optional(Schema.Array(BoundedText)),
@@ -914,10 +982,6 @@ export type LearningSubmitSequenceInput = typeof LearningSubmitSequenceInput.Typ
 export const LearningSequenceResult = Schema.Struct({ sequence: LearningSequenceView });
 export type LearningSequenceResult = typeof LearningSequenceResult.Type;
 
-/** Caps on a topic's Living Field Guide. */
-export const LEARNING_MAX_GUIDE_INVARIANTS = 5;
-export const LEARNING_MAX_GUIDE_TRAPS = 5;
-
 export const LearningFieldGuideTrap = Schema.Struct({
   mistake: BoundedText,
   fix: BoundedText,
@@ -953,6 +1017,8 @@ export const LearningNotebook = Schema.Struct({
   topicReviews: Schema.Array(LearningTopicReview),
   /** Distilled Living Field Guides published for this notebook's topics. */
   fieldGuides: Schema.optional(Schema.Array(LearningFieldGuide)),
+  /** The tutor's latest map change while it can still be undone. */
+  mapChange: Schema.optional(Schema.NullOr(LearningMapChange)),
 });
 export type LearningNotebook = typeof LearningNotebook.Type;
 
@@ -992,6 +1058,23 @@ export const LearningSetSessionModeInput = Schema.Struct({
 });
 export type LearningSetSessionModeInput = typeof LearningSetSessionModeInput.Type;
 
+export const LearningFamiliarity = Schema.Literals(["new", "basics", "rusty", "fluent"]);
+export type LearningFamiliarity = typeof LearningFamiliarity.Type;
+
+export const LearningPurpose = Schema.Literals(["curiosity", "exam", "work", "build"]);
+export type LearningPurpose = typeof LearningPurpose.Type;
+
+/**
+ * What the learner tapped while a session's first tutor turn ran. It rides on the next message
+ * the session sends the tutor for them; null clears a tap.
+ */
+export const LearningSetOpeningContextInput = Schema.Struct({
+  threadId: ThreadId,
+  familiarity: Schema.NullOr(LearningFamiliarity),
+  purpose: Schema.NullOr(LearningPurpose),
+});
+export type LearningSetOpeningContextInput = typeof LearningSetOpeningContextInput.Type;
+
 /**
  * Derived: no assessment yet is `measure`, an assessment without a plan is `plan`, then `teach`.
  * A drill or teach-back never measures or plans, so it is `teach` throughout.
@@ -1010,6 +1093,8 @@ export type LearningThreadIdea = typeof LearningThreadIdea.Type;
 
 export const LearningThreadState = Schema.Struct({
   threadId: ThreadId,
+  /** A lesson was started with a briefing but has yet to produce an exercise. */
+  awaitingFirstExercise: Schema.optional(Schema.Boolean),
   phase: LearningPhase,
   questions: Schema.Array(LearningQuestionView),
   problems: Schema.Array(LearningProblemView),
@@ -1027,6 +1112,8 @@ export const LearningThreadState = Schema.Struct({
   sequences: Schema.optional(Schema.Array(LearningSequenceView)),
   /** The distilled Field Guide published for this lesson, when any. */
   fieldGuide: Schema.optional(Schema.NullOr(LearningFieldGuide)),
+  /** The notebook's undoable map change, when this session made it. */
+  mapChange: Schema.optional(Schema.NullOr(LearningMapChange)),
 });
 export type LearningThreadState = typeof LearningThreadState.Type;
 
@@ -1290,6 +1377,8 @@ export const LearningStudyToday = Schema.Struct({
   loose: Schema.Struct({ due: Schema.Int }),
   secondsPerIdea: Schema.Int,
   studiedDays: Schema.Int,
+  /** The last 7 calendar days, oldest first and today last: whether each had study. */
+  studiedWeek: Schema.optional(Schema.Array(Schema.Boolean)),
 });
 export type LearningStudyToday = typeof LearningStudyToday.Type;
 
@@ -1450,13 +1539,24 @@ export const learningSolutionMessageProblemId = (text: string): string | null =>
 /** First line of the message that carries a completed or paused sequence trace back to the tutor. */
 export const learningSequenceMessageHeader = (sequenceId: string) => `[Sequence ${sequenceId}]`;
 
-const learningSequenceMessageId = (text: string): string | null =>
+/** The sequence id a sequence-trace message refers to, or null for any other message. */
+export const learningSequenceMessageId = (text: string): string | null =>
   SEQUENCE_MESSAGE_PATTERN.exec(text)?.[1] ?? null;
+
+/** The two explicit follow-ups from the lesson, also recognized when an interrupted turn resumes. */
+export const LEARNING_GUIDED_TRY =
+  "Walk me through that example, then let me predict what changes when you change one thing.";
+export const LEARNING_NEW_SITUATION =
+  "Give me a fresh situation where I can use this idea on my own.";
 
 const SESSION_START_HEADER = "[Session start]";
 
 /** The app's opening message for a session, sent for the learner when they start a lesson. */
 export const learningSessionStartMessage = (text: string) => `${SESSION_START_HEADER}\n${text}`;
+
+/** Whether a message is a session's opening, which the server adds its briefing to. */
+export const isLearningSessionStartMessage = (text: string): boolean =>
+  text.startsWith(`${SESSION_START_HEADER}\n`);
 
 /** Whether a user message exists only for the tutor: an opening, an answer, work or a sequence trace. */
 export const isTutorOnlyLearningMessage = (text: string): boolean =>

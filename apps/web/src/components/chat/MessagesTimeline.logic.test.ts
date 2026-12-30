@@ -1546,7 +1546,7 @@ describe("deriveMessagesTimelineRows", () => {
     expect(rows.at(-1)).toMatchObject({ kind: "thinking" });
   });
 
-  it("does not show Thinking once the open run's provider turn has ended", () => {
+  it("does not show Thinking once the open run's provider turn has ended, or to the learner", () => {
     const input = {
       timelineEntries: [
         {
@@ -1582,6 +1582,8 @@ describe("deriveMessagesTimelineRows", () => {
       latestRun: { ...input.latestRun, turnEnded: true },
     });
     expect(ended.some((row) => row.kind === "thinking")).toBe(false);
+    const learner = deriveMessagesTimelineRows({ ...input, showWorkLog: false });
+    expect(learner.map((row) => row.kind)).toEqual(["message", "working"]);
   });
 
   it("keeps a promptless restart in one active visual response", () => {

@@ -1,9 +1,10 @@
 import {
   findSearchTokenRanges,
   splitSearchText,
-  type SearchMatchHint,
   type SearchRange,
 } from "@aprende/shared/paletteSearch";
+
+import { learnerSearchSnippet } from "./ThreadSearchMatch.logic";
 
 /** `text` with each range in semibold foreground. */
 function HighlightedSearchText(props: { text: string; ranges: ReadonlyArray<SearchRange> }) {
@@ -19,16 +20,6 @@ function HighlightedSearchText(props: { text: string; ranges: ReadonlyArray<Sear
   );
 }
 
-/** Why a row matched when its title does not show it: the field and its match. */
-export function SearchMatchHintLine(props: { hint: SearchMatchHint }) {
-  return (
-    <span className="truncate text-xs text-muted-foreground/85">
-      <span className="text-muted-foreground/70">{props.hint.label}:</span>{" "}
-      <HighlightedSearchText text={props.hint.text} ranges={props.hint.ranges} />
-    </span>
-  );
-}
-
 export function ThreadSearchMatchExcerpt(props: {
   match: {
     readonly source: "user" | "assistant";
@@ -37,14 +28,15 @@ export function ThreadSearchMatchExcerpt(props: {
   };
 }) {
   const isUser = props.match.source === "user";
+  const snippet = learnerSearchSnippet(props.match.snippet);
   return (
     <span className="truncate text-xs text-muted-foreground/85">
       <span className={isUser ? "text-info-foreground" : "text-foreground"}>
-        {isUser ? "You:" : "Agent:"}
+        {isUser ? "You:" : "Tutor:"}
       </span>{" "}
       <HighlightedSearchText
-        text={props.match.snippet}
-        ranges={findSearchTokenRanges(props.match.snippet, props.match.query)}
+        text={snippet}
+        ranges={findSearchTokenRanges(snippet, props.match.query)}
       />
     </span>
   );

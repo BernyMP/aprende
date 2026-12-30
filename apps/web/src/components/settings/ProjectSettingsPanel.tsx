@@ -615,7 +615,7 @@ function ProjectDetail({
                     onCheckedChange={(checked) =>
                       void organize(
                         { pinned: Boolean(checked) },
-                        checked ? "Failed to pin project" : "Failed to unpin project",
+                        checked ? "Could not pin the goal" : "Could not unpin the goal",
                       )
                     }
                     aria-label="Pin project"
