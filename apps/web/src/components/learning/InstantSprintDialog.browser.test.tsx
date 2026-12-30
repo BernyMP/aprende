@@ -109,6 +109,7 @@ describe("InstantSprintDialog", () => {
         projectId={PROJECT_ID}
         title="Discounts"
       />,
+      // Dialog uses mocked usePracticeSession and renders no router links.
       { router: false },
     );
     await userEvent.click(screen.getByRole("button", { name: "Reveal answer" }));
@@ -154,6 +155,7 @@ describe("InstantSprintDialog", () => {
         projectId={PROJECT_ID}
         title="Averages"
       />,
+      // Dialog uses mocked usePracticeSession and renders no router links.
       { router: false },
     );
     for (const rating of ["4", "3"]) {
