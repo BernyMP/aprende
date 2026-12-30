@@ -3459,3 +3459,369 @@ it.effect(
       }).pipe(Effect.provide(TutorInstructions.layer.pipe(Layer.provideMerge(makeLayer(sent)))));
     }),
 );
+
+it.effect(
+  "propagates FIRe implicit review credit down derivation chains and flags fragile premises",
+  () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+      yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        const recorded = yield* learning.recordGraph(threadId, {
+          propositions: [
+            { key: "deriv", name: "Derivative", statement: "Instantaneous rate of change." },
+            { key: "chain", name: "Chain rule", statement: "Derivative of a composition." },
+            { key: "backprop", name: "Backprop", statement: "Reverse-mode chain rule." },
+          ],
+          chains: [
+            { premises: ["deriv"], conclusion: "chain" },
+            { premises: ["chain"], conclusion: "backprop" },
+          ],
+        });
+        const idOf = (key: string) => recorded.propositions.find((p) => p.key === key)!.id;
+        const derivId = idOf("deriv");
+        const chainId = idOf("chain");
+        const backpropId = idOf("backprop");
+
+        // Advance past the 12-hour spacing floor and daily due threshold so ancestors are due.
+        yield* TestClock.adjust("2 days");
+        const before = yield* learning.getKnowledge();
+        const backpropBefore = before.reviews.find((r) => r.propositionId === backpropId)!;
+        assert.deepEqual(backpropBefore.fragilePremiseIds, [chainId, derivId].toSorted());
+
+        // Solve a produced problem targeting Backprop cleanly -> FIRe reinforces Chain rule and Derivative.
+        const { problemId } = yield* learning.poseProblem(threadId, {
+          ...problemDraft,
+          targets: [backpropId],
+        });
+        yield* learning.submitSolution({
+          threadId,
+          problemId,
+          text: "Apply chain rule backwards through each layer.",
+          gaveUp: false,
+        });
+        yield* learning.concludeProblem(threadId, {
+          problemId,
+          outcome: "solved",
+          verdict: "Clean derivation.",
+          retest: false,
+        });
+
+        const after = yield* learning.getKnowledge();
+        const chainAfter = after.reviews.find((r) => r.propositionId === chainId)!;
+        const derivAfter = after.reviews.find((r) => r.propositionId === derivId)!;
+        assert.equal(chainAfter.implicitBoosts, 1);
+        assert.equal(derivAfter.implicitBoosts, 1);
+        assert.isString(chainAfter.lastImplicitAt);
+        assert.isFalse(chainAfter.due);
+        assert.isFalse(derivAfter.due);
+      }).pipe(Effect.provide(makeLayer(sent)));
+    }),
+);
+
+it.effect("runs interactive lab, faded worked example, and spot-the-flaw critique problems", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig;
+
+      // 1. Interactive micro-lab problem
+      const { problemId: labId } = yield* learning.poseProblem(threadId, {
+        ...problemDraft,
+        statement: "Tune the damping ratio until the system is critically damped.",
+        lab: {
+          title: "Damped oscillator",
+          html: "<!doctype html><html><body><input type='range' id='z'></body></html>",
+          height: 360,
+          goal: "Reach zeta = 1.0 with zero overshoot.",
+        },
+      });
+      const openLab = (yield* learning.getThreadState(threadId)).problems.find(
+        (p) => p.id === labId,
+      )!;
+      assert.isNotNull(openLab.lab);
+      assert.equal(openLab.lab!.title, "Damped oscillator");
+      const storedHtml = yield* fileSystem.readFileString(
+        path.join(config.attachmentsDir, `${openLab.lab!.attachmentId}.html`),
+      );
+      assert.include(storedHtml, "window.aprendeLab=");
+
+      yield* learning.submitSolution({
+        threadId,
+        problemId: labId,
+        lab: {
+          summary: "zeta = 1.00 (critically damped)",
+          valuesJson: JSON.stringify({ zeta: 1 }),
+          checks: [{ label: "No overshoot", passed: true }],
+          autoSolved: true,
+        },
+        text: "Settled without oscillating.",
+        gaveUp: false,
+      });
+      assert.include((yield* Ref.get(sent)).at(-1)!, "Lab state: zeta = 1.00 (critically damped)");
+      yield* learning.concludeProblem(threadId, {
+        problemId: labId,
+        outcome: "solved",
+        verdict: "Exact critical damping.",
+        retest: false,
+      });
+
+      // 2. Faded worked example problem
+      const { problemId: fadedId } = yield* learning.poseProblem(threadId, {
+        ...problemDraft,
+        statement: "Complete the final derivative step.",
+        faded: [
+          {
+            kind: "given",
+            label: "Identify outer and inner",
+            content: "$f(u) = \\sin(u)$ and $u = x^2$",
+            reason: "Split the composition before differentiating.",
+          },
+          {
+            kind: "blank",
+            label: "Multiply derivatives",
+            prompt: "Write $f'(u) \\cdot u'(x)$ in terms of $x$.",
+            expected: "$2x \\cos(x^2)$",
+          },
+        ],
+      });
+      const openFaded = (yield* learning.getThreadState(threadId)).problems.find(
+        (p) => p.id === fadedId,
+      )!;
+      assert.isNotNull(openFaded.faded);
+      const blankBefore = openFaded.faded!.steps[1]!;
+      assert.equal(blankBefore.kind, "blank");
+      if (blankBefore.kind === "blank") assert.isNull(blankBefore.expected);
+
+      yield* learning.submitSolution({
+        threadId,
+        problemId: fadedId,
+        fadedAnswers: ["2x cos(x^2)"],
+        gaveUp: false,
+      });
+      assert.include((yield* Ref.get(sent)).at(-1)!, "Answer: 2x cos(x^2)");
+      yield* learning.concludeProblem(threadId, {
+        problemId: fadedId,
+        outcome: "solved",
+        verdict: "Spot on.",
+        retest: false,
+      });
+      const concludedFaded = (yield* learning.getThreadState(threadId)).problems.find(
+        (p) => p.id === fadedId,
+      )!;
+      const blankAfter = concludedFaded.faded!.steps[1]!;
+      if (blankAfter.kind === "blank") assert.equal(blankAfter.expected, "$2x \\cos(x^2)$");
+
+      // 3. Spot-the-flaw critique problem
+      const { problemId: critiqueId } = yield* learning.poseProblem(threadId, {
+        ...problemDraft,
+        statement: "Find the illegal algebraic move in this proof that 1 = 2.",
+        critique: {
+          steps: [
+            { label: "Start", content: "Let $a = b$ with $a \\neq 0$." },
+            { label: "Factor", content: "$(a + b)(a - b) = b(a - b)$" },
+            { label: "Cancel", content: "Divide both sides by $(a - b)$ to get $a + b = b$." },
+          ],
+          flawedSteps: [2],
+        },
+      });
+      const openCritique = (yield* learning.getThreadState(threadId)).problems.find(
+        (p) => p.id === critiqueId,
+      )!;
+      assert.isNull(openCritique.critique!.flawedSteps);
+
+      const { problem: submittedCritique } = yield* learning.submitSolution({
+        threadId,
+        problemId: critiqueId,
+        critiqueSteps: [2],
+        text: "Since a = b, a - b is zero so dividing by it is invalid.",
+        gaveUp: false,
+      });
+      assert.deepEqual(submittedCritique.critique!.flawedSteps, [2]);
+      assert.isTrue(submittedCritique.critique!.pickedCorrect);
+      assert.include((yield* Ref.get(sent)).at(-1)!, "matched the committed flaw");
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
+
+it.effect(
+  "compiles 0ms sequences, publishes living field guides, and compresses due reviews to the FIRe frontier",
+  () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+      yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+
+        // Build a 3-node due derivation chain A -> B -> C.
+        const recorded = yield* learning.recordGraph(threadId, {
+          propositions: [
+            { key: "a", name: "Base types", statement: "Primitive values carry literal types." },
+            { key: "b", name: "Widening", statement: "Mutable bindings widen literals." },
+            { key: "c", name: "Const assertions", statement: "as const preserves literal types." },
+          ],
+          chains: [
+            { premises: ["a"], conclusion: "b" },
+            { premises: ["b"], conclusion: "c" },
+          ],
+        });
+        const idOf = (key: string) => recorded.propositions.find((p) => p.key === key)!.id;
+        const aId = idOf("a");
+        const bId = idOf("b");
+        const cId = idOf("c");
+
+        yield* TestClock.adjust("2 days");
+
+        // 1. FIRe frontier compression across getKnowledge and dueForReview.
+        const knowledge = yield* learning.getKnowledge();
+        const cReview = knowledge.reviews.find((r) => r.propositionId === cId)!;
+        const aReview = knowledge.reviews.find((r) => r.propositionId === aId)!;
+        assert.isTrue(cReview.isFrontier);
+        assert.equal(cReview.coversCount, 2);
+        assert.isUndefined(aReview.isFrontier);
+
+        const due = yield* learning.dueForReview(threadId, { allNotebooks: true });
+        assert.equal(due.total, 3);
+        assert.equal(due.frontierTotal, 1);
+        assert.equal(due.propositions[0]!.id, cId);
+        assert.equal(due.propositions[0]!.coversCount, 2);
+
+        // 2. Compiled 0ms sequence: pose + submit clean pass -> sends trace & boosts ancestors via FIRe.
+        const { sequenceId } = yield* learning.poseSequence(threadId, {
+          title: "Widening rapid check",
+          targets: [cId],
+          beats: [
+            {
+              kind: "choice",
+              prompt: "What is the type of `let x = 'hi'`?",
+              options: ["string", "'hi'", "unknown"],
+              correct: 0,
+              explanation: "Mutable let widens literals to string.",
+            },
+            {
+              kind: "order",
+              prompt: "Order the inference steps.",
+              items: ["Read literal", "Check mutability", "Widen to string"],
+              explanation: "Inference reads literal, checks let, then widens.",
+            },
+          ],
+        });
+        const openState = yield* learning.getThreadState(threadId);
+        assert.equal(openState.sequences?.length, 1);
+        assert.equal(openState.sequences![0]!.id, sequenceId);
+
+        const { sequence } = yield* learning.submitSequence({
+          threadId,
+          sequenceId,
+          results: [
+            { beatIndex: 0, passed: true, attempts: 1, durationMs: 1400 },
+            { beatIndex: 1, passed: true, attempts: 1, durationMs: 2200 },
+          ],
+        });
+        assert.equal(sequence.status, "completed");
+        assert.include(
+          (yield* Ref.get(sent)).at(-1)!,
+          'Sequence "Widening rapid check": completed (2/2 passed).',
+        );
+
+        const afterKnowledge = yield* learning.getKnowledge();
+        assert.equal(
+          afterKnowledge.reviews.find((r) => r.propositionId === bId)!.implicitBoosts,
+          1,
+        );
+        assert.equal(
+          afterKnowledge.reviews.find((r) => r.propositionId === aId)!.implicitBoosts,
+          1,
+        );
+
+        // 3. Living Field Guide auto-pins latest lab in the lesson.
+        yield* learning.poseProblem(threadId, {
+          ...problemDraft,
+          lab: {
+            title: "Type widening playground",
+            html: "<!doctype html><html><body><p>lab</p></body></html>",
+            height: 260,
+          },
+        });
+        const { guideId } = yield* learning.publishFieldGuide(threadId, {
+          title: "Widening & const assertions",
+          summary: "Mutable bindings widen literals; const assertions lock them.",
+          invariants: [
+            "let widens literals to their base type",
+            "as const freezes nested literals",
+          ],
+          traps: [
+            {
+              mistake: "Expecting object properties on const to stay literal",
+              fix: "const freezes the binding, not its properties",
+            },
+          ],
+        });
+        const guideState = yield* learning.getThreadState(threadId);
+        assert.equal(guideState.fieldGuide?.id, guideId);
+        assert.equal(guideState.fieldGuide?.labTitle, "Type widening playground");
+        assert.isString(guideState.fieldGuide?.labAttachmentId);
+      }).pipe(Effect.provide(makeLayer(sent)));
+    }),
+);
+
+it.effect(
+  "buildSprint compresses due ideas to frontier cards and gradeSprintCard updates FSRS + FIRe premises at 0ms",
+  () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+      yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        const recorded = yield* learning.recordGraph(threadId, {
+          propositions: [
+            { key: "p1", name: "Base rule", statement: "Base rule holds." },
+            { key: "p2", name: "Middle step", statement: "Middle step follows from base." },
+            { key: "p3", name: "Top theorem", statement: "Top theorem follows from middle." },
+          ],
+          chains: [
+            { premises: ["p1"], conclusion: "p2" },
+            { premises: ["p2"], conclusion: "p3" },
+          ],
+        });
+        const idOf = (key: string) => recorded.propositions.find((p) => p.key === key)!.id;
+        const p1 = idOf("p1");
+        const p2 = idOf("p2");
+        const p3 = idOf("p3");
+
+        yield* TestClock.adjust("2 days");
+
+        const sprint = yield* learning.buildSprint({});
+        assert.equal(sprint.totalDue, 3);
+        assert.equal(sprint.frontierCount, 1);
+        assert.equal(sprint.coveredByFrontier, 2);
+        assert.equal(sprint.cards.length, 1);
+        assert.equal(sprint.cards[0]!.propositionId, p3);
+        assert.equal(sprint.cards[0]!.coversCount, 2);
+        assert.sameMembers([...sprint.cards[0]!.coversNames], ["Base rule", "Middle step"]);
+
+        // Grading the frontier card as "instant" refreshes both underlying premises via FIRe.
+        const graded = yield* learning.gradeSprintCard({
+          propositionId: p3,
+          grade: "instant",
+        });
+        assert.equal(graded.propositionId, p3);
+        assert.equal(graded.refreshedPremises.length, 2);
+        assert.sameMembers(
+          graded.refreshedPremises.map((p) => p.propositionId),
+          [p1, p2],
+        );
+
+        const afterSprint = yield* learning.buildSprint({});
+        assert.isFalse(afterSprint.cards.some((c) => c.propositionId === p3));
+
+        // Grading a targeted proposition as "missed" records a lapse without FIRe credit.
+        const missed = yield* learning.gradeSprintCard({
+          propositionId: p1,
+          grade: "missed",
+        });
+        assert.equal(missed.refreshedPremises.length, 0);
+      }).pipe(Effect.provide(makeLayer(sent)));
+    }),
+);

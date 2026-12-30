@@ -145,6 +145,43 @@ export function notebookNextStep(notebook: {
   return lesson === undefined ? { kind: "start", topic } : { kind: "resume", lesson, topic };
 }
 
+/** What a notebook card says about its next step. */
+export function notebookStepLine(step: NotebookNextStep, unnamed: boolean): string {
+  switch (step.kind) {
+    case "review":
+      return "The tutor suggested topics to study.";
+    case "firstLesson":
+      return "Start your first lesson.";
+    case "done":
+      return "Every topic is done.";
+    case "start":
+    case "resume":
+      if (step.topic !== null) return `Next: ${step.topic.title}`;
+      return unnamed ? "Still being set up." : "No topics yet.";
+  }
+}
+
+export type HomePathState = "done" | "now" | "todo";
+
+/** A notebook's topics as Home's path: what is behind the learner, where they are, what is ahead. */
+export function homeTopicPath(
+  topics: ReadonlyArray<LearningOutlineTopic>,
+  currentTopicId: string | null,
+): ReadonlyArray<{ readonly id: string; readonly title: string; readonly state: HomePathState }> {
+  return topics.map((topic) => ({
+    id: topic.id,
+    title: topic.title,
+    state: topic.status !== "todo" ? "done" : topic.id === currentTopicId ? "now" : "todo",
+  }));
+}
+
+/** The greeting for an hour of the learner's local day. */
+export function greeting(hour: number): string {
+  if (hour < 12) return "Good morning";
+  if (hour < 18) return "Good afternoon";
+  return "Good evening";
+}
+
 export function buildLessonMessage(topic: LearningOutlineTopic, notebook: string): string {
   const lines = [`I want to learn “${topic.title}” next, in my ${notebook} notebook.`];
   if (topic.summary) lines.push("", topic.summary);

@@ -16,6 +16,10 @@ export const LEARN_TOOL_MESSAGES = {
     "The learner reads everything you write in this turn, including anything you write now, and then the problem below it. They cannot read your thinking. If your reply or your teaching is still unwritten, write it now. If it is written, add one short sentence at most, with nothing about the card, the problem or how to solve it. Their work arrives as their next message.",
   conclude_problem:
     "The learner sees your verdict and the model solution now. After a miss, repair before the next problem.",
+  run_sequence:
+    "The learner runs this sequence locally at zero latency and sees every beat below your words. Wait for their trace or pause question next turn without restating the beats.",
+  publish_field_guide:
+    "Published. The Field Guide now lives in this lesson and on the notebook outline.",
   finish_measuring: "Recorded and shown to the learner. Plan next with set_plan.",
   finish_measuring_new:
     "Recorded and shown to the learner. Plan next with set_plan: mark worked the nodes they have nothing to attempt with yet, and problem the ones they can attempt from what they hold.",
@@ -105,6 +109,32 @@ const handlers = {
       yield* learning.concludeProblem(threadId, input).pipe(Effect.mapError(toFailure));
       return {
         message: LEARN_TOOL_MESSAGES.conclude_problem,
+      };
+    }),
+  ),
+  run_sequence: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const threadId = yield* callerThread("run_sequence");
+      const learning = yield* LearningService.LearningService;
+      const { sequenceId } = yield* learning
+        .poseSequence(threadId, input)
+        .pipe(Effect.mapError(toFailure));
+      return {
+        sequenceId,
+        message: LEARN_TOOL_MESSAGES.run_sequence,
+      };
+    }),
+  ),
+  publish_field_guide: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const threadId = yield* callerThread("publish_field_guide");
+      const learning = yield* LearningService.LearningService;
+      const { guideId } = yield* learning
+        .publishFieldGuide(threadId, input)
+        .pipe(Effect.mapError(toFailure));
+      return {
+        guideId,
+        message: LEARN_TOOL_MESSAGES.publish_field_guide,
       };
     }),
   ),

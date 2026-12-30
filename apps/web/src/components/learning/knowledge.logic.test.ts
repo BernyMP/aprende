@@ -1,10 +1,18 @@
-import { ProjectId, ThreadId, type LearningStudyToday } from "@aprende/contracts";
+import {
+  ProjectId,
+  ThreadId,
+  type LearningProposition,
+  type LearningReview,
+  type LearningStudyToday,
+} from "@aprende/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildPracticeMessage,
   defaultKeepId,
   defaultPracticeProjectId,
+  frontierDueForReview,
+  frontierReviewLabel,
   knowledgeSubject,
   propositionMatches,
   reviewDueLabel,
@@ -136,6 +144,136 @@ describe("todaysStudy", () => {
 
   it("shows ideas apart from any notebook on their own", () => {
     expect(todaysStudy(study({ loose: { due: 29 } }), [])).toEqual({ rows: [], otherDue: 29 });
+  });
+
+  it("carries compressed frontier batches, counts, and covered totals", () => {
+    const frontierEntry = {
+      projectId: ProjectId.make("maths"),
+      due: 17,
+      batch: [idea("m-1"), idea("m-2")],
+      frontier: [idea("m-root-1"), idea("m-root-2"), idea("m-root-3")],
+      coveredByFrontier: 14,
+    };
+    const plainEntry = due("physics", 4);
+    const result = todaysStudy(study({ notebooks: [frontierEntry, plainEntry] }), [
+      notebook("maths", "Maths"),
+      notebook("physics", "Physics"),
+    ]);
+
+    expect(result?.rows).toEqual([
+      {
+        notebook: notebook("maths", "Maths"),
+        due: 17,
+        batch: frontierEntry.batch,
+        frontier: frontierEntry.frontier,
+        frontierCount: 3,
+        coveredByFrontier: 14,
+      },
+      {
+        notebook: notebook("physics", "Physics"),
+        due: 4,
+        batch: plainEntry.batch,
+        frontier: plainEntry.batch,
+        frontierCount: 4,
+        coveredByFrontier: 0,
+      },
+    ]);
+
+    // First-paint cache drops frontier ideas too, while preserving counts without shifting copy.
+    const cached = studyTodayCounts(study({ notebooks: [frontierEntry] }));
+    expect(cached.notebooks).toEqual([
+      { projectId: "maths", due: 17, batch: [], frontier: [], coveredByFrontier: 14 },
+    ]);
+    expect(JSON.stringify(cached)).not.toContain("m-root-1");
+    expect(todaysStudy(cached, [notebook("maths", "Maths")])?.rows[0]).toMatchObject({
+      frontier: [],
+      frontierCount: 3,
+      coveredByFrontier: 14,
+    });
+  });
+});
+
+describe("frontierReviewLabel", () => {
+  it.each([
+    {
+      frontier: 3,
+      covered: 14,
+      due: 17,
+      expected: "3 frontier checks · refreshes 14 underlying ideas",
+    },
+    {
+      frontier: 1,
+      covered: 1,
+      due: 2,
+      expected: "1 frontier check · refreshes 1 underlying idea",
+    },
+    {
+      frontier: 1,
+      covered: 5,
+      due: 6,
+      expected: "1 frontier check · refreshes 5 underlying ideas",
+    },
+    {
+      frontier: 2,
+      covered: 1,
+      due: 3,
+      expected: "2 frontier checks · refreshes 1 underlying idea",
+    },
+    { frontier: 4, covered: 0, due: 4, expected: "4 ideas to review" },
+    { frontier: 0, covered: 4, due: 24, expected: "10 of 24 ideas to review" },
+  ])("($frontier, $covered, $due) → $expected", ({ frontier, covered, due, expected }) => {
+    expect(frontierReviewLabel(frontier, covered, due)).toBe(expected);
+  });
+});
+
+describe("frontierDueForReview", () => {
+  const prop = (id: string): LearningProposition =>
+    ({
+      id,
+      name: id,
+      statement: id,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      sourceThreadIds: [],
+    }) as unknown as LearningProposition;
+
+  const review = (
+    propositionId: string,
+    retrievability: number,
+    overrides: Partial<LearningReview> = {},
+  ): LearningReview =>
+    ({
+      propositionId,
+      dueAt: "2026-11-10T00:00:00.000Z",
+      due: true,
+      retrievability,
+      lastReviewedAt: "2026-11-01T00:00:00.000Z",
+      snoozedUntil: null,
+      ...overrides,
+    }) as unknown as LearningReview;
+
+  it("returns only due frontier roots sorted by least retained", () => {
+    const propositions = [prop("p-1"), prop("p-2"), prop("p-3"), prop("p-4")];
+    const reviews = [
+      review("p-1", 0.2, { isFrontier: false }),
+      review("p-2", 0.7, { isFrontier: true, coversCount: 1 }),
+      review("p-3", 0.4, { isFrontier: true, coversCount: 2 }),
+      review("p-4", 0.1, { due: false, isFrontier: true }),
+    ];
+
+    expect(frontierDueForReview(propositions, reviews).map((entry) => entry.id)).toEqual([
+      "p-3",
+      "p-2",
+    ]);
+  });
+
+  it("falls back to all due propositions when no reviews carry isFrontier", () => {
+    const propositions = [prop("p-1"), prop("p-2")];
+    const reviews = [review("p-1", 0.8), review("p-2", 0.3)];
+
+    expect(frontierDueForReview(propositions, reviews).map((entry) => entry.id)).toEqual([
+      "p-2",
+      "p-1",
+    ]);
   });
 });
 

@@ -47,6 +47,8 @@ interface CompactToolOutput {
   scheduledTaskId?: string;
   questionId?: string;
   problemId?: string;
+  sequenceId?: string;
+  guideId?: string;
   proposalId?: string;
   status?: "rolled_back";
   htmlRender?: HtmlRenderReference;
@@ -137,6 +139,8 @@ export function compactDynamicToolOutput(value: unknown): CompactToolOutput | un
       "scheduledTaskId",
       "questionId",
       "problemId",
+      "sequenceId",
+      "guideId",
       "proposalId",
     ] as const) {
       const id = boundedId(data[key]);
@@ -220,7 +224,13 @@ export function learningToolFromToolItem(item: {
   const output = compactDynamicToolOutput(item.output);
   return {
     tool,
-    recordId: output?.questionId ?? output?.problemId ?? output?.proposalId ?? null,
+    recordId:
+      output?.questionId ??
+      output?.problemId ??
+      output?.sequenceId ??
+      output?.guideId ??
+      output?.proposalId ??
+      null,
   };
 }
 

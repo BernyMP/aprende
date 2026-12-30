@@ -58,6 +58,25 @@ export function dueForReview(
     });
 }
 
+/**
+ * Minimal FIRe frontier due propositions, the most likely forgotten first.
+ * Falls back to `dueForReview` when no reviews carry `isFrontier`.
+ */
+export function frontierDueForReview(
+  propositions: ReadonlyArray<LearningProposition>,
+  reviews: ReadonlyArray<LearningReview>,
+): ReadonlyArray<LearningProposition> {
+  const byId = new Map(propositions.map((proposition) => [proposition.id, proposition]));
+  const frontier = reviews
+    .filter((review) => review.due && review.isFrontier === true)
+    .toSorted(byLeastRetained)
+    .flatMap((review) => {
+      const proposition = byId.get(review.propositionId);
+      return proposition === undefined ? [] : [proposition];
+    });
+  return frontier.length > 0 ? frontier : dueForReview(propositions, reviews);
+}
+
 /** The subject of the newest session that taught any of the propositions. */
 export function defaultPracticeProjectId(
   propositions: ReadonlyArray<Pick<LearningProposition, "sourceThreadIds">>,
@@ -84,7 +103,25 @@ export function todaysStudy<Notebook extends { readonly id: ProjectId; readonly 
   const rows = notebooks
     .flatMap((notebook) => {
       const entry = study.notebooks.find((candidate) => candidate.projectId === notebook.id);
-      return entry === undefined ? [] : [{ notebook, due: entry.due, batch: entry.batch }];
+      if (entry === undefined) return [];
+      const hasFrontier = entry.frontier !== undefined && entry.frontier.length > 0;
+      const coveredByFrontier = Math.max(0, entry.coveredByFrontier ?? 0);
+      const frontier = hasFrontier ? entry.frontier : entry.batch;
+      const frontierCount = hasFrontier
+        ? entry.frontier.length
+        : coveredByFrontier > 0
+          ? Math.max(0, entry.due - coveredByFrontier)
+          : entry.due;
+      return [
+        {
+          notebook,
+          due: entry.due,
+          batch: entry.batch,
+          frontier,
+          frontierCount,
+          coveredByFrontier,
+        },
+      ];
     })
     .toSorted(
       (left, right) =>
@@ -99,7 +136,11 @@ export function todaysStudy<Notebook extends { readonly id: ProjectId; readonly 
 /** What the browser keeps for Home's first paint: counts, never the ideas themselves. */
 export const studyTodayCounts = (study: LearningStudyToday): LearningStudyToday => ({
   ...study,
-  notebooks: study.notebooks.map((entry) => ({ ...entry, batch: [] })),
+  notebooks: study.notebooks.map((entry) => ({
+    ...entry,
+    batch: [],
+    ...(entry.frontier === undefined ? {} : { frontier: [] }),
+  })),
 });
 
 export const ideasToReview = (count: number) =>
@@ -110,6 +151,21 @@ export const reviewDueLabel = (due: number) =>
   due > LEARNING_REVIEW_BATCH_SIZE
     ? `${LEARNING_REVIEW_BATCH_SIZE} of ${due} ideas to review`
     : ideasToReview(due);
+
+/** Calm FIRe-compressed summary when frontier checks cover underlying due ideas. */
+export function frontierReviewLabel(
+  frontierCount: number,
+  coveredCount: number,
+  totalDue: number,
+): string {
+  if (coveredCount > 0 && frontierCount > 0) {
+    const checks = frontierCount === 1 ? "1 frontier check" : `${frontierCount} frontier checks`;
+    const underlying =
+      coveredCount === 1 ? "1 underlying idea" : `${coveredCount} underlying ideas`;
+    return `${checks} · refreshes ${underlying}`;
+  }
+  return reviewDueLabel(totalDue);
+}
 
 /** The notebook page's button: one session reviews up to a batch. */
 export const reviewIdeasLabel = (due: number) => {

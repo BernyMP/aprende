@@ -31,6 +31,7 @@ import { SidebarProviderUpdatePill } from "../sidebar/SidebarProviderUpdatePill"
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "../sidebar/SidebarUpdatePill";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { SHEET_CLASS } from "./Folio";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 function HeaderAction(props: {
@@ -170,7 +171,7 @@ function QuickQuestionRow(props: { readonly thread: EnvironmentThreadShell }) {
     });
   };
   return (
-    <li className="flex min-w-0 items-center gap-3 px-4 py-2.5">
+    <li className="flex min-w-0 items-center gap-3 px-5 py-3">
       <MessageSquareDashedIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       <Link
         className="min-w-0 flex-1 truncate font-medium text-foreground underline-offset-2 hover:underline"
@@ -219,7 +220,7 @@ export function HomeQuickQuestions(props: {
           </p>
         ) : null}
       </div>
-      <ul className="flex flex-col divide-y divide-border rounded-xl border bg-card text-card-foreground text-sm">
+      <ul className={cn(SHEET_CLASS, "flex flex-col divide-y divide-border text-sm")}>
         {props.questions.map((thread) => (
           <QuickQuestionRow
             key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}

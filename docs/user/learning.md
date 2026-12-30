@@ -24,9 +24,9 @@ A session starts with what you want to understand. Type your goal in the compose
 
 **Lesson**, in the side panel, keeps your path in view while you talk: the map, the ideas this
 lesson recorded with when each comes back for review, where you started, and a link to the
-notebook's folder. It opens by itself the first time a lesson gets its path, on screens wide enough
-to show it beside the conversation. Close it like any panel tab, and bring it back with the panel's
-**+** menu or `L` in an empty panel.
+notebook's folder. Above the conversation, the **Stage** rail lets you pin the active card, path,
+or Field Guide into **Focus** mode so it stays front and center while you talk, and the mic button
+in the composer lets you speak your thinking out loud using your browser's speech recognition.
 
 ## Answering
 
@@ -91,6 +91,26 @@ no longer changes.
 A question you answer in your own words has **Sketch** beside **Answer**: it opens a blank canvas,
 saved in `practice/sketches/`, and a picture of it goes to the tutor with your answer, or as your
 whole answer. Erase everything on it to answer without it.
+
+Three other practice cards shape themselves to what you are practicing:
+
+- **Compiled sequences** run 2 to 8 quick beats locally with zero waiting between beats (choices,
+  ordering steps, spotting a flaw, faded blanks, and quick predictions). Pick with `1`–`6` or
+  `A`–`F`, press `Enter` to advance, or pause on any beat to ask the tutor; two misses in a row
+  offer an immediate repair pause.
+- **Quick sprint** refreshes due FIRe frontier ideas locally at 0ms without starting a tutor turn
+  (`Space`/`Enter` to reveal, `1`–`4` to grade, automatic FIRe boosts to underlying premises, and
+  one-click **Repair with tutor** for any missed idea). Start one from **Keep sharp** on Home or
+  from the review bar in **Knowledge**.
+- **Interactive labs** put a live simulation inside the card (such as sliders, draggable points or
+  steppable traces). As you manipulate it, the card shows your current state and any built-in checks;
+  **Submit** sends that configuration to the tutor, and **Reset** restores the starting state.
+- **Faded worked examples** show early reasoning steps with why each move works, then leave later
+  steps blank for you to complete. After the tutor concludes, the card reveals the expected step
+  alongside yours.
+- **Spot-the-flaw critiques** show a numbered argument, derivation or code snippet with a subtle
+  error. Click the flawed step (or steps) and explain why it fails; submitting checks whether you
+  pinpointed the flaw and sends your diagnosis to the tutor.
 
 ## Files
 
@@ -168,19 +188,24 @@ command palette, or `mod+alt+o` (customize `notebook.open`).
   with a suggested outline, and later lessons may suggest changes, such as a missing topic. A
   suggestion shows as a card in the lesson and on the notebook; nothing changes until you choose
   **Accept**.
-- When a lesson's topic is learned, a card at the end of the lesson lists what it recorded: the
-  ideas, how your checks and problems went, and when the first review is due. Its button starts or
-  continues the notebook's next topic, or goes back to the notebook when none is left.
+- When a lesson's topic is learned, the tutor publishes a **Field Guide** capturing the core
+  mental-model invariants, traps you repaired, and any interactive lab from the lesson. It appears
+  at the end of the lesson and stays pinned on the topic in your notebook outline so you can reload
+  the idea in seconds or launch a 60-second refresh.
 
 Sessions started outside a notebook have no outline.
 
 ## Knowledge
 
-**Knowledge** lists everything your sessions have recorded, newest first. Open it from the
-Notebooks page or the command palette, or press `mod+alt+k` (customize `knowledge.open` in
-[**Settings → Keybindings**](#developer-options)). Each idea shows what it follows from and the
-sessions that taught it; open a session to reread how it was taught. Search, or pick a subject, to
-narrow the list.
+**Knowledge** shows everything your sessions have recorded, in either **List** or **Atlas** view.
+Open it from the Notebooks page or the command palette, or press `mod+alt+k` (customize
+`knowledge.open` in [**Settings → Keybindings**](#developer-options)). Each idea shows what it
+follows from and the sessions that taught it; open a session to reread how it was taught. Search, or
+pick a subject, to narrow the view.
+
+In **Atlas** view, your ideas appear as a pan-and-zoomable dependency map colored by memory health.
+Click any idea to illuminate the foundations it builds on and the ideas that depend on it, inspect
+its review state, or start practice on that idea alone or together with its foundations.
 
 To practice, select the ideas you want and choose **Practice**. aprende starts a session in the
 subject that taught them most recently, or another subject you pick, and the tutor starts posing
@@ -209,19 +234,19 @@ Each idea shows when its next review is. **Due for review** lists the ones due n
 session on the ideas you are most likely to forget, up to 10, where the tutor asks you to recall
 them.
 
-**Today**, at the top of the Notebooks page, shows when ideas are due: each notebook with ideas
-due, with a rough time for one session from how long your problems usually take, and **Review** to
-start it in that notebook. A notebook's page has the same **Review**. An idea taught in several
-notebooks shows in each. Ideas from quick questions or archived or deleted notebooks show as
-**Other ideas**, which opens **Due for review**. A line says on how many of the last 7 days you
-studied.
+**Keep sharp**, at the top of the Notebooks page, compresses due ideas down to the smallest set of
+**frontier checks** whose derivation chains cover the rest. Solving a frontier check cleanly
+implicitly refreshes its underlying foundations via FIRe, so you stay sharp in a few minutes
+instead of grinding through dozens of individual flashcards.
 
 How a problem goes sets the next review. Recalling an idea without hints, in your own words or
 work, spaces it further out, the more so the longer you held on to it; this counts even before it
-is due, once 12 hours have passed since you last practiced it. Needing hints, a partial answer, or
-picking the answers in a matching problem keeps the same gap when the idea is due. A miss brings it
-back sooner, once in any 12 hours. How often you study sets the first gap and how much of an idea
-you should still remember when it comes back (see [About you](#about-you)).
+is due, once 12 hours have passed since you last practiced it. Solving a higher-level idea cleanly
+also gives fractional implicit credit down its derivation chain, gently strengthening the
+foundations it builds on so you are not asked to re-drill basics you just used. Needing hints, a
+partial answer, or picking the answers in a matching problem keeps the same gap when the idea is
+due. A miss brings it back sooner, once in any 12 hours. How often you study sets the first gap and
+how much of an idea you should still remember when it comes back (see [About you](#about-you)).
 
 **Snooze a week** puts off a due idea; **Unsnooze** brings it back.
 

@@ -28,6 +28,14 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
   ...(await original()),
   useAssetUrls: ((_environmentId: unknown, resources: ReadonlyArray<unknown>) =>
     resources.map(() => "data:image/png;base64,iVBORw0KGgo=")) as never,
+  useAssetUrlRefresh: () => async () => "about:blank",
+}));
+vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
+  useLongLivedAssetUrl: () => ({
+    _tag: "Success",
+    url: "about:blank",
+    expiresAt: Date.now() + 60 * 60_000,
+  }),
 }));
 // The card loads the drawing's code only to picture it on submit. Whether a sketch is being
 // handed in stays real: the canvas reads it.
@@ -436,4 +444,285 @@ it("shows a handed-in drawing as a picture, not a canvas", async () => {
   await expect.element(screen.getByRole("img", { name: "Your drawing" })).toBeVisible();
   expect(screen.container.querySelector("canvas")).toBeNull();
   await expect.element(screen.getByRole("button", { name: "Open canvas" })).not.toBeInTheDocument();
+});
+
+const fadedProblem: LearningProblemView = {
+  ...problem,
+  statement: "Complete the derivation of the derivative of $x^2$.",
+  match: null,
+  faded: {
+    steps: [
+      {
+        kind: "given",
+        label: "Setup",
+        content: "Start from the difference quotient $\\frac{(x+h)^2 - x^2}{h}$.",
+        reason: "Definition of the derivative.",
+      },
+      {
+        kind: "blank",
+        label: "Expand",
+        prompt: "Expand $(x+h)^2 - x^2$ in the numerator.",
+        expected: null,
+      },
+      {
+        kind: "blank",
+        label: "Take the limit",
+        prompt: "Simplify and take $h \\to 0$.",
+        expected: null,
+      },
+    ],
+  },
+};
+
+it("works through a faded worked example and reveals expected steps when concluded", async () => {
+  const { command } = setup();
+  const id = "faded-deriv";
+  await using screen = await render(canvasCard({ ...fadedProblem, id }));
+
+  await expect.element(screen.getByText("Definition of the derivative.")).toBeVisible();
+  const submit = screen.getByRole("button", { name: "Submit" });
+  await expect.element(submit).toBeDisabled();
+
+  const inputs = screen.getByPlaceholder("Fill in this step");
+  await userEvent.type(inputs.first(), "2xh + h^2");
+  await expect.element(submit).toBeEnabled();
+  await userEvent.click(submit);
+
+  expect(command).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: {
+        threadId: problem.threadId,
+        problemId: id,
+        gaveUp: false,
+        fadedAnswers: ["2xh + h^2", ""],
+      },
+    }),
+  );
+
+  await screen.rerender(
+    canvasCard({
+      ...fadedProblem,
+      id,
+      status: "concluded",
+      attempt: {
+        gaveUp: false,
+        submittedAt: "2026-12-01T00:01:00.000Z",
+        fadedAnswers: ["2xh + h^2", ""],
+      },
+      conclusion: {
+        outcome: "partial",
+        verdict: "First step is right.",
+        retest: false,
+        concludedAt: "2026-12-01T00:02:00.000Z",
+      },
+      faded: {
+        steps: [
+          fadedProblem.faded!.steps[0]!,
+          {
+            kind: "blank",
+            label: "Expand",
+            prompt: "Expand $(x+h)^2 - x^2$ in the numerator.",
+            expected: "$2xh + h^2$",
+          },
+          {
+            kind: "blank",
+            label: "Take the limit",
+            prompt: "Simplify and take $h \\to 0$.",
+            expected: "$2x$",
+          },
+        ],
+      },
+    }),
+  );
+
+  await expect.element(screen.getByText("2xh + h^2")).toBeVisible();
+  await expect.element(screen.getByText("Left blank")).toBeVisible();
+  await expect.element(screen.getByText("Expected step").first()).toBeVisible();
+});
+
+const critiqueProblem: LearningProblemView = {
+  ...problem,
+  mode: "discriminate",
+  statement: "Find the flaw in this proof that 1 = 2.",
+  match: null,
+  critique: {
+    allowMultiple: false,
+    flawedSteps: null,
+    pickedCorrect: null,
+    steps: [
+      { label: "Assume", content: "Let a = b." },
+      { label: "Multiply", content: "Multiply both sides by a to get a^2 = ab." },
+      { label: "Cancel", content: "Divide both sides by (a - b) to get a + b = b." },
+    ],
+  },
+};
+
+it("flags a flawed step, requires an explanation, and shows the graded critique after submit", async () => {
+  const { command } = setup();
+  const id = "critique-proof";
+  await using screen = await render(canvasCard({ ...critiqueProblem, id }));
+
+  const submit = screen.getByRole("button", { name: "Submit" });
+  const thirdStep = screen.getByRole("radio", { name: /Divide both sides by/ });
+  const explanation = screen.getByPlaceholder("Explain why this step fails and how to fix it");
+
+  await expect.element(submit).toBeDisabled();
+  await userEvent.click(thirdStep);
+  await expect.element(thirdStep).toHaveAttribute("aria-checked", "true");
+  await expect.element(screen.getByText("Flagged as flawed")).toBeVisible();
+  await expect.element(submit).toBeDisabled();
+
+  await userEvent.type(explanation, "Since a = b, a - b is zero so division is invalid.");
+  await expect.element(submit).toBeEnabled();
+  await userEvent.click(submit);
+
+  expect(command).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: {
+        threadId: problem.threadId,
+        problemId: id,
+        gaveUp: false,
+        critiqueSteps: [2],
+        text: "Since a = b, a - b is zero so division is invalid.",
+      },
+    }),
+  );
+
+  await screen.rerender(
+    canvasCard({
+      ...critiqueProblem,
+      id,
+      status: "submitted",
+      attempt: {
+        gaveUp: false,
+        submittedAt: "2026-12-01T00:01:00.000Z",
+        critiqueSteps: [2],
+        critiqueCorrect: true,
+        text: "Since a = b, a - b is zero so division is invalid.",
+      },
+      critique: {
+        ...critiqueProblem.critique!,
+        flawedSteps: [2],
+        pickedCorrect: true,
+      },
+    }),
+  );
+
+  await expect.element(screen.getByText("You spotted the flawed step.")).toBeVisible();
+  await expect.element(screen.getByText("Spotted flaw")).toBeVisible();
+  await expect
+    .element(screen.getByText("Since a = b, a - b is zero so division is invalid."))
+    .toBeVisible();
+
+  await screen.rerender(
+    canvasCard({
+      ...critiqueProblem,
+      id,
+      status: "concluded",
+      attempt: {
+        gaveUp: false,
+        submittedAt: "2026-12-01T00:01:00.000Z",
+        critiqueSteps: [0],
+        critiqueCorrect: false,
+        text: "Step 1 looks suspicious.",
+      },
+      conclusion: {
+        outcome: "missed",
+        verdict: "The division by zero happens in step 3.",
+        retest: true,
+        concludedAt: "2026-12-01T00:02:00.000Z",
+      },
+      critique: {
+        ...critiqueProblem.critique!,
+        flawedSteps: [2],
+        pickedCorrect: false,
+      },
+    }),
+  );
+
+  await expect.element(screen.getByText("The flaw was in step 3.")).toBeVisible();
+  await expect.element(screen.getByText("Flawed step")).toBeVisible();
+  await expect.element(screen.getByText("Your pick")).toBeVisible();
+});
+
+const labProblem: LearningProblemView = {
+  ...problem,
+  mode: "compose",
+  statement: "Tune the line parameters until it passes through both target points.",
+  match: null,
+  lab: {
+    title: "Line fitter",
+    attachmentId: "att-lab-1",
+    height: 240,
+    goal: "Reach slope 2 and intercept -1.",
+  },
+};
+
+it("receives lab state messages from the iframe, renders checks, and submits lab state", async () => {
+  const { command } = setup();
+  const id = "lab-line";
+  await using screen = await render(canvasCard({ ...labProblem, id }));
+
+  await expect.element(screen.getByText("Reach slope 2 and intercept -1.")).toBeVisible();
+  const submit = screen.getByRole("button", { name: "Submit" });
+  await expect.element(submit).toBeDisabled();
+
+  const frame = screen.container.querySelector("iframe");
+  expect(frame).not.toBeNull();
+  await vi.waitFor(() => expect(frame!.contentWindow).not.toBeNull());
+
+  const reported = {
+    summary: "Slope m = 2.0, intercept b = -1.0",
+    valuesJson: '{"m":2,"b":-1}',
+    checks: [
+      { label: "Passes through (0, -1)", passed: true },
+      { label: "Matches target slope", passed: true },
+    ],
+    autoSolved: true,
+  };
+  window.dispatchEvent(
+    new MessageEvent("message", {
+      source: frame!.contentWindow,
+      data: {
+        jsonrpc: "2.0",
+        method: "aprende/notifications/lab-state",
+        params: reported,
+      },
+    }),
+  );
+
+  await expect.element(screen.getByText(reported.summary)).toBeVisible();
+  await expect.element(screen.getByText("Passes through (0, -1)")).toBeVisible();
+  await expect.element(submit).toBeEnabled();
+
+  await userEvent.click(screen.getByRole("button", { name: "Reset lab" }));
+  await userEvent.click(submit);
+
+  expect(command).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: {
+        threadId: problem.threadId,
+        problemId: id,
+        gaveUp: false,
+        lab: reported,
+      },
+    }),
+  );
+
+  await screen.rerender(
+    canvasCard({
+      ...labProblem,
+      id,
+      status: "submitted",
+      attempt: {
+        gaveUp: false,
+        submittedAt: "2026-12-01T00:01:00.000Z",
+        lab: reported,
+      },
+    }),
+  );
+
+  await expect.element(screen.getByText("Submitted lab state")).toBeVisible();
+  await expect.element(screen.getByText(reported.summary)).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Reset lab" })).not.toBeInTheDocument();
 });

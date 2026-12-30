@@ -154,12 +154,18 @@ import {
 import {
   LearningAnswerInput,
   LearningAnswerResult,
+  LearningBuildSprintInput,
   LearningError,
+  LearningGradeSprintCardInput,
+  LearningGradeSprintCardResult,
   LearningKnowledgeView,
+  LearningSprint,
   LearningStudyToday,
   LearningProblemResult,
   LearningRevealHintInput,
   LearningRunCheckInput,
+  LearningSequenceResult,
+  LearningSubmitSequenceInput,
   LearningCheckRun,
   LearningTerminalEvent,
   LearningTerminalOpenInput,
@@ -251,6 +257,7 @@ export const WS_METHODS = {
   learningAnswer: "learning.answer",
   learningRevealHint: "learning.revealHint",
   learningSubmitSolution: "learning.submitSolution",
+  learningSubmitSequence: "learning.submitSequence",
   learningRunCheck: "learning.runCheck",
   learningTerminalOpen: "learning.terminal.open",
   learningTerminalWrite: "learning.terminal.write",
@@ -261,6 +268,8 @@ export const WS_METHODS = {
   learningSetTutorPrompt: "learning.setTutorPrompt",
   learningGetKnowledge: "learning.getKnowledge",
   learningStudyToday: "learning.studyToday",
+  learningBuildSprint: "learning.buildSprint",
+  learningGradeSprintCard: "learning.gradeSprintCard",
   learningSnoozeReview: "learning.snoozeReview",
   learningEditProposition: "learning.editProposition",
   learningDeletePropositions: "learning.deletePropositions",
@@ -775,6 +784,12 @@ const WsLearningSubmitSolutionRpc = Rpc.make(WS_METHODS.learningSubmitSolution, 
   error: LearningRpcError,
 });
 
+const WsLearningSubmitSequenceRpc = Rpc.make(WS_METHODS.learningSubmitSequence, {
+  payload: LearningSubmitSequenceInput,
+  success: LearningSequenceResult,
+  error: LearningRpcError,
+});
+
 const WsLearningRunCheckRpc = Rpc.make(WS_METHODS.learningRunCheck, {
   payload: LearningRunCheckInput,
   success: LearningCheckRun,
@@ -829,6 +844,18 @@ const WsLearningGetKnowledgeRpc = Rpc.make(WS_METHODS.learningGetKnowledge, {
 const WsLearningStudyTodayRpc = Rpc.make(WS_METHODS.learningStudyToday, {
   payload: Schema.Struct({}),
   success: LearningStudyToday,
+  error: LearningRpcError,
+});
+
+const WsLearningBuildSprintRpc = Rpc.make(WS_METHODS.learningBuildSprint, {
+  payload: LearningBuildSprintInput,
+  success: LearningSprint,
+  error: LearningRpcError,
+});
+
+const WsLearningGradeSprintCardRpc = Rpc.make(WS_METHODS.learningGradeSprintCard, {
+  payload: LearningGradeSprintCardInput,
+  success: LearningGradeSprintCardResult,
   error: LearningRpcError,
 });
 
@@ -957,6 +984,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsLearningAnswerRpc,
   WsLearningRevealHintRpc,
   WsLearningSubmitSolutionRpc,
+  WsLearningSubmitSequenceRpc,
   WsLearningRunCheckRpc,
   WsLearningTerminalOpenRpc,
   WsLearningTerminalWriteRpc,
@@ -967,6 +995,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsLearningSetTutorPromptRpc,
   WsLearningGetKnowledgeRpc,
   WsLearningStudyTodayRpc,
+  WsLearningBuildSprintRpc,
+  WsLearningGradeSprintCardRpc,
   WsLearningSnoozeReviewRpc,
   WsLearningEditPropositionRpc,
   WsLearningDeletePropositionsRpc,

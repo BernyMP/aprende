@@ -6,30 +6,54 @@ import {
   LEARNING_CHECK_TIMEOUT_SECONDS,
   LEARNING_MAX_CANVAS_ELEMENTS,
   LEARNING_MAX_CANVAS_LABEL_CHARS,
+  LEARNING_MAX_CRITIQUE_LABEL_CHARS,
+  LEARNING_MAX_CRITIQUE_STEPS,
+  LEARNING_MAX_FADED_GIVEN,
+  LEARNING_MAX_FADED_LABEL_CHARS,
+  LEARNING_MAX_FADED_STEPS,
+  LEARNING_MAX_GUIDE_INVARIANTS,
+  LEARNING_MAX_GUIDE_TRAPS,
+  LEARNING_MAX_LAB_GOAL_CHARS,
+  LEARNING_MAX_LAB_HTML_CHARS,
+  LEARNING_MAX_LAB_TITLE_CHARS,
   LEARNING_MAX_MATCH_ITEMS,
   LEARNING_MAX_MATCH_OPTION_CHARS,
   LEARNING_MAX_MATCH_OPTIONS,
   LEARNING_MAX_OPTIONS,
+  LEARNING_MAX_ORDER_ITEMS,
   LEARNING_MAX_OUTLINE_TOPICS,
   LEARNING_MAX_PROBLEM_PART_CHARS,
   LEARNING_MAX_PROBLEM_PARTS,
+  LEARNING_MAX_SEQUENCE_BEATS,
+  LEARNING_MAX_SPOT_FLAW_STEPS,
   LEARNING_MAX_WORKSPACE_FILE_CHARS,
   LEARNING_MAX_WORKSPACE_FILES,
+  LEARNING_MIN_SEQUENCE_BEATS,
   LEARNING_STRAND_PHRASE_MAX_CHARS,
   learningAnswerMessageHeader,
+  learningSequenceMessageHeader,
   learningSolutionMessageHeader,
   type LearningAnswer,
   type LearningCheckRun,
+  type LearningFadedStep,
+  type LearningFieldGuideTrap,
+  type LearningLabSubmission,
   type LearningMissType,
   type LearningOutlineOp,
   type LearningOutlineTopic,
   type LearningProblemAttempt,
   type LearningProblemCanvas,
   type LearningProblemCanvasView,
+  type LearningProblemCritique,
+  type LearningProblemLab,
+  type LearningProblemLabView,
   type LearningProblemMode,
   type LearningProblemOutcome,
   type LearningProblemTarget,
   type LearningProblemWorkspace,
+  type LearningSequenceBeat,
+  type LearningSequenceBeatResult,
+  type LearningSequenceBeatView,
   type LearningAssessment,
   type LearningPhase,
   type LearningPlanApproach,
@@ -444,6 +468,9 @@ export interface ProblemDraft {
   readonly planNodeId?: string | undefined;
   readonly workspace?: WorkspaceDraft | undefined;
   readonly canvas?: LearningProblemCanvas | undefined;
+  readonly lab?: LearningProblemLab | undefined;
+  readonly faded?: ReadonlyArray<LearningFadedStep> | undefined;
+  readonly critique?: LearningProblemCritique | undefined;
 }
 
 const LEARNING_MAX_PATH_CHARS = 200;
@@ -688,6 +715,101 @@ function canvasDraftProblem(canvas: LearningProblemCanvas): string | undefined {
   return undefined;
 }
 
+const LAB_CSS_SOURCE =
+  /<!--[\s\S]*?(?:-->|$)|<style\b[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))/gi;
+const LAB_VIEWPORT_HEIGHT_UNIT = /(?<![\w.+/])(?:\d+(?:\.\d+)?|\.\d+)[sld]?vh(?![\w-])/i;
+
+function labDraftProblem(lab: LearningProblemLab): string | undefined {
+  const title = lab.title.trim();
+  if (title.length === 0 || title.length > LEARNING_MAX_LAB_TITLE_CHARS)
+    return `Lab title must be 1 to ${LEARNING_MAX_LAB_TITLE_CHARS} characters.`;
+  const html = lab.html.trim();
+  if (html.length === 0 || html.length > LEARNING_MAX_LAB_HTML_CHARS)
+    return `Lab html must be 1 to ${LEARNING_MAX_LAB_HTML_CHARS} characters.`;
+  if (!Number.isInteger(lab.height) || lab.height < 80 || lab.height > 2000)
+    return "Lab height must be a whole number from 80 to 2000.";
+  if (
+    lab.goal !== undefined &&
+    (lab.goal.trim().length === 0 || lab.goal.trim().length > LEARNING_MAX_LAB_GOAL_CHARS)
+  )
+    return `Lab goal must be 1 to ${LEARNING_MAX_LAB_GOAL_CHARS} characters, or omitted.`;
+  for (const [, sheet, doubleQuoted, singleQuoted, unquoted] of html.matchAll(LAB_CSS_SOURCE)) {
+    const css = sheet ?? doubleQuoted ?? singleQuoted ?? unquoted ?? "";
+    const found = LAB_VIEWPORT_HEIGHT_UNIT.exec(css)?.[0];
+    if (found !== undefined)
+      return `The lab uses a viewport height unit (${found}). Let content set the height or use fixed pixel heights.`;
+  }
+  return undefined;
+}
+
+function fadedDraftProblem(steps: ReadonlyArray<LearningFadedStep>): string | undefined {
+  if (steps.length < 2 || steps.length > LEARNING_MAX_FADED_STEPS)
+    return `A faded worked example needs 2 to ${LEARNING_MAX_FADED_STEPS} steps.`;
+  let givenCount = 0;
+  let blankCount = 0;
+  for (const step of steps) {
+    if (
+      step.label !== undefined &&
+      (step.label.trim().length === 0 || step.label.trim().length > LEARNING_MAX_FADED_LABEL_CHARS)
+    )
+      return `Keep each faded step label to ${LEARNING_MAX_FADED_LABEL_CHARS} characters.`;
+    if (step.kind === "given") {
+      givenCount++;
+      if (step.content.trim().length === 0) return "A given step in a faded example is empty.";
+      if (step.reason !== undefined && step.reason.trim().length === 0)
+        return "A given step's reason cannot be blank; omit it if not needed.";
+    } else {
+      blankCount++;
+      if (step.prompt.trim().length === 0) return "A blank step's prompt is empty.";
+      if (step.expected !== undefined && step.expected.trim().length === 0)
+        return "A blank step's expected answer cannot be blank; omit it if not needed.";
+    }
+  }
+  if (givenCount === 0 || blankCount === 0)
+    return "A faded worked example needs at least one given step and at least one blank step.";
+  return undefined;
+}
+
+function critiqueDraftProblem(critique: LearningProblemCritique): string | undefined {
+  const { steps, flawedSteps } = critique;
+  if (steps.length < 2 || steps.length > LEARNING_MAX_CRITIQUE_STEPS)
+    return `A critique problem needs 2 to ${LEARNING_MAX_CRITIQUE_STEPS} steps.`;
+  for (const step of steps) {
+    if (step.content.trim().length === 0) return "A critique step is empty.";
+    if (
+      step.label !== undefined &&
+      (step.label.trim().length === 0 ||
+        step.label.trim().length > LEARNING_MAX_CRITIQUE_LABEL_CHARS)
+    )
+      return `Keep each critique step label to ${LEARNING_MAX_CRITIQUE_LABEL_CHARS} characters.`;
+  }
+  if (flawedSteps.length === 0)
+    return "Commit at least one flawed step index in flawedSteps before the learner sees the problem.";
+  const unique = new Set(flawedSteps);
+  if (unique.size !== flawedSteps.length) return "flawedSteps contains duplicate step indexes.";
+  if (flawedSteps.some((index) => !Number.isInteger(index) || index < 0 || index >= steps.length))
+    return "flawedSteps must be 0-based indexes into steps.";
+  if (flawedSteps.length > 1 && critique.allowMultiple !== true)
+    return "More than one flawed step needs allowMultiple.";
+  if (flawedSteps.length >= steps.length)
+    return "Keep at least one valid step; not every step in a critique can be flawed.";
+  return undefined;
+}
+
+/** Whether the learner flagged the exact committed flawed step(s). */
+export function gradeCritique(
+  critique: Pick<LearningProblemCritique, "flawedSteps">,
+  pickedSteps: ReadonlyArray<number> | undefined,
+  gaveUp: boolean,
+): boolean {
+  if (gaveUp) return false;
+  const picked = new Set(pickedSteps ?? []);
+  return (
+    picked.size === critique.flawedSteps.length &&
+    critique.flawedSteps.every((index) => picked.has(index))
+  );
+}
+
 /** The reason a problem cannot be shown, or undefined when it is valid. */
 export function problemDraftProblem(
   draft: ProblemDraft,
@@ -703,9 +825,25 @@ export function problemDraftProblem(
     return `Give 1 to ${LEARNING_MAX_HINTS} hints, gentlest first.`;
   if (draft.hints.some((hint) => hint.trim().length === 0)) return "A hint is empty.";
   const parts = draft.parts ?? [];
-  if (parts.length > 0) {
-    if (draft.workspace !== undefined)
+  const kinds = [
+    parts.length > 0 ? "parts" : null,
+    draft.workspace !== undefined ? "workspace" : null,
+    draft.match !== undefined ? "match" : null,
+    draft.canvas !== undefined ? "canvas" : null,
+    draft.lab !== undefined ? "lab" : null,
+    draft.faded !== undefined ? "faded" : null,
+    draft.critique !== undefined ? "critique" : null,
+  ].filter((kind): kind is string => kind !== null);
+  if (kinds.length > 1) {
+    if (draft.canvas !== undefined)
+      return "A canvas problem is answered in its drawing, so it takes no parts, workspace or match.";
+    if (draft.match !== undefined)
+      return "A match is answered by its picks, so it takes no parts or workspace.";
+    if (parts.length > 0 && draft.workspace !== undefined)
       return "A workspace problem is answered in its files, so it takes no parts.";
+    return `A problem uses one interaction format at a time, not ${kinds.join(" and ")}.`;
+  }
+  if (parts.length > 0) {
     if (parts.length < 2 || parts.length > LEARNING_MAX_PROBLEM_PARTS)
       return `Give 2 to ${LEARNING_MAX_PROBLEM_PARTS} parts, or none for one piece of work.`;
     if (parts.some((part) => part.trim().length === 0)) return "A part is empty.";
@@ -713,16 +851,24 @@ export function problemDraftProblem(
       return `Keep each part to ${LEARNING_MAX_PROBLEM_PART_CHARS} characters: it names one answer. The shared setup belongs in the statement.`;
   }
   if (draft.match !== undefined) {
-    if (parts.length > 0 || draft.workspace !== undefined)
-      return "A match is answered by its picks, so it takes no parts or workspace.";
     const matchProblem = matchDraftProblem(draft.match, draft.targets);
     if (matchProblem !== undefined) return matchProblem;
   }
   if (draft.canvas !== undefined) {
-    if (parts.length > 0 || draft.workspace !== undefined || draft.match !== undefined)
-      return "A canvas problem is answered in its drawing, so it takes no parts, workspace or match.";
     const canvasProblem = canvasDraftProblem(draft.canvas);
     if (canvasProblem !== undefined) return canvasProblem;
+  }
+  if (draft.lab !== undefined) {
+    const labProblem = labDraftProblem(draft.lab);
+    if (labProblem !== undefined) return labProblem;
+  }
+  if (draft.faded !== undefined) {
+    const fadedProblem = fadedDraftProblem(draft.faded);
+    if (fadedProblem !== undefined) return fadedProblem;
+  }
+  if (draft.critique !== undefined) {
+    const critiqueProblem = critiqueDraftProblem(draft.critique);
+    if (critiqueProblem !== undefined) return critiqueProblem;
   }
   const nodeProblem = planNodeIdProblem(draft.planNodeId, planNodeIds, mode);
   if (nodeProblem !== undefined) return nodeProblem;
@@ -758,11 +904,17 @@ export function solutionProblem(
     readonly answers?: ReadonlyArray<string> | undefined;
     readonly picks?: ReadonlyArray<number | null> | undefined;
     readonly canvasImage?: unknown;
+    readonly lab?: LearningLabSubmission | undefined;
+    readonly fadedAnswers?: ReadonlyArray<string> | undefined;
+    readonly critiqueSteps?: ReadonlyArray<number> | undefined;
     readonly gaveUp: boolean;
   },
   problem: {
     readonly hasWorkspace: boolean;
     readonly hasCanvas: boolean;
+    readonly hasLab?: boolean;
+    readonly fadedBlankCount?: number;
+    readonly critique?: { readonly stepCount: number; readonly allowMultiple: boolean } | null;
     readonly partCount: number;
     readonly match: { readonly optionCount: number; readonly itemCount: number } | null;
   },
@@ -772,6 +924,36 @@ export function solutionProblem(
       ? undefined
       : "Draw your answer, or give up.";
   if (input.canvasImage !== undefined) return "This problem takes no drawing.";
+  if (problem.hasLab) {
+    if (input.gaveUp) return undefined;
+    return input.lab !== undefined || (input.text ?? "").trim().length > 0
+      ? undefined
+      : "Interact with the lab or write your observation, or give up.";
+  }
+  if ((problem.fadedBlankCount ?? 0) > 0) {
+    const blanks = problem.fadedBlankCount!;
+    const answers = input.fadedAnswers ?? [];
+    if (answers.length > 0 && answers.length !== blanks)
+      return `This problem has ${blanks} blank ${blanks === 1 ? "step" : "steps"}; send one answer for each.`;
+    return !input.gaveUp && answers.every((answer) => answer.trim().length === 0)
+      ? "Fill in at least one blank step, or give up."
+      : undefined;
+  }
+  if (problem.critique !== undefined && problem.critique !== null) {
+    if (input.gaveUp) return undefined;
+    const picked = input.critiqueSteps ?? [];
+    if (picked.length === 0) return "Pick the flawed step, or give up.";
+    if (!problem.critique.allowMultiple && picked.length > 1) return "Pick one flawed step.";
+    if (
+      picked.some(
+        (index) => !Number.isInteger(index) || index < 0 || index >= problem.critique!.stepCount,
+      )
+    )
+      return "That step does not exist.";
+    return (input.text ?? "").trim().length === 0
+      ? "Explain why that step fails, or give up."
+      : undefined;
+  }
   if (problem.match !== null) {
     if (input.gaveUp) return undefined;
     const picks = input.picks ?? [];
@@ -875,6 +1057,9 @@ export interface StoredProblem {
   readonly planNodeId: string | null;
   readonly workspace: LearningProblemWorkspace | null;
   readonly canvas: LearningProblemCanvasView | null;
+  readonly lab?: LearningProblemLabView | null;
+  readonly faded?: ReadonlyArray<LearningFadedStep> | null;
+  readonly critique?: LearningProblemCritique | null;
 }
 
 const MESSAGE_OUTPUT_CHARS = 16_000;
@@ -991,6 +1176,73 @@ export function formatSolutionMessage(
         drawing.summary,
       );
     if (work) lines.push(`What they wrote${soFar}: ${work}`);
+  } else if (problem.lab !== undefined && problem.lab !== null) {
+    hasAttempt ||= attempt.lab !== undefined || Boolean(work);
+    const soFar = attempt.gaveUp ? " so far" : "";
+    if (attempt.gaveUp && attempt.lab === undefined && !work) {
+      lines.push("They gave up without an attempt.");
+    } else {
+      if (attempt.gaveUp) lines.push("They gave up.");
+      if (attempt.lab !== undefined) {
+        lines.push(`Lab state${soFar}: ${attempt.lab.summary}`);
+        if (attempt.lab.valuesJson !== undefined)
+          lines.push(`Lab values: ${attempt.lab.valuesJson}`);
+        if (attempt.lab.checks !== undefined && attempt.lab.checks.length > 0) {
+          lines.push(
+            "Lab checks:",
+            ...attempt.lab.checks.map(
+              (entry) => `- [${entry.passed ? "pass" : "fail"}] ${entry.label}`,
+            ),
+          );
+        }
+        if (attempt.lab.autoSolved !== undefined)
+          lines.push(`Lab self-check satisfied: ${attempt.lab.autoSolved ? "yes" : "no"}.`);
+      }
+      if (work) lines.push(`What they wrote${soFar}: ${work}`);
+    }
+  } else if (problem.faded !== undefined && problem.faded !== null) {
+    const answers = attempt.fadedAnswers ?? [];
+    const answered = answers.some((answer) => answer.trim().length > 0);
+    hasAttempt ||= answered;
+    if (attempt.gaveUp)
+      lines.push(
+        answered ? "They gave up. Their filled steps so far:" : "They gave up without an attempt.",
+      );
+    else lines.push("Their completed steps in the faded worked example:");
+    let blankIndex = 0;
+    problem.faded.forEach((step, index) => {
+      const heading = step.label ? `Step ${index + 1} (${step.label})` : `Step ${index + 1}`;
+      if (step.kind === "given") {
+        lines.push(`${heading} [given]: ${step.content}`);
+      } else {
+        const value = answers[blankIndex++]?.trim() ?? "";
+        lines.push(
+          `${heading} [blank: ${step.prompt}]:`,
+          `   Answer: ${(value || "(left blank)").replaceAll("\n", "\n   ")}`,
+        );
+      }
+    });
+  } else if (problem.critique !== undefined && problem.critique !== null) {
+    const picked = attempt.critiqueSteps ?? [];
+    hasAttempt ||= picked.length > 0 || Boolean(work);
+    const formatStepNumbers = (indexes: ReadonlyArray<number>) =>
+      indexes.map((index) => `step ${index + 1}`).join(", ");
+    if (attempt.gaveUp) {
+      lines.push(
+        picked.length > 0 || work
+          ? "They gave up on spotting the flaw."
+          : "They gave up without an attempt.",
+      );
+    }
+    if (picked.length > 0) {
+      const matched = attempt.critiqueCorrect === true;
+      lines.push(
+        `Flawed step(s) they flagged: ${formatStepNumbers(picked)} (${matched ? "matched the committed flaw" : `did not match; committed flaw: ${formatStepNumbers(problem.critique.flawedSteps)}`}).`,
+      );
+    } else if (!attempt.gaveUp) {
+      lines.push(`Committed flaw: ${formatStepNumbers(problem.critique.flawedSteps)}.`);
+    }
+    if (work) lines.push(`Their explanation: ${work}`);
   } else if (problem.parts.length > 0) {
     const answers = problem.parts.map((_, index) => attempt.answers?.[index]?.trim() ?? "");
     const answered = answers.some((answer) => answer.length > 0);
@@ -1279,6 +1531,256 @@ export function formatLessonState(input: LessonStateInput): string | undefined {
     text = render(dropped);
   }
   return capBytes(text, LESSON_STATE_MAX_BYTES);
+}
+
+export interface SequenceDraft {
+  readonly title: string;
+  readonly planNodeId?: string | undefined;
+  readonly targets: ReadonlyArray<string>;
+  readonly beats: ReadonlyArray<LearningSequenceBeat>;
+}
+
+/** The reason a compiled 0ms sequence cannot be shown, or undefined when valid. */
+export function sequenceDraftProblem(
+  draft: SequenceDraft,
+  planNodeIds: ReadonlySet<string> | null,
+  mode: LearningSessionMode,
+): string | undefined {
+  if (draft.title.trim().length === 0) return "Give the sequence a short title.";
+  if (draft.targets.length === 0 || draft.targets.some((target) => target.trim().length === 0))
+    return "Name at least one target: a proposition id from graph_search, or a short name.";
+  if (
+    draft.beats.length < LEARNING_MIN_SEQUENCE_BEATS ||
+    draft.beats.length > LEARNING_MAX_SEQUENCE_BEATS
+  )
+    return `A sequence needs ${LEARNING_MIN_SEQUENCE_BEATS} to ${LEARNING_MAX_SEQUENCE_BEATS} beats.`;
+  for (let index = 0; index < draft.beats.length; index++) {
+    const beat = draft.beats[index]!;
+    const label = `Beat ${index + 1}`;
+    if (beat.prompt.trim().length === 0) return `${label} has an empty prompt.`;
+    if (beat.explanation.trim().length === 0) return `${label} needs an explanation.`;
+    if (
+      beat.target !== undefined &&
+      !draft.targets.some((target) => target.trim() === beat.target!.trim())
+    )
+      return `${label} target "${beat.target}" is not one of the sequence's targets.`;
+    switch (beat.kind) {
+      case "choice":
+        if (beat.options.length < 2 || beat.options.length > LEARNING_MAX_OPTIONS)
+          return `${label} (choice) needs 2 to ${LEARNING_MAX_OPTIONS} options.`;
+        if (beat.options.some((opt) => opt.trim().length === 0))
+          return `${label} (choice) has an empty option.`;
+        if (new Set(beat.options.map((opt) => opt.trim())).size !== beat.options.length)
+          return `${label} (choice) has duplicate options.`;
+        if (
+          !Number.isInteger(beat.correct) ||
+          beat.correct < 0 ||
+          beat.correct >= beat.options.length
+        )
+          return `${label} (choice) correct must be a 0-based index into options.`;
+        break;
+      case "order":
+        if (beat.items.length < 3 || beat.items.length > LEARNING_MAX_ORDER_ITEMS)
+          return `${label} (order) needs 3 to ${LEARNING_MAX_ORDER_ITEMS} items.`;
+        if (beat.items.some((item) => item.trim().length === 0))
+          return `${label} (order) has an empty item.`;
+        break;
+      case "spot_flaw":
+        if (beat.steps.length < 2 || beat.steps.length > LEARNING_MAX_SPOT_FLAW_STEPS)
+          return `${label} (spot_flaw) needs 2 to ${LEARNING_MAX_SPOT_FLAW_STEPS} steps.`;
+        if (beat.steps.some((step) => step.trim().length === 0))
+          return `${label} (spot_flaw) has an empty step.`;
+        if (
+          !Number.isInteger(beat.flawedStep) ||
+          beat.flawedStep < 0 ||
+          beat.flawedStep >= beat.steps.length
+        )
+          return `${label} (spot_flaw) flawedStep must be a 0-based index into steps.`;
+        break;
+      case "faded_blank":
+        if (beat.given.length === 0 || beat.given.length > LEARNING_MAX_FADED_GIVEN)
+          return `${label} (faded_blank) needs 1 to ${LEARNING_MAX_FADED_GIVEN} given steps.`;
+        if (beat.given.some((step) => step.trim().length === 0))
+          return `${label} (faded_blank) has an empty given step.`;
+        if (beat.blankPrompt.trim().length === 0)
+          return `${label} (faded_blank) needs a blankPrompt.`;
+        if (beat.modelAnswer.trim().length === 0)
+          return `${label} (faded_blank) needs a modelAnswer.`;
+        break;
+      case "predict":
+        if (beat.modelAnswer.trim().length === 0) return `${label} (predict) needs a modelAnswer.`;
+        break;
+    }
+  }
+  return planNodeIdProblem(draft.planNodeId, planNodeIds, mode);
+}
+
+/** Compiles and deterministically shuffles sequence beats for 0ms client execution. */
+export function compileSequenceBeats(
+  beats: ReadonlyArray<LearningSequenceBeat>,
+  seed: string,
+): ReadonlyArray<LearningSequenceBeatView> {
+  return beats.map((beat, index) => {
+    const beatSeed = `${seed}:${index}`;
+    const target = beat.target === undefined ? {} : { target: beat.target.trim() };
+    switch (beat.kind) {
+      case "choice": {
+        const shuffled = shuffleOptions(
+          beat.options.map((opt) => opt.trim()),
+          [beat.correct],
+          beatSeed,
+        );
+        return {
+          kind: "choice" as const,
+          prompt: beat.prompt.trim(),
+          options: [...shuffled.options],
+          correct: shuffled.correctOptions[0]!,
+          explanation: beat.explanation.trim(),
+          ...target,
+        };
+      }
+      case "order": {
+        const clean = beat.items.map((item) => item.trim());
+        const order = [...shuffledOrder(clean.length, beatSeed)];
+        // Avoid handing the learner an already-solved order.
+        if (order.every((orig, pos) => orig === pos) && order.length >= 2) {
+          [order[0], order[1]] = [order[1]!, order[0]!];
+        }
+        const items = order.map((orig) => clean[orig]!);
+        const correctOrder = clean.map((_, orig) => order.indexOf(orig));
+        return {
+          kind: "order" as const,
+          prompt: beat.prompt.trim(),
+          items,
+          correctOrder,
+          explanation: beat.explanation.trim(),
+          ...target,
+        };
+      }
+      case "spot_flaw":
+        return {
+          kind: "spot_flaw" as const,
+          prompt: beat.prompt.trim(),
+          steps: beat.steps.map((step) => step.trim()),
+          flawedStep: beat.flawedStep,
+          explanation: beat.explanation.trim(),
+          ...target,
+        };
+      case "faded_blank":
+        return {
+          kind: "faded_blank" as const,
+          prompt: beat.prompt.trim(),
+          given: beat.given.map((step) => step.trim()),
+          blankPrompt: beat.blankPrompt.trim(),
+          accepted: (beat.accepted ?? []).map((entry) => entry.trim()).filter(Boolean),
+          modelAnswer: beat.modelAnswer.trim(),
+          explanation: beat.explanation.trim(),
+          ...target,
+        };
+      case "predict":
+        return {
+          kind: "predict" as const,
+          prompt: beat.prompt.trim(),
+          accepted: (beat.accepted ?? []).map((entry) => entry.trim()).filter(Boolean),
+          modelAnswer: beat.modelAnswer.trim(),
+          explanation: beat.explanation.trim(),
+          ...target,
+        };
+    }
+  });
+}
+
+export function sequenceSubmissionProblem(
+  results: ReadonlyArray<LearningSequenceBeatResult>,
+  beatCount: number,
+  pausedAtBeat: number | null | undefined,
+): string | undefined {
+  if (
+    pausedAtBeat !== undefined &&
+    pausedAtBeat !== null &&
+    (!Number.isInteger(pausedAtBeat) || pausedAtBeat < 0 || pausedAtBeat >= beatCount)
+  )
+    return "pausedAtBeat must be a 0-based beat index.";
+  const seen = new Set<number>();
+  for (const entry of results) {
+    if (!Number.isInteger(entry.beatIndex) || entry.beatIndex < 0 || entry.beatIndex >= beatCount)
+      return `Beat index ${entry.beatIndex} is out of range.`;
+    if (seen.has(entry.beatIndex)) return `Beat ${entry.beatIndex} was reported twice.`;
+    seen.add(entry.beatIndex);
+  }
+  if (results.length === 0 && (pausedAtBeat === undefined || pausedAtBeat === null))
+    return "Submit at least one completed beat or pause at a beat.";
+  return undefined;
+}
+
+/** Diagnostic trace handed back to the tutor after a 0ms sequence finishes or pauses. */
+export function formatSequenceMessage(input: {
+  readonly id: string;
+  readonly title: string;
+  readonly targets: ReadonlyArray<LearningProblemTarget>;
+  readonly beats: ReadonlyArray<LearningSequenceBeatView>;
+  readonly results: ReadonlyArray<LearningSequenceBeatResult>;
+  readonly pausedAtBeat: number | null;
+  readonly note?: string | undefined;
+}): string {
+  const passed = input.results.filter((r) => r.passed).length;
+  const lines = [
+    learningSequenceMessageHeader(input.id),
+    `Sequence "${input.title}": ${
+      input.pausedAtBeat !== null
+        ? `paused at beat ${input.pausedAtBeat + 1} of ${input.beats.length} (${passed}/${input.results.length} passed so far).`
+        : `completed (${passed}/${input.beats.length} passed).`
+    }`,
+    `Targets: ${input.targets
+      .map((target) =>
+        target.propositionId === null ? target.name : `${target.name} (${target.propositionId})`,
+      )
+      .join("; ")}`,
+  ];
+  for (const entry of input.results) {
+    const beat = input.beats[entry.beatIndex];
+    if (beat === undefined) continue;
+    const secs = (entry.durationMs / 1000).toFixed(1);
+    const status = entry.skipped ? "skipped" : entry.passed ? "passed" : "missed";
+    const detail = entry.response?.trim() ? ` | response: ${entry.response.trim()}` : "";
+    lines.push(
+      `${entry.beatIndex + 1}. [${beat.kind}] ${status} (${entry.attempts} ${entry.attempts === 1 ? "try" : "tries"}, ${secs}s): ${beat.prompt}${detail}`,
+    );
+  }
+  if (input.note?.trim()) lines.push(`Learner asked while pausing: ${input.note.trim()}`);
+  lines.push(
+    input.pausedAtBeat !== null
+      ? "The learner paused to clear up a stick point. Repair the exact confusion briefly, then continue."
+      : passed === input.beats.length
+        ? "All beats passed cleanly. Move forward without repeating what held."
+        : "Repair the missed beats briefly before moving on.",
+  );
+  return lines.join("\n");
+}
+
+export interface FieldGuideDraft {
+  readonly title: string;
+  readonly summary: string;
+  readonly invariants: ReadonlyArray<string>;
+  readonly traps?: ReadonlyArray<LearningFieldGuideTrap> | undefined;
+  /** Optional problemId of an interactive lab in this lesson to pin inside the Field Guide. */
+  readonly labProblemId?: string | undefined;
+}
+
+export function fieldGuideDraftProblem(draft: FieldGuideDraft): string | undefined {
+  if (draft.title.trim().length === 0) return "Give the field guide a title.";
+  if (draft.summary.trim().length === 0) return "Give the field guide a short summary.";
+  if (draft.invariants.length === 0 || draft.invariants.length > LEARNING_MAX_GUIDE_INVARIANTS)
+    return `Include 1 to ${LEARNING_MAX_GUIDE_INVARIANTS} core invariants.`;
+  if (draft.invariants.some((inv) => inv.trim().length === 0)) return "An invariant is empty.";
+  const traps = draft.traps ?? [];
+  if (traps.length > LEARNING_MAX_GUIDE_TRAPS)
+    return `Include at most ${LEARNING_MAX_GUIDE_TRAPS} traps.`;
+  for (const trap of traps) {
+    if (trap.mistake.trim().length === 0 || trap.fix.trim().length === 0)
+      return "Each trap needs both a mistake and a fix.";
+  }
+  return undefined;
 }
 
 /** The text cut to `max` UTF-8 bytes on a character boundary, ending in an ellipsis when cut. */

@@ -1,24 +1,40 @@
 import {
   LearningAnswer,
   LearningAssessment,
+  LearningFadedStep,
+  LearningFieldGuideTrap,
   LearningPlan,
   LearningProblemAttempt,
   LearningProblemCanvasView,
   LearningProblemConclusion,
+  LearningProblemCritique,
+  LearningProblemLabView,
   LearningProblemTarget,
   LearningProblemWorkspace,
+  LearningSequenceBeatResult,
+  LearningSequenceBeatView,
   LearningSessionMode,
+  type LearningFieldGuide,
   type LearningPhase,
+  type LearningProblemCritiqueView,
+  type LearningProblemFadedView,
   type LearningProblemMatch,
   type LearningProblemView,
   type LearningQuestionView,
+  type LearningSequenceView,
+  type ProjectId,
   type ThreadId,
 } from "@aprende/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { gradeMatch, type StoredProblem, type StoredQuestion } from "./learningLogic.ts";
+import {
+  gradeCritique,
+  gradeMatch,
+  type StoredProblem,
+  type StoredQuestion,
+} from "./learningLogic.ts";
 import { makeLifecycle } from "./propositionLifecycle.ts";
 
 export interface QuestionRow {
@@ -56,7 +72,39 @@ export interface ProblemRow {
   readonly workspace_json: string | null;
   readonly match_json: string | null;
   readonly canvas_json: string | null;
+  readonly lab_json: string | null;
+  readonly faded_json: string | null;
+  readonly critique_json: string | null;
   readonly created_at: string;
+}
+
+export interface SequenceRow {
+  readonly sequence_id: string;
+  readonly thread_id: string;
+  readonly title: string;
+  readonly plan_node_id: string | null;
+  readonly targets_json: string;
+  readonly beats_json: string;
+  readonly status: string;
+  readonly results_json: string | null;
+  readonly paused_at_beat: number | null;
+  readonly completed_at: string | null;
+  readonly created_at: string;
+}
+
+export interface FieldGuideRow {
+  readonly guide_id: string;
+  readonly thread_id: string;
+  readonly project_id: string | null;
+  readonly topic_id: string | null;
+  readonly title: string;
+  readonly summary: string;
+  readonly invariants_json: string;
+  readonly traps_json: string;
+  readonly lab_attachment_id: string | null;
+  readonly lab_title: string | null;
+  readonly lab_height: number | null;
+  readonly updated_at: string;
 }
 
 export const StringsJson = Schema.fromJsonString(Schema.Array(Schema.String));
@@ -74,6 +122,18 @@ export const decodeConclusion = Schema.decodeUnknownSync(
 );
 const decodeWorkspace = Schema.decodeUnknownSync(Schema.fromJsonString(LearningProblemWorkspace));
 const decodeCanvas = Schema.decodeUnknownSync(Schema.fromJsonString(LearningProblemCanvasView));
+export const LabJson = Schema.fromJsonString(LearningProblemLabView);
+const decodeLab = Schema.decodeUnknownSync(LabJson);
+export const FadedJson = Schema.fromJsonString(Schema.Array(LearningFadedStep));
+const decodeFaded = Schema.decodeUnknownSync(FadedJson);
+export const CritiqueJson = Schema.fromJsonString(LearningProblemCritique);
+const decodeCritique = Schema.decodeUnknownSync(CritiqueJson);
+export const SequenceBeatsJson = Schema.fromJsonString(Schema.Array(LearningSequenceBeatView));
+const decodeSequenceBeats = Schema.decodeUnknownSync(SequenceBeatsJson);
+export const SequenceResultsJson = Schema.fromJsonString(Schema.Array(LearningSequenceBeatResult));
+const decodeSequenceResults = Schema.decodeUnknownSync(SequenceResultsJson);
+export const FieldGuideTrapsJson = Schema.fromJsonString(Schema.Array(LearningFieldGuideTrap));
+const decodeFieldGuideTraps = Schema.decodeUnknownSync(FieldGuideTrapsJson);
 /** A match in the order the learner sees, shuffled once when it is posed. */
 export const MatchJson = Schema.fromJsonString(
   Schema.Struct({
@@ -141,6 +201,9 @@ export const storedProblem = (row: ProblemRow): StoredProblem => ({
   workspace: row.workspace_json === null ? null : decodeWorkspace(row.workspace_json),
   match: row.match_json === null ? null : decodeMatch(row.match_json),
   canvas: row.canvas_json === null ? null : decodeCanvas(row.canvas_json),
+  lab: row.lab_json === null ? null : decodeLab(row.lab_json),
+  faded: row.faded_json === null ? null : decodeFaded(row.faded_json),
+  critique: row.critique_json === null ? null : decodeCritique(row.critique_json),
 });
 
 export const problemView = (row: ProblemRow): LearningProblemView => {
@@ -184,8 +247,67 @@ export const problemView = (row: ProblemRow): LearningProblemView => {
             })),
           } satisfies LearningProblemMatch),
     canvas: problem.canvas,
+    lab: problem.lab ?? null,
+    faded:
+      problem.faded === undefined || problem.faded === null
+        ? null
+        : ({
+            steps: problem.faded.map((step) =>
+              step.kind === "given"
+                ? step
+                : {
+                    kind: "blank" as const,
+                    ...(step.label === undefined ? {} : { label: step.label }),
+                    prompt: step.prompt,
+                    expected: concluded ? (step.expected ?? null) : null,
+                  },
+            ),
+          } satisfies LearningProblemFadedView),
+    critique:
+      problem.critique === undefined || problem.critique === null
+        ? null
+        : ({
+            steps: problem.critique.steps,
+            allowMultiple: problem.critique.allowMultiple === true,
+            flawedSteps:
+              row.status === "submitted" || concluded ? [...problem.critique.flawedSteps] : null,
+            pickedCorrect:
+              (row.status === "submitted" || concluded) && attempt !== null
+                ? (attempt.critiqueCorrect ??
+                  gradeCritique(problem.critique, attempt.critiqueSteps, attempt.gaveUp))
+                : null,
+          } satisfies LearningProblemCritiqueView),
   };
 };
+
+export const sequenceView = (row: SequenceRow): LearningSequenceView => ({
+  id: row.sequence_id,
+  threadId: row.thread_id as ThreadId,
+  title: row.title,
+  planNodeId: row.plan_node_id,
+  targets: decodeTargets(row.targets_json),
+  beats: decodeSequenceBeats(row.beats_json),
+  status: row.status as LearningSequenceView["status"],
+  createdAt: row.created_at,
+  results: row.results_json === null ? null : decodeSequenceResults(row.results_json),
+  pausedAtBeat: row.paused_at_beat,
+  completedAt: row.completed_at,
+});
+
+export const fieldGuideView = (row: FieldGuideRow): LearningFieldGuide => ({
+  id: row.guide_id,
+  threadId: row.thread_id as ThreadId,
+  projectId: row.project_id === null ? null : (row.project_id as ProjectId),
+  topicId: row.topic_id,
+  title: row.title,
+  summary: row.summary,
+  invariants: decodeStrings(row.invariants_json),
+  traps: decodeFieldGuideTraps(row.traps_json),
+  labAttachmentId: row.lab_attachment_id,
+  labTitle: row.lab_title,
+  labHeight: row.lab_height,
+  updatedAt: row.updated_at,
+});
 
 /**
  * Reads of one session's learning record that need only the database. LearningService builds on
@@ -232,6 +354,45 @@ export const makeThreadRecord = Effect.gen(function* () {
 
   // A card and the tutor's copy of the learner's work name each target as the idea reads now:
   // renamed, or merged into another, and two targets merged into one as one.
+  const resolveTargetBatch = Effect.fn("LearningService.resolveTargetBatch")(function* (
+    ids: ReadonlyArray<string>,
+  ) {
+    const lifecycle = yield* loadLifecycle();
+    const names = new Map(
+      (yield* sql<{ proposition_id: string; name: string }>`
+        SELECT proposition_id, name FROM learning_propositions
+        WHERE proposition_id IN ${sql.in([...new Set(ids.map(lifecycle.canonical))])}
+      `).map((row) => [row.proposition_id, row.name]),
+    );
+    return { lifecycle, names };
+  });
+
+  const applyCurrentTargets = <
+    Problem extends { readonly targets: ReadonlyArray<LearningProblemTarget> },
+  >(
+    problems: ReadonlyArray<Problem>,
+    resolved: {
+      readonly lifecycle: ReturnType<typeof makeLifecycle>;
+      readonly names: ReadonlyMap<string, string>;
+    },
+  ): Array<Problem> =>
+    problems.map((problem) => {
+      const current = problem.targets.map((target) => {
+        if (target.propositionId === null || !resolved.lifecycle.isLive(target.propositionId))
+          return target;
+        const id = resolved.lifecycle.canonical(target.propositionId);
+        return { name: resolved.names.get(id) ?? target.name, propositionId: id };
+      });
+      return {
+        ...problem,
+        targets: [
+          ...new Map(
+            current.map((target) => [target.propositionId ?? `name:${target.name}`, target]),
+          ).values(),
+        ],
+      };
+    });
+
   const withCurrentTargets = Effect.fn("LearningService.withCurrentTargets")(function* <
     Problem extends { readonly targets: ReadonlyArray<LearningProblemTarget> },
   >(problems: ReadonlyArray<Problem>) {
@@ -245,28 +406,8 @@ export const makeThreadRecord = Effect.gen(function* () {
       ),
     ];
     if (ids.length === 0) return problems;
-    const lifecycle = yield* loadLifecycle();
-    const names = new Map(
-      (yield* sql<{ proposition_id: string; name: string }>`
-        SELECT proposition_id, name FROM learning_propositions
-        WHERE proposition_id IN ${sql.in([...new Set(ids.map(lifecycle.canonical))])}
-      `).map((row) => [row.proposition_id, row.name]),
-    );
-    return problems.map((problem) => {
-      const current = problem.targets.map((target) => {
-        if (target.propositionId === null || !lifecycle.isLive(target.propositionId)) return target;
-        const id = lifecycle.canonical(target.propositionId);
-        return { name: names.get(id) ?? target.name, propositionId: id };
-      });
-      return {
-        ...problem,
-        targets: [
-          ...new Map(
-            current.map((target) => [target.propositionId ?? `name:${target.name}`, target]),
-          ).values(),
-        ],
-      };
-    });
+    const resolved = yield* resolveTargetBatch(ids);
+    return applyCurrentTargets(problems, resolved);
   });
 
   /** The live ideas this session recorded, as they read now, in the order it first recorded them. */
@@ -313,20 +454,52 @@ export const makeThreadRecord = Effect.gen(function* () {
     const problemRows = yield* sql<ProblemRow>`
       SELECT * FROM learning_problems WHERE thread_id = ${threadId} ORDER BY created_at, rowid
     `;
+    const sequenceRows = yield* sql<SequenceRow>`
+      SELECT * FROM learning_sequences WHERE thread_id = ${threadId} ORDER BY created_at, rowid
+    `;
+    const guideRows = yield* sql<FieldGuideRow>`
+      SELECT * FROM learning_field_guides WHERE thread_id = ${threadId} LIMIT 1
+    `;
     const plan = yield* readPlan(threadId);
     const mode = (yield* readSessionMode(threadId)) ?? "lesson";
     const assessment =
       assessmentRows[0] === undefined ? null : decodeAssessment(assessmentRows[0].assessment_json);
     const questions = questionRows.map(questionView);
-    const problems = yield* withCurrentTargets(problemRows.map(problemView));
+    const rawProblems = problemRows.map(problemView);
+    const rawSequences = sequenceRows.map(sequenceView);
+    const targetIds = [
+      ...new Set(
+        [...rawProblems, ...rawSequences].flatMap((item) =>
+          item.targets.flatMap((target) =>
+            target.propositionId === null ? [] : [target.propositionId],
+          ),
+        ),
+      ),
+    ];
+    const resolvedTargets = targetIds.length === 0 ? null : yield* resolveTargetBatch(targetIds);
+    const problems =
+      resolvedTargets === null ? rawProblems : applyCurrentTargets(rawProblems, resolvedTargets);
+    const sequences =
+      resolvedTargets === null ? rawSequences : applyCurrentTargets(rawSequences, resolvedTargets);
+    const fieldGuide = guideRows[0] === undefined ? null : fieldGuideView(guideRows[0]);
     const currentNodeId =
-      [...questions, ...problems]
+      [...questions, ...problems, ...sequences]
         .filter((item) => item.planNodeId !== null)
         .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
         .at(-1)?.planNodeId ?? null;
     const phase: LearningPhase =
       mode !== "lesson" || plan !== null ? "teach" : assessment !== null ? "plan" : "measure";
-    return { mode, phase, questions, problems, assessment, plan, currentNodeId };
+    return {
+      mode,
+      phase,
+      questions,
+      problems,
+      sequences,
+      fieldGuide,
+      assessment,
+      plan,
+      currentNodeId,
+    };
   });
 
   return {

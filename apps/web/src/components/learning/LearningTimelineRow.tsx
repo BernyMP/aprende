@@ -9,11 +9,14 @@ import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPa
 import { Button } from "../ui/button";
 
 import { TimelineRowCtx, type TimelineRow } from "../chat/timelineRowContext";
+import { FieldGuideCard } from "./FieldGuideCard";
+import { Kicker } from "./Folio";
 import { showLessonMap } from "./LessonCompanion";
 import { OutlineProposalCard } from "./OutlineProposalCard";
-import { PlanMap, PlanStatus } from "./PlanMap";
+import { PlanMap, PlanStatus, PlanStrip } from "./PlanMap";
 import { ProblemCard } from "./ProblemCard";
 import { QuestionCard } from "./QuestionCard";
+import { SequenceStage } from "./SequenceStage";
 import { StartingPoint } from "./StartingPoint";
 import { useLearningThread } from "./useLearningThread";
 
@@ -53,6 +56,35 @@ export function LearningTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
           threadRef={ctx.threadRef}
           markdownCwd={ctx.markdownCwd}
           onImageExpand={ctx.onImageExpand}
+        />
+      </div>
+    );
+  }
+
+  if (row.tool === "run_sequence") {
+    const sequence = (state.sequences ?? []).find((entry) => entry.id === row.recordId);
+    return sequence === undefined ? null : (
+      <div className="min-w-0 px-1">
+        <SequenceStage
+          sequence={sequence}
+          threadRef={ctx.threadRef}
+          markdownCwd={ctx.markdownCwd}
+        />
+      </div>
+    );
+  }
+
+  if (row.tool === "publish_field_guide") {
+    const guide = state.fieldGuide ?? null;
+    if (guide === null) return null;
+    if (row.recordId !== null && guide.id !== row.recordId && !row.latest) return null;
+    return (
+      <div className="min-w-0 px-1">
+        <FieldGuideCard
+          guide={guide}
+          environmentId={ctx.threadRef.environmentId}
+          threadRef={ctx.threadRef}
+          markdownCwd={ctx.markdownCwd}
         />
       </div>
     );
@@ -99,10 +131,9 @@ function PlanRow(props: {
   const mastery = planNodeMastery(questions, problems);
   return (
     <section className="flex min-w-0 flex-col gap-3 px-1 py-2 text-sm" aria-label="Your path">
-      <div className="flex flex-col gap-1.5">
-        <p className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
-          Your path
-        </p>
+      <div className="flex flex-col gap-2">
+        <Kicker>Your path</Kicker>
+        <PlanStrip plan={plan} currentNodeId={currentNodeId} mastery={mastery} />
         <div className="flex flex-wrap items-baseline gap-x-2">
           <PlanStatus plan={plan} currentNodeId={currentNodeId} mastery={mastery} />
           {inPanel ? (

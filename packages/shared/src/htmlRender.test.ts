@@ -2,8 +2,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   HTML_RENDER_IDLE_MS,
+  htmlRenderLabLockMessage,
+  htmlRenderLabResetMessage,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
+  readHtmlRenderLabState,
   readHtmlRenderLinkRequest,
 } from "./htmlRender.ts";
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
@@ -402,5 +405,43 @@ describe("htmlRenderFromToolItem", () => {
     ] as const) {
       expect(htmlRenderFromToolItem({ toolName, output })).toEqual(reference);
     }
+  });
+});
+
+describe("readHtmlRenderLabState", () => {
+  it("parses valid lab state updates and ignores malformed payloads", () => {
+    const valid = readHtmlRenderLabState({
+      jsonrpc: "2.0",
+      method: "aprende/notifications/lab-state",
+      params: {
+        summary: "  zeta = 1.00 (critically damped)  ",
+        values: { zeta: 1, omega: 2.5 },
+        checks: [
+          { label: "No overshoot", passed: true },
+          { label: "", passed: false },
+        ],
+        autoSolved: true,
+      },
+    });
+    expect(valid).toEqual({
+      summary: "zeta = 1.00 (critically damped)",
+      valuesJson: JSON.stringify({ zeta: 1, omega: 2.5 }),
+      checks: [{ label: "No overshoot", passed: true }],
+      autoSolved: true,
+    });
+    expect(
+      readHtmlRenderLabState({
+        jsonrpc: "2.0",
+        method: "aprende/notifications/lab-state",
+        params: { summary: "   " },
+      }),
+    ).toBeUndefined();
+    expect(htmlRenderLabResetMessage().method).toBe("aprende/notifications/lab-reset");
+    expect(htmlRenderLabLockMessage(true)).toEqual({
+      jsonrpc: "2.0",
+      method: "aprende/notifications/lab-lock",
+      params: { locked: true },
+    });
+    expect(injectHtmlRenderBootstrap("<p>hi</p>")).toContain("window.aprendeLab=");
   });
 });

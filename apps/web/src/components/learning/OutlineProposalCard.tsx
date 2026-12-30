@@ -8,6 +8,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { describeOutlineOp } from "./notebook.logic";
 import { reportNotebookResult, useNotebook } from "./useNotebook";
+import { SHEET_CLASS } from "./Folio";
 
 const OUTCOME: Record<Exclude<LearningOutlineProposal["status"], "pending">, string> = {
   accepted: "Applied to your outline.",
@@ -74,12 +75,13 @@ export function OutlineProposalCard(props: {
   return (
     <section
       className={cn(
-        "rounded-xl border bg-card px-4 py-3.5 text-card-foreground text-sm",
+        SHEET_CLASS,
+        "px-5 py-4 text-sm sm:px-6 sm:py-5",
         proposal.status === "replaced" && "opacity-60",
       )}
       aria-label="Suggested outline change"
     >
-      <p className="mb-1.5 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+      <p className="mb-2 font-semibold font-ui text-kicker text-muted-foreground uppercase">
         {first ? "A first outline for this notebook" : "Suggested outline change"}
       </p>
       <p>{proposal.reason}</p>
