@@ -73,6 +73,8 @@ import { applicationLine, clip, recordedMisconceptions } from "./sessionBriefing
 export interface QuestionDraft {
   readonly purpose: LearningQuestionPurpose;
   readonly format: LearningQuestionFormat;
+  /** When true and an exercise is already open, stages this question behind it for 0ms promotion. */
+  readonly preload?: boolean | undefined;
   /** What the learner needs to reason it out, shown on the card above the question. */
   readonly frame?: string | undefined;
   readonly question: string;
@@ -654,6 +656,8 @@ export interface MatchDraft {
 
 export interface ProblemDraft {
   readonly mode: LearningProblemMode;
+  /** When true and an exercise is already open, stages this problem behind it for 0ms promotion. */
+  readonly preload?: boolean | undefined;
   readonly statement: string;
   readonly parts?: ReadonlyArray<string> | undefined;
   readonly match?: MatchDraft | undefined;
@@ -1821,6 +1825,8 @@ export function formatLessonState(input: LessonStateInput): string | undefined {
 
 export interface SequenceDraft {
   readonly title: string;
+  /** When true and an exercise is already open, stages this sequence behind it for 0ms promotion. */
+  readonly preload?: boolean | undefined;
   readonly planNodeId?: string | undefined;
   readonly targets: ReadonlyArray<string>;
   readonly beats: ReadonlyArray<LearningSequenceBeat>;

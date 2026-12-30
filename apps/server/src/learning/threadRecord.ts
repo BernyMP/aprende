@@ -1,3 +1,4 @@
+import * as NodeSqliteClient from "@aprende/shared/nodeSqliteClient";
 import {
   LearningAnswer,
   LearningAssessment,
@@ -445,23 +446,30 @@ export const makeThreadRecord = Effect.gen(function* () {
 
   /** The session's own record: its cards, starting point, plan and where teaching stands. */
   const readThreadRecord = Effect.fn("ThreadRecord.read")(function* (threadId: ThreadId) {
-    const questionRows = yield* sql<QuestionRow>`
-      SELECT * FROM learning_questions WHERE thread_id = ${threadId} ORDER BY created_at, rowid
-    `;
-    const assessmentRows = yield* sql<{ assessment_json: string }>`
-      SELECT assessment_json FROM learning_assessments WHERE thread_id = ${threadId}
-    `;
-    const problemRows = yield* sql<ProblemRow>`
-      SELECT * FROM learning_problems WHERE thread_id = ${threadId} ORDER BY created_at, rowid
-    `;
-    const sequenceRows = yield* sql<SequenceRow>`
-      SELECT * FROM learning_sequences WHERE thread_id = ${threadId} ORDER BY created_at, rowid
-    `;
-    const guideRows = yield* sql<FieldGuideRow>`
-      SELECT * FROM learning_field_guides WHERE thread_id = ${threadId} LIMIT 1
-    `;
-    const plan = yield* readPlan(threadId);
-    const mode = (yield* readSessionMode(threadId)) ?? "lesson";
+    const [questionRows, assessmentRows, problemRows, sequenceRows, guideRows, plan, rawMode] =
+      yield* Effect.all(
+        [
+          sql<QuestionRow>`
+            SELECT * FROM learning_questions WHERE thread_id = ${threadId} ORDER BY created_at, rowid
+          `,
+          sql<{ assessment_json: string }>`
+            SELECT assessment_json FROM learning_assessments WHERE thread_id = ${threadId}
+          `,
+          sql<ProblemRow>`
+            SELECT * FROM learning_problems WHERE thread_id = ${threadId} ORDER BY created_at, rowid
+          `,
+          sql<SequenceRow>`
+            SELECT * FROM learning_sequences WHERE thread_id = ${threadId} ORDER BY created_at, rowid
+          `,
+          sql<FieldGuideRow>`
+            SELECT * FROM learning_field_guides WHERE thread_id = ${threadId} LIMIT 1
+          `,
+          readPlan(threadId),
+          readSessionMode(threadId),
+        ],
+        { concurrency: "unbounded" },
+      );
+    const mode = rawMode ?? "lesson";
     const assessment =
       assessmentRows[0] === undefined ? null : decodeAssessment(assessmentRows[0].assessment_json);
     const questions = questionRows.map(questionView);
@@ -482,11 +490,14 @@ export const makeThreadRecord = Effect.gen(function* () {
     const sequences =
       resolvedTargets === null ? rawSequences : applyCurrentTargets(rawSequences, resolvedTargets);
     const fieldGuide = guideRows[0] === undefined ? null : fieldGuideView(guideRows[0]);
+    const activeCards = [...questions, ...problems, ...sequences].filter(
+      (item) => item.planNodeId !== null && item.status !== "queued" && item.status !== "skipped",
+    );
+    const openCard = activeCards.findLast((item) => item.status === "open");
     const currentNodeId =
-      [...questions, ...problems, ...sequences]
-        .filter((item) => item.planNodeId !== null)
-        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
-        .at(-1)?.planNodeId ?? null;
+      openCard?.planNodeId ??
+      activeCards.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1)?.planNodeId ??
+      null;
     const phase: LearningPhase =
       mode !== "lesson" || plan !== null ? "teach" : assessment !== null ? "plan" : "measure";
     return {
@@ -500,7 +511,7 @@ export const makeThreadRecord = Effect.gen(function* () {
       plan,
       currentNodeId,
     };
-  });
+  }, NodeSqliteClient.readOnly);
 
   return {
     loadLifecycle,

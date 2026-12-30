@@ -11,8 +11,9 @@ import {
 } from "@aprende/contracts";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { FolderOpenIcon, PencilLineIcon, PlayIcon, SquareTerminalIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { playCelebrationSound, playMistakeSound, unlockLearningAudio } from "~/learningSounds";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { projectEnvironment } from "~/state/projects";
@@ -60,6 +61,45 @@ const OUTCOME = {
   partial: { label: "Partly there", variant: "secondary" },
   missed: { label: "Missed", variant: "secondary" },
 } as const;
+
+// Problems submitted during this page session: play verdict sound once when concluded.
+const submittedProblemPending = new Set<string>();
+const concludedSoundPlayed = new Set<string>();
+
+function playConcludedProblemSound(problem: LearningProblemView): void {
+  if (problem.status !== "concluded" || problem.conclusion === null) return;
+  if (!submittedProblemPending.has(problem.id)) return;
+  submittedProblemPending.delete(problem.id);
+  if (concludedSoundPlayed.has(problem.id)) return;
+  concludedSoundPlayed.add(problem.id);
+  if (problem.conclusion.outcome === "solved") playCelebrationSound();
+  else if (!problem.attempt?.gaveUp) playMistakeSound();
+}
+
+/** Plays one-shot verdict audio once for a freshly submitted problem, wherever its verdict mounts. */
+export function useConcludedProblemSound(problem: LearningProblemView): boolean {
+  const conclusion = problem.conclusion;
+  const freshReveal =
+    problem.status === "concluded" &&
+    conclusion !== null &&
+    submittedProblemPending.has(problem.id);
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- plays one-shot Web Audio verdict sound once when a freshly submitted problem concludes
+  useEffect(() => {
+    playConcludedProblemSound(problem);
+  }, [problem]);
+  return freshReveal;
+}
+
+/** Consumes verdict sounds from the live thread record even if a promoted card replaces the concluded one immediately. */
+export function useConcludedProblemSounds(
+  problems: ReadonlyArray<LearningProblemView> | undefined,
+): void {
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- plays one-shot Web Audio verdict sound once when any freshly submitted problem concludes
+  useEffect(() => {
+    if (!problems) return;
+    for (const problem of problems) playConcludedProblemSound(problem);
+  }, [problems]);
+}
 
 export function ProblemCard(props: {
   readonly problem: LearningProblemView;
@@ -514,6 +554,7 @@ function OpenProblem(props: {
                 : draft.text.trim().length > 0;
   const submitCanvasWork = async (gaveUp: boolean) => {
     if (canvas === null) return;
+    unlockLearningAudio();
     const { environmentId } = props.threadRef;
     const cwd = props.markdownCwd;
     if (cwd === undefined && !gaveUp) {
@@ -521,10 +562,12 @@ function OpenProblem(props: {
       return;
     }
     const handIn = async (canvasImage: ChatImageAttachment | undefined) => {
+      submittedProblemPending.add(problem.id);
       const result = await submitDrawing({
         environmentId,
         input: { ...target, gaveUp, ...(canvasImage === undefined ? {} : { canvasImage }) },
       });
+      if (result._tag !== "Success") submittedProblemPending.delete(problem.id);
       return result._tag === "Success" ? null : formatEnvironmentQueryError(result.cause);
     };
     setCanvasError(null);
@@ -547,6 +590,7 @@ function OpenProblem(props: {
 
   const submit = async (gaveUp: boolean) => {
     if (pending) return;
+    unlockLearningAudio();
     if (canvas !== null) return submitCanvasWork(gaveUp);
     // Before Submit disables and drops focus; the graded view can arrive before the result.
     if (
@@ -559,6 +603,7 @@ function OpenProblem(props: {
       setPending(false);
       return;
     }
+    submittedProblemPending.add(problem.id);
     const input = {
       ...target,
       gaveUp,
@@ -590,6 +635,7 @@ function OpenProblem(props: {
       submitSolution({ environmentId: props.threadRef.environmentId, input }),
     );
     if (result._tag === "Failure") {
+      submittedProblemPending.delete(problem.id);
       props.holdOutcomeFocus(false);
       setPending(false);
     } else setDraftState(EMPTY_DRAFT);
@@ -871,6 +917,7 @@ function ConcludedProblem(props: {
   const { problem } = props;
   const [asked, setAsked] = useState(false);
   const [failed, setFailed] = useState(false);
+  const freshReveal = useConcludedProblemSound(problem);
   const conclusion = problem.conclusion;
   if (conclusion === null) return null;
   const outcome = OUTCOME[conclusion.outcome];
@@ -920,7 +967,11 @@ function ConcludedProblem(props: {
           role="group"
           aria-labelledby={`${outcomeId} ${verdictId}`}
           tabIndex={-1}
-          className="flex flex-wrap items-center gap-x-2.5 gap-y-1 outline-none"
+          className={cn(
+            "flex flex-wrap items-center gap-x-2.5 gap-y-1 outline-none",
+            freshReveal &&
+              (conclusion.outcome === "solved" ? "animate-verdict-pop" : "animate-verdict-nudge"),
+          )}
         >
           <Badge id={outcomeId} variant={outcome.variant}>
             {outcome.label}

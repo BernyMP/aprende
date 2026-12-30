@@ -165,6 +165,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["latex tex katex equations formulas markdown"],
   },
   {
+    id: "learning-sounds",
+    title: "Sound effects",
+    to: "/settings/appearance",
+    searchTerms: ["sound audio chime mute feedback correct mistake streak effects"],
+  },
+  {
     id: "interface-font",
     title: "Interface font",
     to: "/settings/appearance",

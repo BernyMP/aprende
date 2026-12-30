@@ -20,7 +20,7 @@ import {
 } from "./lesson.logic";
 import { sessionPath } from "./lessonMap.logic";
 import { notebookLessons, notebookNextStep, type NotebookNextStep } from "./notebook.logic";
-import { SubmittedWork } from "./ProblemCard";
+import { SubmittedWork, useConcludedProblemSound } from "./ProblemCard";
 import { useLearningThread } from "./useLearningThread";
 import { useNotebook } from "./useNotebook";
 import { useStartLesson } from "./useStartLesson";
@@ -102,6 +102,7 @@ export interface ApplicationProps extends SessionProps {
  * feedback come from the record and require no extra model call, even when reopened later. */
 export function ApplicationResult(props: ApplicationProps) {
   const { problem, state, project, threadRef, markdownCwd } = props;
+  useConcludedProblemSound(problem);
   const notebook = useNotebook(threadRef.environmentId, project?.id ?? null);
   const threads = useThreadShells();
   const [copied, setCopied] = useState<"ready" | "done" | "failed">("ready");

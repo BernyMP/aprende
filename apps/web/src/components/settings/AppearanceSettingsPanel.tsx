@@ -6,7 +6,9 @@ import {
   MIN_APPEARANCE_CONTRAST,
 } from "@aprende/contracts/settings";
 import { type AppearanceMode, useTheme } from "../../hooks/useTheme";
+import { playCorrectSound } from "../../learningSounds";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import {
@@ -179,6 +181,43 @@ export function AppearanceSettingsPanel() {
               }
               aria-label="Render math"
             />
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("learning-sounds")}
+          description="Play crisp feedback sounds on right answers, streaks, and mistakes."
+          resetAction={
+            settings.learningSoundsEnabled !== DEFAULT_UNIFIED_SETTINGS.learningSoundsEnabled ? (
+              <SettingResetButton
+                label="sound effects"
+                onClick={() =>
+                  updateSettings({
+                    learningSoundsEnabled: DEFAULT_UNIFIED_SETTINGS.learningSoundsEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="flex items-center gap-2.5">
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => playCorrectSound(1, { force: true })}
+              >
+                Test
+              </Button>
+              <Switch
+                checked={settings.learningSoundsEnabled}
+                onCheckedChange={(checked) => {
+                  const enabled = Boolean(checked);
+                  updateSettings({ learningSoundsEnabled: enabled });
+                  if (enabled) playCorrectSound(1, { force: true });
+                }}
+                aria-label="Sound effects"
+              />
+            </div>
           }
         />
       </SettingsSection>

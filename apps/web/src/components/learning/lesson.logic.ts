@@ -48,7 +48,7 @@ export function latestLessonResult(state: LearningThreadState | null) {
   if (!state) return null;
   const open = openLessonCard(state);
   const problem = state.problems.findLast(
-    (item) => item.status !== "skipped" && item.status !== "open",
+    (item) => item.status !== "skipped" && item.status !== "open" && item.status !== "queued",
   );
   if (problem?.status !== "concluded" || !problem.attempt || !problem.conclusion) return null;
   if (open && (open.tool !== "pose_problem" || open.card.retestOf !== problem.id)) return null;

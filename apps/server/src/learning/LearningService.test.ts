@@ -4259,3 +4259,473 @@ it.effect(
       }).pipe(Effect.provide(makeLayer(sent)));
     }),
 );
+
+it.effect(
+  "preloads follow-up exercises behind an open card and promotes them at 0ms on clean passes",
+  () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+      yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        yield* learning.finishMeasuring(threadId, {
+          goal: "Compare rates",
+          strands: [{ name: "Rates", level: "partial" }],
+          summary: "Knows ratios.",
+        });
+        yield* learning.setPlan(threadId, {
+          nodes: [{ id: "n1", title: "Compare rates", approach: "problem" }],
+          edges: [],
+        });
+
+        // Preload with nothing open opens immediately.
+        const q1 = yield* learning.askQuestion(threadId, {
+          purpose: "check",
+          format: "choice",
+          preload: true,
+          question: "Which rate is higher: 3/4 or 2/3?",
+          options: ["3/4", "2/3"],
+          correctOptions: [0],
+          explanation: "0.75 > 0.67.",
+          planNodeId: "n1",
+        });
+        assert.isFalse(q1.preloaded);
+        assert.isFalse(q1.replaced);
+
+        // Preload with q1 open stages q2 as queued without replacing q1.
+        const q2 = yield* learning.askQuestion(threadId, {
+          purpose: "check",
+          format: "choice",
+          preload: true,
+          question: "Which rate is lower: 1/5 or 1/4?",
+          options: ["1/5", "1/4"],
+          correctOptions: [0],
+          explanation: "0.20 < 0.25.",
+          planNodeId: "n1",
+        });
+        assert.isTrue(q2.preloaded);
+        assert.isFalse(q2.replaced);
+
+        const staged = yield* learning.getThreadState(threadId);
+        assert.equal(staged.questions.find((q) => q.id === q1.questionId)!.status, "open");
+        assert.equal(staged.questions.find((q) => q.id === q2.questionId)!.status, "queued");
+
+        // Answering q1 right promotes q2 immediately to open and tells the tutor.
+        const q1View = staged.questions.find((q) => q.id === q1.questionId)!;
+        const rightIndex = q1View.options.indexOf("3/4");
+        yield* learning.answer({
+          threadId,
+          questionId: q1.questionId,
+          selectedOptions: [rightIndex],
+          dontKnow: false,
+        });
+        const afterRight = yield* learning.getThreadState(threadId);
+        assert.equal(afterRight.questions.find((q) => q.id === q1.questionId)!.status, "answered");
+        assert.equal(afterRight.questions.find((q) => q.id === q2.questionId)!.status, "open");
+        assert.include(
+          (yield* Ref.get(sent)).at(-1)!,
+          `Preloaded exercise ${q2.questionId} is already open`,
+        );
+
+        // Stage a sequence behind q2, then answer q2 wrong: queued sequence is skipped so tutor repairs.
+        const seq = yield* learning.poseSequence(threadId, {
+          title: "Quick rates",
+          preload: true,
+          planNodeId: "n1",
+          targets: ["Rates"],
+          beats: [
+            {
+              kind: "choice",
+              prompt: "2/5 as percent?",
+              options: ["40%", "25%"],
+              correct: 0,
+              explanation: "2/5 = 0.40.",
+            },
+            {
+              kind: "choice",
+              prompt: "3/10 as percent?",
+              options: ["30%", "3%"],
+              correct: 0,
+              explanation: "3/10 = 0.30.",
+            },
+          ],
+        });
+        assert.isTrue(seq.preloaded);
+        const q2View = (yield* learning.getThreadState(threadId)).questions.find(
+          (q) => q.id === q2.questionId,
+        )!;
+        const wrongIndex = q2View.options.indexOf("1/4");
+        yield* learning.answer({
+          threadId,
+          questionId: q2.questionId,
+          selectedOptions: [wrongIndex],
+          dontKnow: false,
+        });
+        const afterMiss = yield* learning.getThreadState(threadId);
+        assert.equal(afterMiss.sequences!.find((s) => s.id === seq.sequenceId)!.status, "skipped");
+        assert.notInclude((yield* Ref.get(sent)).at(-1)!, "is already open");
+
+        // Clean sequence completion promotes a preloaded problem.
+        const seq2 = yield* learning.poseSequence(threadId, {
+          title: "Warmup rates",
+          planNodeId: "n1",
+          targets: ["Rates"],
+          beats: [
+            {
+              kind: "choice",
+              prompt: "1/2 as percent?",
+              options: ["50%", "20%"],
+              correct: 0,
+              explanation: "1/2 = 0.50.",
+            },
+            {
+              kind: "choice",
+              prompt: "1/4 as percent?",
+              options: ["25%", "40%"],
+              correct: 0,
+              explanation: "1/4 = 0.25.",
+            },
+          ],
+        });
+        const prob = yield* learning.poseProblem(threadId, {
+          ...problemDraft,
+          preload: true,
+          planNodeId: "n1",
+        });
+        assert.isTrue(prob.preloaded);
+        yield* learning.submitSequence({
+          threadId,
+          sequenceId: seq2.sequenceId,
+          results: [
+            { beatIndex: 0, passed: true, attempts: 1, durationMs: 500 },
+            { beatIndex: 1, passed: true, attempts: 1, durationMs: 500 },
+          ],
+        });
+        const afterSeq = yield* learning.getThreadState(threadId);
+        assert.equal(afterSeq.problems.find((p) => p.id === prob.problemId)!.status, "open");
+        assert.include(
+          (yield* Ref.get(sent)).at(-1)!,
+          `Preloaded exercise ${prob.problemId} is already open`,
+        );
+      }).pipe(Effect.provide(makeLayer(sent)));
+    }),
+);
+
+it.effect(
+  "reverts both promoted and skipped preloaded cards back to queued when sending the answer fails",
+  () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+      yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        const q1 = yield* learning.askQuestion(threadId, measureQuestion);
+        const q2 = yield* learning.askQuestion(threadId, {
+          ...measureQuestion,
+          preload: true,
+          question: "Follow-up measure?",
+        });
+        assert.isTrue(q2.preloaded);
+        const q1View = (yield* learning.getThreadState(threadId)).questions[0]!;
+        const rightIndex = q1View.options.indexOf("A must come before B");
+        const wrongIndex = q1View.options.indexOf("B must come before A");
+        assert.isAtLeast(rightIndex, 0);
+        assert.isAtLeast(wrongIndex, 0);
+
+        // Right answer failing to send must revert q1 -> open AND q2 -> queued (never [open, open]).
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(
+              learning.answer({
+                threadId,
+                questionId: q1.questionId,
+                selectedOptions: [rightIndex],
+                dontKnow: false,
+              }),
+            ),
+          ),
+        );
+        const afterRightFail = yield* learning.getThreadState(threadId);
+        assert.equal(afterRightFail.questions.find((q) => q.id === q1.questionId)!.status, "open");
+        assert.equal(
+          afterRightFail.questions.find((q) => q.id === q2.questionId)!.status,
+          "queued",
+        );
+
+        // Wrong answer failing to send must revert q1 -> open AND q2 -> queued (never [open, skipped]).
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(
+              learning.answer({
+                threadId,
+                questionId: q1.questionId,
+                selectedOptions: [wrongIndex],
+                dontKnow: false,
+              }),
+            ),
+          ),
+        );
+        const afterWrongFail = yield* learning.getThreadState(threadId);
+        assert.equal(afterWrongFail.questions.find((q) => q.id === q1.questionId)!.status, "open");
+        assert.equal(
+          afterWrongFail.questions.find((q) => q.id === q2.questionId)!.status,
+          "queued",
+        );
+      }).pipe(Effect.provide(makeLayer(sent, { sendFails: true })));
+    }),
+);
+
+it.effect(
+  "preserves mixed-type FIFO, settles tutor-graded problems and recalls, and keeps currentNodeId on open cards",
+  () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+      yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        yield* learning.finishMeasuring(threadId, {
+          goal: "Compare rates",
+          strands: [{ name: "Rates", level: "partial" }],
+          summary: "Knows ratios.",
+        });
+        yield* learning.setPlan(threadId, {
+          nodes: [
+            { id: "n1", title: "Step 1", approach: "problem" },
+            { id: "n2", title: "Step 2", approach: "problem" },
+          ],
+          edges: [{ from: "n1", to: "n2" }],
+        });
+
+        // Open question on n1, then preload a problem FIRST and a question SECOND on n2 at the same TestClock instant.
+        const q1 = yield* learning.askQuestion(threadId, {
+          purpose: "check",
+          format: "choice",
+          question: "Which rate is higher: 3/4 or 2/3?",
+          options: ["3/4", "2/3"],
+          correctOptions: [0],
+          explanation: "0.75 > 0.67.",
+          planNodeId: "n1",
+        });
+        const stagedProblem = yield* learning.poseProblem(threadId, {
+          ...problemDraft,
+          preload: true,
+          planNodeId: "n2",
+        });
+        const stagedQuestion = yield* learning.askQuestion(threadId, {
+          purpose: "check",
+          format: "choice",
+          preload: true,
+          question: "Which rate is lower: 1/5 or 1/4?",
+          options: ["1/5", "1/4"],
+          correctOptions: [0],
+          explanation: "0.20 < 0.25.",
+          planNodeId: "n2",
+        });
+        assert.isTrue(stagedProblem.preloaded);
+        assert.isTrue(stagedQuestion.preloaded);
+
+        // Queued cards on n2 must NOT advance currentNodeId ahead of open n1.
+        const beforeAnswer = yield* learning.getThreadState(threadId);
+        assert.equal(beforeAnswer.currentNodeId, "n1");
+
+        // Answering q1 right promotes the FIRST-staged exercise (stagedProblem, strict FIFO across types) and moves currentNodeId to n2.
+        const q1View = beforeAnswer.questions.find((q) => q.id === q1.questionId)!;
+        yield* learning.answer({
+          threadId,
+          questionId: q1.questionId,
+          selectedOptions: [q1View.options.indexOf("3/4")],
+          dontKnow: false,
+        });
+        const afterQ1 = yield* learning.getThreadState(threadId);
+        assert.equal(
+          afterQ1.problems.find((p) => p.id === stagedProblem.problemId)!.status,
+          "open",
+        );
+        assert.equal(
+          afterQ1.questions.find((q) => q.id === stagedQuestion.questionId)!.status,
+          "queued",
+        );
+        assert.equal(afterQ1.currentNodeId, "n2");
+
+        // Submitting & concluding the tutor-graded problem as solved promotes stagedQuestion and tells the tutor in note.
+        yield* learning.submitSolution({
+          threadId,
+          problemId: stagedProblem.problemId,
+          text: "Worked out the rate.",
+          gaveUp: false,
+        });
+        const concluded = yield* learning.concludeProblem(threadId, {
+          problemId: stagedProblem.problemId,
+          outcome: "solved",
+          verdict: "Clean solution.",
+          retest: false,
+        });
+        assert.include(
+          concluded.note ?? "",
+          `Preloaded exercise ${stagedQuestion.questionId} is already open`,
+        );
+        const afterConclude = yield* learning.getThreadState(threadId);
+        assert.equal(
+          afterConclude.questions.find((q) => q.id === stagedQuestion.questionId)!.status,
+          "open",
+        );
+
+        // Ungraded recall question skips queued follow-ups so nothing strands in queued status.
+        const recall = yield* learning.askQuestion(threadId, {
+          ...recallQuestion,
+          purpose: "check",
+          planNodeId: "n2",
+        });
+        const queuedAfterRecall = yield* learning.askQuestion(threadId, {
+          ...measureQuestion,
+          purpose: "check",
+          preload: true,
+          planNodeId: "n2",
+        });
+        assert.isTrue(queuedAfterRecall.preloaded);
+        yield* learning.answer({
+          threadId,
+          questionId: recall.questionId,
+          selectedOptions: [],
+          text: "My explanation.",
+          dontKnow: false,
+        });
+        const afterRecall = yield* learning.getThreadState(threadId);
+        assert.equal(
+          afterRecall.questions.find((q) => q.id === queuedAfterRecall.questionId)!.status,
+          "skipped",
+        );
+
+        // S2: Concluding an older submitted problem never promotes a newer open card's queue.
+        const pOld = yield* learning.poseProblem(threadId, { ...problemDraft, planNodeId: "n2" });
+        yield* learning.submitSolution({
+          threadId,
+          problemId: pOld.problemId,
+          text: "First attempt.",
+          gaveUp: false,
+        });
+        const qNew = yield* learning.askQuestion(threadId, {
+          ...measureQuestion,
+          purpose: "check",
+          planNodeId: "n2",
+        });
+        const qStagedBehindNew = yield* learning.askQuestion(threadId, {
+          ...measureQuestion,
+          purpose: "check",
+          preload: true,
+          planNodeId: "n2",
+          question: "Queued behind newer open card?",
+        });
+        assert.isTrue(qStagedBehindNew.preloaded);
+        yield* learning.concludeProblem(threadId, {
+          problemId: pOld.problemId,
+          outcome: "solved",
+          verdict: "Looks good.",
+          retest: false,
+        });
+        const afterOldConclude = yield* learning.getThreadState(threadId);
+        assert.equal(
+          afterOldConclude.questions.find((q) => q.id === qNew.questionId)!.status,
+          "open",
+        );
+        assert.equal(
+          afterOldConclude.questions.find((q) => q.id === qStagedBehindNew.questionId)!.status,
+          "queued",
+        );
+
+        // S9: Promoting a preloaded exercise updates its createdAt to the actual opening time.
+        const stagedBeforeAdvance = afterOldConclude.questions.find(
+          (q) => q.id === qStagedBehindNew.questionId,
+        )!.createdAt;
+        yield* TestClock.adjust("5 minutes");
+        const qNewView = afterOldConclude.questions.find((q) => q.id === qNew.questionId)!;
+        yield* learning.answer({
+          threadId,
+          questionId: qNew.questionId,
+          selectedOptions: [qNewView.options.indexOf("A must come before B")],
+          dontKnow: false,
+        });
+        const promotedAt = (yield* learning.getThreadState(threadId)).questions.find(
+          (q) => q.id === qStagedBehindNew.questionId,
+        )!.createdAt;
+        assert.isAbove(Date.parse(promotedAt), Date.parse(stagedBeforeAdvance));
+      }).pipe(Effect.provide(makeLayer(sent)));
+    }),
+);
+
+it.effect(
+  "serializes a concurrent exercise write against an in-flight answer rollback so two cards never open",
+  () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+      const reached = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const pause = Deferred.succeed(reached, undefined).pipe(
+        Effect.andThen(Deferred.await(resume)),
+      );
+      yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        const q1 = yield* learning.askQuestion(threadId, measureQuestion);
+        const q2 = yield* learning.askQuestion(threadId, {
+          ...measureQuestion,
+          preload: true,
+          question: "Staged Q2?",
+        });
+        assert.isTrue(q2.preloaded);
+        const q1View = (yield* learning.getThreadState(threadId)).questions[0]!;
+        const rightIndex = q1View.options.indexOf("A must come before B");
+
+        const answering = yield* learning
+          .answer({
+            threadId,
+            questionId: q1.questionId,
+            selectedOptions: [rightIndex],
+            dontKnow: false,
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(reached);
+
+        // A concurrent askQuestion arrives while answer is sending; threadWriteLock holds it until rollback completes.
+        const asking = yield* learning
+          .askQuestion(threadId, { ...measureQuestion, question: "Replacement Q3?" })
+          .pipe(Effect.forkChild);
+        yield* Deferred.succeed(resume, undefined);
+
+        assert.isTrue(Exit.isFailure(yield* Fiber.await(answering)));
+        const q3 = yield* Fiber.join(asking);
+
+        const state = yield* learning.getThreadState(threadId);
+        const openIds = state.questions.filter((q) => q.status === "open").map((q) => q.id);
+        assert.deepEqual(openIds, [q3.questionId]);
+      }).pipe(Effect.provide(makeLayer(sent, { sendFails: true, sending: pause })));
+
+      // Same lock guarantees an in-flight tutor-graded problem rollback cannot leave two cards open.
+      const reachedProb = yield* Deferred.make<void>();
+      const resumeProb = yield* Deferred.make<void>();
+      const probPause = Deferred.succeed(reachedProb, undefined).pipe(
+        Effect.andThen(Deferred.await(resumeProb)),
+      );
+      yield* Effect.gen(function* () {
+        const probLearning = yield* LearningService.LearningService;
+        const p1 = yield* probLearning.poseProblem(threadId, problemDraft);
+        const submitting = yield* probLearning
+          .submitSolution({
+            threadId,
+            problemId: p1.problemId,
+            text: "My solution.",
+            gaveUp: false,
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(reachedProb);
+        const replacing = yield* probLearning
+          .askQuestion(threadId, { ...measureQuestion, question: "Replacement Q4?" })
+          .pipe(Effect.forkChild);
+        yield* Deferred.succeed(resumeProb, undefined);
+        assert.isTrue(Exit.isFailure(yield* Fiber.await(submitting)));
+        const q4 = yield* Fiber.join(replacing);
+        const probState = yield* probLearning.getThreadState(threadId);
+        assert.equal(probState.problems.find((p) => p.id === p1.problemId)!.status, "skipped");
+        assert.deepEqual(
+          probState.questions.filter((q) => q.status === "open").map((q) => q.id),
+          [q4.questionId],
+        );
+      }).pipe(Effect.provide(makeLayer(sent, { sendFails: true, sending: probPause })));
+    }),
+);

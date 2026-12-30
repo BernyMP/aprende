@@ -48,7 +48,8 @@ const layer = McpHttpServer.toolkitRegistration(LearnToolkit, LearnHandlers.laye
       McpToolAccessTestkit.liveThreadsLayer,
       Layer.mock(LearningService.LearningService)({
         allowTool: () => Effect.void,
-        poseProblem: () => Effect.succeed({ problemId: "prob-1", note, replaced: true }),
+        poseProblem: () =>
+          Effect.succeed({ problemId: "prob-1", note, replaced: true, preloaded: false }),
       }),
       NodeServices.layer,
       NodeCrypto.layer,

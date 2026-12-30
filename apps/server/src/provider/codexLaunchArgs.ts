@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -20,6 +21,15 @@ export const resolveCodexLaunchArgs = (
 const codexLaunchArgv = (launchArgs?: string): ReadonlyArray<string> => tokenizeCliArgs(launchArgs);
 
 const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
+const CODEX_MCP_LIST_CACHE_TTL_MS = 60_000;
+const codexMcpListCache = new Map<
+  string,
+  {
+    readonly expiresAt: number;
+    readonly configStamp: string;
+    readonly names: ReadonlyArray<string>;
+  }
+>();
 // Plugins/apps add MCP servers; use trailing config overrides because --disable loses to user -c flags.
 const CODEX_NO_PLUGIN_ARGS = [
   "--config",
@@ -84,6 +94,29 @@ const configuredMcpServers = Effect.fn("Codex.configuredMcpServers")(function* (
   return names;
 });
 
+const statStamp = Effect.fn("Codex.statStamp")(function* (filePath: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const stat = yield* fileSystem.stat(filePath).pipe(Effect.option);
+  return Option.match(stat, {
+    onNone: () => "missing",
+    onSome: (info) =>
+      `${Option.match(info.mtime, { onNone: () => "0", onSome: (mtime) => String(mtime.getTime()) })}:${String(info.size)}`,
+  });
+});
+
+const projectConfigPaths = (path: Path.Path, cwd: string | null): ReadonlyArray<string> => {
+  if (cwd === null) return [];
+  const paths: Array<string> = [];
+  let dir = path.resolve(cwd);
+  for (;;) {
+    paths.push(path.join(dir, ".codex", "config.toml"));
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return paths;
+};
+
 export const listEnabledCodexMcpServers = Effect.fn("Codex.listEnabledMcpServers")(
   function* (input: {
     readonly binary: string;
@@ -91,6 +124,25 @@ export const listEnabledCodexMcpServers = Effect.fn("Codex.listEnabledMcpServers
     readonly env: NodeJS.ProcessEnv;
     readonly launchArgs: ReadonlyArray<string>;
   }) {
+    const path = yield* Path.Path;
+    const home = yield* HostProcess.HomeDirectory;
+    const codexHome = input.env.CODEX_HOME?.trim()
+      ? path.resolve(expandHomePath(input.env.CODEX_HOME.trim(), home))
+      : path.join(home, ".codex");
+    const stampPaths = [
+      path.join(codexHome, "config.toml"),
+      ...projectConfigPaths(path, input.cwd),
+    ];
+    const configStamp = (yield* Effect.forEach(stampPaths, statStamp, {
+      concurrency: "unbounded",
+    })).join("|");
+    const resolvedCwd = input.cwd === null ? "" : path.resolve(input.cwd);
+    const cacheKey = [input.binary, codexHome, resolvedCwd, ...input.launchArgs].join("\0");
+    const now = yield* Clock.currentTimeMillis;
+    const cached = codexMcpListCache.get(cacheKey);
+    if (cached !== undefined && cached.expiresAt > now && cached.configStamp === configStamp) {
+      return Option.some(cached.names);
+    }
     const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     // `codex mcp` rejects --strict-config.
     const args = input.launchArgs.filter((arg) => arg !== "--strict-config");
@@ -117,9 +169,15 @@ export const listEnabledCodexMcpServers = Effect.fn("Codex.listEnabledMcpServers
     );
     if (exitCode !== 0) return Option.none();
     const servers = yield* decodeCodexMcpServers(stdout).pipe(Effect.option);
-    return Option.map(servers, (list) =>
-      list.filter((server) => server.enabled).map((server) => server.name),
-    );
+    return Option.map(servers, (list) => {
+      const names = list.filter((server) => server.enabled).map((server) => server.name);
+      codexMcpListCache.set(cacheKey, {
+        expiresAt: now + CODEX_MCP_LIST_CACHE_TTL_MS,
+        configStamp,
+        names,
+      });
+      return names;
+    });
   },
   Effect.scoped,
   Effect.timeoutOption(CODEX_MCP_LIST_TIMEOUT_MS),

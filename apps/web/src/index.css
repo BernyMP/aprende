@@ -305,6 +305,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-enter: folio-enter 240ms var(--ease-folio) both;
   --animate-settle: folio-settle 240ms var(--ease-spring) both;
   --animate-draw: folio-draw 360ms var(--ease-folio) 80ms both;
+  --animate-exercise-enter: exercise-enter 220ms var(--ease-folio) both;
+  --animate-verdict-pop: verdict-pop 280ms var(--ease-spring) both;
+  --animate-verdict-nudge: verdict-nudge 260ms var(--ease-folio) both;
+  --animate-streak-pop: streak-pop 260ms var(--ease-spring) both;
   --color-diff-addition: var(--diff-addition);
   --color-diff-deletion: var(--diff-deletion);
   --color-diff-addition-foreground: var(--diff-addition-foreground);
@@ -398,6 +402,40 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       stroke-dashoffset: 0;
     }
   }
+  @keyframes exercise-enter {
+    from {
+      opacity: 0;
+      translate: 14px 0;
+    }
+  }
+  @keyframes verdict-pop {
+    from {
+      opacity: 0;
+      scale: 0.92;
+      translate: 0 4px;
+    }
+  }
+  @keyframes verdict-nudge {
+    0%,
+    100% {
+      translate: 0 0;
+    }
+    22% {
+      translate: -4px 0;
+    }
+    52% {
+      translate: 4px 0;
+    }
+    78% {
+      translate: -2px 0;
+    }
+  }
+  @keyframes streak-pop {
+    from {
+      opacity: 0;
+      scale: 0.85;
+    }
+  }
   @keyframes stash-pulse-row {
     from,
     85.7% {
@@ -482,7 +520,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @media (prefers-reduced-motion: reduce) {
   .animate-enter,
-  .animate-settle {
+  .animate-settle,
+  .animate-exercise-enter,
+  .animate-verdict-pop,
+  .animate-verdict-nudge,
+  .animate-streak-pop {
     animation: folio-fade 120ms ease-out both;
   }
 
