@@ -23,6 +23,8 @@ import {
   useCommandPaletteStore,
 } from "../commandPaletteStore";
 import { ComposerHandleContext } from "../composerHandleContext";
+import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
+import { playCorrectSound } from "../learningSounds";
 import { focusStart } from "../shortcuts/chatRouteCommands";
 import { useProjects, useVisibleThreadShells } from "../state/entities";
 import { useEnvironments } from "../state/environments";
@@ -74,6 +76,7 @@ function Search({ initialQuery }: { initialQuery: string }) {
   const router = useRouter();
   const [text, setText] = useState(initialQuery);
   const query = foldSearchQuery(useDeferredValue(text));
+  const learningSoundsEnabled = useClientSettings((settings) => settings.learningSoundsEnabled);
   const [now] = useState(() => Date.now());
   const projects = useProjects();
   const threads = useVisibleThreadShells();
@@ -134,6 +137,15 @@ function Search({ initialQuery }: { initialQuery: string }) {
       run: () => router.navigate({ to: "/knowledge", search: { view: "due" } }),
     },
     { value: "settings", title: "Settings", run: () => router.navigate({ to: "/settings" }) },
+    {
+      value: "toggle-learning-sounds",
+      title: learningSoundsEnabled ? "Mute sound effects" : "Enable sound effects",
+      run: async () => {
+        const next = !learningSoundsEnabled;
+        await updateClientSettings({ learningSoundsEnabled: next });
+        if (next) playCorrectSound(1, { force: true });
+      },
+    },
   ];
   const groups: { label: string; items: ReadonlyArray<Result> }[] = [];
   if (!searching) groups.push({ label: "Actions", items: actions });

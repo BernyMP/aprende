@@ -1,3 +1,5 @@
+import * as KeyedLock from "@aprende/shared/KeyedLock";
+import * as NodeSqliteClient from "@aprende/shared/nodeSqliteClient";
 import {
   CommandId,
   LEARNING_MAX_CANVAS_SCENE_BYTES,
@@ -295,7 +297,10 @@ export class LearningService extends Context.Service<
     readonly askQuestion: (
       threadId: ThreadId,
       draft: QuestionDraft,
-    ) => Effect.Effect<{ readonly questionId: string; readonly replaced: boolean }, LearningError>;
+    ) => Effect.Effect<
+      { readonly questionId: string; readonly replaced: boolean; readonly preloaded: boolean },
+      LearningError
+    >;
     readonly poseProblem: (
       threadId: ThreadId,
       draft: ProblemDraft,
@@ -304,6 +309,7 @@ export class LearningService extends Context.Service<
         readonly problemId: string;
         readonly note?: string | undefined;
         readonly replaced: boolean;
+        readonly preloaded: boolean;
       },
       LearningError
     >;
@@ -315,7 +321,10 @@ export class LearningService extends Context.Service<
     readonly poseSequence: (
       threadId: ThreadId,
       draft: SequenceDraft,
-    ) => Effect.Effect<{ readonly sequenceId: string; readonly replaced: boolean }, LearningError>;
+    ) => Effect.Effect<
+      { readonly sequenceId: string; readonly replaced: boolean; readonly preloaded: boolean },
+      LearningError
+    >;
     readonly submitSequence: (
       input: LearningSubmitSequenceInput,
     ) => Effect.Effect<LearningSequenceResult, LearningError>;
@@ -750,6 +759,7 @@ export const layer = Layer.effect(
     // null reaches every notebook: a review changed, and an idea can be in several.
     const notebookChanges = yield* PubSub.unbounded<ProjectId | null>();
     const outlineLock = yield* Semaphore.make(1);
+    const threadWriteLock = yield* KeyedLock.make<ThreadId>();
     const promptLocation = { fileSystem, path, stateDir: serverConfig.stateDir };
     const {
       loadLifecycle,
@@ -1101,7 +1111,19 @@ export const layer = Layer.effect(
       "LearningService.getThreadState",
     )(
       function* (threadId) {
-        const { mode, ...record } = yield* readThreadRecord(threadId);
+        const [{ mode, ...record }, lesson, proposalRows, ideas, mapChange] = yield* Effect.all(
+          [
+            readThreadRecord(threadId),
+            lessonOf(threadId),
+            sql<ProposalRow>`
+              SELECT * FROM learning_outline_proposals WHERE thread_id = ${threadId}
+              ORDER BY created_at, rowid
+            `,
+            threadIdeas(threadId),
+            threadMapChange(threadId),
+          ],
+          { concurrency: "unbounded" },
+        );
         // An opening can end with just an introduction. Its briefing is durable even if
         // the first exercise was refused before it could create a topic link or card.
         const awaitingFirstExercise =
@@ -1112,21 +1134,17 @@ export const layer = Layer.effect(
           !record.fieldGuide &&
           (yield* sql`SELECT 1 FROM learning_session_briefings WHERE thread_id = ${threadId}`)
             .length > 0;
-        const lesson = yield* lessonOf(threadId);
-        const proposalRows = yield* sql<ProposalRow>`
-          SELECT * FROM learning_outline_proposals WHERE thread_id = ${threadId}
-          ORDER BY created_at, rowid
-        `;
         return {
           threadId,
           ...record,
           ...(awaitingFirstExercise ? { awaitingFirstExercise } : {}),
           topic: lesson?.topic ?? null,
           proposals: proposalRows.map(proposalView),
-          ideas: yield* threadIdeas(threadId),
-          mapChange: yield* threadMapChange(threadId),
+          ideas,
+          mapChange,
         } satisfies LearningThreadState;
       },
+      NodeSqliteClient.readOnly,
       Effect.mapError(dbError("Could not read the learning state.")),
     );
 
@@ -1145,14 +1163,243 @@ export const layer = Layer.effect(
         }),
       );
 
-    // One card waits for the learner at a time: a new question, problem or sequence replaces an open one.
-    /** Skips every open card; true when the learner had one left unanswered. */
-    const skipOpenItems = (threadId: ThreadId) =>
+    // One card waits for the learner at a time: a normal card replaces open and queued cards,
+    // while `preload: true` stages behind an open card for 0ms promotion on a right answer.
+    const hasOpenCard = (threadId: ThreadId) =>
       Effect.all([
-        sql`UPDATE learning_questions SET status = 'skipped' WHERE thread_id = ${threadId} AND status = 'open' RETURNING question_id`,
-        sql`UPDATE learning_problems SET status = 'skipped' WHERE thread_id = ${threadId} AND status = 'open' RETURNING problem_id`,
-        sql`UPDATE learning_sequences SET status = 'skipped' WHERE thread_id = ${threadId} AND status = 'open' RETURNING sequence_id`,
-      ]).pipe(Effect.map((skipped) => skipped.some((rows) => rows.length > 0)));
+        sql`SELECT 1 FROM learning_questions WHERE thread_id = ${threadId} AND status = 'open' LIMIT 1`,
+        sql`SELECT 1 FROM learning_problems WHERE thread_id = ${threadId} AND status = 'open' LIMIT 1`,
+        sql`SELECT 1 FROM learning_sequences WHERE thread_id = ${threadId} AND status = 'open' LIMIT 1`,
+      ]).pipe(Effect.map((found) => found.some((rows) => rows.length > 0)));
+
+    /** True when the learner has an open card or a submitted problem waiting for a verdict. */
+    const hasActiveCard = (threadId: ThreadId) =>
+      Effect.all([
+        sql`SELECT 1 FROM learning_questions WHERE thread_id = ${threadId} AND status = 'open' LIMIT 1`,
+        sql`SELECT 1 FROM learning_problems WHERE thread_id = ${threadId} AND status IN ('open', 'submitted') LIMIT 1`,
+        sql`SELECT 1 FROM learning_sequences WHERE thread_id = ${threadId} AND status = 'open' LIMIT 1`,
+      ]).pipe(Effect.map((found) => found.some((rows) => rows.length > 0)));
+
+    /** Skips every open or queued card; true when the learner had an open one left unanswered. */
+    const skipOpenItems = Effect.fn("LearningService.skipOpenItems")(function* (
+      threadId: ThreadId,
+    ) {
+      const hadOpen = yield* hasOpenCard(threadId);
+      yield* Effect.all(
+        [
+          sql`UPDATE learning_questions SET status = 'skipped' WHERE thread_id = ${threadId} AND status IN ('open', 'queued')`,
+          sql`UPDATE learning_problems SET status = 'skipped' WHERE thread_id = ${threadId} AND status IN ('open', 'queued')`,
+          sql`UPDATE learning_sequences SET status = 'skipped' WHERE thread_id = ${threadId} AND status IN ('open', 'queued')`,
+        ],
+        { discard: true },
+      );
+      return hadOpen;
+    });
+
+    type QueuedItem =
+      | {
+          readonly kind: "question";
+          readonly id: string;
+          readonly planNodeId: string | null;
+          readonly createdAt: string;
+        }
+      | {
+          readonly kind: "problem";
+          readonly id: string;
+          readonly planNodeId: string | null;
+          readonly createdAt: string;
+        }
+      | {
+          readonly kind: "sequence";
+          readonly id: string;
+          readonly planNodeId: string | null;
+          readonly createdAt: string;
+        };
+
+    const nextQueuedCreatedAt = Effect.fn("LearningService.nextQueuedCreatedAt")(function* (
+      threadId: ThreadId,
+      baseIso: string,
+    ) {
+      const rows = yield* sql<{ readonly latest: string | null }>`
+        SELECT MAX(created_at) AS latest FROM (
+          SELECT created_at FROM learning_questions WHERE thread_id = ${threadId} AND status = 'queued'
+          UNION ALL
+          SELECT created_at FROM learning_problems WHERE thread_id = ${threadId} AND status = 'queued'
+          UNION ALL
+          SELECT created_at FROM learning_sequences WHERE thread_id = ${threadId} AND status = 'queued'
+        )
+      `;
+      const latest = rows[0]?.latest ?? null;
+      if (latest === null || baseIso > latest) return baseIso;
+      return DateTime.formatIso(DateTime.add(DateTime.makeUnsafe(latest), { milliseconds: 1 }));
+    });
+
+    const skipQueuedItems = Effect.fn("LearningService.skipQueuedItems")(function* (
+      threadId: ThreadId,
+    ) {
+      const [q, p, s] = yield* Effect.all([
+        sql<{
+          readonly id: string;
+          readonly plan_node_id: string | null;
+          readonly created_at: string;
+        }>`
+          UPDATE learning_questions SET status = 'skipped'
+          WHERE thread_id = ${threadId} AND status = 'queued'
+          RETURNING question_id AS id, plan_node_id, created_at
+        `,
+        sql<{
+          readonly id: string;
+          readonly plan_node_id: string | null;
+          readonly created_at: string;
+        }>`
+          UPDATE learning_problems SET status = 'skipped'
+          WHERE thread_id = ${threadId} AND status = 'queued'
+          RETURNING problem_id AS id, plan_node_id, created_at
+        `,
+        sql<{
+          readonly id: string;
+          readonly plan_node_id: string | null;
+          readonly created_at: string;
+        }>`
+          UPDATE learning_sequences SET status = 'skipped'
+          WHERE thread_id = ${threadId} AND status = 'queued'
+          RETURNING sequence_id AS id, plan_node_id, created_at
+        `,
+      ]);
+      const skipped: ReadonlyArray<QueuedItem> = [
+        ...q.map((row) => ({
+          kind: "question" as const,
+          id: row.id,
+          planNodeId: row.plan_node_id,
+          createdAt: row.created_at,
+        })),
+        ...p.map((row) => ({
+          kind: "problem" as const,
+          id: row.id,
+          planNodeId: row.plan_node_id,
+          createdAt: row.created_at,
+        })),
+        ...s.map((row) => ({
+          kind: "sequence" as const,
+          id: row.id,
+          planNodeId: row.plan_node_id,
+          createdAt: row.created_at,
+        })),
+      ];
+      return skipped;
+    });
+
+    const promoteNextQueued = Effect.fn("LearningService.promoteNextQueued")(function* (
+      threadId: ThreadId,
+    ) {
+      const [q, p, s] = yield* Effect.all([
+        sql<{
+          readonly id: string;
+          readonly created_at: string;
+          readonly plan_node_id: string | null;
+        }>`
+          SELECT question_id AS id, created_at, plan_node_id FROM learning_questions
+          WHERE thread_id = ${threadId} AND status = 'queued'
+          ORDER BY created_at, rowid LIMIT 1
+        `,
+        sql<{
+          readonly id: string;
+          readonly created_at: string;
+          readonly plan_node_id: string | null;
+        }>`
+          SELECT problem_id AS id, created_at, plan_node_id FROM learning_problems
+          WHERE thread_id = ${threadId} AND status = 'queued'
+          ORDER BY created_at, rowid LIMIT 1
+        `,
+        sql<{
+          readonly id: string;
+          readonly created_at: string;
+          readonly plan_node_id: string | null;
+        }>`
+          SELECT sequence_id AS id, created_at, plan_node_id FROM learning_sequences
+          WHERE thread_id = ${threadId} AND status = 'queued'
+          ORDER BY created_at, rowid LIMIT 1
+        `,
+      ]);
+      const candidates: ReadonlyArray<QueuedItem & { readonly createdAt: string }> = [
+        ...(q[0]
+          ? [
+              {
+                kind: "question" as const,
+                id: q[0].id,
+                planNodeId: q[0].plan_node_id,
+                createdAt: q[0].created_at,
+              },
+            ]
+          : []),
+        ...(p[0]
+          ? [
+              {
+                kind: "problem" as const,
+                id: p[0].id,
+                planNodeId: p[0].plan_node_id,
+                createdAt: p[0].created_at,
+              },
+            ]
+          : []),
+        ...(s[0]
+          ? [
+              {
+                kind: "sequence" as const,
+                id: s[0].id,
+                planNodeId: s[0].plan_node_id,
+                createdAt: s[0].created_at,
+              },
+            ]
+          : []),
+      ].toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
+      const next = candidates[0];
+      if (next === undefined) return undefined;
+      const openedAt = yield* nowIso;
+      if (next.kind === "question") {
+        yield* sql`UPDATE learning_questions SET status = 'open', created_at = ${openedAt} WHERE question_id = ${next.id} AND status = 'queued'`;
+      } else if (next.kind === "problem") {
+        yield* sql`UPDATE learning_problems SET status = 'open', created_at = ${openedAt} WHERE problem_id = ${next.id} AND status = 'queued'`;
+      } else {
+        yield* sql`UPDATE learning_sequences SET status = 'open', created_at = ${openedAt} WHERE sequence_id = ${next.id} AND status = 'queued'`;
+      }
+      return {
+        kind: next.kind,
+        id: next.id,
+        planNodeId: next.planNodeId,
+        createdAt: next.createdAt,
+      } satisfies QueuedItem;
+    });
+
+    const restoreQueuedItem = (item: QueuedItem, fromStatus: "open" | "skipped") => {
+      if (item.kind === "question") {
+        return fromStatus === "open"
+          ? sql`UPDATE learning_questions SET status = 'queued', created_at = ${item.createdAt} WHERE question_id = ${item.id} AND status = 'open'`
+          : sql`UPDATE learning_questions SET status = 'queued' WHERE question_id = ${item.id} AND status = 'skipped'`;
+      }
+      if (item.kind === "problem") {
+        return fromStatus === "open"
+          ? sql`UPDATE learning_problems SET status = 'queued', created_at = ${item.createdAt} WHERE problem_id = ${item.id} AND status = 'open'`
+          : sql`UPDATE learning_problems SET status = 'queued' WHERE problem_id = ${item.id} AND status = 'skipped'`;
+      }
+      return fromStatus === "open"
+        ? sql`UPDATE learning_sequences SET status = 'queued', created_at = ${item.createdAt} WHERE sequence_id = ${item.id} AND status = 'open'`
+        : sql`UPDATE learning_sequences SET status = 'queued' WHERE sequence_id = ${item.id} AND status = 'skipped'`;
+    };
+
+    const followPromoted = Effect.fn("LearningService.followPromoted")(function* (
+      threadId: ThreadId,
+      promoted: QueuedItem | undefined,
+    ) {
+      if (promoted === undefined || promoted.planNodeId === null) return;
+      const plan = yield* readPlan(threadId).pipe(Effect.orElseSucceed(() => null));
+      yield* followStep(threadId, plan, promoted.planNodeId);
+    });
+
+    const promotedTutorNote = (promoted: QueuedItem | undefined) =>
+      promoted === undefined
+        ? undefined
+        : `[Preloaded exercise ${promoted.id} is already open for the learner. Keep it open unless immediate repair is needed; you may stage the next step ahead with preload: true.]`;
 
     const releaseClaims = (claimed: AttachmentClaims.ClaimedAttachments) =>
       AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths).pipe(
@@ -1237,33 +1484,39 @@ export const layer = Layer.effect(
     const askQuestion: LearningService["Service"]["askQuestion"] = Effect.fn(
       "LearningService.askQuestion",
     )(function* (threadId, draft) {
-      const plan = yield* readPlan(threadId).pipe(
-        Effect.mapError(dbError("Could not read the plan.")),
-      );
-      const mode = yield* sessionMode(threadId);
-      const problem = questionDraftProblem(
-        draft,
-        plan === null ? null : new Set(plan.nodes.map((node) => node.id)),
-        mode,
-      );
-      if (problem !== undefined) return yield* fail(problem);
-      if (draft.purpose === "check") {
-        const waiting = yield* predictFirst(threadId, plan, draft.planNodeId);
-        if (waiting !== undefined) return yield* fail(waiting);
-      }
-      const questionId = yield* newId("q");
-      const createdAt = yield* nowIso;
-      const options = (draft.options ?? []).map((option) => option.trim());
-      const graded = draft.purpose !== "goal" && draft.format === "choice";
-      const arranged = graded
-        ? shuffleOptions(options, draft.correctOptions ?? [], questionId)
-        : { options, correctOptions: draft.correctOptions ?? [] };
-      const replaced = yield* sql
-        .withTransaction(
-          skipOpenItems(threadId).pipe(
-            Effect.tap(
-              () =>
-                sql`INSERT INTO learning_questions ${sql.insert({
+      return yield* threadWriteLock.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const plan = yield* readPlan(threadId).pipe(
+            Effect.mapError(dbError("Could not read the plan.")),
+          );
+          const mode = yield* sessionMode(threadId);
+          const problem = questionDraftProblem(
+            draft,
+            plan === null ? null : new Set(plan.nodes.map((node) => node.id)),
+            mode,
+          );
+          if (problem !== undefined) return yield* fail(problem);
+          if (draft.purpose === "check") {
+            const waiting = yield* predictFirst(threadId, plan, draft.planNodeId);
+            if (waiting !== undefined) return yield* fail(waiting);
+          }
+          const questionId = yield* newId("q");
+          const createdAt = yield* nowIso;
+          const options = (draft.options ?? []).map((option) => option.trim());
+          const graded = draft.purpose !== "goal" && draft.format === "choice";
+          const arranged = graded
+            ? shuffleOptions(options, draft.correctOptions ?? [], questionId)
+            : { options, correctOptions: draft.correctOptions ?? [] };
+          const { replaced, preloaded } = yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const preload = draft.preload === true && (yield* hasActiveCard(threadId));
+                const replaced = preload ? false : yield* skipOpenItems(threadId);
+                const rowCreatedAt = preload
+                  ? yield* nextQueuedCreatedAt(threadId, createdAt)
+                  : createdAt;
+                yield* sql`INSERT INTO learning_questions ${sql.insert({
                   question_id: questionId,
                   thread_id: threadId,
                   purpose: draft.purpose,
@@ -1275,107 +1528,122 @@ export const layer = Layer.effect(
                   model_answer: draft.modelAnswer?.trim() || null,
                   explanation: draft.explanation?.trim() || null,
                   plan_node_id: draft.planNodeId ?? null,
-                  status: "open",
+                  status: preload ? "queued" : "open",
                   answer_json: null,
-                  created_at: createdAt,
-                })}`,
-            ),
-          ),
-        )
-        .pipe(Effect.mapError(dbError("Could not save the question.")));
-      yield* changed(threadId);
-      yield* followStep(threadId, plan, draft.planNodeId);
-      return { questionId, replaced };
+                  created_at: rowCreatedAt,
+                })}`;
+                return { replaced, preloaded: preload };
+              }),
+            )
+            .pipe(Effect.mapError(dbError("Could not save the question.")));
+          yield* changed(threadId);
+          if (!preloaded) yield* followStep(threadId, plan, draft.planNodeId);
+          return { questionId, replaced, preloaded };
+        }),
+      );
     });
 
     const finishMeasuring: LearningService["Service"]["finishMeasuring"] = Effect.fn(
       "LearningService.finishMeasuring",
     )(function* (threadId, input) {
-      if (input.strands.length === 0) return yield* fail("Describe at least one strand.");
-      const problem = assessmentProblem(input);
-      if (problem !== undefined) return yield* fail(problem);
-      const summary = input.summary?.trim() ?? "";
-      const assessment: LearningAssessment = {
-        goal: input.goal.trim(),
-        strands: input.strands.map(assessedStrand),
-        ...(summary.length === 0 ? {} : { summary }),
-        updatedAt: yield* nowIso,
-      };
-      yield* sql`
-        INSERT INTO learning_assessments (thread_id, assessment_json)
-        VALUES (${threadId}, ${encodeAssessment(assessment)})
-        ON CONFLICT (thread_id) DO UPDATE SET assessment_json = excluded.assessment_json
-      `.pipe(Effect.mapError(dbError("Could not save the assessment.")));
-      yield* changed(threadId);
+      return yield* threadWriteLock.withLock(
+        threadId,
+        Effect.gen(function* () {
+          if (input.strands.length === 0) return yield* fail("Describe at least one strand.");
+          const problem = assessmentProblem(input);
+          if (problem !== undefined) return yield* fail(problem);
+          const summary = input.summary?.trim() ?? "";
+          const assessment: LearningAssessment = {
+            goal: input.goal.trim(),
+            strands: input.strands.map(assessedStrand),
+            ...(summary.length === 0 ? {} : { summary }),
+            updatedAt: yield* nowIso,
+          };
+          yield* sql`
+            INSERT INTO learning_assessments (thread_id, assessment_json)
+            VALUES (${threadId}, ${encodeAssessment(assessment)})
+            ON CONFLICT (thread_id) DO UPDATE SET assessment_json = excluded.assessment_json
+          `.pipe(Effect.mapError(dbError("Could not save the assessment.")));
+          yield* changed(threadId);
+        }),
+      );
     });
 
     const setPlan: LearningService["Service"]["setPlan"] = Effect.fn("LearningService.setPlan")(
       function* (threadId, input) {
-        const problem = planProblem(input.nodes, input.edges);
-        if (problem !== undefined) return yield* fail(problem);
-        const assessed = yield* sql<{ assessment_json: string }>`
-          SELECT assessment_json FROM learning_assessments WHERE thread_id = ${threadId}
-        `.pipe(Effect.mapError(dbError("Could not read the assessment.")));
-        const strands =
-          assessed[0] === undefined ? [] : decodeAssessment(assessed[0].assessment_json).strands;
-        const previous = yield* readPlan(threadId).pipe(
-          Effect.mapError(dbError("Could not read the plan.")),
+        return yield* threadWriteLock.withLock(
+          threadId,
+          Effect.gen(function* () {
+            const problem = planProblem(input.nodes, input.edges);
+            if (problem !== undefined) return yield* fail(problem);
+            const assessed = yield* sql<{ assessment_json: string }>`
+              SELECT assessment_json FROM learning_assessments WHERE thread_id = ${threadId}
+            `.pipe(Effect.mapError(dbError("Could not read the assessment.")));
+            const strands =
+              assessed[0] === undefined
+                ? []
+                : decodeAssessment(assessed[0].assessment_json).strands;
+            const previous = yield* readPlan(threadId).pipe(
+              Effect.mapError(dbError("Could not read the plan.")),
+            );
+            const unworked = planApproachProblem(
+              input.nodes,
+              strands,
+              previous,
+              yield* readPredictedNodes(threadId, previous?.since),
+            );
+            if (unworked !== undefined) return yield* fail(unworked);
+            const lesson = yield* lessonOf(threadId).pipe(
+              Effect.mapError(dbError("Could not read the lesson.")),
+            );
+            const named = input.topicId?.trim();
+            const projectId = lesson?.projectId ?? (yield* threadProjectId(threadId));
+            // A session not linked to a topic still plans on its notebook's map.
+            const topics =
+              lesson?.outline.topics ??
+              (yield* readOutline(projectId).pipe(
+                Effect.mapError(dbError("Could not read the map.")),
+              )).topics;
+            const own = planTopic(topics, named, lesson?.topic.id);
+            if ("problem" in own) return yield* fail(own.problem);
+            const nodes = placePlanSteps(input.nodes, topics, own.topicId);
+            if ("problem" in nodes) return yield* fail(nodes.problem);
+            // Stay with the learner's work until a plan actually starts a different topic. An old
+            // link outside the new plan must not lend yesterday's verified steps to the new subject.
+            const keepsTopic = !!named || nodes.some((node) => node.topicId === own.topicId);
+            const plannedTopicId = keepsTopic ? own.topicId : nodes[0]?.topicId;
+            const topic = topics.find((entry) => entry.id === plannedTopicId);
+            const topicId = topic?.id;
+            const updatedAt = yield* nowIso;
+            // A revised plan that still covers its topic keeps what was checked; a plan for a new topic starts over.
+            const covered = new Set([
+              previous?.topicId,
+              ...(previous?.nodes ?? []).map((node) => node.topicId),
+            ]);
+            const since =
+              previous !== null && (previous.topicId === undefined || covered.has(topicId))
+                ? previous.since
+                : updatedAt;
+            const plan: LearningPlan = {
+              nodes,
+              edges: input.edges,
+              version: (previous?.version ?? 0) + 1,
+              updatedAt,
+              ...(topicId === undefined ? {} : { topicId }),
+              ...(since === undefined ? {} : { since }),
+            };
+            yield* sql`
+              INSERT INTO learning_plans (thread_id, plan_json)
+              VALUES (${threadId}, ${encodePlan(plan)})
+              ON CONFLICT (thread_id) DO UPDATE SET plan_json = excluded.plan_json
+            `.pipe(Effect.mapError(dbError("Could not save the plan.")));
+            if (topic !== undefined && topic.id !== lesson?.topic.id) {
+              yield* linkLesson(threadId, projectId, topic.id);
+              yield* notebookChanged(projectId, [threadId]);
+            } else yield* changed(threadId);
+            return { version: plan.version, topic };
+          }),
         );
-        const unworked = planApproachProblem(
-          input.nodes,
-          strands,
-          previous,
-          yield* readPredictedNodes(threadId, previous?.since),
-        );
-        if (unworked !== undefined) return yield* fail(unworked);
-        const lesson = yield* lessonOf(threadId).pipe(
-          Effect.mapError(dbError("Could not read the lesson.")),
-        );
-        const named = input.topicId?.trim();
-        const projectId = lesson?.projectId ?? (yield* threadProjectId(threadId));
-        // A session not linked to a topic still plans on its notebook's map.
-        const topics =
-          lesson?.outline.topics ??
-          (yield* readOutline(projectId).pipe(Effect.mapError(dbError("Could not read the map."))))
-            .topics;
-        const own = planTopic(topics, named, lesson?.topic.id);
-        if ("problem" in own) return yield* fail(own.problem);
-        const nodes = placePlanSteps(input.nodes, topics, own.topicId);
-        if ("problem" in nodes) return yield* fail(nodes.problem);
-        // Stay with the learner's work until a plan actually starts a different topic. An old
-        // link outside the new plan must not lend yesterday's verified steps to the new subject.
-        const keepsTopic = !!named || nodes.some((node) => node.topicId === own.topicId);
-        const plannedTopicId = keepsTopic ? own.topicId : nodes[0]?.topicId;
-        const topic = topics.find((entry) => entry.id === plannedTopicId);
-        const topicId = topic?.id;
-        const updatedAt = yield* nowIso;
-        // A revised plan that still covers its topic keeps what was checked; a plan for a new topic starts over.
-        const covered = new Set([
-          previous?.topicId,
-          ...(previous?.nodes ?? []).map((node) => node.topicId),
-        ]);
-        const since =
-          previous !== null && (previous.topicId === undefined || covered.has(topicId))
-            ? previous.since
-            : updatedAt;
-        const plan: LearningPlan = {
-          nodes,
-          edges: input.edges,
-          version: (previous?.version ?? 0) + 1,
-          updatedAt,
-          ...(topicId === undefined ? {} : { topicId }),
-          ...(since === undefined ? {} : { since }),
-        };
-        yield* sql`
-          INSERT INTO learning_plans (thread_id, plan_json)
-          VALUES (${threadId}, ${encodePlan(plan)})
-          ON CONFLICT (thread_id) DO UPDATE SET plan_json = excluded.plan_json
-        `.pipe(Effect.mapError(dbError("Could not save the plan.")));
-        if (topic !== undefined && topic.id !== lesson?.topic.id) {
-          yield* linkLesson(threadId, projectId, topic.id);
-          yield* notebookChanged(projectId, [threadId]);
-        } else yield* changed(threadId);
-        return { version: plan.version, topic };
       },
     );
 
@@ -1675,74 +1943,116 @@ export const layer = Layer.effect(
 
     const answer: LearningService["Service"]["answer"] = Effect.fn("LearningService.answer")(
       function* (input) {
-        const rows = yield* sql<QuestionRow>`
-          SELECT * FROM learning_questions WHERE question_id = ${input.questionId}
-        `.pipe(Effect.mapError(dbError("Could not read the question.")));
-        const row = rows[0];
-        if (row === undefined || row.thread_id !== input.threadId)
-          return yield* fail("That question does not exist in this session.");
-        if (row.status !== "open")
-          return yield* fail("That question was already answered or replaced.");
-        const question = storedQuestion(row);
-        const problem = answerProblem(question, input);
-        if (problem !== undefined) return yield* fail(problem);
-        const image = freshPng(input.sketch);
-        if (input.sketch !== undefined && image === undefined)
-          return yield* fail("Send the sketch as a new PNG upload.");
-        const answeredAt = yield* nowIso;
-        const settled: { found?: Effect.Success<ReturnType<typeof topicSettlement>> } = {};
-        const recorded = yield* handIn({
-          threadId: input.threadId,
-          idPrefix: "learning-answer",
-          picture:
-            image === undefined
-              ? Effect.undefined
-              : claimPicture(
-                  input.threadId,
-                  image,
-                  "The picture of your sketch did not arrive. Answer again.",
+        return yield* threadWriteLock.withLock(
+          input.threadId,
+          Effect.gen(function* () {
+            const rows = yield* sql<QuestionRow>`
+              SELECT * FROM learning_questions WHERE question_id = ${input.questionId}
+            `.pipe(Effect.mapError(dbError("Could not read the question.")));
+            const row = rows[0];
+            if (row === undefined || row.thread_id !== input.threadId)
+              return yield* fail("That question does not exist in this session.");
+            if (row.status !== "open")
+              return yield* fail("That question was already answered or replaced.");
+            const question = storedQuestion(row);
+            const problem = answerProblem(question, input);
+            if (problem !== undefined) return yield* fail(problem);
+            const image = freshPng(input.sketch);
+            if (input.sketch !== undefined && image === undefined)
+              return yield* fail("Send the sketch as a new PNG upload.");
+            const answeredAt = yield* nowIso;
+            const settled: {
+              found?: Effect.Success<ReturnType<typeof topicSettlement>>;
+              promoted?: QueuedItem | undefined;
+              skippedQueued?: ReadonlyArray<QueuedItem>;
+            } = {};
+            const recorded = yield* handIn({
+              threadId: input.threadId,
+              idPrefix: "learning-answer",
+              picture:
+                image === undefined
+                  ? Effect.undefined
+                  : claimPicture(
+                      input.threadId,
+                      image,
+                      "The picture of your sketch did not arrive. Answer again.",
+                    ),
+              save: (sketch) => {
+                const recorded: LearningAnswer = {
+                  selectedOptions: input.dontKnow ? [] : [...input.selectedOptions].toSorted(),
+                  ...(input.text?.trim() ? { text: input.text.trim() } : {}),
+                  ...(sketch === undefined ? {} : { sketch }),
+                  dontKnow: input.dontKnow,
+                  correct: gradeAnswer(question, input.selectedOptions, input.dontKnow),
+                  answeredAt,
+                };
+                // Two submits can race; only the one that flipped the row sends the message.
+                return sql
+                  .withTransaction(
+                    Effect.gen(function* () {
+                      const flipped = yield* sql<{ question_id: string }>`
+                        UPDATE learning_questions SET status = 'answered', answer_json = ${encodeAnswer(recorded)}
+                        WHERE question_id = ${row.question_id} AND status = 'open'
+                        RETURNING question_id
+                      `;
+                      if (flipped.length === 0) return undefined;
+                      if (recorded.correct === true && !recorded.dontKnow) {
+                        settled.promoted = yield* promoteNextQueued(input.threadId);
+                      } else {
+                        settled.skippedQueued = yield* skipQueuedItems(input.threadId);
+                      }
+                      return recorded;
+                    }),
+                  )
+                  .pipe(Effect.mapError(dbError("Could not save the answer.")));
+              },
+              taken: "That question was already answered.",
+              // Suspended so rollback reads settled.promoted/skippedQueued after save ran.
+              reopen: Effect.suspend(() =>
+                sql
+                  .withTransaction(
+                    Effect.gen(function* () {
+                      yield* sql`
+                        UPDATE learning_questions SET status = 'open', answer_json = NULL
+                        WHERE question_id = ${row.question_id}
+                      `;
+                      if (settled.promoted !== undefined) {
+                        yield* restoreQueuedItem(settled.promoted, "open");
+                      }
+                      for (const item of settled.skippedQueued ?? []) {
+                        yield* restoreQueuedItem(item, "skipped");
+                      }
+                    }),
+                  )
+                  .pipe(Effect.ignore),
+              ),
+              message: (recorded) =>
+                quietly(topicSettlement(input.threadId)).pipe(
+                  Effect.map((found) => {
+                    settled.found = found;
+                    const combinedNote = [found?.note, promotedTutorNote(settled.promoted)]
+                      .filter((note): note is string => note !== undefined)
+                      .join("\n");
+                    return withNote(
+                      formatAnswerMessage(question, recorded),
+                      combinedNote.length > 0 ? combinedNote : undefined,
+                    );
+                  }),
                 ),
-          save: (sketch) => {
-            const recorded: LearningAnswer = {
-              selectedOptions: input.dontKnow ? [] : [...input.selectedOptions].toSorted(),
-              ...(input.text?.trim() ? { text: input.text.trim() } : {}),
-              ...(sketch === undefined ? {} : { sketch }),
-              dontKnow: input.dontKnow,
-              correct: gradeAnswer(question, input.selectedOptions, input.dontKnow),
-              answeredAt,
-            };
-            // Two submits can race; only the one that flipped the row sends the message.
-            return sql<{ question_id: string }>`
-              UPDATE learning_questions SET status = 'answered', answer_json = ${encodeAnswer(recorded)}
-              WHERE question_id = ${row.question_id} AND status = 'open'
-              RETURNING question_id
-            `.pipe(
-              Effect.mapError(dbError("Could not save the answer.")),
-              Effect.map((flipped) => (flipped.length === 0 ? undefined : recorded)),
-            );
-          },
-          taken: "That question was already answered.",
-          reopen: sql`
-            UPDATE learning_questions SET status = 'open', answer_json = NULL WHERE question_id = ${row.question_id}
-          `.pipe(Effect.ignore),
-          message: (recorded) =>
-            quietly(topicSettlement(input.threadId)).pipe(
-              Effect.map((found) => {
-                settled.found = found;
-                return withNote(formatAnswerMessage(question, recorded), found?.note);
+            });
+            // Only once the tutor has the answer, since a failed send takes the answer back.
+            if (settled.found !== undefined) yield* quietly(settled.found.apply);
+            yield* followPromoted(input.threadId, settled.promoted);
+            yield* changed(input.threadId);
+            return {
+              question: questionView({
+                ...row,
+                status: "answered",
+                answer_json: encodeAnswer(recorded),
               }),
-            ),
-        });
-        // Only once the tutor has the answer, since a failed send takes the answer back.
-        if (settled.found !== undefined) yield* quietly(settled.found.apply);
-        yield* changed(input.threadId);
-        return {
-          question: questionView({
-            ...row,
-            status: "answered",
-            answer_json: encodeAnswer(recorded),
+            };
           }),
-        };
+        );
       },
     );
 
@@ -1909,110 +2219,117 @@ export const layer = Layer.effect(
     const poseProblem: LearningService["Service"]["poseProblem"] = Effect.fn(
       "LearningService.poseProblem",
     )(function* (threadId, posed) {
-      const plan = yield* readPlan(threadId).pipe(
-        Effect.mapError(dbError("Could not read the plan.")),
-      );
-      const { draft, note } = problemAsMeant(posed, plan?.nodes);
-      const problem = problemDraftProblem(
-        draft,
-        plan === null ? null : new Set(plan.nodes.map((node) => node.id)),
-        yield* sessionMode(threadId),
-      );
-      if (problem !== undefined) return yield* fail(problem);
-      if (draft.retestOf === undefined) {
-        const waiting = yield* predictFirst(threadId, plan, draft.planNodeId);
-        if (waiting !== undefined) return yield* fail(waiting);
-      }
-      const program = checkProgram(draft.workspace?.checkCommand ?? "");
-      if (program !== undefined && (yield* runtimes.isMissing(program)))
-        return yield* fail(missingProgramMessage(program));
-      const existing = yield* sql<{ problem_id: string; status: string }>`
-        SELECT problem_id, status FROM learning_problems WHERE thread_id = ${threadId}
-      `.pipe(Effect.mapError(dbError("Could not read the problems.")));
-      const awaiting = existing.find((row) => row.status === "submitted");
-      if (awaiting !== undefined)
-        return yield* fail(
-          `The learner's work on problem ${awaiting.problem_id} is waiting for your verdict. Call conclude_problem first.`,
-        );
-      if (
-        draft.retestOf !== undefined &&
-        !existing.some((row) => row.problem_id === draft.retestOf)
-      )
-        return yield* fail(`retestOf "${draft.retestOf}" is not a problem in this session.`);
-      const lifecycle = yield* loadLifecycle().pipe(
-        Effect.mapError(dbError("Could not read the knowledge graph.")),
-      );
-      const named = [...new Set(draft.targets.map((target) => target.trim()))];
-      const names = new Map(
-        (yield* sql<{ proposition_id: string; name: string }>`
-          SELECT proposition_id, name FROM learning_propositions
-          WHERE proposition_id IN ${sql.in([...new Set([...named, ...named.map(lifecycle.canonical)])])}
-        `.pipe(Effect.mapError(dbError("Could not read the knowledge graph.")))).map((row) => [
-          row.proposition_id,
-          row.name,
-        ]),
-      );
-      // A merged-away idea is practised as its survivor; a deleted one only by its name.
-      const targets = draft.targets.map((target) => {
-        const id = target.trim();
-        const name = names.get(id);
-        if (name === undefined || !lifecycle.isLive(id))
-          return { name: name ?? id, propositionId: null };
-        const survivor = lifecycle.canonical(id);
-        return { name: names.get(survivor) ?? name, propositionId: survivor };
-      });
-      const problemId = yield* newId("prob");
-      const createdAt = yield* nowIso;
-      const created =
-        draft.workspace === undefined
-          ? null
-          : yield* createWorkspace(
-              threadId,
-              problemId,
-              draft.workspace.name ?? targets[0]!.name,
-              draft.workspace,
+      return yield* threadWriteLock.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const plan = yield* readPlan(threadId).pipe(
+            Effect.mapError(dbError("Could not read the plan.")),
+          );
+          const { draft, note } = problemAsMeant(posed, plan?.nodes);
+          const problem = problemDraftProblem(
+            draft,
+            plan === null ? null : new Set(plan.nodes.map((node) => node.id)),
+            yield* sessionMode(threadId),
+          );
+          if (problem !== undefined) return yield* fail(problem);
+          if (draft.retestOf === undefined) {
+            const waiting = yield* predictFirst(threadId, plan, draft.planNodeId);
+            if (waiting !== undefined) return yield* fail(waiting);
+          }
+          const program = checkProgram(draft.workspace?.checkCommand ?? "");
+          if (program !== undefined && (yield* runtimes.isMissing(program)))
+            return yield* fail(missingProgramMessage(program));
+          const existing = yield* sql<{ problem_id: string; status: string }>`
+            SELECT problem_id, status FROM learning_problems WHERE thread_id = ${threadId}
+          `.pipe(Effect.mapError(dbError("Could not read the problems.")));
+          const awaiting = existing.find((row) => row.status === "submitted");
+          if (awaiting !== undefined)
+            return yield* fail(
+              `The learner's work on problem ${awaiting.problem_id} is waiting for your verdict. Call conclude_problem first.`,
             );
-      const canvasFolder =
-        draft.canvas === undefined
-          ? null
-          : yield* createPracticeFolder(threadId, problemId, targets[0]!.name, []);
-      const createdLab =
-        draft.lab === undefined
-          ? null
-          : yield* Effect.gen(function* () {
-              const attachmentId = createAttachmentId(threadId, "html");
-              const filePath =
-                attachmentId === null
-                  ? null
-                  : resolveAttachmentRelativePath({
-                      attachmentsDir: serverConfig.attachmentsDir,
-                      relativePath: `${attachmentId}.html`,
-                    });
-              if (attachmentId === null || filePath === null)
-                return yield* fail("Could not allocate an attachment for the interactive lab.");
-              yield* fileSystem
-                .makeDirectory(serverConfig.attachmentsDir, { recursive: true })
-                .pipe(Effect.mapError(dbError("Could not store the interactive lab.")));
-              yield* fileSystem
-                .writeFileString(filePath, injectHtmlRenderBootstrap(draft.lab!.html))
-                .pipe(Effect.mapError(dbError("Could not store the interactive lab.")));
-              return {
-                filePath,
-                view: {
-                  title: draft.lab!.title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "Lab",
-                  attachmentId,
-                  height: clampHtmlRenderHeight(draft.lab!.height),
-                  ...(draft.lab!.goal?.trim() ? { goal: draft.lab!.goal.trim() } : {}),
-                },
-              };
-            });
-      const createdFolder = created?.absolute ?? canvasFolder?.absolute ?? null;
-      const replaced = yield* sql
-        .withTransaction(
-          skipOpenItems(threadId).pipe(
-            Effect.tap(
-              () =>
-                sql`INSERT INTO learning_problems ${sql.insert({
+          if (
+            draft.retestOf !== undefined &&
+            !existing.some((row) => row.problem_id === draft.retestOf)
+          )
+            return yield* fail(`retestOf "${draft.retestOf}" is not a problem in this session.`);
+          const lifecycle = yield* loadLifecycle().pipe(
+            Effect.mapError(dbError("Could not read the knowledge graph.")),
+          );
+          const named = [...new Set(draft.targets.map((target) => target.trim()))];
+          const names = new Map(
+            (yield* sql<{ proposition_id: string; name: string }>`
+              SELECT proposition_id, name FROM learning_propositions
+              WHERE proposition_id IN ${sql.in([...new Set([...named, ...named.map(lifecycle.canonical)])])}
+            `.pipe(Effect.mapError(dbError("Could not read the knowledge graph.")))).map((row) => [
+              row.proposition_id,
+              row.name,
+            ]),
+          );
+          // A merged-away idea is practised as its survivor; a deleted one only by its name.
+          const targets = draft.targets.map((target) => {
+            const id = target.trim();
+            const name = names.get(id);
+            if (name === undefined || !lifecycle.isLive(id))
+              return { name: name ?? id, propositionId: null };
+            const survivor = lifecycle.canonical(id);
+            return { name: names.get(survivor) ?? name, propositionId: survivor };
+          });
+          const problemId = yield* newId("prob");
+          const createdAt = yield* nowIso;
+          const created =
+            draft.workspace === undefined
+              ? null
+              : yield* createWorkspace(
+                  threadId,
+                  problemId,
+                  draft.workspace.name ?? targets[0]!.name,
+                  draft.workspace,
+                );
+          const canvasFolder =
+            draft.canvas === undefined
+              ? null
+              : yield* createPracticeFolder(threadId, problemId, targets[0]!.name, []);
+          const createdLab =
+            draft.lab === undefined
+              ? null
+              : yield* Effect.gen(function* () {
+                  const attachmentId = createAttachmentId(threadId, "html");
+                  const filePath =
+                    attachmentId === null
+                      ? null
+                      : resolveAttachmentRelativePath({
+                          attachmentsDir: serverConfig.attachmentsDir,
+                          relativePath: `${attachmentId}.html`,
+                        });
+                  if (attachmentId === null || filePath === null)
+                    return yield* fail("Could not allocate an attachment for the interactive lab.");
+                  yield* fileSystem
+                    .makeDirectory(serverConfig.attachmentsDir, { recursive: true })
+                    .pipe(Effect.mapError(dbError("Could not store the interactive lab.")));
+                  yield* fileSystem
+                    .writeFileString(filePath, injectHtmlRenderBootstrap(draft.lab!.html))
+                    .pipe(Effect.mapError(dbError("Could not store the interactive lab.")));
+                  return {
+                    filePath,
+                    view: {
+                      title:
+                        draft.lab!.title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "Lab",
+                      attachmentId,
+                      height: clampHtmlRenderHeight(draft.lab!.height),
+                      ...(draft.lab!.goal?.trim() ? { goal: draft.lab!.goal.trim() } : {}),
+                    },
+                  };
+                });
+          const createdFolder = created?.absolute ?? canvasFolder?.absolute ?? null;
+          const { replaced, preloaded } = yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const preload = draft.preload === true && (yield* hasActiveCard(threadId));
+                const replaced = preload ? false : yield* skipOpenItems(threadId);
+                const rowCreatedAt = preload
+                  ? yield* nextQueuedCreatedAt(threadId, createdAt)
+                  : createdAt;
+                yield* sql`INSERT INTO learning_problems ${sql.insert({
                   problem_id: problemId,
                   thread_id: threadId,
                   mode: draft.mode,
@@ -2027,7 +2344,7 @@ export const layer = Layer.effect(
                   hints_used: 0,
                   retest_of: draft.retestOf ?? null,
                   plan_node_id: draft.planNodeId ?? null,
-                  status: "open",
+                  status: preload ? "queued" : "open",
                   attempt_json: null,
                   conclusion_json: null,
                   workspace_json: created === null ? null : encodeWorkspace(created.workspace),
@@ -2077,30 +2394,32 @@ export const layer = Layer.effect(
                           flawedSteps: [...draft.critique.flawedSteps].toSorted((a, b) => a - b),
                           ...(draft.critique.allowMultiple === true ? { allowMultiple: true } : {}),
                         }),
-                  created_at: createdAt,
-                })}`,
-            ),
-          ),
-        )
-        .pipe(
-          Effect.mapError(dbError("Could not save the problem.")),
-          Effect.onError(() =>
-            Effect.all(
-              [
-                createdFolder === null
-                  ? Effect.void
-                  : fileSystem.remove(createdFolder, { recursive: true }).pipe(Effect.ignore),
-                createdLab === null
-                  ? Effect.void
-                  : fileSystem.remove(createdLab.filePath, { force: true }).pipe(Effect.ignore),
-              ],
-              { discard: true },
-            ),
-          ),
-        );
-      yield* changed(threadId);
-      yield* followStep(threadId, plan, draft.planNodeId);
-      return { problemId, note, replaced };
+                  created_at: rowCreatedAt,
+                })}`;
+                return { replaced, preloaded: preload };
+              }),
+            )
+            .pipe(
+              Effect.mapError(dbError("Could not save the problem.")),
+              Effect.onError(() =>
+                Effect.all(
+                  [
+                    createdFolder === null
+                      ? Effect.void
+                      : fileSystem.remove(createdFolder, { recursive: true }).pipe(Effect.ignore),
+                    createdLab === null
+                      ? Effect.void
+                      : fileSystem.remove(createdLab.filePath, { force: true }).pipe(Effect.ignore),
+                  ],
+                  { discard: true },
+                ),
+              ),
+            );
+          yield* changed(threadId);
+          if (!preloaded) yield* followStep(threadId, plan, draft.planNodeId);
+          return { problemId, note, replaced, preloaded };
+        }),
+      );
     });
 
     const revealHint: LearningService["Service"]["revealHint"] = Effect.fn(
@@ -2269,11 +2588,19 @@ export const layer = Layer.effect(
                 }
               }
             }
-            return { row, boostedIds };
+            // Leave another open exercise's queue untouched if a newer card already opened.
+            const otherOpen = yield* hasOpenCard(threadId);
+            const promoted = otherOpen
+              ? undefined
+              : conclusion.outcome === "solved" && !conclusion.retest
+                ? yield* promoteNextQueued(threadId)
+                : yield* skipQueuedItems(threadId).pipe(Effect.as(undefined));
+            return { row, boostedIds, promoted };
           }),
         )
         .pipe(Effect.mapError(dbError("Could not save the verdict.")));
-      if (settled !== undefined)
+      if (settled !== undefined) {
+        yield* followPromoted(threadId, settled.promoted);
         yield* ideasChanged(
           [
             ...decodeTargets(settled.row.targets_json).flatMap((target) =>
@@ -2283,7 +2610,8 @@ export const layer = Layer.effect(
           ],
           [threadId],
         );
-      return settled?.row;
+      }
+      return settled === undefined ? undefined : { row: settled.row, promoted: settled.promoted };
     });
 
     /** The summary of a canvas problem's drawing, or why there is nothing to hand in. */
@@ -2470,29 +2798,39 @@ export const layer = Layer.effect(
           ),
           attempt,
         );
-        const row = yield* settleProblem(
+        const settledMatch = yield* threadWriteLock.withLock(
           input.threadId,
-          input.problemId,
-          {
-            outcome: graded.outcome,
-            verdict: graded.verdict,
-            retest: false,
-            ...(graded.failedTargets.length === 0 ? {} : { failedTargets: graded.failedTargets }),
-            concludedAt: attempt.submittedAt,
-          },
-          { from: "open", attempt },
+          settleProblem(
+            input.threadId,
+            input.problemId,
+            {
+              outcome: graded.outcome,
+              verdict: graded.verdict,
+              retest: false,
+              ...(graded.failedTargets.length === 0 ? {} : { failedTargets: graded.failedTargets }),
+              concludedAt: attempt.submittedAt,
+            },
+            { from: "open", attempt },
+          ),
         );
         // Two submits can race; only the one that graded it tells the tutor.
-        if (row === undefined)
+        if (settledMatch === undefined)
           return yield* fail("That problem was already submitted or replaced.");
+        const { row, promoted } = settledMatch;
         // The grade stands when the send fails, so the card shows it and the tutor is not told.
         yield* Effect.gen(function* () {
           const [problem] = yield* withCurrentTargets([storedProblem(row)]);
           const settlement = yield* quietly(topicSettlement(input.threadId));
+          const combinedNote = [settlement?.note, promotedTutorNote(promoted)]
+            .filter((note): note is string => note !== undefined)
+            .join("\n");
           yield* sendToTutor(
             input.threadId,
             "learning-solution",
-            withNote(formatSolutionMessage(problem!, attempt, row.hints_used), settlement?.note),
+            withNote(
+              formatSolutionMessage(problem!, attempt, row.hints_used),
+              combinedNote.length > 0 ? combinedNote : undefined,
+            ),
           );
           // Unsent, the topic settles with the next result the tutor does hear.
           if (settlement !== undefined) yield* quietly(settlement.apply);
@@ -2512,79 +2850,82 @@ export const layer = Layer.effect(
       const drawing =
         stored.canvas === null ? undefined : yield* prepareDrawing(input, stored.canvas);
       const submittedAt = yield* nowIso;
-      const { row } = yield* handIn({
-        threadId: input.threadId,
-        idPrefix: "learning-solution",
-        picture:
-          drawing?.image === undefined
-            ? Effect.undefined
-            : claimPicture(
-                input.threadId,
-                drawing.image,
-                input.gaveUp
-                  ? undefined
-                  : "The picture of your drawing did not arrive. Submit it again.",
-              ),
-        save: (picture) => {
-          const critiqueSteps =
-            critique === undefined || critique === null || input.gaveUp
-              ? undefined
-              : [...new Set(input.critiqueSteps ?? [])].toSorted((a, b) => a - b);
-          const attempt: LearningProblemAttempt = {
-            ...(parts.length > 0
-              ? { answers: parts.map((_, index) => input.answers?.[index]?.trim() ?? "") }
-              : fadedBlankCount > 0
+      const { row } = yield* threadWriteLock.withLock(
+        input.threadId,
+        handIn({
+          threadId: input.threadId,
+          idPrefix: "learning-solution",
+          picture:
+            drawing?.image === undefined
+              ? Effect.undefined
+              : claimPicture(
+                  input.threadId,
+                  drawing.image,
+                  input.gaveUp
+                    ? undefined
+                    : "The picture of your drawing did not arrive. Submit it again.",
+                ),
+          save: (picture) => {
+            const critiqueSteps =
+              critique === undefined || critique === null || input.gaveUp
+                ? undefined
+                : [...new Set(input.critiqueSteps ?? [])].toSorted((a, b) => a - b);
+            const attempt: LearningProblemAttempt = {
+              ...(parts.length > 0
+                ? { answers: parts.map((_, index) => input.answers?.[index]?.trim() ?? "") }
+                : fadedBlankCount > 0
+                  ? {
+                      fadedAnswers: Array.from(
+                        { length: fadedBlankCount },
+                        (_, index) => input.fadedAnswers?.[index]?.trim() ?? "",
+                      ),
+                    }
+                  : input.text?.trim()
+                    ? { text: input.text.trim() }
+                    : {}),
+              ...(lab !== undefined && lab !== null && input.lab !== undefined
+                ? { lab: input.lab }
+                : {}),
+              ...(critique !== undefined && critique !== null
                 ? {
-                    fadedAnswers: Array.from(
-                      { length: fadedBlankCount },
-                      (_, index) => input.fadedAnswers?.[index]?.trim() ?? "",
-                    ),
+                    ...(critiqueSteps === undefined ? {} : { critiqueSteps }),
+                    critiqueCorrect: gradeCritique(critique, critiqueSteps, input.gaveUp),
                   }
-                : input.text?.trim()
-                  ? { text: input.text.trim() }
-                  : {}),
-            ...(lab !== undefined && lab !== null && input.lab !== undefined
-              ? { lab: input.lab }
-              : {}),
-            ...(critique !== undefined && critique !== null
-              ? {
-                  ...(critiqueSteps === undefined ? {} : { critiqueSteps }),
-                  critiqueCorrect: gradeCritique(critique, critiqueSteps, input.gaveUp),
-                }
-              : {}),
-            ...(check === undefined
-              ? {}
-              : { check: { exitCode: check.exitCode, timedOut: check.timedOut } }),
-            ...(picture === undefined ? {} : { drawing: picture }),
-            gaveUp: input.gaveUp,
-            submittedAt,
-          };
-          // Two submits can race; only the one that flipped the row sends the message.
-          return sql<ProblemRow>`
-            UPDATE learning_problems SET status = 'submitted', attempt_json = ${encodeAttempt(attempt)}
-            WHERE problem_id = ${input.problemId} AND thread_id = ${input.threadId} AND status = 'open'
-            RETURNING *
-          `.pipe(
-            Effect.mapError(dbError("Could not save your work.")),
-            Effect.map(([row]) => (row === undefined ? undefined : { row, attempt })),
-          );
-        },
-        taken: "That problem was already submitted or replaced.",
-        reopen: sql`
-          UPDATE learning_problems SET status = 'open', attempt_json = NULL
-          WHERE problem_id = ${input.problemId} AND status = 'submitted'
-        `.pipe(Effect.ignore),
-        message: ({ row, attempt }) =>
-          withCurrentTargets([storedProblem(row)]).pipe(
-            Effect.mapError(dbError("Could not send it to the tutor.")),
-            Effect.map(([problem]) =>
-              formatSolutionMessage(problem!, attempt, row.hints_used, {
-                check,
-                drawing: drawing?.report,
-              }),
+                : {}),
+              ...(check === undefined
+                ? {}
+                : { check: { exitCode: check.exitCode, timedOut: check.timedOut } }),
+              ...(picture === undefined ? {} : { drawing: picture }),
+              gaveUp: input.gaveUp,
+              submittedAt,
+            };
+            // Two submits can race; only the one that flipped the row sends the message.
+            return sql<ProblemRow>`
+              UPDATE learning_problems SET status = 'submitted', attempt_json = ${encodeAttempt(attempt)}
+              WHERE problem_id = ${input.problemId} AND thread_id = ${input.threadId} AND status = 'open'
+              RETURNING *
+            `.pipe(
+              Effect.mapError(dbError("Could not save your work.")),
+              Effect.map(([row]) => (row === undefined ? undefined : { row, attempt })),
+            );
+          },
+          taken: "That problem was already submitted or replaced.",
+          reopen: sql`
+            UPDATE learning_problems SET status = 'open', attempt_json = NULL
+            WHERE problem_id = ${input.problemId} AND status = 'submitted'
+          `.pipe(Effect.ignore),
+          message: ({ row, attempt }) =>
+            withCurrentTargets([storedProblem(row)]).pipe(
+              Effect.mapError(dbError("Could not send it to the tutor.")),
+              Effect.map(([problem]) =>
+                formatSolutionMessage(problem!, attempt, row.hints_used, {
+                  check,
+                  drawing: drawing?.report,
+                }),
+              ),
             ),
-          ),
-      });
+        }),
+      );
       yield* changed(input.threadId);
       return { problem: problemView(row) };
     });
@@ -2657,86 +2998,99 @@ export const layer = Layer.effect(
               : `failedTargets "${unknown}" is not a proposition target of this problem. Valid target ids: ${validIds.join(", ")}.`,
           );
       }
-      const settled = yield* settleProblem(
+      const settled = yield* threadWriteLock.withLock(
         threadId,
-        input.problemId,
-        {
-          outcome: input.outcome,
-          verdict: input.verdict.trim(),
-          ...(input.missType === undefined ? {} : { missType: input.missType }),
-          retest: input.retest,
-          ...(failedTargets.length === 0 ? {} : { failedTargets }),
-          concludedAt: yield* nowIso,
-        },
-        { from: "submitted" },
+        settleProblem(
+          threadId,
+          input.problemId,
+          {
+            outcome: input.outcome,
+            verdict: input.verdict.trim(),
+            ...(input.missType === undefined ? {} : { missType: input.missType }),
+            retest: input.retest,
+            ...(failedTargets.length === 0 ? {} : { failedTargets }),
+            concludedAt: yield* nowIso,
+          },
+          { from: "submitted" },
+        ),
       );
       if (settled === undefined)
         return yield* fail(unconcludable((yield* readProblem(threadId, input.problemId)).status));
-      const note = yield* topicNote(threadId);
-      return note === undefined ? {} : { note };
+      const note = [yield* topicNote(threadId), promotedTutorNote(settled.promoted)]
+        .filter((part): part is string => part !== undefined)
+        .join("\n");
+      return note.length === 0 ? {} : { note };
     });
 
     const poseSequence: LearningService["Service"]["poseSequence"] = Effect.fn(
       "LearningService.poseSequence",
     )(function* (threadId, draft) {
-      const plan = yield* readPlan(threadId).pipe(
-        Effect.mapError(dbError("Could not read the plan.")),
-      );
-      const problem = sequenceDraftProblem(
-        draft,
-        plan === null ? null : new Set(plan.nodes.map((node) => node.id)),
-        yield* sessionMode(threadId),
-      );
-      if (problem !== undefined) return yield* fail(problem);
-      const lifecycle = yield* loadLifecycle().pipe(
-        Effect.mapError(dbError("Could not read the knowledge graph.")),
-      );
-      const named = [...new Set(draft.targets.map((target) => target.trim()))];
-      const names = new Map(
-        (yield* sql<{ proposition_id: string; name: string }>`
-          SELECT proposition_id, name FROM learning_propositions
-          WHERE proposition_id IN ${sql.in([...new Set([...named, ...named.map(lifecycle.canonical)])])}
-        `.pipe(Effect.mapError(dbError("Could not read the knowledge graph.")))).map((row) => [
-          row.proposition_id,
-          row.name,
-        ]),
-      );
-      const targets = draft.targets.map((target) => {
-        const id = target.trim();
-        const name = names.get(id);
-        if (name === undefined || !lifecycle.isLive(id))
-          return { name: name ?? id, propositionId: null };
-        const survivor = lifecycle.canonical(id);
-        return { name: names.get(survivor) ?? name, propositionId: survivor };
-      });
-      const sequenceId = yield* newId("seq");
-      const createdAt = yield* nowIso;
-      const compiled = compileSequenceBeats(draft.beats, sequenceId);
-      const replaced = yield* sql
-        .withTransaction(
-          skipOpenItems(threadId).pipe(
-            Effect.tap(
-              () =>
-                sql`INSERT INTO learning_sequences ${sql.insert({
+      return yield* threadWriteLock.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const plan = yield* readPlan(threadId).pipe(
+            Effect.mapError(dbError("Could not read the plan.")),
+          );
+          const problem = sequenceDraftProblem(
+            draft,
+            plan === null ? null : new Set(plan.nodes.map((node) => node.id)),
+            yield* sessionMode(threadId),
+          );
+          if (problem !== undefined) return yield* fail(problem);
+          const lifecycle = yield* loadLifecycle().pipe(
+            Effect.mapError(dbError("Could not read the knowledge graph.")),
+          );
+          const named = [...new Set(draft.targets.map((target) => target.trim()))];
+          const names = new Map(
+            (yield* sql<{ proposition_id: string; name: string }>`
+              SELECT proposition_id, name FROM learning_propositions
+              WHERE proposition_id IN ${sql.in([...new Set([...named, ...named.map(lifecycle.canonical)])])}
+            `.pipe(Effect.mapError(dbError("Could not read the knowledge graph.")))).map((row) => [
+              row.proposition_id,
+              row.name,
+            ]),
+          );
+          const targets = draft.targets.map((target) => {
+            const id = target.trim();
+            const name = names.get(id);
+            if (name === undefined || !lifecycle.isLive(id))
+              return { name: name ?? id, propositionId: null };
+            const survivor = lifecycle.canonical(id);
+            return { name: names.get(survivor) ?? name, propositionId: survivor };
+          });
+          const sequenceId = yield* newId("seq");
+          const createdAt = yield* nowIso;
+          const compiled = compileSequenceBeats(draft.beats, sequenceId);
+          const { replaced, preloaded } = yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const preload = draft.preload === true && (yield* hasActiveCard(threadId));
+                const replaced = preload ? false : yield* skipOpenItems(threadId);
+                const rowCreatedAt = preload
+                  ? yield* nextQueuedCreatedAt(threadId, createdAt)
+                  : createdAt;
+                yield* sql`INSERT INTO learning_sequences ${sql.insert({
                   sequence_id: sequenceId,
                   thread_id: threadId,
                   title: draft.title.trim(),
                   plan_node_id: draft.planNodeId ?? null,
                   targets_json: encodeTargets(targets),
                   beats_json: encodeSequenceBeats(compiled),
-                  status: "open",
+                  status: preload ? "queued" : "open",
                   results_json: null,
                   paused_at_beat: null,
                   completed_at: null,
-                  created_at: createdAt,
-                })}`,
-            ),
-          ),
-        )
-        .pipe(Effect.mapError(dbError("Could not save the sequence.")));
-      yield* changed(threadId);
-      yield* followStep(threadId, plan, draft.planNodeId);
-      return { sequenceId, replaced };
+                  created_at: rowCreatedAt,
+                })}`;
+                return { replaced, preloaded: preload };
+              }),
+            )
+            .pipe(Effect.mapError(dbError("Could not save the sequence.")));
+          yield* changed(threadId);
+          if (!preloaded) yield* followStep(threadId, plan, draft.planNodeId);
+          return { sequenceId, replaced, preloaded };
+        }),
+      );
     });
 
     const submitSequence: LearningService["Service"]["submitSequence"] = Effect.fn(
@@ -2756,95 +3110,110 @@ export const layer = Layer.effect(
 
       const completedAt = yield* nowIso;
       const status = pausedAtBeat !== null ? "paused" : "completed";
-      const settled = yield* sql
-        .withTransaction(
-          Effect.gen(function* () {
-            const updated = yield* sql<SequenceRow>`
-              UPDATE learning_sequences
-              SET status = ${status},
-                  results_json = ${encodeSequenceResults(input.results)},
-                  paused_at_beat = ${pausedAtBeat},
-                  completed_at = ${completedAt}
-              WHERE sequence_id = ${input.sequenceId} AND thread_id = ${input.threadId} AND status = 'open'
-              RETURNING *
-            `;
-            const nextRow = updated[0];
-            if (nextRow === undefined) return undefined;
+      const settled = yield* threadWriteLock.withLock(
+        input.threadId,
+        sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const updated = yield* sql<SequenceRow>`
+                UPDATE learning_sequences
+                SET status = ${status},
+                    results_json = ${encodeSequenceResults(input.results)},
+                    paused_at_beat = ${pausedAtBeat},
+                    completed_at = ${completedAt}
+                WHERE sequence_id = ${input.sequenceId} AND thread_id = ${input.threadId} AND status = 'open'
+                RETURNING *
+              `;
+              const nextRow = updated[0];
+              if (nextRow === undefined) return undefined;
 
-            // Update FSRS + FIRe when a completed sequence cleanly verifies targets.
-            const lifecycle = yield* loadLifecycle();
-            const propositionIds = [
-              ...new Set(
-                view.targets.flatMap((target) =>
-                  target.propositionId === null || !lifecycle.isLive(target.propositionId)
-                    ? []
-                    : [lifecycle.canonical(target.propositionId)],
-                ),
-              ),
-            ];
-            const boostedIds: Array<string> = [];
-            if (status === "completed" && propositionIds.length > 0 && input.results.length > 0) {
-              const allPassed = input.results.every((r) => r.passed && r.attempts <= 1);
-              const anyMissed = input.results.some((r) => !r.passed);
-              const outcome: LearningProblemOutcome = allPassed
-                ? "solved"
-                : anyMissed
-                  ? "partial"
-                  : "solved";
-              const { cadence, reviews } = yield* reviewsOf(propositionIds, lifecycle);
-              for (const { row: current, createdAt, view: review } of reviews) {
-                const next = nextReview({
-                  row: current,
-                  createdAt,
-                  due: review.due,
-                  outcome,
-                  hintsUsed: 0,
-                  isRetest: false,
-                  recognition: false,
-                  targetCount: propositionIds.length,
-                  cadence,
-                  now: completedAt,
-                });
-                if (next !== null) yield* saveReview(review.propositionId, next);
-              }
-              if (allPassed) {
-                const chains = canonicalChains(
-                  (yield* sql<ChainRow>`SELECT * FROM learning_chains ORDER BY created_at`).map(
-                    chainView,
+              // Update FSRS + FIRe when a completed sequence cleanly verifies targets.
+              const lifecycle = yield* loadLifecycle();
+              const propositionIds = [
+                ...new Set(
+                  view.targets.flatMap((target) =>
+                    target.propositionId === null || !lifecycle.isLive(target.propositionId)
+                      ? []
+                      : [lifecycle.canonical(target.propositionId)],
                   ),
-                  lifecycle,
-                );
-                const credits = implicitCreditTargets(propositionIds, chains);
-                if (credits.length > 0) {
-                  const creditById = new Map(
-                    credits.map((entry) => [entry.propositionId, entry.weight]),
-                  );
-                  const ancestors = yield* reviewsOf(
-                    credits.map((entry) => entry.propositionId),
+                ),
+              ];
+              const boostedIds: Array<string> = [];
+              if (status === "completed" && propositionIds.length > 0 && input.results.length > 0) {
+                const allPassed = input.results.every((r) => r.passed && r.attempts <= 1);
+                const anyMissed = input.results.some((r) => !r.passed);
+                const outcome: LearningProblemOutcome = allPassed
+                  ? "solved"
+                  : anyMissed
+                    ? "partial"
+                    : "solved";
+                const { cadence, reviews } = yield* reviewsOf(propositionIds, lifecycle);
+                for (const { row: current, createdAt, view: review } of reviews) {
+                  const next = nextReview({
+                    row: current,
+                    createdAt,
+                    due: review.due,
+                    outcome,
+                    hintsUsed: 0,
+                    isRetest: false,
+                    recognition: false,
+                    targetCount: propositionIds.length,
+                    cadence,
+                    now: completedAt,
+                  });
+                  if (next !== null) yield* saveReview(review.propositionId, next);
+                }
+                if (allPassed) {
+                  const chains = canonicalChains(
+                    (yield* sql<ChainRow>`SELECT * FROM learning_chains ORDER BY created_at`).map(
+                      chainView,
+                    ),
                     lifecycle,
                   );
-                  for (const { row: current, createdAt, view: anc } of ancestors.reviews) {
-                    const weight = creditById.get(anc.propositionId);
-                    if (weight === undefined) continue;
-                    const boosted = applyImplicitReview({
-                      row: current,
-                      createdAt,
-                      weight,
-                      cadence,
-                      now: completedAt,
-                    });
-                    if (boosted !== null) {
-                      yield* saveReview(anc.propositionId, boosted);
-                      boostedIds.push(anc.propositionId);
+                  const credits = implicitCreditTargets(propositionIds, chains);
+                  if (credits.length > 0) {
+                    const creditById = new Map(
+                      credits.map((entry) => [entry.propositionId, entry.weight]),
+                    );
+                    const ancestors = yield* reviewsOf(
+                      credits.map((entry) => entry.propositionId),
+                      lifecycle,
+                    );
+                    for (const { row: current, createdAt, view: anc } of ancestors.reviews) {
+                      const weight = creditById.get(anc.propositionId);
+                      if (weight === undefined) continue;
+                      const boosted = applyImplicitReview({
+                        row: current,
+                        createdAt,
+                        weight,
+                        cadence,
+                        now: completedAt,
+                      });
+                      if (boosted !== null) {
+                        yield* saveReview(anc.propositionId, boosted);
+                        boostedIds.push(anc.propositionId);
+                      }
                     }
                   }
                 }
               }
-            }
-            return { nextRow, boostedIds, propositionIds };
-          }),
-        )
-        .pipe(Effect.mapError(dbError("Could not save the sequence results.")));
+              const cleanPass =
+                status === "completed" &&
+                input.results.length === view.beats.length &&
+                input.results.every((r) => r.passed);
+              const promoted = cleanPass
+                ? yield* promoteNextQueued(input.threadId)
+                : yield* skipQueuedItems(input.threadId).pipe(Effect.as(undefined));
+              return { nextRow, boostedIds, propositionIds, promoted };
+            }),
+          )
+          .pipe(
+            Effect.mapError(dbError("Could not save the sequence results.")),
+            Effect.tap((result) =>
+              result === undefined ? Effect.void : followPromoted(input.threadId, result.promoted),
+            ),
+          ),
+      );
       if (settled === undefined)
         return yield* fail("That sequence was already finished or replaced.");
 
@@ -2874,19 +3243,22 @@ export const layer = Layer.effect(
       yield* sendToTutor(
         input.threadId,
         "learning-sequence",
-        formatSequenceMessage({
-          id: currentSeq!.id,
-          title: currentSeq!.title,
-          targets: currentSeq!.targets,
-          beats: currentSeq!.beats,
-          results: input.results,
-          pausedAtBeat,
-          note: input.note,
-          pace:
-            paceSince === undefined || row.created_at < paceSince
-              ? undefined
-              : sequencePaceLine([...earlier, ...byBeat(input.results)]),
-        }),
+        withNote(
+          formatSequenceMessage({
+            id: currentSeq!.id,
+            title: currentSeq!.title,
+            targets: currentSeq!.targets,
+            beats: currentSeq!.beats,
+            results: input.results,
+            pausedAtBeat,
+            note: input.note,
+            pace:
+              paceSince === undefined || row.created_at < paceSince
+                ? undefined
+                : sequencePaceLine([...earlier, ...byBeat(input.results)]),
+          }),
+          promotedTutorNote(settled.promoted),
+        ),
       ).pipe(Effect.ignore({ log: true, message: "Could not send sequence trace to the tutor." }));
       return { sequence: currentSeq! };
     });

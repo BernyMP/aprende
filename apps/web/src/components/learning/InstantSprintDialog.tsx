@@ -6,9 +6,24 @@ import type {
   LearningSprintGrade,
   ProjectId,
 } from "@aprende/contracts";
-import { AlertTriangleIcon, CheckIcon, SparklesIcon, ZapIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  FlameIcon,
+  SparklesIcon,
+  Volume2Icon,
+  VolumeXIcon,
+  ZapIcon,
+} from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { updateClientSettings, useClientSettings } from "~/hooks/useSettings";
+import {
+  playCelebrationSound,
+  playCorrectSound,
+  playMistakeSound,
+  unlockLearningAudio,
+} from "~/learningSounds";
 import { cn } from "~/lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -115,6 +130,12 @@ function InstantSprintBody(props: {
   const [lastBoostNote, setLastBoostNote] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [startFailed, setStartFailed] = useState(false);
+  const soundsEnabled = useClientSettings((settings) => settings.learningSoundsEnabled);
+  const toggleSounds = () => {
+    const next = !soundsEnabled;
+    void updateClientSettings({ learningSoundsEnabled: next });
+    if (next) playCorrectSound(1, { force: true });
+  };
 
   const loadReview = useEffectEvent(() =>
     buildSprint({
@@ -146,11 +167,18 @@ function InstantSprintBody(props: {
   const totalCards = cards.length;
   const done = sprint !== null && !loading && (totalCards === 0 || index >= totalCards);
   const card = !done && index < totalCards ? cards[index] : undefined;
+  let streak = 0;
+  for (let i = graded.length - 1; i >= 0; i -= 1) {
+    const grade = graded[i]?.grade;
+    if (grade !== "solid" && grade !== "instant") break;
+    streak += 1;
+  }
 
   // Advance only after the grade has changed the learner's review schedule. Keep a rejected
   // grade on this card with both answers visible so it can be retried without guessing again.
   const submitGrade = async (grade: LearningSprintGrade) => {
     if (!card || !revealed || grading.current) return;
+    unlockLearningAudio();
     grading.current = true;
     setSaving(true);
     setSaveFailed(false);
@@ -166,6 +194,13 @@ function InstantSprintBody(props: {
     if (result?._tag !== "Success") {
       setSaveFailed(true);
       return;
+    }
+    const isLast = index + 1 >= totalCards;
+    if (grade === "solid" || grade === "instant") {
+      if (isLast) playCelebrationSound();
+      else playCorrectSound(streak + 1);
+    } else {
+      playMistakeSound();
     }
     setGraded((previous) => [...previous, { card, grade, nextDueAt: result.value.nextDueAt }]);
     setDraft("");
@@ -252,9 +287,22 @@ function InstantSprintBody(props: {
   return (
     <>
       <DialogHeader>
-        <div className="flex items-center gap-2">
-          <ZapIcon className="size-4 text-info" aria-hidden />
-          <Kicker>Quick review</Kicker>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ZapIcon className="size-4 text-info" aria-hidden />
+            <Kicker>Quick review</Kicker>
+          </div>
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={soundsEnabled ? "Mute sound effects" : "Enable sound effects"}
+            title={soundsEnabled ? "Mute sound effects" : "Enable sound effects"}
+            aria-pressed={soundsEnabled}
+            onClick={toggleSounds}
+          >
+            {soundsEnabled ? <Volume2Icon aria-hidden /> : <VolumeXIcon aria-hidden />}
+          </Button>
         </div>
         <DialogTitle>{props.title}</DialogTitle>
         {!done && sprint !== null && totalCards > 0 ? (
@@ -321,17 +369,32 @@ function InstantSprintBody(props: {
             ) : null}
           </div>
         ) : card !== undefined ? (
-          <div className="flex flex-col gap-4" data-sprint-card={card.propositionId}>
+          <div
+            key={card.propositionId}
+            className="flex flex-col gap-4 animate-exercise-enter"
+            data-sprint-card={card.propositionId}
+          >
             <div className="flex items-center justify-between gap-2">
               <span className="text-muted-foreground text-xs">
                 Card {index + 1} of {totalCards}
               </span>
-              {lastBoostNote !== null ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-correct-surface px-2 py-0.5 text-correct text-xs">
-                  <SparklesIcon className="size-3" aria-hidden />
-                  {lastBoostNote}
-                </span>
-              ) : null}
+              <div className="flex items-center gap-1.5">
+                {streak >= 2 ? (
+                  <span
+                    key={streak}
+                    className="inline-flex items-center gap-1 rounded-full bg-correct-surface px-2 py-0.5 font-semibold font-ui text-correct text-xs tabular-nums animate-streak-pop"
+                  >
+                    <FlameIcon className="size-3" aria-hidden />
+                    {streak} in a row
+                  </span>
+                ) : null}
+                {lastBoostNote !== null ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-correct-surface px-2 py-0.5 text-correct text-xs">
+                    <SparklesIcon className="size-3" aria-hidden />
+                    {lastBoostNote}
+                  </span>
+                ) : null}
+              </div>
             </div>
 
             <div className="flex gap-1" role="group" aria-label="Review progress">

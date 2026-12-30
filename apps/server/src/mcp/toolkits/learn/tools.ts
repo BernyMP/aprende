@@ -90,9 +90,11 @@ const AskQuestionTool = Tool.make("ask_question", {
     ),
     planNodeId: Schema.optional(
       Schema.String.annotate({
-        description:
-          "In lessons, check needs a plan node. For predict, give the node if a plan exists.",
+        description: "In lessons, check needs a plan node. For predict, give it if a plan exists.",
       }),
+    ),
+    preload: Schema.optional(
+      Schema.Boolean.annotate({ description: "Stage behind an open card for 0ms next-step flow." }),
     ),
   }),
   success: Schema.Struct({ questionId: Schema.String, message: Schema.String }),
@@ -158,8 +160,11 @@ const PoseProblemTool = Tool.make("pose_problem", {
     planNodeId: Schema.optional(
       Schema.String.annotate({
         description:
-          "For a lesson, link the step this tests. Only a solved compose problem on that step, without hints, match or faded steps, verifies it. Omit outside a plan.",
+          "Link the lesson step. Only an unaided solved compose problem (no match/faded) verifies it.",
       }),
+    ),
+    preload: Schema.optional(
+      Schema.Boolean.annotate({ description: "Stage behind an open card for 0ms next-step flow." }),
     ),
     workspace: Schema.optional(
       Schema.Struct({
@@ -519,10 +524,13 @@ const SetMapTool = Tool.make("set_map", {
   .annotate(Tool.OpenWorld, false);
 
 const RunSequenceTool = Tool.make("run_sequence", {
-  description: `Run ${LEARNING_MIN_SEQUENCE_BEATS} to ${LEARNING_MAX_SEQUENCE_BEATS} local beats (choice, order in correct sequence, spot_flaw, faded_blank, predict), shown below your words, which must not give a beat's answer away. Beats are text: when they ask about something seen, like notation or a shape, draw it first with html_render. Use predict for a short answer. Use faded_blank only with worked steps in given and the remaining question in blankPrompt. Two misses or a help request pause it. Results, retries and timing arrive next turn.`,
+  description: `Run ${LEARNING_MIN_SEQUENCE_BEATS} to ${LEARNING_MAX_SEQUENCE_BEATS} local 0ms beats (choice, order, spot_flaw, faded_blank with given+blankPrompt, predict for short answer) below your words without leaking answers. Draw visuals first with html_render. Two misses or help pause it.`,
   parameters: Schema.Struct({
     title: Text.annotate({ description: "Short sequence title, like 'Narrowing quick check'." }),
     planNodeId: Schema.optional(Schema.String.annotate({ description: "Optional plan node id." })),
+    preload: Schema.optional(
+      Schema.Boolean.annotate({ description: "Stage behind an open card for 0ms next-step flow." }),
+    ),
     targets: Schema.Array(Text).annotate({
       description: "Proposition ids from graph_search, or short names for ideas not in the graph.",
     }),

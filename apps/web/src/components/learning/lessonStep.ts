@@ -86,11 +86,35 @@ function closedCard(state: LearningThreadState, tool: Card["tool"], id: string):
   return card ? { tool, card } : null;
 }
 
+const isExerciseTool = (tool: string) =>
+  tool === "ask_question" || tool === "pose_problem" || tool === "run_sequence";
+
+function isHiddenPreloadCard(
+  state: LearningThreadState | null | undefined,
+  entry: Extract<TimelineEntry, { kind: "learning" }>,
+): boolean {
+  if (!state || entry.recordId === null) return false;
+  if (entry.tool === "ask_question") {
+    const card = state.questions.find((q) => q.id === entry.recordId);
+    return card?.status === "queued" || card?.status === "skipped";
+  }
+  if (entry.tool === "pose_problem") {
+    const card = state.problems.find((p) => p.id === entry.recordId);
+    return card?.status === "queued" || card?.status === "skipped";
+  }
+  if (entry.tool === "run_sequence") {
+    const card = state.sequences?.find((s) => s.id === entry.recordId);
+    return card?.status === "queued" || card?.status === "skipped";
+  }
+  return false;
+}
+
 /** Only ordered entries contain a settled card. The learning subscription can get there first. */
 export function lessonStep(
   entries: ReadonlyArray<TimelineEntry>,
   current: Card | null,
   busy: boolean,
+  state?: LearningThreadState | null,
 ) {
   if (!current) return null;
   const index = entries.findLastIndex(
@@ -121,7 +145,7 @@ export function lessonStep(
   while (start > 0) {
     const prior = entries[start - 1]!;
     if (prior.kind === "message" && prior.message.role === "user") break;
-    if (prior.kind === "learning" && source.runId === null) break;
+    if (prior.kind === "learning" && (source.runId === null || isExerciseTool(prior.tool))) break;
     start--;
   }
   // Once answered the question supplies its own context. Its reply belongs below the attempt.
@@ -130,12 +154,8 @@ export function lessonStep(
     const entry = entries[position]!;
     if (entry.kind === "learning" && position > index) {
       // Taking notes, grading and creating a plan are background work. None replaces a reveal.
-      if (
-        entry.tool === "ask_question" ||
-        entry.tool === "pose_problem" ||
-        entry.tool === "run_sequence"
-      )
-        needsHistory = true;
+      // Preloaded cards staged behind the current card also stay hidden until promoted.
+      if (isExerciseTool(entry.tool) && !isHiddenPreloadCard(state, entry)) needsHistory = true;
       continue;
     }
     if (entry.kind !== "message" && entry.kind !== "html-render" && entry.kind !== "mcp-app")

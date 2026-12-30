@@ -5,9 +5,15 @@ import type {
   ScopedThreadRef,
 } from "@aprende/contracts";
 import { useAtom } from "@effect/atom-react";
-import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, PauseIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, FlameIcon, PauseIcon } from "lucide-react";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import {
+  playCelebrationSound,
+  playCorrectSound,
+  playMistakeSound,
+  unlockLearningAudio,
+} from "~/learningSounds";
 import { cn } from "~/lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -73,12 +79,17 @@ function SequenceProgressBar(props: {
 function BeatVerdict(props: { readonly passed: boolean; readonly skipped: boolean }) {
   if (props.skipped)
     return (
-      <p className="type-display text-display-sm text-foreground">
+      <p className="type-display text-display-sm text-foreground animate-enter">
         No guess yet. Here is how it goes.
       </p>
     );
   return (
-    <div className="flex items-center gap-2">
+    <div
+      className={cn(
+        "flex items-center gap-2",
+        props.passed ? "animate-verdict-pop" : "animate-verdict-nudge",
+      )}
+    >
       {props.passed ? (
         <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-correct-surface text-correct">
           <Tick className="size-3.5" draw />
@@ -97,6 +108,15 @@ function BeatVerdict(props: { readonly passed: boolean; readonly skipped: boolea
       </p>
     </div>
   );
+}
+
+function countPassStreak(results: ReadonlyArray<LearningSequenceBeatResult>): number {
+  let streak = 0;
+  for (let index = results.length - 1; index >= 0; index -= 1) {
+    if (!results[index]?.passed) break;
+    streak += 1;
+  }
+  return streak;
 }
 
 export function SequenceStage(props: {
@@ -172,6 +192,7 @@ function OpenSequence(props: {
   const beat = sequence.beats[currentIndex];
   const orderIndices = draft.order ?? initialOrderFor(beat);
   const isLastBeat = currentIndex === totalBeats - 1;
+  const streak = countPassStreak(results);
 
   const recordBeatResult = (
     passed: boolean,
@@ -179,6 +200,14 @@ function OpenSequence(props: {
     picked: number | null = null,
   ) => {
     if (currentResult !== null) return;
+    unlockLearningAudio();
+    if (passed) {
+      const nextStreak = streak + 1;
+      if (isLastBeat && results.every((entry) => entry.passed)) playCelebrationSound();
+      else playCorrectSound(nextStreak);
+    } else {
+      playMistakeSound();
+    }
     const durationMs = Math.max(
       0,
       Math.round(draft.elapsedMs + performance.now() - beatStartedAt.current),
@@ -375,14 +404,25 @@ function OpenSequence(props: {
       aria-label={`Practice: ${cardTitle(sequence.title)}`}
     >
       <header className="flex flex-col gap-2.5">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <Kicker>
             Question {currentIndex + 1} of {totalBeats}
           </Kicker>
-          {/* The idea a beat aims at is its answer in a line, so it shows once the beat is answered. */}
-          {beat.target !== undefined && currentResult !== null ? (
-            <span className="text-muted-foreground text-xs">{beat.target}</span>
-          ) : null}
+          <div className="flex items-center gap-2">
+            {streak >= 2 ? (
+              <span
+                key={streak}
+                className="inline-flex items-center gap-1 rounded-full bg-correct-surface px-2 py-0.5 font-semibold font-ui text-correct text-xs tabular-nums animate-streak-pop"
+              >
+                <FlameIcon className="size-3" aria-hidden />
+                {streak} in a row
+              </span>
+            ) : null}
+            {/* The idea a beat aims at is its answer in a line, so it shows once the beat is answered. */}
+            {beat.target !== undefined && currentResult !== null ? (
+              <span className="text-muted-foreground text-xs">{beat.target}</span>
+            ) : null}
+          </div>
         </div>
         <h3 className="type-display text-balance text-display-sm text-foreground">
           {cardTitle(sequence.title)}
@@ -393,7 +433,7 @@ function OpenSequence(props: {
         />
       </header>
 
-      <div className="flex flex-col gap-3">
+      <div key={currentIndex} className="flex flex-col gap-3 animate-exercise-enter">
         <ChatMarkdown
           text={beat.prompt}
           cwd={props.markdownCwd}

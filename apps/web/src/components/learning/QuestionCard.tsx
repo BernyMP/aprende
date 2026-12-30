@@ -9,6 +9,7 @@ import { PencilLineIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { playCorrectSound, playMistakeSound, unlockLearningAudio } from "~/learningSounds";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { projectEnvironment } from "~/state/projects";
@@ -49,6 +50,7 @@ const optionLabel = (index: number) => String.fromCharCode(65 + index);
 // Questions answered here since the page loaded: their reveal plays once, as the answer lands,
 // and not again when the timeline remounts the card.
 const revealPending = new Set<string>();
+const revealSoundPlayed = new Set<string>();
 
 const OPTION_ROW =
   "@container/option flex w-full flex-wrap items-start gap-x-3 gap-y-1 rounded-lg border px-3.5 py-3 text-left text-base leading-relaxed";
@@ -183,7 +185,8 @@ function OpenQuestion(props: {
     });
   }, [environmentId, sketchCwd, question.id]);
 
-  const toggle = (index: number) =>
+  const toggle = (index: number) => {
+    unlockLearningAudio();
     setDraft((current) => ({
       ...current,
       selected: question.allowMultiple
@@ -192,6 +195,7 @@ function OpenQuestion(props: {
           : [...current.selected, index]
         : [index],
     }));
+  };
 
   const submitSketch = async (file: NonNullable<typeof sketch>) => {
     setSketchError(null);
@@ -230,6 +234,7 @@ function OpenQuestion(props: {
   // Resolves true once the answer is saved.
   const submit = async (dontKnow: boolean): Promise<boolean> => {
     if (pending) return false;
+    unlockLearningAudio();
     setSketchError(null);
     setPending(true);
     revealPending.add(question.id);
@@ -418,16 +423,35 @@ function AnsweredQuestion(props: {
 }) {
   const { question } = props;
   const answer = question.answer;
+  const reveal = answer !== null && revealPending.has(question.id);
+  // oxlint-disable-next-line aprende/no-unreasoned-state-sync -- plays one-shot Web Audio feedback once when a newly answered question reveals
+  useEffect(() => {
+    if (!reveal || answer === null || answer.dontKnow || answer.correct === null) return;
+    if (revealSoundPlayed.has(question.id)) return;
+    revealSoundPlayed.add(question.id);
+    if (answer.correct) playCorrectSound(1);
+    else playMistakeSound();
+  }, [reveal, question.id, answer]);
   if (answer === null) return null;
   const correctOptions = question.reveal?.correctOptions ?? [];
   const graded = correctOptions.length > 0;
-  const reveal = revealPending.has(question.id);
   const settled = () => revealPending.delete(question.id);
   return (
     // Any reveal animation ending (verdict, option or tick) marks this answer as shown.
     <div className="mt-4 flex flex-col gap-4 text-sm" onAnimationEnd={settled}>
       {answer.dontKnow || answer.correct !== null ? (
-        <div role="status" className={cn("flex items-center gap-2.5", reveal && "animate-enter")}>
+        <div
+          role="status"
+          className={cn(
+            "flex items-center gap-2.5",
+            reveal &&
+              (answer.dontKnow
+                ? "animate-enter"
+                : answer.correct
+                  ? "animate-verdict-pop"
+                  : "animate-verdict-nudge"),
+          )}
+        >
           {answer.dontKnow ? null : answer.correct ? (
             <span className="flex size-7 items-center justify-center rounded-full bg-correct-surface text-correct">
               <Tick draw={reveal} />

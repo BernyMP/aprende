@@ -55,7 +55,7 @@ export type LearningQuestionPurpose = typeof LearningQuestionPurpose.Type;
 export const LearningQuestionFormat = Schema.Literals(["choice", "recall"]);
 export type LearningQuestionFormat = typeof LearningQuestionFormat.Type;
 
-export const LearningQuestionStatus = Schema.Literals(["open", "answered", "skipped"]);
+export const LearningQuestionStatus = Schema.Literals(["open", "queued", "answered", "skipped"]);
 export type LearningQuestionStatus = typeof LearningQuestionStatus.Type;
 
 export const LearningAnswer = Schema.Struct({
@@ -180,7 +180,13 @@ export type LearningProblemMode = typeof LearningProblemMode.Type;
  * `submitted` waits for the tutor's verdict; a match problem skips it, since the app concludes it
  * on submit. `skipped` was replaced before the learner submitted.
  */
-export const LearningProblemStatus = Schema.Literals(["open", "submitted", "concluded", "skipped"]);
+export const LearningProblemStatus = Schema.Literals([
+  "open",
+  "queued",
+  "submitted",
+  "concluded",
+  "skipped",
+]);
 export type LearningProblemStatus = typeof LearningProblemStatus.Type;
 
 export const LearningProblemOutcome = Schema.Literals(["solved", "partial", "missed"]);
@@ -938,7 +944,13 @@ export const LearningSequenceBeatView = Schema.Union([
 ]);
 export type LearningSequenceBeatView = typeof LearningSequenceBeatView.Type;
 
-export const LearningSequenceStatus = Schema.Literals(["open", "completed", "paused", "skipped"]);
+export const LearningSequenceStatus = Schema.Literals([
+  "open",
+  "queued",
+  "completed",
+  "paused",
+  "skipped",
+]);
 export type LearningSequenceStatus = typeof LearningSequenceStatus.Type;
 
 export const LearningSequenceBeatResult = Schema.Struct({

@@ -35,7 +35,7 @@ export function LearningTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
 
   if (row.tool === "pose_problem") {
     const problem = state.problems.find((entry) => entry.id === row.recordId);
-    if (problem === undefined) return null;
+    if (problem === undefined || problem.status === "queued") return null;
     const send = ctx.onSendAppMessage;
     const canAskNext =
       send !== undefined &&
@@ -57,7 +57,7 @@ export function LearningTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
 
   if (row.tool === "ask_question") {
     const question = state.questions.find((entry) => entry.id === row.recordId);
-    return question === undefined ? null : (
+    return question === undefined || question.status === "queued" ? null : (
       <div className="min-w-0 px-1">
         <QuestionCard
           question={question}
@@ -71,7 +71,7 @@ export function LearningTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
 
   if (row.tool === "run_sequence") {
     const sequence = (state.sequences ?? []).find((entry) => entry.id === row.recordId);
-    return sequence === undefined ? null : (
+    return sequence === undefined || sequence.status === "queued" ? null : (
       <div className="min-w-0 px-1">
         <SequenceStage
           sequence={sequence}

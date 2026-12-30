@@ -17,6 +17,8 @@ export const LEARN_TOOL_MESSAGES = {
     "The learner sees your verdict and the solution. After independent success, close without another task. After a gap, repair the missing move. One fresh try at most.",
   run_sequence:
     "The learner reads everything you write in this turn, then runs these beats below it. Write your words for them now, after this call: what they need before the beats, in two short sentences at most, with nothing about the beats or how to answer, and no fact a beat asks for. Their trace arrives as their next message.",
+  preloaded:
+    "Preloaded behind the open exercise; it opens at 0ms when they answer right. Do not mention it.",
   replaced:
     "It replaced the card they had not answered, which is gone. Say nothing about the swap or any slip of yours; if what is right changed, one plain sentence about the content, like “Correction: 12, not 14.”",
   finish_measuring: "Recorded and shown to the learner. Plan next with set_plan.",
@@ -103,17 +105,29 @@ export const setProfileMessage = (saved: {
   ].join(" ");
 
 /** A card's reply, told when the card replaced one the learner had not answered. */
-export const cardMessage = (message: string, replaced: boolean) =>
-  replaced ? `${message} ${LEARN_TOOL_MESSAGES.replaced}` : message;
+export const cardMessage = (message: string, replaced: boolean, preloaded = false) =>
+  preloaded
+    ? LEARN_TOOL_MESSAGES.preloaded
+    : replaced
+      ? `${message} ${LEARN_TOOL_MESSAGES.replaced}`
+      : message;
 
 /** What pose_problem answers, led by what the server dropped from the draft, if anything. */
-export const poseProblemMessage = (note: string | undefined, replaced = false) =>
-  cardMessage(
-    note === undefined
-      ? LEARN_TOOL_MESSAGES.pose_problem
-      : `${note} ${LEARN_TOOL_MESSAGES.pose_problem}`,
-    replaced,
-  );
+export const poseProblemMessage = (
+  note: string | undefined,
+  replaced = false,
+  preloaded = false,
+) =>
+  preloaded
+    ? note === undefined
+      ? LEARN_TOOL_MESSAGES.preloaded
+      : `${note} ${LEARN_TOOL_MESSAGES.preloaded}`
+    : cardMessage(
+        note === undefined
+          ? LEARN_TOOL_MESSAGES.pose_problem
+          : `${note} ${LEARN_TOOL_MESSAGES.pose_problem}`,
+        replaced,
+      );
 
 const toFailure = (error: LearningError) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
@@ -135,20 +149,23 @@ const handlers = {
     Effect.gen(function* () {
       const threadId = yield* callerThread("ask_question");
       const learning = yield* LearningService.LearningService;
-      const { questionId, replaced } = yield* learning
+      const { questionId, replaced, preloaded } = yield* learning
         .askQuestion(threadId, input)
         .pipe(Effect.mapError(toFailure));
-      return { questionId, message: cardMessage(LEARN_TOOL_MESSAGES.ask_question, replaced) };
+      return {
+        questionId,
+        message: cardMessage(LEARN_TOOL_MESSAGES.ask_question, replaced, preloaded),
+      };
     }),
   ),
   pose_problem: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const threadId = yield* callerThread("pose_problem");
       const learning = yield* LearningService.LearningService;
-      const { problemId, note, replaced } = yield* learning
+      const { problemId, note, replaced, preloaded } = yield* learning
         .poseProblem(threadId, input)
         .pipe(Effect.mapError(toFailure));
-      return { problemId, message: poseProblemMessage(note, replaced) };
+      return { problemId, message: poseProblemMessage(note, replaced, preloaded) };
     }),
   ),
   conclude_problem: McpToolAccess.actsAsCaller((input) =>
@@ -170,10 +187,13 @@ const handlers = {
     Effect.gen(function* () {
       const threadId = yield* callerThread("run_sequence");
       const learning = yield* LearningService.LearningService;
-      const { sequenceId, replaced } = yield* learning
+      const { sequenceId, replaced, preloaded } = yield* learning
         .poseSequence(threadId, input)
         .pipe(Effect.mapError(toFailure));
-      return { sequenceId, message: cardMessage(LEARN_TOOL_MESSAGES.run_sequence, replaced) };
+      return {
+        sequenceId,
+        message: cardMessage(LEARN_TOOL_MESSAGES.run_sequence, replaced, preloaded),
+      };
     }),
   ),
   finish_measuring: McpToolAccess.actsAsCaller((input) =>

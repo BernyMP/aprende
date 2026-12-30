@@ -14,11 +14,15 @@ import {
   EyeOffIcon,
   HistoryIcon,
   MessageCircleReplyIcon,
+  Volume2Icon,
+  VolumeXIcon,
 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { Activity, type ReactNode, useRef, useState } from "react";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { updateClientSettings, useClientSettings } from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { playCorrectSound } from "~/learningSounds";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import type { TimelineEntry } from "../../session-logic";
@@ -42,7 +46,7 @@ import { OpeningTapsPanel } from "./OpeningTaps";
 import { openingPracticeKind } from "./knowledge.logic";
 import { ApplicationResult } from "./SessionWrapUp";
 import { latestApplication } from "./lesson.logic";
-import { ProblemCard } from "./ProblemCard";
+import { ProblemCard, useConcludedProblemSounds } from "./ProblemCard";
 import { QuestionCard } from "./QuestionCard";
 import { READING_TYPE } from "./readingType";
 import { SequenceStage } from "./SequenceStage";
@@ -93,6 +97,7 @@ export function LessonStudioStage({
 }: StageProps) {
   const { threadRef, markdownCwd, onImageExpand } = content;
   const { data: state, isPending, error } = useLearningThreadQuery(threadRef);
+  useConcludedProblemSounds(state?.problems);
   const opening = useOpeningSessionStore(
     (s) =>
       s.opening?.threadId === threadRef.threadId &&
@@ -101,6 +106,12 @@ export function LessonStudioStage({
   const [selections, setSelections] = useState<Record<string, Selection>>({});
   const [explanation, setExplanation] = useState<{ key: string; shown: boolean } | null>(null);
   const narrow = useMediaQuery("max-sm");
+  const soundsEnabled = useClientSettings((settings) => settings.learningSoundsEnabled);
+  const toggleSounds = () => {
+    const next = !soundsEnabled;
+    void updateClientSettings({ learningSoundsEnabled: next });
+    if (next) playCorrectSound(1, { force: true });
+  };
   const [choiceActions, setChoiceActions] = useState<HTMLDivElement | null>(null);
   const [overflowing, setOverflowing] = useState(false);
   const register = useChatCanvas()?.registerTimeline;
@@ -129,13 +140,13 @@ export function LessonStudioStage({
   const [settled, setSettled] = useState<SettledStep | null>(null);
   const previous = settled?.thread === threadKey ? settled : null;
   const candidate = currentLessonCard(state, previous, messageKey, message);
-  const proposedStep = lessonStep(entries, candidate, busy);
+  const proposedStep = lessonStep(entries, candidate, busy, state);
   // The live learning record can name the next exercise before its turn reaches the timeline.
   // Leave the answer on screen until the next exercise and its explanation can appear together.
   const submitted = submissionCard(state, message);
   const current =
     !proposedStep && candidate?.card.status === "open" && submitted ? submitted : candidate;
-  const step = current === candidate ? proposedStep : lessonStep(entries, current, busy);
+  const step = current === candidate ? proposedStep : lessonStep(entries, current, busy, state);
   const stepKey = current ? `${threadKey}:${current.tool}:${current.card.id}` : null;
   const sameStep = current && previous?.id === current.card.id && previous.tool === current.tool;
   const waiting = current?.card.status === "open";
@@ -525,7 +536,7 @@ export function LessonStudioStage({
           <div
             role="group"
             aria-label="Session view"
-            className="chat-content-lane flex flex-wrap items-center gap-1 border-b border-border/60 px-1 pb-2"
+            className="chat-content-lane flex flex-nowrap items-center gap-0.5 border-b border-border/60 px-1 pb-2 sm:gap-1"
           >
             {tab("active", "Current step")}
             {framed && waiting && overflowing && (
@@ -566,6 +577,16 @@ export function LessonStudioStage({
                 <span className={cn(framed && "max-md:hidden")}>{explanationLabel}</span>
               </Button>
             )}
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={soundsEnabled ? "Mute sound effects" : "Enable sound effects"}
+              title={soundsEnabled ? "Mute sound effects" : "Enable sound effects"}
+              aria-pressed={soundsEnabled}
+              onClick={toggleSounds}
+            >
+              {soundsEnabled ? <Volume2Icon aria-hidden /> : <VolumeXIcon aria-hidden />}
+            </Button>
             {tab("history", "History")}
           </div>
         </div>
@@ -602,8 +623,14 @@ export function LessonStudioStage({
                   key={submitted.card.id}
                   className="group rounded-xl border border-border/70 bg-card/55 px-4 text-sm"
                 >
-                  <summary className="cursor-pointer py-2.5 font-medium text-muted-foreground hover:text-foreground">
-                    Review your answer
+                  <summary className="flex cursor-pointer items-center gap-2 py-2.5 font-medium text-muted-foreground hover:text-foreground">
+                    {submitted.card.answer?.correct === true ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-correct-surface px-2 py-0.5 font-semibold font-ui text-correct text-xs animate-verdict-pop">
+                        <Tick className="size-3" draw />
+                        Right
+                      </span>
+                    ) : null}
+                    <span>Review your answer</span>
                   </summary>
                   <QuestionCard {...cardProps} question={submitted.card} reviewOnly />
                   {inReview && <div className="flex flex-col gap-3 pb-4 text-base">{context}</div>}
@@ -612,13 +639,13 @@ export function LessonStudioStage({
               {waiting && !inReview && context}
               {!completed && (
                 <div
-                  key="work"
+                  key={stepKey ?? "work"}
                   ref={attachWork}
                   tabIndex={-1}
                   data-current-step
                   aria-busy={!!recording}
                   inert={!!recording}
-                  className="min-w-0 scroll-mt-5 outline-none"
+                  className="min-w-0 scroll-mt-5 outline-none animate-exercise-enter"
                 >
                   {current.tool === "pose_problem" ? (
                     <ProblemCard {...cardProps} problem={current.card} onNextProblem={next} />
