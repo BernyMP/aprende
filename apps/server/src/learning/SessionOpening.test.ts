@@ -96,13 +96,19 @@ it.effect(
       const firstTry = yield* rejoin(LEARNING_GUIDED_TRY, state);
       expect(firstTry).toContain(JSON.stringify(first.prompt));
       expect(firstTry).not.toContain(first.options[1]);
-      expect(firstTry).toContain("finish_measuring");
-      expect(firstTry).toContain("set_plan");
-      expect(firstTry).toContain("ask_question");
+      expect(firstTry).not.toContain("finish_measuring");
+      expect(firstTry).toContain("new planNodeId");
+      expect(firstTry).toContain("run_sequence");
       expect(firstTry).not.toContain("Unrelated.");
       const next = yield* rejoin(LEARNING_NEW_SITUATION, { ...state, phase: "plan" });
       expect(next).not.toContain("finish_measuring");
-      expect(next).toContain("single worked step");
+      expect(next).toContain("No placement question");
+      expect(yield* rejoin(LEARNING_NEW_SITUATION, { ...state, phase: "teach" })).toContain(
+        "new planNodeId",
+      );
+      expect(
+        yield* rejoin(LEARNING_NEW_SITUATION, { ...state, phase: "teach", mode: "drill" }),
+      ).toBe(LEARNING_NEW_SITUATION);
       const planned: LearningThreadState = {
         ...state,
         phase: "teach",
@@ -115,11 +121,15 @@ it.effect(
       };
       expect(yield* rejoin(LEARNING_GUIDED_TRY, planned)).toContain('planNodeId "n"');
       const predict = { ...first, id: "q-2", purpose: "predict", planNodeId: "n" } as const;
-      for (const question of [predict, { ...predict, status: "open" as const, answer: null }]) {
-        expect(
-          yield* rejoin(LEARNING_NEW_SITUATION, { ...planned, questions: [first, question] }),
-        ).toBe(LEARNING_NEW_SITUATION);
-      }
+      expect(
+        yield* rejoin(LEARNING_NEW_SITUATION, { ...planned, questions: [first, predict] }),
+      ).toContain("run_sequence");
+      expect(
+        yield* rejoin(LEARNING_NEW_SITUATION, {
+          ...planned,
+          questions: [first, { ...predict, status: "open", answer: null }],
+        }),
+      ).toBe(LEARNING_NEW_SITUATION);
       const failed = () => Effect.fail(new LearningError({ message: "no connection" }));
       expect(yield* prepare(LEARNING_GUIDED_TRY, failed, undefined, failed)).toBe(
         LEARNING_GUIDED_TRY,

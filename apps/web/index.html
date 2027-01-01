@@ -1,23 +1,23 @@
 <!doctype html>
-<html lang="en" data-theme-id="lampara">
+<html lang="en" data-theme-id="axon">
   <head>
     <meta charset="UTF-8" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
     />
-    <meta name="theme-color" content="#000000" />
+    <meta name="theme-color" content="#09090b" />
     <link rel="icon" href="/favicon.ico" sizes="48x48" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <script>
       (() => {
         // The palette's chrome, from packages/shared/src/themePalettes.ts.
-        const CHROME = { light: "#efece3", dark: "#0d0c1d" };
-        let mode = "system";
+        const CHROME = { light: "#f5f7fa", dark: "#09090b" };
+        let mode = "dark";
         try {
           const stored = window.localStorage.getItem("aprende:theme-appearance-mode");
-          if (stored === "light" || stored === "dark") mode = stored;
+          if (stored === "light" || stored === "dark" || stored === "system") mode = stored;
         } catch {}
         let prefersDark = false;
         try {
@@ -42,10 +42,10 @@
       }
 
       body {
-        background: #efece3;
-        color: #17163f;
+        background: #f5f7fa;
+        color: #111722;
         font-family:
-          "Figtree Variable",
+          "Geist Variable",
           -apple-system,
           BlinkMacSystemFont,
           "Segoe UI",
@@ -54,8 +54,8 @@
       }
 
       html.dark body {
-        background: #0d0c1d;
-        color: #f3f0e6;
+        background: #09090b;
+        color: #f2f5f9;
       }
 
       #boot-shell {
@@ -92,8 +92,8 @@
       }
 
       #boot-error {
-        --boot-error-fg: #17163f;
-        --boot-error-bg: #efece3;
+        --boot-error-fg: #111722;
+        --boot-error-bg: #f5f7fa;
         --boot-error-line: color-mix(in srgb, currentColor 12%, transparent);
         display: flex;
         flex-direction: column;
@@ -106,8 +106,8 @@
       }
 
       html.dark #boot-error {
-        --boot-error-fg: #f3f0e6;
-        --boot-error-bg: #0d0c1d;
+        --boot-error-fg: #f2f5f9;
+        --boot-error-bg: #09090b;
       }
 
       #boot-error h1 {
@@ -323,12 +323,11 @@
             role="img"
             aria-label="aprende"
           >
-            <rect x="100" y="100" width="824" height="824" rx="186" fill="#2a2ca8" />
-            <path
-              fill="#ffffff"
-              d="M716 752V464A192 192 0 0 0 332 464H452A72 72 0 0 1 596 464V752Z"
-            />
-            <circle cx="440" cy="620" r="132" fill="#ffb01f" />
+            <rect x="100" y="100" width="824" height="824" rx="186" fill="#131821" />
+            <g transform="translate(212 192) scale(20)">
+              <path fill="#f5faff" d="M1 28 13.5 4H21L8.5 28ZM19.9 10.5 29 28H21.5L16.15 17.7Z" />
+              <circle cx="15" cy="24.5" r="3.35" fill="#38bdf8" />
+            </g>
           </svg>
         </div>
       </div>

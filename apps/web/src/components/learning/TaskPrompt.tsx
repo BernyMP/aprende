@@ -13,12 +13,10 @@ export function TaskPrompt(props: {
   readonly cwd: string | undefined;
 }) {
   return (
-    <header className={cn("flex min-w-0 flex-col gap-3", props.compact && "max-sm:gap-2")}>
+    <header className={cn("flex min-w-0 flex-col gap-2.5", props.compact && "gap-2")}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Kicker as="span" className={cn("flex items-center gap-2", props.active && "text-info")}>
-          {props.active && (
-            <span aria-hidden className="size-2 rounded-full border-2 border-current" />
-          )}
+          {props.active && <span aria-hidden className="size-1.5 rounded-xs bg-current" />}
           {props.label}
         </Kicker>
         {props.detail}
@@ -42,7 +40,7 @@ export function SubmitKeys() {
   return (
     <kbd
       aria-hidden
-      className="ms-auto hidden gap-1.5 font-sans text-muted-foreground text-xs sm:inline-flex [@media(pointer:coarse)]:hidden"
+      className="ms-auto hidden gap-1.5 font-mono text-muted-foreground text-xs sm:inline-flex [@media(pointer:coarse)]:hidden"
     >
       {isMacPlatform(navigator.platform) ? "⌘" : "Ctrl"} + Enter
     </kbd>

@@ -32,7 +32,7 @@ import { Button } from "../ui/button";
 import { Kicker, Tick } from "./Folio";
 import { CurrentStepContext } from "./LearningTimelineRow";
 import { MAP_STEP_STATE_LABEL, sessionPath } from "./lessonMap.logic";
-import { LessonStepContent, type StepContentProps } from "./LessonStepContent";
+import { LessonStepContent, stepWithLimits, type StepContentProps } from "./LessonStepContent";
 import {
   currentLessonCard,
   isRepeatAttempt,
@@ -45,7 +45,7 @@ import { useOpeningSessionStore } from "./openingSession";
 import { OpeningTapsPanel } from "./OpeningTaps";
 import { openingPracticeKind } from "./knowledge.logic";
 import { ApplicationResult } from "./SessionWrapUp";
-import { latestApplication } from "./lesson.logic";
+import { briefTutorText, latestApplication } from "./lesson.logic";
 import { ProblemCard, useConcludedProblemSounds } from "./ProblemCard";
 import { QuestionCard } from "./QuestionCard";
 import { READING_TYPE } from "./readingType";
@@ -55,7 +55,7 @@ import { useNotebook } from "./useNotebook";
 import { landOnWaitingCard } from "./waitingCardFocus";
 
 type Panel = "active" | "history";
-const RETRY_OPENING = "Give me one short question I can try now.";
+const RETRY_OPENING = "Teach the rule briefly and give me three quick taps to practice it.";
 interface StageProps extends StepContentProps {
   readonly entries: ReadonlyArray<TimelineEntry>;
   readonly busy: boolean;
@@ -165,24 +165,28 @@ export function LessonStudioStage({
   const recording = waiting && busy && previous && sameStep && isStepSubmission(previous, message);
   const mountCard = step !== null || sameStep;
   const send = content.onSendAppMessage;
+  const latest = latestApplication(state);
+  const application =
+    !failed &&
+    current &&
+    latest &&
+    submitted?.card.id === current.card.id &&
+    latest.id === current.card.id
+      ? latest
+      : null;
   const next =
     !busy &&
     send &&
-    current?.tool === "pose_problem" &&
-    current.card.status === "concluded" &&
-    state?.problems.at(-1)?.id === current.card.id
+    (application ||
+      (current?.tool === "pose_problem" &&
+        current.card.status === "concluded" &&
+        state?.problems.at(-1)?.id === current.card.id))
       ? () => send(NEW_SITUATION)
       : undefined;
-  const application =
-    !failed &&
-    current?.tool === "pose_problem" &&
-    current.card.status === "concluded" &&
-    submitted?.card.id === current.card.id
-      ? latestApplication(state)
-      : null;
-  const completed = application !== null && state !== null && application.id === current?.card.id;
+  const completed = application !== null && state !== null;
   const closing = step?.content.findLast(
-    (entry) => entry.kind === "message" && entry.message.role === "assistant",
+    (entry) =>
+      entry.kind === "message" && entry.message.role === "assistant" && entry.message.text.trim(),
   );
   const saved = selections[threadKey];
   const remember = (panel: Panel) => {
@@ -274,7 +278,7 @@ export function LessonStudioStage({
       className="messages-timeline-scroll scrollbar-gutter-both min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       style={{ scrollPaddingBottom: "1rem" }}
     >
-      <div className="chat-content-lane flex flex-col gap-4 px-1 pt-4 pb-6 sm:gap-5 sm:pt-6">
+      <div className="chat-content-lane flex flex-col gap-3 px-1 pt-3 pb-5 sm:gap-4 sm:pt-4">
         {contents}
       </div>
     </div>
@@ -330,14 +334,19 @@ export function LessonStudioStage({
           </>
         );
       }
-      const replies = after.filter(
-        (entry) => entry.kind === "message" && entry.message.role === "assistant",
-      );
+      const replies = after
+        .filter(
+          (entry): entry is Extract<TimelineEntry, { kind: "message" }> =>
+            entry.kind === "message" && entry.message.role === "assistant",
+        )
+        .filter(
+          (entry, index, all) => entry.message.text.trim() !== all[index - 1]?.message.text.trim(),
+        );
       const resume = (
         <PracticeNext
           key={messageKey}
           send={send}
-          label={retryOpening ? "Retry lesson" : starting ? "Try a question" : "Try using it"}
+          label={retryOpening ? "Retry lesson" : starting ? "Start practice" : "Try using it"}
           request={retryOpening ? message : starting ? RETRY_OPENING : NEW_SITUATION}
         />
       );
@@ -353,20 +362,16 @@ export function LessonStudioStage({
                 History
               </Button>
             </div>
-            {replies.map((entry, index) => {
-              if (entry.kind !== "message") return null;
-              const previousReply = replies[index - 1];
-              if (
-                previousReply?.kind === "message" &&
-                previousReply.message.text.trim() === entry.message.text.trim()
-              )
-                return null;
-              return (
-                <div key={entry.id} className={READING_TYPE}>
-                  <LessonStepContent entry={entry} {...content} />
-                </div>
-              );
-            })}
+            {stepWithLimits(replies).map(({ entry, allowance }) => (
+              <div key={entry.id} className={READING_TYPE}>
+                <LessonStepContent
+                  entry={entry}
+                  allowance={allowance}
+                  onFullReply={() => select("history")}
+                  {...content}
+                />
+              </div>
+            ))}
             {retryOpening ? (
               <p>
                 Your lesson paused at sign-in. Retry to send your original goal and any sources you
@@ -391,36 +396,31 @@ export function LessonStudioStage({
     !findOpen &&
     !awaitingUser &&
     !citationKey &&
-    !entries.some(
-      (entry) =>
-        entry.kind === "learning" || entry.kind === "html-render" || entry.kind === "mcp-app",
-    ) &&
+    selection !== "history" &&
+    !entries
+      .slice(lastUserIndex + 1)
+      .some((entry) => entry.kind === "html-render" || entry.kind === "mcp-app") &&
     (busy || (opening && entries.length === 0 && isPending)) &&
     !wrapUp
   ) {
     const practice = openingPracticeKind(message);
-    // The learner can read the example while the tutor finishes its question.
-    const example =
-      practice === "repair"
-        ? entries
-            .slice(lastUserIndex + 1)
-            .find(
-              (entry) =>
-                entry.kind === "message" &&
-                entry.message.role === "assistant" &&
-                entry.message.text.trim() &&
-                !entry.message.streaming,
-            )
-        : undefined;
+    const example = entries
+      .slice(lastUserIndex + 1)
+      .find(
+        (entry) =>
+          entry.kind === "message" &&
+          entry.message.role === "assistant" &&
+          (entry.message.text.trim() || entry.message.streaming),
+      );
     if (example?.kind === "message")
       return scroller(
         <>
-          <Kicker>Worked example</Kicker>
+          <Kicker>Key idea</Kicker>
           <div className={READING_TYPE}>
-            <LessonStepContent entry={example} {...content} />
+            <LessonStepContent entry={example} onFullReply={() => select("history")} {...content} />
           </div>
           <p role="status" className="text-sm text-muted-foreground">
-            Preparing your question…
+            Preparing practice…
           </p>
         </>,
       );
@@ -453,19 +453,18 @@ export function LessonStudioStage({
       >
         <div className="flex items-center justify-between gap-3">
           <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-            <span
-              className="size-2 rounded-full bg-logo-spark motion-safe:animate-pulse"
-              aria-hidden
-            />
-            {message === GUIDED_TRY ? "Preparing a worked example…" : "Preparing a new situation…"}
+            <span className="size-2 rounded-full bg-primary" aria-hidden />
+            {message === GUIDED_TRY
+              ? "Preparing a quick explanation…"
+              : "Preparing a new situation…"}
           </p>
           <Button size="sm" variant="ghost-muted" onClick={() => select("history")}>
             History
           </Button>
         </div>
-        {state && latestApplication(state)?.conclusion?.verdict && (
+        {latest && "conclusion" in latest && latest.conclusion?.verdict && (
           <p className="border-s-2 border-primary/50 ps-4 font-reading leading-relaxed wrap-anywhere">
-            {latestApplication(state)?.conclusion?.verdict}
+            {latest.conclusion.verdict}
           </p>
         )}
         {footer}
@@ -495,9 +494,8 @@ export function LessonStudioStage({
   // Some tutor turns end with a short explanation alone. Keep a next step
   // available without starting another turn until the learner asks.
   const needsHelp =
-    current?.tool === "ask_question" &&
-    current.card.purpose === "measure" &&
-    current.card.answer?.dontKnow;
+    (current?.tool === "ask_question" && current.card.answer?.dontKnow) ||
+    (current?.tool === "run_sequence" && current.card.results?.some((result) => !result.passed));
   const practice =
     !waiting &&
     !completed &&
@@ -516,13 +514,18 @@ export function LessonStudioStage({
     ) : null;
   const context =
     (framed || inReview) &&
-    step?.content.map((entry) => (
+    stepWithLimits(step?.content ?? []).map(({ entry, allowance }) => (
       <div
         key={entry.id}
         ref={entry.id === step.replyId ? reply : undefined}
         className={cn("min-w-0 scroll-mt-6", READING_TYPE)}
       >
-        <LessonStepContent entry={entry} {...content} />
+        <LessonStepContent
+          entry={entry}
+          allowance={allowance}
+          onFullReply={() => select("history")}
+          {...content}
+        />
       </div>
     ));
   return (
@@ -574,7 +577,7 @@ export function LessonStudioStage({
                 onClick={() => setExplanation({ key: explanationKey, shown: !framed })}
               >
                 {framed ? <EyeOffIcon aria-hidden /> : <EyeIcon aria-hidden />}
-                <span className={cn(framed && "max-md:hidden")}>{explanationLabel}</span>
+                <span className="max-md:hidden">{explanationLabel}</span>
               </Button>
             )}
             <Button
@@ -600,11 +603,11 @@ export function LessonStudioStage({
                   threadRef={threadRef}
                   state={state}
                   project={project}
-                  problem={application}
+                  application={application}
                   finishing={busy}
                   cue={
                     !busy && closing?.kind === "message"
-                      ? closing.message.text.trim() || null
+                      ? briefTutorText(closing.message.text).text || null
                       : null
                   }
                   markdownCwd={markdownCwd}
@@ -679,7 +682,7 @@ export function LessonStudioStage({
                 role="group"
                 aria-label="Answer controls"
                 inert={!!recording}
-                className="chat-composer-lane shrink-0"
+                className="chat-composer-lane min-h-15 shrink-0"
               />
             )}
         </Activity>
@@ -689,10 +692,7 @@ export function LessonStudioStage({
           {busy && !completed && (
             <div className="chat-content-lane flex items-center justify-between gap-2 px-3 py-1.5">
               <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-                <span
-                  className="size-1.5 rounded-full bg-logo-spark motion-safe:animate-pulse"
-                  aria-hidden
-                />
+                <span className="size-1.5 rounded-full bg-primary" aria-hidden />
                 {recording
                   ? "Recording your answer…"
                   : current?.card.status === "submitted"
@@ -771,26 +771,18 @@ function PracticeNext({
 
 /** The current activity, never a claim of mastery or a fixed step count. */
 function LessonPhases({ current }: { readonly current: CurrentCard }) {
-  const phase =
-    current.tool === "pose_problem" &&
-    current.card.mode === "compose" &&
-    !current.card.faded &&
-    !current.card.match
-      ? "Apply"
-      : current.card.status === "open" &&
-          guessesFirst(current) &&
-          (current.tool !== "ask_question" || current.card.purpose !== "predict")
-        ? "Try"
-        : "Understand";
+  const phase = current.card.status === "open" ? "Practice" : "Review";
   return (
-    <span className="flex items-center gap-1.5 text-xs sm:gap-2.5 sm:text-sm">
-      {["Try", "Understand", "Apply"].map((label) => (
+    <span className="flex items-center gap-1.5 font-mono text-xs tabular-nums sm:gap-2.5">
+      {["Learn", "Practice", "Review"].map((label) => (
         <span
           key={label}
           aria-current={phase === label ? "step" : undefined}
           className={cn(
             "inline-flex items-center gap-1.5 sm:gap-2.5 [&:not(:first-child)]:before:h-px [&:not(:first-child)]:before:w-2 [&:not(:first-child)]:before:bg-border sm:[&:not(:first-child)]:before:w-5",
-            phase === label ? "font-bold text-foreground" : "text-muted-foreground",
+            phase === label
+              ? "font-semibold text-primary @max-sm/stage:before:hidden"
+              : "text-muted-foreground @max-sm/stage:hidden",
           )}
         >
           {label}
@@ -799,12 +791,6 @@ function LessonPhases({ current }: { readonly current: CurrentCard }) {
     </span>
   );
 }
-
-/** A card that asks for a guess before the idea is taught: naming the idea above it gives it away. */
-const guessesFirst = (card: CurrentCard) =>
-  card.tool === "run_sequence" ||
-  (card.tool === "ask_question" &&
-    (card.card.purpose === "predict" || card.card.purpose === "measure"));
 
 /** Names the card's place on the path, after the step just before it when that one held. */
 function StepHeading(props: {

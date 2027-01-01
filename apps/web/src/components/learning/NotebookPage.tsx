@@ -370,7 +370,7 @@ function NotebookBody(props: {
                       variant="press"
                       render={<Link to="/$environmentId/$threadId" params={lastResult} />}
                     >
-                      Revisit your solution
+                      Review your practice
                     </Button>
                   )
                 )}
@@ -382,7 +382,7 @@ function NotebookBody(props: {
                   >
                     <CheckIcon className="size-4 shrink-0 text-correct" aria-hidden />
                     <span className="line-clamp-2 wrap-anywhere">
-                      Last solution · {resultTitle}
+                      Last practice · {resultTitle}
                     </span>
                   </Link>
                 )}

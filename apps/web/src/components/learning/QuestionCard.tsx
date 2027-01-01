@@ -32,7 +32,7 @@ import {
   useSketchDrawn,
   writeSketch,
 } from "./practiceCanvasSketch";
-import { answerKeyIndex, OPTION_MARKDOWN_PLUGINS } from "./QuestionCard.logic";
+import { answerKeyIndex, optionLabel, OPTION_MARKDOWN_PLUGINS } from "./QuestionCard.logic";
 import { SendFailure, useSendFailure } from "./SendFailure";
 import { checkSketchDrawn, handInSketch } from "./sketchHandIn";
 import { PickKeysHint, TaskPrompt, SubmitKeys } from "./TaskPrompt";
@@ -44,8 +44,6 @@ const PURPOSE_LABEL: Record<LearningQuestionView["purpose"], string> = {
   predict: "What would happen?",
   check: "Quick check",
 };
-
-const optionLabel = (index: number) => String.fromCharCode(65 + index);
 
 // Questions answered here since the page loaded: their reveal plays once, as the answer lands,
 // and not again when the timeline remounts the card.
@@ -61,7 +59,7 @@ function Keycap(props: { readonly children: ReactNode; readonly className?: stri
     <span
       aria-hidden
       className={cn(
-        "flex size-6 shrink-0 items-center justify-center rounded-lg border font-semibold font-ui text-xs tabular-nums",
+        "flex size-6 shrink-0 items-center justify-center rounded-sm border font-medium font-mono text-xs tabular-nums",
         props.className,
       )}
     >
@@ -96,7 +94,7 @@ export function QuestionCard(props: {
   return (
     <section
       className={cn(
-        props.reviewOnly ? "pb-4" : cn(SHEET_CLASS, "p-4 sm:px-6 sm:py-5"),
+        props.reviewOnly ? "pb-4" : cn(SHEET_CLASS, "p-4 sm:px-5"),
         "outline-none",
         question.status === "open" && question.format === "choice" && "max-sm:p-3",
         question.status === "skipped" && "opacity-60",
@@ -164,6 +162,8 @@ function OpenQuestion(props: {
     reportFailure: false,
   });
   const graded = question.purpose !== "goal";
+  const oneTap =
+    question.format === "choice" && question.purpose === "check" && !question.allowMultiple;
   // A recall answer the tutor grades may come with a sketch, the learner's own file.
   const sketches = question.format === "recall" && graded;
   const canDraw = useAtomValue(projectEnvironment.writeFile.permissionAtom(environmentId));
@@ -184,18 +184,6 @@ function OpenQuestion(props: {
       relativePath: questionSketchPath(question.id),
     });
   }, [environmentId, sketchCwd, question.id]);
-
-  const toggle = (index: number) => {
-    unlockLearningAudio();
-    setDraft((current) => ({
-      ...current,
-      selected: question.allowMultiple
-        ? current.selected.includes(index)
-          ? current.selected.filter((entry) => entry !== index)
-          : [...current.selected, index]
-        : [index],
-    }));
-  };
 
   const submitSketch = async (file: NonNullable<typeof sketch>) => {
     setSketchError(null);
@@ -232,7 +220,7 @@ function OpenQuestion(props: {
   };
 
   // Resolves true once the answer is saved.
-  const submit = async (dontKnow: boolean): Promise<boolean> => {
+  const submit = async (dontKnow: boolean, picks = selected): Promise<boolean> => {
     if (pending) return false;
     unlockLearningAudio();
     setSketchError(null);
@@ -252,7 +240,7 @@ function OpenQuestion(props: {
         input: {
           threadId: props.threadRef.threadId,
           questionId: question.id,
-          selectedOptions: dontKnow ? [] : selected,
+          selectedOptions: dontKnow ? [] : picks,
           dontKnow,
           ...(question.format === "recall" && !dontKnow ? { text } : {}),
         },
@@ -263,13 +251,27 @@ function OpenQuestion(props: {
     return result._tag !== "Failure";
   };
 
+  const toggle = (index: number) => {
+    if (pending) return;
+    unlockLearningAudio();
+    setDraft((current) => ({
+      ...current,
+      selected: question.allowMultiple
+        ? current.selected.includes(index)
+          ? current.selected.filter((entry) => entry !== index)
+          : [...current.selected, index]
+        : [index],
+    }));
+    if (oneTap) void submit(false, [index]);
+  };
+
   const ready =
     question.format === "choice" ? selected.length > 0 : text.trim().length > 0 || drawn === true;
 
   const cardProps = waitingCardProps(props.threadRef.threadId);
   useArrivingCardFocus(props.threadRef.threadId, question.id);
 
-  // A–D or 1–4 picks an option from anywhere in the form; Enter on a picked option answers.
+  // Pick by letter or number. Enter confirms a multi-select answer.
   const onFormKey = (event: KeyboardEvent<HTMLFormElement>) => {
     cardProps.onKeyDown(event);
     if (question.format !== "choice" || event.defaultPrevented) return;
@@ -300,17 +302,19 @@ function OpenQuestion(props: {
   const host = question.format === "choice" ? props.choiceActions : null;
   const controls = (
     <div className={cn("flex flex-wrap items-center gap-2", host ? "py-2" : "pt-1")}>
-      <Button
-        variant="press"
-        size="xl"
-        className="min-w-28"
-        form={host ? formId : undefined}
-        type="submit"
-        aria-keyshortcuts="Control+Enter Meta+Enter"
-        disabled={!ready || pending}
-      >
-        {sendingSketch ? "Sending your sketch…" : "Answer"}
-      </Button>
+      {!oneTap && (
+        <Button
+          variant="press"
+          size="xl"
+          className="min-w-28"
+          form={host ? formId : undefined}
+          type="submit"
+          aria-keyshortcuts="Control+Enter Meta+Enter"
+          disabled={!ready || pending}
+        >
+          {sendingSketch ? "Sending your sketch…" : "Answer"}
+        </Button>
+      )}
       {sketches ? (
         <Button
           type="button"
@@ -343,7 +347,8 @@ function OpenQuestion(props: {
       ) : host ? null : (
         <span className="ms-auto text-xs text-muted-foreground">
           <PickKeysHint>
-            {optionLabel(0)}–{optionLabel(question.options.length - 1)} to choose · Enter to answer
+            {optionLabel(0)}–{optionLabel(question.options.length - 1)}{" "}
+            {oneTap ? "to answer" : "to choose · Enter to answer"}
           </PickKeysHint>
         </span>
       )}
@@ -356,12 +361,12 @@ function OpenQuestion(props: {
   return (
     <form
       id={formId}
-      className="group/answer mt-4 flex flex-col gap-3 max-sm:mt-3"
+      className="group/answer mt-3 flex flex-col gap-3"
       {...cardProps}
       onKeyDown={onFormKey}
       onSubmit={(event) => {
         event.preventDefault();
-        void submit(false);
+        if (ready && !oneTap) void submit(false);
       }}
     >
       {question.format === "choice" ? (
@@ -376,6 +381,7 @@ function OpenQuestion(props: {
               <AnswerOption
                 key={option}
                 data-option
+                disabled={pending}
                 compact={!!host}
                 role={question.allowMultiple ? "checkbox" : "radio"}
                 aria-checked={checked}
@@ -547,7 +553,7 @@ function AnsweredQuestion(props: {
       )}
       {question.reveal?.modelAnswer ? (
         <div
-          className={cn("rounded-2xl bg-muted px-4 py-3", reveal && "animate-enter")}
+          className={cn("rounded-lg bg-muted px-4 py-3", reveal && "animate-enter")}
           style={reveal ? enterDelay(question.options.length + 1) : undefined}
         >
           <Kicker className="mb-1">A complete answer</Kicker>
@@ -559,7 +565,7 @@ function AnsweredQuestion(props: {
       ) : null}
       {question.reveal?.explanation ? (
         <div
-          className={cn("rounded-2xl bg-muted px-4 py-3", reveal && "animate-enter")}
+          className={cn("rounded-lg bg-muted px-4 py-3", reveal && "animate-enter")}
           style={reveal ? enterDelay(question.options.length + 2) : undefined}
         >
           <Kicker className="mb-1">Why</Kicker>

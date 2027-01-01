@@ -588,6 +588,40 @@ const fadedProblem: LearningProblemView = {
   },
 };
 
+it("fills a faded step with tokens and requires every blank before grading", async () => {
+  const { command } = setup();
+  const id = "tap-blanks";
+  const steps = [
+    { kind: "given", content: "A quarter is one of four shares." },
+    { kind: "blank", prompt: "A quarter of 12?", options: ["4", "3"], expected: null },
+    { kind: "blank", prompt: "A quarter of 20?", options: ["5", "2"], expected: null },
+  ] as const;
+  await using screen = await render(canvasCard({ ...fadedProblem, id, faded: { steps } }));
+  await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
+  const submit = screen.getByRole("button", { name: "Submit" });
+  const first = screen.getByRole("radio", { name: /4/ });
+  first.element().focus();
+  await userEvent.keyboard("b");
+  await expect.element(submit).toBeDisabled();
+  const five = screen.getByRole("radio", { name: /5/ });
+  await expect.element(five).toHaveFocus();
+  await userEvent.keyboard("1");
+  await expect.element(five).toHaveAttribute("aria-checked", "true");
+  await expect.element(submit).toHaveFocus();
+  expect(command).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Enter}");
+  expect(command).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      input: {
+        problemId: id,
+        threadId: problem.threadId,
+        gaveUp: false,
+        fadedAnswers: ["3", "5"],
+      },
+    }),
+  );
+});
+
 it("works through a faded worked example and reveals expected steps when concluded", async () => {
   const { command } = setup();
   const id = "faded-deriv";
@@ -671,25 +705,28 @@ const critiqueProblem: LearningProblemView = {
   },
 };
 
-it("flags a flawed step, requires an explanation, and shows the graded critique after submit", async () => {
+it("picks a critique step by number without submitting on a modified key", async () => {
+  const { command } = setup();
+  const id = "critique-keys";
+  await using screen = await render(canvasCard({ ...critiqueProblem, id }));
+  screen.getByRole("radio").first().element().focus();
+  await userEvent.keyboard("{Control>}2{/Control}");
+  expect(command).not.toHaveBeenCalled();
+  await userEvent.keyboard("3");
+  expect(command).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      input: { threadId: problem.threadId, problemId: id, gaveUp: false, critiqueSteps: [2] },
+    }),
+  );
+});
+
+it("submits a single flawed step on tap without an explanation", async () => {
   const { command } = setup();
   const id = "critique-proof";
   await using screen = await render(canvasCard({ ...critiqueProblem, id }));
-
-  const submit = screen.getByRole("button", { name: "Submit" });
-  const thirdStep = screen.getByRole("radio", { name: /Divide both sides by/ });
-  const explanation = screen.getByPlaceholder("Explain why this step fails and how to fix it");
-
-  await expect.element(submit).toBeDisabled();
-  await userEvent.click(thirdStep);
-  await expect.element(thirdStep).toHaveAttribute("aria-checked", "true");
-  await expect.element(screen.getByText("Flagged as flawed")).toBeVisible();
-  await expect.element(submit).toBeDisabled();
-
-  await userEvent.type(explanation, "Since a = b, a - b is zero so division is invalid.");
-  await expect.element(submit).toBeEnabled();
-  await userEvent.click(submit);
-
+  await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Submit" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("radio", { name: /Divide both sides by/ }));
   expect(command).toHaveBeenCalledWith(
     expect.objectContaining({
       input: {
@@ -697,7 +734,6 @@ it("flags a flawed step, requires an explanation, and shows the graded critique 
         problemId: id,
         gaveUp: false,
         critiqueSteps: [2],
-        text: "Since a = b, a - b is zero so division is invalid.",
       },
     }),
   );
@@ -759,6 +795,34 @@ it("flags a flawed step, requires an explanation, and shows the graded critique 
   await expect.element(screen.getByText("Your pick")).toBeVisible();
 });
 
+it("lets the learner revise multiple flagged steps before submitting", async () => {
+  const { command } = setup();
+  const id = "multi-flaw";
+  await using screen = await render(
+    canvasCard({
+      ...critiqueProblem,
+      id,
+      critique: { ...critiqueProblem.critique!, allowMultiple: true },
+    }),
+  );
+  const submit = screen.getByRole("button", { name: "Submit" });
+  await expect.element(submit).toBeDisabled();
+  await userEvent.click(screen.getByRole("checkbox").last());
+  await userEvent.click(screen.getByRole("checkbox").first());
+  expect(command).not.toHaveBeenCalled();
+  await userEvent.click(submit);
+  expect(command).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      input: {
+        problemId: id,
+        threadId: problem.threadId,
+        gaveUp: false,
+        critiqueSteps: [0, 2],
+      },
+    }),
+  );
+});
+
 const labProblem: LearningProblemView = {
   ...problem,
   mode: "compose",
@@ -794,22 +858,28 @@ it("receives lab state messages from the iframe, renders checks, and submits lab
     ],
     autoSolved: true,
   };
-  window.dispatchEvent(
-    new MessageEvent("message", {
-      source: frame!.contentWindow,
-      data: {
-        jsonrpc: "2.0",
-        method: "aprende/notifications/lab-state",
-        params: reported,
-      },
-    }),
-  );
+  const report = () =>
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: frame!.contentWindow,
+        data: {
+          jsonrpc: "2.0",
+          method: "aprende/notifications/lab-state",
+          params: reported,
+        },
+      }),
+    );
+  report();
 
   await expect.element(screen.getByText(reported.summary)).toBeVisible();
   await expect.element(screen.getByText("Passes through (0, -1)")).toBeVisible();
   await expect.element(submit).toBeEnabled();
 
+  await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Reset lab" }));
+  await expect.element(submit).toBeDisabled();
+  report();
+  await expect.element(submit).toBeEnabled();
   await userEvent.click(submit);
 
   expect(command).toHaveBeenCalledWith(

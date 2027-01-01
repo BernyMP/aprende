@@ -75,7 +75,13 @@ export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   if (event.key.length !== 1) return false;
   if (!shouldRedirectInputToComposer(event)) return false;
   if (isSurfaceLauncherKey(event)) return false;
-
+  // Chat captures before the sequence's window listener, even between focused buttons.
+  if (/^[a-z1-9]$/i.test(event.key)) {
+    const picks = document.querySelectorAll(
+      `[data-sequence-shortcuts] button:enabled[aria-keyshortcuts~="${event.key}" i]`,
+    );
+    if ([...picks].some((pick) => pick.checkVisibility() && !pick.closest("[inert]"))) return false;
+  }
   return true;
 }
 

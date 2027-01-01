@@ -1,64 +1,45 @@
 # Learning sessions
 
-A session starts with what you want to understand. Type your goal in the composer, such as
-"I want to understand how transformers use attention" or "help me get eigenvectors".
+Type what you want to do, such as “Read a bus timetable in 24-hour time” or “Find the bug in a
+recursive function”. A short goal is enough to start.
 
 ## How a session goes
 
-1. **Your goal.** Your words are the goal. The tutor does not ask about you; it works out what you
-   know and what you are after from your answers (see [About you](#about-you)).
-2. **Where you are.** Before teaching, the tutor asks questions that find where your understanding
-   ends on each thing the goal depends on. It then shows a summary of what is solid and where to
-   start.
-3. **Your path.** The tutor lays out the steps from what you already know to the goal, each after
-   the ones it depends on. The path changes when teaching shows it was wrong, and it
-   highlights the step you are on. A step shows as checked once you pass a check question or
-   solve a practice problem on it, and as needing repair when one goes wrong, until a later
-   check passes.
-4. **One step at a time.** Before each guess you get what you need to think it through: the picture
-   and the terms, never the answer. You then guess what comes next, get the explanation, and check
-   yourself with a question that applies it. Where you are new to the subject,
-   the explanation is a fully worked example, and each next example hands more to you. Where you
-   already know the ground, steps start with a problem for you to try.
+1. **Learn** one rule or contrast. For a visual idea you might get a diagram instead.
+2. **Practice** with three to five quick questions. Try the same move in a few different
+   situations. Each answer and its explanation appear immediately, even while the tutor is busy.
+3. **Review** what you tried. A clean run on the first try verifies the step. You can also verify
+   it by solving a linked practice problem without a hint. Use **Review questions** to revisit
+   each answer, **Try another** for a fresh example or **Back home** to stop.
 
-A session shows one thing to do: the **Current step**, with the tutor's words for it above. Earlier
-turns are under **History**. The top bar shows which topic of your path you are on, and **Wrap up**
-stops there at once: it shows what you did today, where you are on the path and what comes next,
-without waiting for the tutor. **Keep going** takes you back to the step. **Your path** runs down
-the right: your goal, then your topics from new to solid, with the one you are on opened into its
-steps. Today, the top bar and the path all count the same topics. On a narrow window the path folds
-into a button. Ask anything in the composer at the bottom; the step waits for you. The mic button there
-lets you speak your thinking out loud using your browser's speech recognition.
+If you miss a question, the tutor can ask one quick question about the difference that mattered,
+then give you another try. Choose **I don't know yet** to skip a question. A skip or a hint gives
+you a chance to practice the step again.
+
+**Current step** keeps the task and its explanation together. **History** shows earlier turns
+and full replies. Open **Your path** to see your goal, topics and current step. **Wrap up** shows
+where you stopped, and **Keep going** brings you back. You can type a question in the composer
+at any time. If you only want an explanation, say so.
 
 ## Answering
 
-- Pick an option, or write your answer for questions that ask you to recall it in your own words.
-- **I don't know** is a useful answer, not a failure.
+Tap an option to answer or fill a blank. You can also use `1`–`6` or `A`–`F`. **Next question** or `Enter`
+moves on after the explanation. **Finish** sends the results of the whole set to the tutor.
+You can pause to ask for help. After two misses in a row, you’ll see a shortcut to do that.
 
-After you answer, the card shows the correct answer and why.
-
-While a card waits for your answer, opening the session puts you in the card, and the composer
-steps back without closing: type there to ask the tutor about the question instead. A number key
-pressed in the empty composer still picks that option.
+To put steps in order, tap them from first to last. Tap a selected step again to undo it. The
+last tap checks your order. Other tasks ask you to match categories or spot a mistake. For a
+single mistake, tap the flawed step. For several, select the steps and submit them together.
+You can practice writing or proofs by asking for a written task.
 
 ## Practice
 
-Practice problems make you use what you learned, not just recognise it. The tutor offers them after
-teaching a step and near the end of a session. To start whenever you like, ask for it, for example
-"Let me practice this" or "Give me problems on eigenvectors".
+Ask for a topic or choose an idea to practice. In a worked example, tap the missing pieces to
+finish the reasoning. In a lab, adjust a slider or move an object to see what changes. **Reset lab**
+restores the starting state. **Submit** sends your settings and the checks to the tutor.
 
-- Work the problem in the card. A problem with several separate answers gives you a field for each.
-  One that asks which of a few named things fits each case, or which group each item belongs to,
-  is answered by picking: short ones show every item at once with a column per option, and longer
-  ones show one item at a time, then a list of your picks to check and change. Number keys pick
-  too. aprende grades it the moment you submit, and the card shows which you got right.
-- **Hint** shows one hint at a time, gentlest first. The tutor sees how many you used.
-- **Give up** sends what you have so far. It tells the tutor where to help. On a problem you answer
-  by picking, giving up shows the answers without scoring any picks.
-- After the tutor judges your work, the card shows its verdict and a complete solution. Choose
-  **Next problem** for another.
-
-Problems you missed come back as a **Retest** in a new form before the practice ends.
+On a practice problem, **Get a hint** gives one clue at a time. **Show me how** ends the attempt
+and lets the tutor see where you got stuck. You can try the same idea in a different situation.
 
 When your goal involves programming, problems come with code. The tutor's starter files go in a new
 folder under `practice/` in the subject's folder, and **Open** shows them in the files panel, where
@@ -91,29 +72,8 @@ draw, in `sketch.excalidraw` in a new folder under `practice/`, and is there whe
 Once you hand it in, the card shows that picture and the canvas stays open for you to look at, but
 no longer changes.
 
-A question you answer in your own words has **Sketch** beside **Answer**: it opens a blank canvas,
-saved in `practice/sketches/`, and a picture of it goes to the tutor with your answer, or as your
-whole answer. Erase everything on it to answer without it.
-
-Three other practice cards shape themselves to what you are practicing:
-
-- **Compiled sequences** run 2 to 8 quick beats locally with zero waiting between beats (choices,
-  ordering steps, spotting a flaw, faded blanks, and quick predictions). Pick with `1`–`6` or
-  `A`–`F`, press `Enter` to advance, or pause on any beat to ask the tutor; two misses in a row
-  offer an immediate repair pause.
-- **Quick review** lets you recall ideas without starting a tutor session. Press Space or Enter
-  to reveal an answer, then 1–4 to rate your recall. Choose **Repair with tutor** to work on
-  anything you missed.
-
-- **Interactive labs** put a live simulation inside the card (such as sliders, draggable points or
-  steppable traces). As you manipulate it, the card shows your current state and any built-in checks;
-  **Submit** sends that configuration to the tutor, and **Reset** restores the starting state.
-- **Faded worked examples** show early reasoning steps with why each move works, then leave later
-  steps blank for you to complete. After the tutor concludes, the card reveals the expected step
-  alongside yours.
-- **Spot-the-flaw critiques** show a numbered argument, derivation or code snippet with a subtle
-  error. Click the flawed step (or steps) and explain why it fails; submitting checks whether you
-  pinpointed the flaw and sends your diagnosis to the tutor.
+For a written question, **Sketch** opens a blank canvas. Your sketch is saved in
+`practice/sketches/` and goes to the tutor with your answer. Erase it to send only your words.
 
 ## Files
 
@@ -144,21 +104,17 @@ together its main ideas and the mistakes you worked through.
 
 ## Ideas
 
-**Ask a quick question** starts a session outside any notebook. Its empty page lists five
-questions to try, each a different way to use the tutor: finding where your understanding breaks,
-planning a path to a goal, studying from your own notes, being quizzed, and reviewing. Picking one
-puts a fuller request in the message box for you to edit and send. The questions you are still
+**Ask a quick question** starts a session outside any notebook. Choose a suggestion to fill the
+composer, then edit it or send it as it is. The questions you are still
 using are listed under **Quick questions** on the Notebooks page. A question leaves the list a day
 after you last used it, or when you choose **Done**; search still finds it, and sending it a
 message brings it back. A question you bring back yourself, with undo or **Show on the home page**
 in its menu, stays until you use it again. A question also stays listed while the tutor waits
 for your answer.
 
-A new notebook opens a session right away, with what you typed as its goal. The tutor does not
-interview you about it: it opens with a few quick questions that find where you stand, answering
-"I don't know" is fine, then draws the notebook's map of topics and starts teaching the first one in
-the same session. You can rename it from the menu beside its title. To bring in a session from outside any notebook, use
-**Move to notebook** in its menu.
+A new notebook starts a lesson with your goal. The tutor explains one idea and saves the map
+alongside the first exercise. Rename the notebook from the menu beside its title. Choose
+**Move to notebook** in a session’s menu to bring it into a notebook.
 
 Open one notebook by clicking its name, the notebook name above a session, **Open notebook** in the
 command palette, or `mod+alt+o` (customize `notebook.open`).
@@ -181,11 +137,10 @@ command palette, or `mod+alt+o` (customize `notebook.open`).
   them sharp for it. After the exam, review returns to its usual pace, and the bar offers to clear
   or update the date.
 - At the start of each lesson the tutor reads a short summary of what earlier lessons in the
-  notebook recorded, such as ideas that are fading, so it can warm them up first. It still checks
-  what you know before teaching.
-- A topic is marked learned once every step of it on the lesson's path is checked, and the lesson
-  moves on to the next topic. When the tutor starts teaching a later topic, the lesson moves there
-  with it, so the map shows where you are.
+  notebook recorded. If earlier ideas are due for review, you may get two or three quick
+  questions on them before the new lesson.
+- A topic is marked learned after you’ve answered its steps and verified a skill on your own.
+  You can return to the completed lesson or start the next topic from the map.
 - When the tutor changes the map, such as adding a missing topic, the change applies at once.
   **Undo** puts back the map from before its latest change, until you or the tutor edit it again.
 
@@ -224,7 +179,9 @@ review schedule.
 Choose **Review** in Search or press `mod+alt+r` to see ideas due for review.
 Choose a goal to review its ideas. Choose **Quick review** to work through a short set or
 **Review with tutor** to start a session in that goal.
-A correct answer can also refresh related ideas. Ideas you recall on your own come back later.
+In **Quick review**, press Space or Enter to reveal the answer and `1`–`4` to rate your recall.
+Choose **Repair with tutor** for help. A correct answer can also refresh related ideas.
+Ideas you recall on your own come back later.
 A missed idea comes back sooner.
 
 ## About you
@@ -235,13 +192,12 @@ A missed idea comes back sooner.
 - **How often you study:** sets how soon ideas come back for review.
 - **Teach in** and **Examples from:** the language to teach in, and things you care about for
   examples.
-- **Diagrams** and **Explanations:** how often you want a diagram, and how long explanations run.
+- **Diagrams** and **Explanations:** how often you want a diagram, and how much detail to include across short steps.
 
 The tutor never spends a turn asking for these. When you tell it what you're after, it saves that
 on the notebook's goal, so other subjects keep theirs. It only fills choices you left unset, never
-changes one you made here, and never sets how often you study. These change how the tutor teaches, never
-whether you do the work: it still asks you to predict and check, and it gives hints, not answers,
-on problems you are working.
+changes one you made here, and never sets how often you study. The tutor keeps each explanation
+short. Ask a follow-up whenever you want more detail.
 
 ## Choosing your tutor
 

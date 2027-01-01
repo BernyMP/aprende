@@ -35,8 +35,7 @@ export function masteryLevelForPlanNode(
   }
 }
 
-// A quarter disc grows from the bottom-left corner as the colour deepens, so the scale
-// still reads in greyscale. The hard stop just short of 100% keeps the arc's edge crisp.
+// Fill height keeps the levels distinct in grayscale.
 const masteryTileVariants = cva(
   "inline-block shrink-0 bg-mastery-0 transition-[background-color] duration-200 motion-reduce:transition-none",
   {
@@ -51,27 +50,24 @@ const masteryTileVariants = cva(
     variants: {
       level: {
         new: null,
-        met: "bg-[radial-gradient(55%_55%_at_0_100%,var(--color-mastery-1)_97%,transparent_100%)]",
-        growing:
-          "bg-[radial-gradient(80%_80%_at_0_100%,var(--color-mastery-2)_98%,transparent_100%)]",
-        solid:
-          "bg-[radial-gradient(100%_100%_at_0_100%,var(--color-mastery-3)_98.5%,transparent_100%)]",
+        met: "bg-[linear-gradient(to_top,var(--color-mastery-1)_30%,transparent_30%)]",
+        growing: "bg-[linear-gradient(to_top,var(--color-mastery-2)_55%,transparent_55%)]",
+        solid: "bg-[linear-gradient(to_top,var(--color-mastery-3)_80%,transparent_80%)]",
         mastered: "bg-mastery-4",
         now: "bg-mastery-now",
         repair:
-          "bg-[radial-gradient(80%_80%_at_0_100%,var(--color-mastery-repair)_98%,transparent_100%)]",
+          "bg-[linear-gradient(135deg,transparent_40%,var(--color-mastery-repair)_40%_60%,transparent_60%)]",
       },
       size: {
-        sm: "size-4 rounded-[0.25rem]",
-        md: "size-4.5 rounded-[0.3125rem]",
+        sm: "size-4 rounded-[3px]",
+        md: "size-4.5 rounded-[3px]",
         // Fills its column, for a legend or a single idea shown large.
-        fill: "aspect-square w-full rounded-[22.5%]",
+        fill: "aspect-square w-full rounded-[15%]",
       },
-      // inverse: on the añil card the scale is white on indigo, and only Now keeps its colour.
       tone: { default: null, inverse: null },
       // Marks the learner's place in a strip of tiles.
       ring: {
-        true: "ring-[1.5px] ring-mastery-now ring-offset-2 ring-offset-card",
+        true: "ring-1 ring-mastery-now ring-offset-2 ring-offset-card",
         false: null,
       },
     },

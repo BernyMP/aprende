@@ -77,7 +77,7 @@ function playConcludedProblemSound(problem: LearningProblemView): void {
 }
 
 /** Plays one-shot verdict audio once for a freshly submitted problem, wherever its verdict mounts. */
-export function useConcludedProblemSound(problem: LearningProblemView): boolean {
+function useConcludedProblemSound(problem: LearningProblemView): boolean {
   const conclusion = problem.conclusion;
   const freshReveal =
     problem.status === "concluded" &&
@@ -115,7 +115,7 @@ export function ProblemCard(props: {
   const lab = problem.lab ?? null;
   const faded = problem.faded ?? null;
   const critique = problem.critique ?? null;
-  // Set when a match is submitted with focus in this card: the open card, Submit included, goes
+  // Set when an app-graded problem is submitted with focus in this card: the open card, Submit included, goes
   // away, so the graded outcome takes focus when it mounts.
   const outcomeFocus = useRef(false);
   const holdOutcomeFocus = (hold: boolean) => {
@@ -538,17 +538,20 @@ function OpenProblem(props: {
     (_, index) => draft.fadedAnswers[index] ?? "",
   );
   const critiqueSteps = draft.critiqueSteps;
+  const oneTap = critique !== null && !critique.allowMultiple;
   const hasWork =
     canvas !== null
       ? true
       : match !== null
         ? unanswered === 0
         : lab !== null
-          ? draft.lab !== null || draft.text.trim().length > 0
+          ? draft.lab !== null
           : faded !== null
-            ? fadedAnswers.some((answer) => answer.trim().length > 0)
+            ? faded.steps.some((step) => step.kind === "blank" && step.options)
+              ? fadedAnswers.every((answer) => answer.trim().length > 0)
+              : fadedAnswers.some((answer) => answer.trim().length > 0)
             : critique !== null
-              ? critiqueSteps.length > 0 && draft.text.trim().length > 0
+              ? critiqueSteps.length > 0
               : hasParts
                 ? answers.some((answer) => answer.trim().length > 0)
                 : draft.text.trim().length > 0;
@@ -588,13 +591,13 @@ function OpenProblem(props: {
     setCanvasError(problemText);
   };
 
-  const submit = async (gaveUp: boolean) => {
+  const submit = async (gaveUp: boolean, flagged = critiqueSteps) => {
     if (pending) return;
     unlockLearningAudio();
     if (canvas !== null) return submitCanvasWork(gaveUp);
     // Before Submit disables and drops focus; the graded view can arrive before the result.
     if (
-      match !== null &&
+      (match !== null || critique !== null || faded !== null) &&
       document.activeElement?.closest(`[data-problem="${CSS.escape(problem.id)}"]`)
     )
       props.holdOutcomeFocus(true);
@@ -612,19 +615,13 @@ function OpenProblem(props: {
           ? {}
           : { picks: picks.map((pick) => (pick === "dontKnow" ? null : (pick ?? null))) }
         : lab !== null
-          ? {
-              ...(draft.lab !== null ? { lab: draft.lab } : {}),
-              ...(draft.text.trim() ? { text: draft.text } : {}),
-            }
+          ? draft.lab !== null
+            ? { lab: draft.lab }
+            : {}
           : faded !== null
             ? { fadedAnswers }
             : critique !== null
-              ? gaveUp
-                ? {
-                    ...(critiqueSteps.length > 0 ? { critiqueSteps } : {}),
-                    ...(draft.text.trim() ? { text: draft.text } : {}),
-                  }
-                : { critiqueSteps, text: draft.text }
+              ? { critiqueSteps: flagged }
               : hasParts
                 ? { answers }
                 : draft.text.trim()
@@ -650,7 +647,7 @@ function OpenProblem(props: {
       {...(coding ? {} : waitingCardProps(props.threadRef.threadId))}
       onSubmit={(event) => {
         event.preventDefault();
-        void submit(false);
+        if (!oneTap && (coding || hasWork)) void submit(false);
       }}
     >
       <HintList hints={problem.hints} markdownCwd={props.markdownCwd} />
@@ -684,15 +681,7 @@ function OpenProblem(props: {
             }))
           }
         />
-      ) : lab !== null ? (
-        <Textarea
-          aria-label="Observation note"
-          size="line"
-          placeholder="Optional note on what you observed"
-          value={draft.text}
-          onChange={(event) => setDraft({ text: event.target.value })}
-        />
-      ) : faded !== null ? (
+      ) : lab !== null ? null : faded !== null ? (
         <FadedWorkedProblem
           problemId={problem.id}
           faded={faded}
@@ -704,17 +693,12 @@ function OpenProblem(props: {
         <CritiqueOpen
           critique={critique}
           selectedSteps={critiqueSteps}
-          explanation={draft.text}
-          onToggleStep={(index) =>
-            setDraft((current) => ({
-              critiqueSteps: toggleCritiqueStep(
-                current.critiqueSteps,
-                index,
-                critique.allowMultiple,
-              ),
-            }))
-          }
-          onExplanationChange={(next) => setDraft({ text: next })}
+          pending={pending}
+          onToggleStep={(index) => {
+            const flagged = oneTap ? [index] : toggleCritiqueStep(critiqueSteps, index, true);
+            setDraft({ critiqueSteps: flagged });
+            if (oneTap) void submit(false, flagged);
+          }}
         />
       ) : hasParts ? (
         <Parts
@@ -732,20 +716,22 @@ function OpenProblem(props: {
         />
       )}
       <div ref={actions} className="flex flex-wrap items-center gap-2 pt-1">
-        <Button
-          variant="press"
-          size="xl"
-          className="min-w-28"
-          type="submit"
-          aria-keyshortcuts="Control+Enter Meta+Enter"
-          disabled={(!coding && !hasWork) || pending}
-        >
-          {pending && (problem.workspace?.checkCommand ?? null) !== null
-            ? "Running the check…"
-            : pending && canvas !== null
-              ? "Sending your drawing…"
-              : "Submit"}
-        </Button>
+        {!oneTap && (
+          <Button
+            variant="press"
+            size="xl"
+            className="min-w-28"
+            type="submit"
+            aria-keyshortcuts="Control+Enter Meta+Enter"
+            disabled={(!coding && !hasWork) || pending}
+          >
+            {pending && (problem.workspace?.checkCommand ?? null) !== null
+              ? "Running the check…"
+              : pending && canvas !== null
+                ? "Sending your drawing…"
+                : "Submit"}
+          </Button>
+        )}
         {unanswered > 0 ? (
           <span className="text-muted-foreground text-xs">Answer {unanswered} more to submit</span>
         ) : null}
@@ -780,7 +766,14 @@ function OpenProblem(props: {
         >
           Show me how
         </Button>
-        {!coding && !canvas && !match ? <SubmitKeys /> : null}
+        {!coding &&
+        !canvas &&
+        !match &&
+        !lab &&
+        !critique &&
+        !faded?.steps.some((step) => step.kind === "blank" && step.options) ? (
+          <SubmitKeys />
+        ) : null}
       </div>
       {confirmExample && (
         <div
@@ -811,7 +804,7 @@ function OpenProblem(props: {
           </Button>
         </div>
       )}
-      {problem.mode === "compose" && problem.hintsUsed > 0 && (
+      {problem.hintsUsed > 0 && (
         <p className="text-sm text-muted-foreground">
           You’re practicing with a hint. You can try a fresh problem on your own afterward.
         </p>
@@ -930,9 +923,10 @@ function ConcludedProblem(props: {
       setFailed(true);
     });
   };
-  // A match's verdict is the app's score, short enough to sit beside the outcome and head the
-  // graded picks.
-  const graded = problem.match !== null;
+  const graded =
+    problem.match !== null ||
+    problem.critique != null ||
+    problem.faded?.steps.some((step) => step.kind === "blank" && step.options);
   const retest = conclusion.retest ? (
     <span className="text-muted-foreground text-xs">Try it again in a new situation.</span>
   ) : null;
@@ -999,7 +993,7 @@ function ConcludedProblem(props: {
       )}
       {problem.modelSolution !== null ? (
         <div>
-          <p className="font-medium">A complete solution</p>
+          <p className="font-medium">{graded ? "Why" : "A complete solution"}</p>
           <ChatMarkdown text={readableArithmetic(problem.modelSolution)} cwd={props.markdownCwd} />
         </div>
       ) : null}

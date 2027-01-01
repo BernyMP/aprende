@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   calendarDaysBetween,
   isBlankStrandPhrase,
+  isIndependentApplication,
   LearningCalendarDate,
   learningStrandLevel,
   planNodeMastery,
@@ -85,6 +86,17 @@ describe("planNodeMastery", () => {
     question("check", "choice", { correct, dontKnow });
   const recall = (dontKnow: boolean) => question("check", "recall", { dontKnow });
 
+  it("requires a plan link for a tap review to count as an application", () => {
+    const warmup = {
+      ...problem("solved", "concluded", null),
+      mode: "recall" as const,
+      match: { options: [], items: [] },
+    };
+    expect(isIndependentApplication(warmup)).toBe(false);
+    expect(isIndependentApplication({ ...warmup, planNodeId: "n" })).toBe(true);
+    expect(isIndependentApplication(problem("solved", "concluded", null))).toBe(true);
+  });
+
   type Event =
     | ReturnType<typeof question>
     | (Parameters<typeof planNodeMastery>[1][number] & { kind: "problem" });
@@ -126,8 +138,8 @@ describe("planNodeMastery", () => {
     ],
     ["a solved application", "verified", () => [problem("solved")]],
     [
-      "a pick without a critique",
-      "answered",
+      "a correct critique tap",
+      "verified",
       () => [{ ...problem("solved"), attempt: { gaveUp: false, critiqueCorrect: true } }],
     ],
     [
@@ -153,10 +165,10 @@ describe("planNodeMastery", () => {
     ["a hinted solve", "answered", () => [{ ...problem("solved"), hintsUsed: 1 }]],
     [
       "a solved match",
-      "answered",
+      "verified",
       () => [{ ...problem("solved"), match: { options: [], items: [] } }],
     ],
-    ["a faded example", "answered", () => [{ ...problem("solved"), faded: { steps: [] } }]],
+    ["a faded example", "verified", () => [{ ...problem("solved"), faded: { steps: [] } }]],
     ["a solved recall", "answered", () => [{ ...problem("solved"), mode: "recall" }]],
     ["a solved discrimination", "answered", () => [{ ...problem("solved"), mode: "discriminate" }]],
     ["a solve without a submission", "answered", () => [{ ...problem("solved"), attempt: null }]],
@@ -217,6 +229,54 @@ describe("planNodeMastery", () => {
     const later = choice(true);
     expect(planNodeMastery([later], [applied]).get("n")).toBe("verified");
     expect(planNodeMastery([later], [applied], later.answer!.answeredAt).get("n")).toBe("answered");
+  });
+
+  it("verifies a complete clean sequence, in answer order and only on its own step", () => {
+    clock = 0;
+    const earlier = choice(false);
+    const results = [0, 1, 2].map((beatIndex) => ({
+      beatIndex,
+      passed: true,
+      attempts: 1,
+      durationMs: 900,
+    }));
+    const sequence = {
+      planNodeId: "n",
+      status: "completed" as const,
+      completedAt: at(),
+      pausedAtBeat: null,
+      beats: results.map(() => ({ kind: "choice" as const })),
+      results,
+    };
+    const late = choice(false);
+    const state = (changes: Partial<NonNullable<Parameters<typeof planNodeMastery>[3]>[number]>) =>
+      planNodeMastery([], [], undefined, [{ ...sequence, ...changes }]).get("n");
+    expect(planNodeMastery([earlier], [], undefined, [sequence]).get("n")).toBe("verified");
+    expect(planNodeMastery([late], [], undefined, [sequence]).get("n")).toBe("shaky");
+    expect(planNodeMastery([], [], late.answer!.answeredAt, [sequence]).has("n")).toBe(false);
+    expect(state({ planNodeId: null })).toBeUndefined();
+    expect(state({ status: "paused", pausedAtBeat: 1, results: results.slice(0, 1) })).not.toBe(
+      "verified",
+    );
+    expect(state({ beats: sequence.beats.slice(0, 2), results: results.slice(0, 2) })).not.toBe(
+      "verified",
+    );
+    expect(state({ beats: [...sequence.beats.slice(0, 2), { kind: "predict" }] })).not.toBe(
+      "verified",
+    );
+    expect(state({ status: "skipped" })).toBeUndefined();
+    expect(state({ results: results.slice(0, 2) })).not.toBe("verified");
+    for (const change of [
+      { passed: false },
+      { attempts: 2 },
+      { attempts: 0 },
+      { skipped: true },
+      { beatIndex: 0 },
+    ]) {
+      expect(state({ results: [...results.slice(0, 2), { ...results[2]!, ...change }] })).not.toBe(
+        "verified",
+      );
+    }
   });
 
   it("keeps each plan node apart", () => {

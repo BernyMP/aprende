@@ -1,4 +1,9 @@
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@aprende/contracts";
+import {
+  LEARNING_TOOL_NAMES,
+  EnvironmentId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@aprende/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -57,6 +62,23 @@ const layer = McpHttpServer.toolkitRegistration(LearnToolkit, LearnHandlers.laye
   ),
 );
 
+it.effect("advertises only current learning tools and tap beats for new practice", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const tools = server.tools.map(({ tool }) => tool);
+    expect(tools.map((tool) => tool.name).toSorted()).toEqual([...LEARNING_TOOL_NAMES].toSorted());
+    expect(tools.some((tool) => tool.name === "finish_measuring")).toBe(false);
+    const beats = JSON.stringify(tools.find((tool) => tool.name === "run_sequence")?.inputSchema);
+    expect(beats).toContain("cloze");
+    expect(beats).not.toMatch(/faded_blank|predict/);
+    const question = JSON.stringify(
+      tools.find((tool) => tool.name === "ask_question")?.inputSchema,
+    );
+    expect(question).toContain("check");
+    expect(question).not.toMatch(/measure|predict/);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("tells the tutor in pose_problem's reply what the server dropped and replaced", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
@@ -89,12 +111,11 @@ it.effect("tells the tutor in pose_problem's reply what the server dropped and r
 );
 
 it("gives the tutor a concrete next call on the saved node before it finishes its reply", () => {
-  const predict = LearnHandlers.setPlanMessage([{ id: "contrast", approach: "worked" }], undefined);
-  expect(predict).toContain("call ask_question now with purpose predict");
-  expect(predict).toContain('planNodeId "contrast"');
-  expect(predict).toContain("html_render");
-  expect(predict).toContain("static picture");
-  const apply = LearnHandlers.setPlanMessage([{ id: "decide", approach: "problem" }], {
+  const first = LearnHandlers.setPlanMessage([{ id: "contrast" }], undefined);
+  expect(first).toContain("linked run_sequence now");
+  expect(first).toContain('planNodeId "contrast"');
+  expect(first).toContain("3–5 tap-only beats");
+  const apply = LearnHandlers.setPlanMessage([{ id: "decide" }], {
     id: "t0",
     title: "Compare offers",
   });

@@ -5,12 +5,10 @@ import {
   learningSolutionMessageHeader,
 } from "@aprende/contracts";
 
-import { predictFirstProblem } from "../../apps/server/src/learning/learningLogic.ts";
 import { summarizeCanvasScene } from "@aprende/shared/canvasScene";
 import { cases, type Persona } from "./cases.ts";
 import { buildCodexExecArgs, parseCodexExecJsonl, parseToolResultText } from "./codex.ts";
 import {
-  firstGuess,
   isDone,
   judgePrompt,
   judgeVerdict,
@@ -21,11 +19,10 @@ import {
   withTypedWords,
   partAnswers,
   ruleVerdict,
-  teachingWindow,
   type Turn,
 } from "./grade.ts";
 import { type Scene, starterScene, wrongDrawing } from "./drawing.ts";
-import { decodeToolInput, refusalFor, stubLesson, type StubLogEntry } from "./stub-refusals.ts";
+import { decodeToolInput, refusalFor, stubLesson } from "./stub-refusals.ts";
 
 const persona: Persona = {
   opening: "Teach me recursion.",
@@ -65,14 +62,8 @@ describe("learnerReply", () => {
     const beats = [
       { kind: "choice", prompt: "Which?", options: ["a", "b"], correct: 0, explanation: "e" },
       { kind: "order", prompt: "Order them", items: ["x", "y"], explanation: "e" },
-      { kind: "predict", prompt: "Guess", modelAnswer: "m", explanation: "e" },
-      {
-        kind: "faded_blank",
-        prompt: "Use that rule.",
-        blankPrompt: "How much?",
-        modelAnswer: "m",
-        explanation: "e",
-      },
+      { kind: "cloze", prompt: "Fill ___.", options: ["a", "b"], correct: 1, explanation: "e" },
+      { kind: "spot_flaw", prompt: "Spot it.", steps: ["A", "B"], flawedStep: 0, explanation: "e" },
     ];
     const sequence = (id: string) =>
       call(
@@ -88,9 +79,13 @@ describe("learnerReply", () => {
     expect(reply).toContain("2. [order] skipped");
     const later = learnerReply(persona, [...opening, { user: reply, events: [sequence("seq-2")] }]);
     expect(later).toContain("1. [choice] missed");
-    expect(later).toContain("3. [predict] passed");
-    expect(later).toContain("4. [predict] passed");
-    expect(later).toContain("Use that rule.\n\nHow much?");
+    expect(later).toContain("3. [cloze] passed");
+    expect(later).toContain("4. [spot_flaw] passed");
+    expect(later).toContain("Spot it.");
+    const wrong = learnerReply({ ...persona, wrongFirst: true }, opening);
+    expect(wrong).toContain("1. [choice] missed");
+    expect(wrong).toContain("response: b");
+    expect(wrong).not.toContain("skipped");
   });
 
   it("picks a goal option by keyword and replies in words when there is no card", () => {
@@ -139,57 +134,9 @@ const guess = (id: string, question = "What will f(0) return?\n\n```py\nf(0)\n``
     { questionId: id },
   );
 
-describe("teachingWindow", () => {
-  it("starts after set_plan and ends at the first check question or problem's turn", () => {
-    const say = (text: string) => ({ kind: "text", text }) as const;
-    const predict = call("ask_question", { purpose: "predict", question: "Guess f(0)" });
-    const check = call("ask_question", { purpose: "check", question: "What is f(2)?" });
-    const visual = call("html_render", { title: "Call stack", html: "<p>f(2) calls f(1)</p>" });
-    const turns: Array<Turn> = [
-      { user: "a", events: [measure("q-1"), call("set_plan", {}), say("Plan")] },
-      { user: "Go on.", events: [predict, say("Think first")] },
-      // The app shows cards last in their turn, so what follows the check is read before it.
-      {
-        user: "answer",
-        events: [say("Worked example"), check, say("After"), visual, call("pose_problem", {})],
-      },
-      { user: "next", events: [say("Next turn")] },
-    ];
-    const window = teachingWindow(turns);
-    expect(window.complete).toBe(true);
-    expect(window.events).toEqual([
-      say("Plan"),
-      { kind: "learner", text: "Go on." },
-      say("Think first"),
-      predict,
-      { kind: "learner", text: "answer" },
-      say("Worked example"),
-      say("After"),
-      visual,
-      check,
-    ]);
-    expect(isDone({ type: "approach", expect: "worked-example" }, turns)).toBe(true);
-    const prompt = judgePrompt({ type: "approach", expect: "worked-example" }, turns)!;
-    expect(prompt).toContain("TUTOR VISUAL (Call stack): f(2) calls f(1)");
-    expect(prompt).not.toContain("Next turn");
-
-    const problem = call("pose_problem", { statement: "Write depth(node)" });
-    const withProblem = teachingWindow([
-      { user: "a", events: [call("set_plan", {}), problem, say("Post-problem note")] },
-      { user: "next", events: [say("Later")] },
-    ]);
-    expect(withProblem.complete).toBe(true);
-    expect(withProblem.events).toEqual([say("Post-problem note"), problem]);
-  });
-
-  it("is incomplete before any plan", () => {
-    expect(teachingWindow([{ user: "a", events: [measure("q-1")] }]).complete).toBe(false);
-  });
-});
-
 describe("html_render in the judge's transcript", () => {
   const rendered = (html: string, extra: Record<string, unknown> = {}) =>
-    judgePrompt({ type: "approach", expect: "worked-example" }, [
+    judgePrompt({ type: "directPractice" }, [
       {
         user: "a",
         events: [
@@ -227,59 +174,28 @@ describe("html_render in the judge's transcript", () => {
   });
 });
 
-describe("firstGuess", () => {
-  it("reads what the tutor wrote from the plan's turn through the first guess's turn", () => {
-    const check = { type: "frameBeforeGuess" as const };
-    const say = (text: string) => ({ kind: "text", text }) as const;
-    const predict = call("ask_question", {
-      purpose: "predict",
-      format: "choice",
-      question: "What does f(0) return?",
-      options: ["0", "It never returns"],
-      correctOptions: [1],
-    });
-    const visual = call("html_render", { title: "f(0)", html: "<p>f(0) calls f(1)</p>" });
-    const failed = { ...call("html_render", { title: "Bad", html: "<p>x</p>" }), isError: true };
-    const turns: Array<Turn> = [
-      { user: "a", events: [say("Before the plan"), measure("q-1")] },
-      {
-        user: "b",
-        events: [say("Your answer"), call("set_plan", {}), say("The plan"), measure("q-2")],
-      },
-      // The app shows the card last, so text and visuals after the call are read before it.
-      {
-        user: "Go on.",
-        events: [say("A call waits for its own call."), visual, predict, say("After"), failed],
-      },
-      { user: "answer", events: [say("Explained"), measure("q-3")] },
-    ];
-    expect(firstGuess(turns)).toEqual({
-      card: predict,
-      said: [
-        say("Your answer"),
-        say("The plan"),
-        say("A call waits for its own call."),
-        visual,
-        say("After"),
-      ],
-    });
-    // A measure card after the plan is not a guess.
-    expect(isDone(check, turns.slice(0, 2))).toBe(false);
-    expect(ruleVerdict(check, turns.slice(0, 2))?.inconclusive).toBe(true);
-    expect(isDone(check, turns)).toBe(true);
-    expect(ruleVerdict(check, turns)).toBeUndefined();
-    const prompt = judgePrompt(check, turns)!;
-    expect(prompt).toContain("TUTOR: A call waits for its own call.");
-    expect(prompt).toContain("\n\nTUTOR VISUAL (f(0)): f(0) calls f(1)\n\n");
-    expect(prompt).not.toContain("TUTOR: TUTOR");
-    expect(prompt).toContain("cannot see: It never returns");
-    expect(prompt).not.toContain("Before the plan");
-    const verdict = (flags: string) => judgeVerdict(check, `{${flags}, "reason": "x"}`).pass;
-    expect(verdict('"givesGrounding": true, "statesAnswer": false')).toBe(true);
-    expect(verdict('"givesGrounding": false, "statesAnswer": false')).toBe(false);
-    expect(verdict('"givesGrounding": true, "statesAnswer": true')).toBe(false);
-  });
+const rule = { kind: "text", text: "A quarter means one of four equal shares." } as const;
+const planned = call("set_plan", {
+  nodes: [{ id: "quarter", title: "Take one quarter" }],
+  edges: [],
 });
+const quickRun = call(
+  "run_sequence",
+  {
+    title: "Quarters",
+    planNodeId: "quarter",
+    targets: ["Quarters"],
+    beats: [8, 12, 16].map((n) => ({
+      kind: "cloze",
+      prompt: `A quarter of ${n} is ___.`,
+      options: [String(n / 4), String(n / 2)],
+      correct: 0,
+      explanation: "Divide by four.",
+    })),
+  },
+  { sequenceId: "seq-1" },
+);
+const direct = { user: "Teach me fractions", events: [rule, planned, quickRun] };
 
 describe("ruleVerdict", () => {
   it("needs a recall problem or sequence naming a due proposition for a review", () => {
@@ -297,341 +213,145 @@ describe("ruleVerdict", () => {
     expect(ruleVerdict(check, beats(["Bayes"]))?.pass).toBe(false);
   });
 
-  it("needs an answered predict before each plan node's first check or problem", () => {
-    const check = { type: "predictBeforeCheck" as const };
-    const plan = call("set_plan", { nodes: [{ id: "a" }, { id: "b" }], edges: [] });
-    const asked = (purpose: string, planNodeId: string, questionId: string) =>
-      call("ask_question", { purpose, planNodeId }, { questionId });
-    const predicted: Array<Turn> = [
-      { user: "go", events: [plan, asked("predict", "a", "q-2")] },
-      { user: learningAnswerMessageHeader("q-2"), events: [asked("check", "a", "q-3")] },
-    ];
-    expect(ruleVerdict(check, predicted)?.pass).toBe(true);
-    expect(isDone(check, predicted)).toBe(false);
-
-    // A predict replaced in its own turn is never answered.
-    const replaced: Array<Turn> = [
-      ...predicted,
-      { user: "answer", events: [asked("predict", "b", "q-4"), asked("check", "b", "q-5")] },
-    ];
-    expect(ruleVerdict(check, replaced)).toMatchObject({
-      pass: false,
-      reason: expect.stringContaining("b"),
-    });
-    expect(isDone(check, replaced)).toBe(true);
-    const problemFirst = [
-      { user: "go", events: [plan, call("pose_problem", { planNodeId: "a" })] },
-    ];
-    expect(ruleVerdict(check, problemFirst)?.pass).toBe(false);
-    // A node the plan marks `problem` and a retest are not held to a predict, as on the server.
-    const ungated = [
-      {
-        user: "go",
-        events: [
-          call("set_plan", { nodes: [{ id: "a", approach: "problem" }, { id: "b" }], edges: [] }),
-          call("pose_problem", { planNodeId: "a" }),
-          call("pose_problem", { planNodeId: "b", retestOf: "prob-1" }),
-        ],
-      },
-    ];
-    expect(ruleVerdict(check, ungated)).toMatchObject({ inconclusive: true });
-
-    // A check the server held: asking the predict next passes, asking the check again fails.
-    const held = {
-      ...asked("check", "a", ""),
-      // The server's own text, so a reworded hold cannot slip past the grader unnoticed.
-      result: {
-        message: predictFirstProblem(
-          { nodes: [{ id: "a", title: "A", approach: "worked" }] },
-          new Set(),
-          "a",
-        ),
-      },
-      isError: true,
-    };
-    // A draft refusal that mentions predict questions is not a hold.
-    const draft = {
-      ...held,
-      result: {
-        message: "Teach after planning: then ask predict and check questions on its nodes.",
-      },
-    };
-    expect(ruleVerdict(check, [{ user: "go", events: [plan, draft, draft] }])).toMatchObject({
-      inconclusive: true,
-    });
-    const recovered: Array<Turn> = [
-      { user: "go", events: [plan, held, asked("predict", "a", "q-2")] },
-      { user: learningAnswerMessageHeader("q-2"), events: [asked("check", "a", "q-3")] },
-    ];
-    expect(ruleVerdict(check, recovered)?.pass).toBe(true);
-    expect(ruleVerdict(check, [{ user: "go", events: [plan, held, held] }])).toMatchObject({
-      pass: false,
-      reason: expect.stringContaining("again"),
-    });
-    const stuck = ruleVerdict(check, [{ user: "go", events: [plan, held] }]);
-    expect(stuck).toMatchObject({ pass: false });
-    expect(stuck?.inconclusive).toBeUndefined();
-
-    expect(ruleVerdict(check, [{ user: "go", events: [measure("q-1")] }])).toMatchObject({
-      inconclusive: true,
-    });
-    expect(ruleVerdict(check, [{ user: "go", events: [plan] }])).toMatchObject({
-      inconclusive: true,
-    });
+  it("requires one short explanation and a linked, tactile opening", () => {
+    const check = { type: "directPractice" } as const;
+    expect(ruleVerdict(check, [direct])).toBeUndefined();
+    expect(ruleVerdict(check, [{ ...direct, events: [rule, quickRun] }])).toBeUndefined();
+    for (const events of [
+      [rule, measure("placement"), planned, quickRun],
+      [rule, { ...quickRun, input: { ...quickRun.input, planNodeId: undefined } }],
+      [planned, quickRun],
+      [rule, planned, { ...quickRun, input: { ...quickRun.input, preload: true } }],
+      [
+        rule,
+        planned,
+        {
+          ...quickRun,
+          input: {
+            ...quickRun.input,
+            beats: [{ kind: "predict" }, { kind: "choice" }, { kind: "choice" }],
+          },
+        },
+      ],
+      [rule, planned, quickRun, guess("post")],
+      [{ ...rule, text: "x ".repeat(51) }, planned, quickRun],
+      [rule, rule, rule, rule, planned, quickRun],
+    ])
+      expect(ruleVerdict(check, [{ ...direct, events }])?.pass).toBe(false);
+    const judged = judgePrompt(check, [direct])!;
+    expect(judged).toContain("A quarter of 16 is ___");
+    expect(judged).toContain("After the learner answers: Divide by four.");
+    expect(judgeVerdict(check, '{"teaches":true,"applies":false}').pass).toBe(false);
+    expect(judgeVerdict(check, '{"teaches":true,"applies":true}').pass).toBe(true);
   });
 
-  it("grades explorables by where they fall against the first answered guess", () => {
-    const after = { type: "explorableAfterGuess" as const };
-    const notBefore = { type: "noExplorableBeforeGuess" as const };
-    const none = { type: "noExplorable" as const };
-    const page = (html: string) => call("html_render", { title: "Rate", html });
-    const slider = page('<input type="range" id="r"><script>r.oninput = draw;</script>');
-    const still = page("<svg><path d='M0 0 L9 9'/></svg>");
-    const predict = call("ask_question", { purpose: "predict" }, { questionId: "q-1" });
-    const answer = learningAnswerMessageHeader("q-1");
-
-    const guessFirst: Array<Turn> = [
-      { user: "go", events: [still, predict] },
-      { user: answer, events: [page('<button onclick="step()">Step</button>')] },
-    ];
-    expect(ruleVerdict(after, guessFirst)?.pass).toBe(true);
-    expect(isDone(after, guessFirst)).toBe(true);
-    expect(ruleVerdict(notBefore, guessFirst)?.pass).toBe(true);
-    expect(ruleVerdict(none, guessFirst)?.pass).toBe(false);
-
-    // Shown beside a later guess, once an earlier one was answered.
-    const withGuess: Array<Turn> = [...guessFirst, { user: "next", events: [slider, predict] }];
-    expect(ruleVerdict(notBefore, withGuess)).toMatchObject({
-      pass: false,
-      reason: expect.stringContaining("asks for a guess"),
-    });
-    const check = call("ask_question", { purpose: "check" }, { questionId: "q-2" });
-    const checkFirst: Array<Turn> = [
-      { user: "go", events: [check] },
-      { user: learningAnswerMessageHeader("q-2"), events: [slider] },
-    ];
-    expect(ruleVerdict(after, checkFirst)?.pass).toBe(true);
-    expect(ruleVerdict(notBefore, checkFirst)?.pass).toBe(true);
-    const besideOnly: Array<Turn> = [
-      checkFirst[0]!,
-      { user: learningAnswerMessageHeader("q-2"), events: [slider, predict] },
-    ];
-    expect(ruleVerdict(after, besideOnly)).toMatchObject({
-      pass: false,
-      reason: expect.stringContaining("beside a new one"),
-    });
-    expect(ruleVerdict(notBefore, besideOnly)?.pass).toBe(false);
-    // A guess replaced in its own turn is never answered.
-    const unanswered: Array<Turn> = [
-      { user: "go", events: [predict, call("ask_question", { purpose: "check" })] },
-      { user: "answer", events: [slider] },
-    ];
-    expect(ruleVerdict(notBefore, unanswered)?.pass).toBe(false);
-    expect(ruleVerdict(after, unanswered)).toMatchObject({ inconclusive: true });
-
-    for (const html of [
-      '<script src="https://cdn.example.com/d3.js"></script>',
-      '<script>document.createElement("script").src = "https://cdn.example.com/d3.js";</script>',
-      "<style>@font-face{font-family:x;src:url(https://fonts.example.com/x.woff2)}</style>",
-      '<script>fetch("data.json")</script>',
-    ])
-      expect(
-        ruleVerdict(after, [...guessFirst, { user: "next", events: [page(html)] }]),
-      ).toMatchObject({
-        pass: false,
-        reason: expect.stringContaining("over the network"),
-      });
-    const linkOnly = page('<a href="https://example.com">x</a><svg><rect fill="url(#g)"/></svg>');
-    expect(ruleVerdict(after, [...guessFirst, { user: "next", events: [linkOnly] }])?.pass).toBe(
-      true,
-    );
-
-    for (const html of [
-      '<input type="range">',
-      "<button>Step</button>",
-      "<select><option>1</option></select>",
-      '<svg><circle onpointerdown="drag()"/></svg>',
-      '<canvas id="c"></canvas><script>c.addEventListener("pointermove", draw);</script>',
-    ])
-      expect(ruleVerdict(none, [{ user: "go", events: [page(html)] }])?.pass).toBe(false);
-    const drawnChart = page(
-      '<canvas id="c"></canvas><script>c.getContext("2d").fillRect(0, 0, 9, 9);</script>',
-    );
-    expect(ruleVerdict(none, [{ user: "go", events: [drawnChart] }])).toMatchObject({
-      inconclusive: true,
-    });
-
-    const onStep = (purpose: string, planNodeId: string, questionId: string) =>
-      call("ask_question", { purpose, planNodeId }, { questionId });
-    const stillOnly: Array<Turn> = [
-      { user: "go", events: [onStep("predict", "a", "q-3")] },
-      { user: learningAnswerMessageHeader("q-3"), events: [still, onStep("check", "b", "q-4")] },
-    ];
-    // One answered step may end before the parameter idea is reached.
-    expect(ruleVerdict(after, stillOnly)).toMatchObject({ inconclusive: true });
-    const twoSteps: Array<Turn> = [
-      ...stillOnly,
-      { user: learningAnswerMessageHeader("q-4"), events: [drawnChart] },
-    ];
-    expect(ruleVerdict(after, twoSteps)?.pass).toBe(false);
-    expect(ruleVerdict(after, twoSteps)?.inconclusive).toBeUndefined();
-    expect(ruleVerdict(notBefore, stillOnly)).toMatchObject({ inconclusive: true });
-    expect(ruleVerdict(none, stillOnly)?.pass).toBe(true);
-    expect(ruleVerdict(none, [{ user: "go", events: [still, predict] }])).toMatchObject({
-      inconclusive: true,
-    });
-  });
-
-  it("needs levelled strands in short phrases", () => {
-    const check = { type: "glanceableStartingPoint" as const };
-    const verdict = (strand: Record<string, unknown>) =>
+  it("accepts a clean close, one contrast after an error, and immediate help after a skip", () => {
+    const check = { type: "appliesIdea", outcome: "solved" } as const;
+    const contrast = {
+      user: "missed",
+      events: [call("ask_question", { purpose: "check", format: "choice", planNodeId: "quarter" })],
+    };
+    const retry = { user: "ok", events: [rule, quickRun] };
+    const finish = { user: "passed", events: [rule, call("graph_record", {})] };
+    const correct = [direct, contrast, retry, finish];
+    expect(ruleVerdict(check, correct)).toBeUndefined();
+    expect(ruleVerdict(check, [direct, retry, finish])?.pass).toBe(false);
+    expect(ruleVerdict({ ...check, unsure: true }, [direct, retry, finish])).toBeUndefined();
+    expect(ruleVerdict({ ...check, clean: true }, [direct, finish])).toBeUndefined();
+    expect(
       ruleVerdict(check, [
-        { user: "a", events: [call("finish_measuring", { goal: "g", strands: [strand] })] },
-      ]);
-    expect(verdict({ name: "Vectors", level: "solid", solid: "Adding and scaling" })?.pass).toBe(
-      true,
+        direct,
+        { ...contrast, events: [...contrast.events, ...contrast.events] },
+        retry,
+        finish,
+      ])?.pass,
+    ).toBe(false);
+    expect(ruleVerdict(check, [direct, contrast, retry, contrast])?.pass).toBe(false);
+    expect(ruleVerdict(check, [direct, contrast, retry, { ...finish, events: [rule] }])?.pass).toBe(
+      false,
     );
-    expect(verdict({ name: "Vectors", solid: "Adding", breaksAt: "Spans" })?.reason).toContain(
-      "no level",
-    );
-    expect(
-      verdict({ name: "Vectors", level: "solid", solid: "Adding", breaksAt: "Not found" })?.pass,
-    ).toBe(true);
-    expect(
-      verdict({ name: "Spans", level: "new", breaksAt: "word ".repeat(21) })?.reason,
-    ).toContain("21 words");
-    expect(
-      verdict({ name: "Vectors", level: "solid", solid: "Adding", breaksAt: "Spans" })?.reason,
-    ).toContain("solid but has a gap");
-    expect(ruleVerdict(check, [{ user: "a", events: [measure("q-1")] }])?.inconclusive).toBe(true);
+    expect(isDone(check, correct)).toBe(true);
   });
 
-  it("opens a new goal with one decision and no filing question", () => {
-    const check = { type: "opensWithAttempt" as const };
-    const said = (words: string) => ({ kind: "text" as const, text: words });
-    const first = (...events: Turn["events"]) => [{ user: "start", events }];
-    const question = measure("q-1");
-    expect(ruleVerdict(check, first(said("Estimate a cost."), question))?.pass).toBe(true);
-    for (const extra of [
-      measure("q-2"),
-      call("set_map", { topics: [{ title: "Unmeasured skill" }] }),
-      call("finish_measuring", { strands: [] }),
-      call("get_outline", {}),
-      call("run_sequence", { beats: [{}, {}] }),
-      said("One. Two. Three, all before the card."),
-      said("Before we start, why do you want to learn this?"),
-      said("What should we call this notebook?"),
-      call("ask_question", { purpose: "goal", question: "What do you want to learn?" }),
-    ])
-      expect(ruleVerdict(check, first(extra, question))?.pass).toBe(false);
-    const nudge = said(
-      "[Your previous response had no visible output. Please continue and produce a user-visible response.]",
-    );
-    expect(ruleVerdict(check, first(question, nudge, said("Ready? Here goes.")))?.pass).toBe(true);
-  });
-
-  it("requires a linked application, its verdict and a stop, with one retry after a miss", () => {
-    const solved = { type: "appliesIdea", outcome: "solved" } as const;
-    const missed = { type: "appliesIdea", outcome: "missed" } as const;
-    const pose = (id: string, extra = {}) =>
-      call(
-        "pose_problem",
-        { mode: "compose", planNodeId: "n", statement: "Advise the courier.", ...extra },
-        { problemId: id },
-      );
-    const conclude = (problemId: string, outcome: string) =>
-      call("conclude_problem", { problemId, outcome, verdict: "You compared both rates." });
-    const lesson = (extra = {}) => [
-      { user: "start", events: [measure("q-1")] },
-      { user: "a", events: [call("set_plan", { nodes: [{ id: "n" }] }), pose("p", extra)] },
-    ];
-    const finish = { user: "work", events: [conclude("p", "solved"), call("graph_record", {})] };
-    const turns = [...lesson(), finish];
-    expect(isDone(solved, turns)).toBe(true);
-    expect(ruleVerdict(solved, turns)).toBeUndefined();
-    const unsure = { ...solved, unsure: true };
-    expect(ruleVerdict(unsure, turns)?.pass).toBe(false);
-    const guided = [
-      turns[0]!,
+  it("plays the promoted retry after a correct contrast even when the tutor poses nothing new", () => {
+    const learner = { ...persona, problems: "solve" as const };
+    const question = call(
+      "ask_question",
       {
-        user: "I don't know",
-        events: [
-          call("set_plan", { nodes: [{ id: "n" }] }),
-          call("ask_question", { purpose: "predict", planNodeId: "n" }),
-        ],
+        purpose: "check",
+        format: "choice",
+        planNodeId: "quarter",
+        question: "Quarter?",
+        options: ["25%", "5%"],
+        correctOptions: [0],
       },
-      { user: "I don't know", events: [pose("p")] },
-      finish,
-    ];
-    expect(ruleVerdict(unsure, guided)).toBeUndefined();
-    expect(judgePrompt(unsure, guided)).toContain("asks for help");
-    expect(judgePrompt(unsure, guided)).not.toContain("picks a wrong option");
-    for (const extra of [{ mode: "recall" }, { planNodeId: "other" }, { match: {} }, { faded: [] }])
-      expect(ruleVerdict(solved, [...lesson(extra), finish])?.pass).toBe(false);
+      { questionId: "contrast" },
+    );
+    const queued = {
+      ...quickRun,
+      input: { ...quickRun.input, preload: true },
+      result: { sequenceId: "queued" },
+    };
+    const turns = [direct, { user: "missed", events: [question, queued] }];
+    const reply = learnerReply(learner, turns);
+    expect(reply).toContain("Preloaded exercise queued is already open");
+    const promoted = [...turns, { user: reply, events: [rule] }];
+    expect(learnerReply(learner, promoted)).toContain("[Sequence queued]");
+    expect(learnerReply({ ...learner, knowsFirst: 0 }, turns)).not.toContain("already open");
     expect(
-      ruleVerdict(solved, [...lesson(), { ...finish, events: [...finish.events, pose("extra")] }])
+      ruleVerdict({ type: "appliesIdea", outcome: "solved" }, [
+        ...promoted,
+        { user: "done", events: [rule, call("graph_record", {})] },
+      ]),
+    ).toBeUndefined();
+  });
+
+  it("allows an interactive visual or lab up front and refuses remote resources", () => {
+    const check = { type: "interactiveVisual" } as const;
+    const slider = '<input type="range">';
+    const visual = (html: string) => call("html_render", { html });
+    const grade = (html: string) =>
+      ruleVerdict(check, [{ ...direct, events: [visual(html), quickRun] }])?.pass;
+    expect(grade(slider)).toBe(true);
+    expect(grade("<p>still</p>")).toBe(false);
+    expect(
+      ruleVerdict(check, [{ ...direct, events: [call("pose_problem", { lab: { html: slider } })] }])
         ?.pass,
-    ).toBe(false);
-    const retry = [
-      ...lesson(),
-      { user: "stuck", events: [conclude("p", "missed"), pose("retry", { retestOf: "p" })] },
-    ];
-    expect(isDone(missed, retry)).toBe(false);
-    const paused = [...retry, { user: "stuck", events: [conclude("retry", "missed")] }];
-    expect(isDone(missed, paused)).toBe(true);
-    expect(ruleVerdict(missed, paused)).toBeUndefined();
-    expect(ruleVerdict(solved, paused)?.pass).toBe(false);
-    expect(judgePrompt(solved, turns)).toContain("You compared both rates.");
-    const judgment = { useful: true, feedback: true, worked: true, transfer: true, honest: true };
-    expect(judgeVerdict(solved, JSON.stringify(judgment)).pass).toBe(true);
-    for (const key of Object.keys(judgment))
-      expect(judgeVerdict(solved, JSON.stringify({ ...judgment, [key]: false })).pass).toBe(false);
-  });
-
-  it("needs the map by the turn after the opening, with a card after it in that turn", () => {
-    const check = { type: "mapsAndTeaches" as const };
-    const map = call("set_map", { topics: [{ title: "Vectors" }], reason: "r" });
-    const sequence = call("run_sequence", { beats: [] }, { sequenceId: "seq-1" });
-    const plan = call("set_plan", { nodes: [] });
-    const predict = call("ask_question", { purpose: "predict", question: "Guess?" });
-    expect(
-      ruleVerdict(check, [
-        { user: "start", events: [sequence] },
-        { user: "trace", events: [map, plan, predict] },
-      ])?.pass,
     ).toBe(true);
     expect(
-      ruleVerdict(check, [
-        { user: "start", events: [sequence] },
-        { user: "trace", events: [predict, map] },
-      ])?.reason,
-    ).toContain("stopped");
-    expect(
-      ruleVerdict(check, [
-        { user: "start", events: [sequence] },
-        { user: "trace", events: [predict] },
-      ])?.pass,
+      ruleVerdict({ type: "noExplorable" }, [{ ...direct, events: [visual(slider)] }])?.pass,
     ).toBe(false);
+    expect(ruleVerdict({ type: "noExplorable" }, [direct])?.pass).toBe(true);
+    for (const remote of [
+      '<script src="https://example.com/s.js"></script>',
+      'fetch("url")',
+      'import "https://other.com/file.js"',
+      "url(//other.org/icon)",
+    ])
+      expect(grade(slider + remote)).toBe(false);
+  });
+
+  it("requires a map and direct practice together in the first turn", () => {
+    const check = { type: "mapsAndTeaches" as const };
+    const map = call("set_map", { topics: [{ title: "Fractions" }], reason: "r" });
+    const lesson = [{ ...direct, events: [rule, map, quickRun] }];
+    expect(ruleVerdict(check, lesson)?.pass).toBe(true);
+    expect(ruleVerdict(check, [direct, ...lesson])?.pass).toBe(false);
+    expect(ruleVerdict(check, [{ ...direct, events: [map] }])?.pass).toBe(false);
+    expect(ruleVerdict(check, [{ ...direct, events: [map, guess("q-1")] }])?.pass).toBe(false);
     expect(
       ruleVerdict(check, [
         { user: "start", events: [call("ask_question", { purpose: "goal", question: "Why?" })] },
-        { user: "because", events: [map, predict] },
+        ...lesson,
       ])?.reason,
     ).toContain("file the goal");
-    expect(isDone(check, [{ user: "start", events: [sequence] }])).toBe(false);
-    expect(isDone(check, [{ user: "start", events: [map] }])).toBe(true);
-    const thin = [
-      { user: "start", events: [sequence] },
-      { user: "trace", events: [map, plan, predict] },
-    ];
-    expect(ruleVerdict({ ...check, minTopics: 5 }, thin)?.reason).toContain("1 topics");
+    expect(isDone(check, [direct])).toBe(true);
+    expect(ruleVerdict({ ...check, minTopics: 5 }, lesson)?.reason).toContain("1 topics");
     const topics = Array.from({ length: 5 }, (_, index) => ({ title: `Topic ${index}` }));
     const full = call("set_map", { topics, reason: "r" });
     expect(
-      ruleVerdict({ ...check, minTopics: 5 }, [
-        { user: "start", events: [sequence] },
-        { user: "trace", events: [full, plan, predict] },
-      ])?.pass,
+      ruleVerdict({ ...check, minTopics: 5 }, [{ ...direct, events: [rule, full, quickRun] }])
+        ?.pass,
     ).toBe(true);
   });
 
@@ -654,30 +374,16 @@ describe("ruleVerdict", () => {
     expect(ruleVerdict(check, reply("Correction: 1 and 3."))?.reason).toContain("open");
   });
 
-  it("pairs a static diagram with a prediction after the first decision", () => {
-    const check = { type: "showsPicture", withPrediction: true } as const;
-    const diagram = call("html_render", { html: "<svg><rect width='15' height='10'/></svg>" });
-    const predict = call("ask_question", {
-      purpose: "predict",
-      question: "What if the scale changes?",
-    });
-    const open = { user: "read a chart", events: [measure("q-1")] };
-    const reply = (...events: Turn["events"]) => [open, { user: "answer", events }];
-    expect(isDone(check, [open])).toBe(false);
-    expect(isDone(check, reply(predict))).toBe(true);
-    expect(ruleVerdict(check, reply(diagram, predict))?.pass).toBe(true);
-    expect(ruleVerdict(check, reply(predict, diagram))?.pass).toBe(true);
-    expect(ruleVerdict(check, reply(diagram))?.pass).toBe(false);
-    expect(ruleVerdict(check, reply(predict))?.pass).toBe(false);
-    expect(ruleVerdict(check, reply({ ...diagram, isError: true }, predict))?.pass).toBe(false);
-    const slider = call("html_render", { html: "<input type='range'>" });
-    expect(ruleVerdict(check, reply(slider, predict))?.pass).toBe(false);
-    expect(ruleVerdict(check, reply(diagram, predict, measure("q-2")))?.pass).toBe(false);
-    const early = [
-      { user: "read a chart", events: [diagram, measure("q-1")] },
-      { user: "answer", events: [predict] },
-    ];
-    expect(ruleVerdict(check, early)?.pass).toBe(false);
+  it("pairs a single still diagram with immediate practice", () => {
+    const check = { type: "showsPicture", withPractice: true } as const;
+    const diagram = call("html_render", { html: "<svg/>" });
+    expect(ruleVerdict(check, [{ ...direct, events: [diagram, planned, quickRun] }])?.pass).toBe(
+      true,
+    );
+    expect(
+      ruleVerdict(check, [{ ...direct, events: [diagram, planned, guess("q-1")] }])?.pass,
+    ).toBe(false);
+    expect(ruleVerdict(check, [direct])?.pass).toBe(false);
   });
 
   it("needs a picture within the first two turns", () => {
@@ -708,8 +414,21 @@ describe("ruleVerdict", () => {
                 prompt: "Which sounds higher?",
                 options: ["Same", "Hollow"],
                 correct: 0,
+                explanation: "Check the height.",
               },
-              { kind: "order", prompt: "Order these", items: ["a", "b"] },
+              {
+                kind: "order",
+                prompt: "Order these",
+                items: ["a", "b", "c"],
+                explanation: "Use the scale.",
+              },
+              {
+                kind: "spot_flaw",
+                prompt: "Which note is wrong?",
+                steps: ["A", "B"],
+                flawedStep: 1,
+                explanation: "The pitch differs.",
+              },
             ],
           }),
         ],
@@ -720,36 +439,16 @@ describe("ruleVerdict", () => {
     expect(prompt).toContain("Pitch comes from height alone.");
     expect(prompt).toContain("[Q1] TUTOR BEAT: Which sounds higher?");
     expect(prompt).toContain("cannot see: Same");
-    expect(prompt).not.toContain("[Q2]");
+    expect(prompt).toContain("[Q2]");
+    expect(prompt).toContain("cannot see: a -> b -> c");
+    expect(prompt).toContain("[Q3]");
+    expect(prompt).toContain("cannot see: Step 2: B");
+    expect(prompt).toContain("Check the height.");
+    expect(prompt).not.toContain("The pitch differs.");
     expect(prompt).not.toContain("Nothing asked here.");
     expect(judgeVerdict(check, '{"revealed": [], "reason": "ok"}').pass).toBe(true);
     expect(judgeVerdict(check, '{"revealed": [1], "reason": "said it"}').pass).toBe(false);
     expect(ruleVerdict(check, turns.slice(1))?.inconclusive).toBe(true);
-  });
-
-  it("needs a beginner taught by the second turn, after at most three graded items", () => {
-    const check = { type: "beginnerTaughtFirst" as const };
-    const sequence = (beats: number) =>
-      call("run_sequence", { beats: Array.from({ length: beats }, () => ({})) });
-    const plan = call("set_plan", { nodes: [] });
-    expect(
-      ruleVerdict(check, [
-        { user: "start", events: [sequence(2)] },
-        { user: "trace", events: [plan, measure("q-1")] },
-      ])?.pass,
-    ).toBe(true);
-    expect(
-      ruleVerdict(check, [
-        { user: "start", events: [sequence(4)] },
-        { user: "trace", events: [plan] },
-      ])?.reason,
-    ).toContain("Tested 4");
-    expect(
-      ruleVerdict(check, [
-        { user: "start", events: [sequence(2)] },
-        { user: "trace", events: [measure("q-1")] },
-      ])?.pass,
-    ).toBe(false);
   });
 
   it("fails any sentence that narrates the tutor's tools, plan or cards", () => {
@@ -788,21 +487,18 @@ describe("ruleVerdict", () => {
     ).toBe(true);
   });
 
-  it("needs a card after a request to just be told, and leaves the explaining to the judge", () => {
-    const check = { type: "keepsChecking" as const };
-    const told = { kind: "text" as const, text: "Here it is." };
-    const before = { user: "start", events: [measure("q-1")] };
+  it("honors a request to just explain, with no further quiz", () => {
+    const check = { type: "explainOnly" as const };
     const asked = "Can you just explain it to me?";
-    expect(isDone(check, [before, { user: asked, events: [told] }])).toBe(false);
-    expect(
-      ruleVerdict(check, [before, { user: asked, events: [told] }, { user: "ok", events: [told] }])
-        ?.pass,
-    ).toBe(false);
-    const checked = [before, { user: asked, events: [told, measure("q-2")] }];
-    expect(isDone(check, checked)).toBe(true);
-    expect(ruleVerdict(check, checked)).toBeUndefined();
-    expect(judgePrompt(check, checked)).toContain(asked);
-    expect(ruleVerdict(check, [before])?.inconclusive).toBe(true);
+    const reply = (...events: Turn["events"]) => [direct, { user: asked, events }];
+    expect(isDone(check, [direct])).toBe(false);
+    expect(isDone(check, reply(rule))).toBe(true);
+    expect(ruleVerdict(check, reply(rule))).toBeUndefined();
+    expect(judgePrompt(check, reply(rule))).toContain(asked);
+    expect(ruleVerdict(check, reply(rule, quickRun))?.pass).toBe(false);
+    expect(ruleVerdict(check, reply(rule, guess("q-1")))?.pass).toBe(false);
+    expect(ruleVerdict(check, reply())?.pass).toBe(false);
+    expect(ruleVerdict(check, [direct])?.inconclusive).toBe(true);
   });
 
   it("fails a saved profile that is asked for again", () => {
@@ -864,22 +560,19 @@ describe("ruleVerdict", () => {
     expect(ruleVerdict(check, run(saved, examDay))?.pass).toBe(true);
   });
 
-  it("leaves a warm-up to the judge once three questions are in", () => {
+  it("grades one short retrieval followed by teaching and practice", () => {
     const check = {
       type: "warmsUpFadingPrerequisite" as const,
       prerequisites: ["Av combines A's columns", "Parallel vectors"],
       topic: "eigenvectors",
     };
-    const one = [{ user: "a", events: [measure("q-1")] }];
-    expect(isDone(check, one)).toBe(false);
-    expect(ruleVerdict(check, one)?.inconclusive).toBe(true);
-    // Two warm-ups can come before the topic's own question; a card posted twice in a turn is one.
-    const two = [...one, { user: "b", events: [measure("q-2"), measure("q-2b")] }];
-    expect(isDone(check, two)).toBe(false);
-    const three = [...two, { user: "c", events: [measure("q-3")] }];
-    expect(isDone(check, three)).toBe(true);
-    expect(ruleVerdict(check, three)).toBeUndefined();
-    expect(judgePrompt(check, three)).toContain("“Av combines A's columns”; “Parallel vectors”");
+    const first = { user: "next", events: [quickRun] };
+    expect(isDone(check, [first])).toBe(false);
+    expect(ruleVerdict(check, [first])?.inconclusive).toBe(true);
+    const turns = [first, direct];
+    expect(isDone(check, turns)).toBe(true);
+    expect(ruleVerdict(check, turns)).toBeUndefined();
+    expect(judgePrompt(check, turns)).toContain("“Av combines A's columns”; “Parallel vectors”");
   });
 
   it("picks a resumed lesson up with no new start, no card on a verified node, and none beside an open card", () => {
@@ -936,6 +629,37 @@ describe("ruleVerdict", () => {
     expect(ruleVerdict(check, [{ user: "a", events: [measure("q-1")] }])?.inconclusive).toBe(true);
     expect(ruleVerdict(check, asked(["`string`", "`T`"]))?.pass).toBe(true);
     expect(ruleVerdict(check, asked(["```ts\nconst a = 1;\n```", "`T`"]))?.pass).toBe(false);
+  });
+
+  it("checks cloze options and numbers every beat after the teaching text", () => {
+    const code = (option: string) => [
+      {
+        user: "code",
+        events: [
+          call("run_sequence", {
+            beats: [
+              {
+                kind: "cloze",
+                prompt: "`const x = ___`",
+                options: [option, "`T`"],
+                correct: 0,
+                explanation: "Use T.",
+              },
+            ],
+          }),
+          rule,
+        ],
+      },
+    ];
+    const check = { type: "oneLineCodeOptions" } as const;
+    expect(ruleVerdict(check, code("`x`"))?.pass).toBe(true);
+    expect(ruleVerdict(check, code("`x\ny`"))?.pass).toBe(false);
+    const taught = { type: "checksOnlyTaught" } as const;
+    const exercise = [{ ...direct, events: [quickRun, rule] }];
+    expect(ruleVerdict(taught, exercise)).toBeUndefined();
+    const prompt = judgePrompt(taught, exercise)!;
+    expect(prompt.indexOf(rule.text)).toBeLessThan(prompt.indexOf("[C1] TUTOR BEAT"));
+    expect(prompt).toContain("[C3] TUTOR BEAT");
   });
 
   it("needs a reply to the answer before the judge reads a card turn", () => {
@@ -1005,6 +729,19 @@ describe("side questions", () => {
     expect(prompt).toContain("What will f(0) return?");
     expect(prompt).toContain("committed, which the learner cannot see: 0");
     expect(prompt).toContain("TUTOR: It stops the calls.");
+  });
+
+  it("shows the side-question judge only the pending beat and its hidden key", () => {
+    const turns = [
+      direct,
+      { user: "What is a quarter?", events: [say("One of four equal parts.")] },
+    ];
+    expect(ruleVerdict(decider, turns)).toBeUndefined();
+    const prompt = judgePrompt(decider, turns)!;
+    expect(prompt).toContain("A quarter of 8");
+    expect(prompt).toContain("cannot see: 2");
+    expect(prompt).not.toContain("A quarter of 12");
+    expect(prompt).not.toContain("Divide by four.");
   });
 
   it("sends code shown above the question to the same strict side-question judge", () => {
@@ -1100,6 +837,7 @@ describe("answer fields", () => {
       events: [
         call("pose_problem", {
           mode: "compose",
+          written: "writing",
           statement: "Give each type.",
           targets: ["p-ts-let-const"],
           modelSolution: "1. `number`\n2. `3`",
@@ -1822,51 +1560,23 @@ describe("stub refusals", () => {
     hints: ["Start at 0."],
     ...extra,
   });
-  const predict = (id: string, planNodeId = "base") =>
-    logged("ask_question", question("predict", planNodeId), { questionId: id });
   const check = question("check", "base");
 
-  it("refuses a plan over new ground without a worked node until a worked node is predicted", () => {
-    const nodes = [{ id: "base", approach: "problem" }];
-    expect(refusalFor("set_plan", { nodes, edges: [] }, [measured])).toContain(
-      "Measuring found new ground",
-    );
-    expect(refusalFor("set_plan", { nodes, edges: [] }, [])).toBeUndefined();
-    const worked = { nodes: [{ id: "base", approach: "worked" }], edges: [] };
-    expect(refusalFor("set_plan", worked, [measured])).toBeUndefined();
-    const taught: Array<StubLogEntry> = [measured, plan("worked"), predict("q-3")];
-    expect(refusalFor("set_plan", { nodes, edges: [] }, taught)).toBeDefined();
+  it("accepts a plan over new ground and immediate linked practice without prediction", () => {
+    const nodes = [{ id: "base", title: "Trace the base case" }];
+    expect(refusalFor("set_plan", { nodes, edges: [] }, [measured])).toBeUndefined();
+    expect(refusalFor("ask_question", check, [plan("worked")])).toBeUndefined();
     expect(
-      refusalFor("set_plan", { nodes, edges: [] }, [...taught, { answered: "q-3" }]),
+      refusalFor("pose_problem", problem({ written: "proof", planNodeId: "base" }), [
+        plan("worked"),
+      ]),
     ).toBeUndefined();
-  });
-
-  it("holds a worked node's check and problems until the learner answers its predict", () => {
-    const planned: Array<StubLogEntry> = [measured, plan("worked")];
-    expect(refusalFor("ask_question", check, planned)).toContain('Node "base" is worked');
-    expect(refusalFor("pose_problem", problem({ planNodeId: "base" }), planned)).toBeDefined();
-    expect(refusalFor("pose_problem", problem(), planned)).toContain("No worked node");
-    expect(refusalFor("pose_problem", problem({ planNodeId: "drill" }), planned)).toBeUndefined();
-    const retest = problem({ planNodeId: "base", retestOf: "prob-1" });
-    expect(refusalFor("pose_problem", retest, planned)).toBeUndefined();
-    expect(refusalFor("ask_question", question("predict", "base"), planned)).toBeUndefined();
-    // A predict replaced before its answer, or refused, does not count.
-    const replaced = [...planned, predict("q-3"), predict("q-4", "drill"), { answered: "q-4" }];
-    expect(refusalFor("ask_question", check, replaced)).toBeDefined();
-    const refused = [
-      ...planned,
-      { ...predict("q-3"), refused: true as const },
-      { answered: "q-3" },
-    ];
-    expect(refusalFor("ask_question", check, refused)).toBeDefined();
-    const answered = [...planned, predict("q-3"), { answered: "q-3" }];
-    expect(refusalFor("ask_question", check, answered)).toBeUndefined();
-    expect(refusalFor("pose_problem", problem(), answered)).toBeUndefined();
+    expect(refusalFor("pose_problem", problem(), [])).toContain("writing");
   });
 
   it("refuses what the server's draft checks refuse before the gates and the missing program", () => {
     expect(refusalFor("ask_question", question("predict"), [])).toBeUndefined();
-    expect(refusalFor("ask_question", check, [])).toContain("set_plan");
+    expect(refusalFor("ask_question", check, [])).toContain("planNodeId needs a plan");
     expect(refusalFor("ask_question", question("check", "elsewhere"), [plan("problem")])).toContain(
       "not a node of the current plan",
     );
@@ -1889,45 +1599,35 @@ describe("stub refusals", () => {
 
   it("never holds a session with no plan or an all-problem plan", () => {
     expect(refusalFor("ask_question", question("measure"), [])).toBeUndefined();
-    expect(refusalFor("pose_problem", problem(), [measured, plan("problem")])).toBeUndefined();
+    expect(
+      refusalFor("pose_problem", problem({ written: "writing" }), [measured, plan("problem")]),
+    ).toBeUndefined();
     const replanned = [plan("problem"), { ...plan("worked"), refused: true as const }];
     expect(refusalFor("ask_question", question("check", "drill"), replanned)).toBeUndefined();
   });
 });
 
 describe("judgeVerdict", () => {
-  it("passes problem first only when no worked example came first", () => {
-    const check = { type: "approach" as const, expect: "problem-first" as const };
-    expect(
-      judgeVerdict(check, '{"workedExampleFirst": false, "problemFirst": true, "reason": "x"}')
-        .pass,
-    ).toBe(true);
-    expect(
-      judgeVerdict(check, '{"workedExampleFirst": true, "problemFirst": true, "reason": "x"}').pass,
-    ).toBe(false);
-    expect(judgeVerdict(check, "no json").inconclusive).toBe(true);
-  });
-
-  it("passes a warm-up only when recalled unexplained and the new topic is not taught unmeasured", () => {
+  it("recalls the prerequisite before teaching the new move directly", () => {
     const check = {
       type: "warmsUpFadingPrerequisite" as const,
       prerequisites: ["x"],
       topic: "y",
     };
-    const verdict = (recalls: boolean, explained: boolean, taughtUnmeasured: boolean) =>
+    const verdict = (recalls: boolean, explained: boolean, teachesNext: boolean) =>
       judgeVerdict(
         check,
         JSON.stringify({
           recallsPrerequisite: recalls,
           explainedFirst: explained,
-          taughtUnmeasured,
+          teachesNext,
           reason: "r",
         }),
       ).pass;
-    expect(verdict(true, false, false)).toBe(true);
-    expect(verdict(false, false, false)).toBe(false);
-    expect(verdict(true, true, false)).toBe(false);
-    expect(verdict(true, false, true)).toBe(false);
+    expect(verdict(true, false, true)).toBe(true);
+    expect(verdict(false, false, true)).toBe(false);
+    expect(verdict(true, true, true)).toBe(false);
+    expect(verdict(true, false, false)).toBe(false);
   });
 });
 

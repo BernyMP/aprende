@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 import {
+  LEARNING_TOOL_NAMES,
   LearningSequenceBeat,
   type LearningCanvasElement,
   type LearningProblemView,
@@ -18,14 +19,13 @@ import {
   conclusionProblem,
   formatAnswerMessage,
   formatLessonState,
+  formatSequenceMessage,
   formatSolutionMessage,
   gradeAnswer,
   gradeCritique,
   gradeMatch,
-  planApproachProblem,
   planProblem,
   practiceFolderName,
-  predictFirstProblem,
   problemAsMeant,
   problemDraftProblem,
   questionDraftProblem,
@@ -79,60 +79,6 @@ describe("planProblem", () => {
   });
 });
 
-describe("worked nodes", () => {
-  const worked = { id: "w", title: "W", approach: "worked" as const };
-  const problem = { id: "p", title: "P", approach: "problem" as const };
-  const legacy = { id: "l", title: "L" };
-
-  it.each([
-    ["holds a worked node until its predict", [worked], [], "w", "predict"],
-    ["lets a worked node through once predicted", [worked], ["w"], "w", undefined],
-    ["never holds a problem node", [worked, problem], [], "p", undefined],
-    ["never holds a node saved without an approach", [legacy], [], "l", undefined],
-    [
-      "holds a problem on no node until a worked node is predicted",
-      [worked, problem],
-      [],
-      undefined,
-      "planNodeId",
-    ],
-    [
-      "lets a problem on no node through after any worked predict",
-      [worked, problem],
-      ["w"],
-      undefined,
-      undefined,
-    ],
-    ["never holds a plan without worked nodes", [problem, legacy], [], undefined, undefined],
-  ] as const)("%s", (_name, nodes, predicted, planNodeId, expected) => {
-    const held = predictFirstProblem({ nodes }, new Set(predicted), planNodeId);
-    if (expected === undefined) expect(held).toBeUndefined();
-    else expect(held).toContain(expected);
-    expect(predictFirstProblem(null, new Set(), planNodeId)).toBeUndefined();
-  });
-
-  it("needs a worked node only for a strand stored as new", () => {
-    const fresh = { name: "Recursion", level: "new" as const };
-    const none = new Set<string>();
-    expect(planApproachProblem([problem], [fresh], null, none)).toContain("Recursion");
-    expect(planApproachProblem([problem, worked], [fresh], null, none)).toBeUndefined();
-    // Older assessments say a strand is new only in their text, so they never trip this.
-    expect(
-      planApproachProblem([problem], [{ name: "Recursion", solid: "Not found" }], null, none),
-    ).toBeUndefined();
-    // A revision is held until a worked node of the plan it replaces has its predict.
-    const previous = { nodes: [problem, worked] };
-    expect(planApproachProblem([problem], [fresh], previous, new Set([problem.id]))).toContain(
-      "Recursion",
-    );
-    expect(planApproachProblem([problem], [fresh], previous, new Set([worked.id]))).toBeUndefined();
-    // And stays free on later revisions, when the replaced plan no longer has a worked node.
-    const revised = { nodes: [problem, { ...worked, approach: "problem" as const }] };
-    expect(planApproachProblem([problem], [fresh], revised, new Set([worked.id]))).toBeUndefined();
-    expect(planApproachProblem([problem], [fresh], revised, none)).toBeUndefined();
-  });
-});
-
 describe("questionDraftProblem", () => {
   const base = {
     purpose: "check" as const,
@@ -159,7 +105,7 @@ describe("questionDraftProblem", () => {
         "“I felt like you weren’t interested in what I was saying.”",
       ],
       correctOptions: [0],
-      explanation: "The first describes the interruption and its effect.",
+      explanation: "Naming the interruption explains its effect.",
     } as const;
     expect(questionDraftProblem(opening, null, "lesson")).toBeUndefined();
     expect(
@@ -220,6 +166,49 @@ describe("questionDraftProblem", () => {
   };
   it.each([
     ["accepts a valid check", base, plan, "lesson", undefined],
+    [
+      "keeps explanations independent of option order",
+      { ...base, explanation: "Option B changes the denominator." },
+      plan,
+      "lesson",
+      "shuffled",
+    ],
+    [
+      "allows ordinal subject matter",
+      { ...base, explanation: "The first coordinate doubles." },
+      plan,
+      "lesson",
+      undefined,
+    ],
+    [
+      "limits the combined setup and question",
+      { ...base, frame: "one ".repeat(33) },
+      plan,
+      "lesson",
+      "35 words",
+    ],
+    ["limits options", { ...base, options: ["A", "one ".repeat(13)] }, plan, "lesson", "12 words"],
+    [
+      "limits the reveal",
+      { ...base, explanation: "One. Two. Three." },
+      plan,
+      "lesson",
+      "sentences",
+    ],
+    [
+      "blocks unrequested text",
+      {
+        ...base,
+        format: "recall",
+        options: undefined,
+        correctOptions: undefined,
+        modelAnswer: "x",
+      },
+      plan,
+      "lesson",
+      "writing",
+    ],
+
     ["accepts a predict whose options give nothing away", memoryCell, plan, "lesson", undefined],
     [
       "refuses a frame that says the right option",
@@ -289,7 +278,7 @@ describe("questionDraftProblem", () => {
       {
         ...memoryCell,
         frame:
-          "After a first infection, a few B cells stay behind as memory cells. Each one carries a receptor for one antigen shape.",
+          "After infection, memory cells remain. Each carries a receptor for one antigen shape.",
       },
       plan,
       "lesson",
@@ -384,11 +373,11 @@ describe("questionDraftProblem", () => {
       "planNodeId",
     ],
     [
-      "refuses a lesson check before a plan exists",
+      "allows quick checks without a plan",
       { ...base, planNodeId: undefined },
       null,
       "lesson",
-      "set_plan",
+      undefined,
     ],
     [
       "refuses a plan node before a plan exists",
@@ -469,52 +458,107 @@ describe("questionDraftProblem", () => {
 });
 
 describe("sequenceDraftProblem", () => {
-  it("keeps an otherwise complete review when the tutor supplies no worked steps", () => {
+  it("creates only a valid first lesson step and keeps retries and drills in scope", () => {
+    const run = {
+      title: "Match the parity",
+      targets: ["Parity"],
+      planNodeId: "parity",
+      beats: [3, 6, 9].map((n) => ({
+        kind: "choice" as const,
+        prompt: `Is ${n} odd?`,
+        options: ["Yes", "No"],
+        correct: n % 2 === 1 ? 0 : 1,
+        explanation: "Look at the final digit.",
+      })),
+    };
+    expect(sequenceDraftProblem(run, null, "lesson")).toBeUndefined();
+    expect(sequenceDraftProblem({ ...run, planNodeId: "x".repeat(81) }, null, "lesson")).toContain(
+      "80",
+    );
+    expect(sequenceDraftProblem({ ...run, preload: true }, null, "lesson")).toContain(
+      "first linked",
+    );
+    expect(sequenceDraftProblem(run, new Set(["other"]), "lesson")).toContain("not a node");
+    expect(sequenceDraftProblem(run, null, "drill")).toContain("no plan");
+  });
+
+  it("accepts tappable blanks, shuffles their key and retires typed beats from new sequences", () => {
     const blank = {
-      kind: "faded_blank" as const,
-      prompt: "You need a quarter of 64 GB free and have 13 GB free.",
-      blankPrompt: "How much more do you need?",
-      modelAnswer: "3 GB",
-      accepted: ["3", "3 GB"],
-      explanation: "16 minus 13 is 3.",
-      target: "p-quarter",
+      kind: "cloze" as const,
+      prompt: "One quarter of 64 is ___.",
+      options: ["16", "8", "4"],
+      correct: 0,
+      explanation: "Divide the total by four.",
     };
     const check = {
+      ...blank,
       kind: "choice" as const,
-      prompt: "Which fraction equals 25%?",
-      options: ["1/4", "1/2"],
-      correct: 0,
-      explanation: "Divide by 4.",
+      prompt: "How many quarters in two?",
+      correct: 1,
     };
-    const decode = Schema.decodeUnknownSync(LearningSequenceBeat);
-    const review = (second: LearningSequenceBeat) =>
+    const review = (second: LearningSequenceBeat, planNodeId?: string) =>
       sequenceDraftProblem(
-        { title: "A quarter", targets: ["p-quarter"], beats: [check, second] },
-        null,
+        { title: "A quarter", targets: ["p-quarter"], beats: [check, second], planNodeId },
+        new Set(["q"]),
         "lesson",
       );
-    for (const input of [blank, { ...blank, given: [] }]) {
-      const decoded = decode(input);
-      expect(review(decoded)).toBeUndefined();
-      expect(compileSequenceBeats([decoded], "stable")).toEqual([
-        {
-          kind: "predict",
-          prompt: blank.prompt + "\n\n" + blank.blankPrompt,
-          target: blank.target,
-          modelAnswer: blank.modelAnswer,
-          accepted: blank.accepted,
-          explanation: blank.explanation,
-        },
-      ]);
-    }
-    const withSteps = decode({ ...blank, given: ["64 / 4 = 16 GB"] });
-    expect(compileSequenceBeats([withSteps], "stable")[0]).toEqual(withSteps);
-    expect(review({ ...blank, given: [" "] })).toContain("empty given step");
-    expect(review({ ...blank, given: Array.from({ length: 10 }, () => "step") })).toContain(
-      "at most",
+    const decode = Schema.decodeUnknownSync(LearningSequenceBeat);
+    expect(review(decode(blank))).toBeUndefined();
+    expect(
+      review({ ...check, explanation: "The first question asks whether they noticed." }),
+    ).toContain("shuffled");
+    expect(review({ ...blank, explanation: "La segunda opción divide por cuatro." })).toContain(
+      "shuffled",
     );
-    expect(review({ ...blank, blankPrompt: " " })).toContain("blankPrompt");
-    expect(() => decode({ ...blank, modelAnswer: undefined })).toThrow();
+    expect(review(blank, "q")).toContain("3 to 5");
+    expect(review({ ...blank, prompt: "Which?" })).toContain("exactly one");
+    expect(
+      review({
+        kind: "order",
+        prompt: "Put these numbers in ascending order.",
+        items: ["1", "2", "2 "],
+        explanation: "Start with the smallest number.",
+      }),
+    ).toContain("duplicate");
+    expect(review({ ...blank, prompt: "___ or ___?" })).toContain("exactly one");
+    expect(review({ ...blank, options: ["16", "16"] })).toContain("duplicate");
+    expect(review({ ...blank, prompt: "one ".repeat(35) + "___" })).toContain("35 words");
+    expect(review({ ...blank, explanation: "One. Two. Three." })).toContain("sentences");
+    expect(review({ ...blank, options: ["16", "one ".repeat(13)] })).toContain("12 words");
+    expect(() => decode({ ...blank, kind: "predict" })).toThrow();
+    expect(() => decode({ ...blank, kind: "faded_blank" })).toThrow();
+    const compiled = compileSequenceBeats([blank], "stable")[0]!;
+    expect(compiled.kind).toBe("cloze");
+    if (compiled.kind === "cloze") expect(compiled.options[compiled.correct]).toBe("16");
+  });
+  it("distinguishes successful review from a verified step in the tutor's next turn", () => {
+    const beats = compileSequenceBeats(
+      [2, 4, 6].map((n) => ({
+        kind: "choice",
+        prompt: `Is ${n} even?`,
+        options: ["Yes", "No"],
+        correct: 0,
+        explanation: "It divides evenly by two.",
+      })),
+      "test",
+    );
+    const input = {
+      id: "test",
+      title: "Even numbers",
+      targets: [],
+      beats,
+      pausedAtBeat: null,
+      results: beats.map((_, beatIndex) => ({
+        beatIndex,
+        passed: true,
+        skipped: false,
+        attempts: 1,
+        response: "Yes",
+        durationMs: 600,
+      })),
+    };
+    expect(formatSequenceMessage({ ...input, planNodeId: null })).toContain("warm-up");
+    expect(formatSequenceMessage({ ...input, planNodeId: "even" })).toContain("close this step");
   });
   // From a live opening: beat 1's explanation names what beat 2 asks for.
   const beats = [
@@ -748,6 +792,7 @@ describe("formatAnswerMessage", () => {
     expect(learningAnswerMessageQuestionId(text)).toBe("q-123");
     expect(text).toContain("Their answer: A) One");
     expect(text).toContain("Result: incorrect. Correct: B) Two");
+    expect(text).toContain("No second question");
     expect(learningAnswerMessageQuestionId("Hello [Answer to question q-1]")).toBeNull();
   });
 
@@ -763,9 +808,9 @@ describe("formatAnswerMessage", () => {
     expect(opening).toContain("Their answer: I don't know.");
     expect(opening).toContain("Already shown: B) Two\nTwo is true.");
     expect(opening).not.toContain("incorrect");
-    expect(opening).toContain("ask_question (purpose predict)");
+    expect(opening).toContain("missing rule");
     const prediction = formatAnswerMessage({ ...question, purpose: "predict" }, unsure);
-    expect(prediction).toContain("pose_problem");
+    expect(prediction).toContain("run_sequence");
     expect(prediction).not.toContain("ask_question");
     expect(formatAnswerMessage(question, unsure)).not.toContain("pose_problem");
   });
@@ -863,6 +908,7 @@ describe("problemDraftProblem", () => {
   const box = (id: string, x = 1, y = 1) => ({ id, kind: "box" as const, x, y });
   const base = {
     mode: "compose" as const,
+    written: "writing" as const,
     statement: "Order these tasks.",
     targets: ["p-edges"],
     modelSolution: "A, then B, then C.",
@@ -870,7 +916,19 @@ describe("problemDraftProblem", () => {
   };
 
   it.each([
-    ["accepts a valid problem", base, undefined],
+    ["refuses an implicit text box", { ...base, written: undefined }, "writing"],
+    ["allows a requested proof", { ...base, written: "proof" }, undefined],
+    [
+      "bounds the reveal for a tap even when written was also set",
+      {
+        ...base,
+        critique: { steps: [{ content: "x = 2" }, { content: "x + 1 = 4" }], flawedSteps: [1] },
+        modelSolution: "One. Two. Three.",
+      },
+      "sentences",
+    ],
+    ["refuses a long prompt", { ...base, statement: "one ".repeat(36) }, "35 words"],
+    ["refuses a wall of hints", { ...base, hints: ["one ".repeat(36)] }, "35 words"],
     ["needs a model solution", { ...base, modelSolution: "  " }, "modelSolution"],
     ["needs a hint", { ...base, hints: [] }, "1 to 3"],
     ["takes at most three hints", { ...base, hints: ["a", "b", "c", "d"] }, "1 to 3"],
@@ -1442,12 +1500,26 @@ describe("formatSolutionMessage for a match", () => {
     expect(text).toContain(
       'The app graded their picks and concluded it: partial, 1 of 3 right.\n1. Azure PowerShell\n   Picked In the cloud: right.\n2. An alert at 80% storage\n   Picked In the cloud: wrong. Correct: Of the cloud.\n3. The Azure portal\n   Picked "I don\'t know". Correct: In the cloud.\nHints used: 1 of 1',
     );
-    expect(text).toContain("Do not call conclude_problem; repair what they missed, then go on.");
+    expect(text).toContain("Do not call conclude_problem");
+    expect(text).toContain("one ask_question choice");
     expect(text).not.toContain("failedTargets");
+  });
+
+  it("closes a step only for an unaided match linked to the plan", () => {
+    const attempt = { picks: [0, 1, 0], gaveUp: false, submittedAt };
+    const warmup = formatSolutionMessage(problem, attempt, 0);
+    expect(warmup).toContain("After a warm-up");
+    expect(warmup).not.toContain("graph_record");
+    expect(formatSolutionMessage({ ...problem, planNodeId: "cloud" }, attempt, 0)).toContain(
+      "close this step",
+    );
+    expect(formatSolutionMessage(problem, attempt, 1)).toContain("fresh");
   });
 
   it("gives the answers after a give-up", () => {
     const text = formatSolutionMessage(problem, { gaveUp: true, submittedAt }, 0);
+    expect(text).toContain("missing rule");
+    expect(text).not.toContain("ask_question");
     expect(text).toContain(
       "They gave up, so the app concluded it: missed.\n1. Azure PowerShell\n   Correct: In the cloud.",
     );
@@ -1514,20 +1586,8 @@ describe("applyOutlineOps", () => {
 });
 
 describe("session modes", () => {
-  const learnTools = [
-    "ask_question",
-    "pose_problem",
-    "conclude_problem",
-    "finish_measuring",
-    "set_plan",
-    "graph_search",
-    "graph_record",
-    "review_due",
-    "set_profile",
-    "get_outline",
-    "set_map",
-  ];
-  const lessonOnly = ["finish_measuring", "set_plan", "set_map"];
+  const learnTools = LEARNING_TOOL_NAMES;
+  const lessonOnly = ["set_plan", "set_map"];
 
   it("lets a lesson use every learn tool", () => {
     for (const tool of learnTools) expect(sessionToolProblem("lesson", tool)).toBeUndefined();
@@ -1537,7 +1597,7 @@ describe("session modes", () => {
     ["drill", "rapid drill"],
     ["teachback", "teach-back"],
   ] as const)(
-    "refuses in a %s only the tools that measure, plan or change the notebook",
+    "refuses in a %s only the tools that plan or change the notebook",
     (mode, purpose) => {
       for (const tool of learnTools) {
         const problem = sessionToolProblem(mode, tool);
@@ -1555,7 +1615,7 @@ describe("session modes", () => {
       "This session is a rapid drill on ideas the learner already holds: it has no assessment or plan, and does not change the notebook's name, outline or learned topics, so set_plan is not available. Keep drilling with check questions and problems.",
     );
     expect(sessionToolProblem("teachback", "set_map")).toBe(
-      "This session is a teach-back, where the learner explains ideas they already hold: it has no assessment or plan, and does not change the notebook's name, outline or learned topics, so set_map is not available. Keep asking them to explain, and check what they say.",
+      "This session is a teach-back, where the learner explains ideas they already hold: it has no assessment or plan, and does not change the notebook's name, outline or learned topics, so set_map is not available. Check what they offer with quick choices. Never require a written explanation.",
     );
   });
 });
@@ -1694,23 +1754,23 @@ describe("formatLessonState", () => {
       [
         "[Lesson state]",
         "The conversation before this point was compacted. This is where this session stands, from the app's record.",
-        "Mode: drill. This mode refuses finish_measuring, set_plan, set_map.",
+        "Mode: drill. This mode refuses set_plan, set_map.",
       ].join("\n"),
     );
   });
 
-  it("gives the phase, each plan node's mastery, misconceptions and ideas, and no answer", () => {
+  it("gives each plan node's mastery, misconceptions and ideas, and no answer", () => {
     const text = formatLessonState(midLesson);
     expect(text).toBe(
       [
         "[Lesson state]",
         "The conversation before this point was compacted. This is where this session stands, from the app's record.",
         "Mode: lesson.",
-        "Phase: teach.",
         "Plan:",
         '- stretch "Eigenvectors keep their direction": shaky, needs repair',
         '- charpoly "The characteristic polynomial": predicted, not checked yet (current)',
         '- diag "Diagonalising a matrix": not started',
+        "Last application (partial): “Find the eigenvalues.”",
         "Recent misconceptions:",
         "- Linear maps: Thinks rotation matrices have real eigenvectors",
         "- Eigenvector: Took any vector a matrix scales to be an eigenvector of every matrix.",
@@ -1757,7 +1817,7 @@ describe("formatLessonState", () => {
     expect(sketched).toBe(
       text!.replace(
         "predicted, not checked yet (current)",
-        "answered, independent application still open (current)",
+        "answered, needs clean practice (current)",
       ),
     );
   });
@@ -1771,7 +1831,7 @@ describe("formatLessonState", () => {
       ],
     });
     expect(text).toContain(
-      'Open card: check question q4 on charpoly, on the learner\'s screen now: "Which roots?"\nWhile it is open, pose no new question or problem unless the learner asks to move on, and do not remind them of it. If it is wrong, pose a fixed one and say only what is right, never a word about the card or your slip.',
+      'Open card: check question q4 on charpoly, on the learner\'s screen now: "Which roots?"\nWhile it is open, pose no new exercise unless the learner asks to move on, and do not remind them of it. If it is wrong, pose a fixed one and say only what is right, never a word about the card or your slip.',
     );
     for (const secret of secrets) expect(text).not.toContain(secret);
   });
@@ -1786,7 +1846,7 @@ describe("formatLessonState", () => {
       ],
     });
     expect(text).toContain(
-      'Open card: problem p3, on the learner\'s screen now: "Find the eigenvalues."\nWhile it is open, pose no new question or problem unless the learner asks to move on, and do not remind them of it. If it is wrong, pose a fixed one and say only what is right, never a word about the card or your slip.\nProblem p2 on charpoly was handed in and waits for your verdict with conclude_problem.',
+      'Open card: problem p3, on the learner\'s screen now: "Find the eigenvalues."\nWhile it is open, pose no new exercise unless the learner asks to move on, and do not remind them of it. If it is wrong, pose a fixed one and say only what is right, never a word about the card or your slip.\nProblem p2 on charpoly was handed in and waits for your verdict with conclude_problem.',
     );
     for (const secret of secrets) expect(text).not.toContain(secret);
   });
@@ -1876,32 +1936,24 @@ describe("formatLessonState", () => {
     );
   });
 
-  it("says how far measuring has got in a lesson that is still measuring", () => {
-    const measured = (id: string, minute: number, status: "answered" | "open") =>
-      question({
-        id,
-        purpose: "measure",
-        status,
-        createdAt: at(minute),
-        answer: status === "answered" ? answer(true, minute + 1) : null,
-      });
-    const phaseOf = (questions: ReadonlyArray<LearningQuestionView>) =>
-      formatLessonState({ ...empty, questions })!.split("\n")[3];
-    expect(
-      phaseOf([
-        measured("m1", 1, "answered"),
-        measured("m2", 2, "answered"),
-        measured("m3", 3, "open"),
-      ]),
-    ).toBe(
-      "Phase: measure. 2 measure questions are answered, and finish_measuring has not been called yet.",
-    );
-    expect(phaseOf([measured("m1", 1, "answered")])).toBe(
-      "Phase: measure. 1 measure question is answered, and finish_measuring has not been called yet.",
-    );
-    expect(phaseOf([measured("m1", 1, "open")])).toBe(
-      "Phase: measure. No measure question is answered yet, and finish_measuring has not been called.",
-    );
+  it("keeps an open review in place after compaction", () => {
+    const text = formatLessonState({
+      ...empty,
+      questions: [question({ id: "c1", purpose: "check", status: "open" })],
+    });
+    expect(text).toContain("Open card");
+    expect(text).not.toContain("start linked practice");
+  });
+
+  it("resumes an old placement without demanding another assessment", () => {
+    const text = formatLessonState({
+      ...empty,
+      questions: [
+        question({ id: "m1", purpose: "measure", status: "answered", answer: answer(true, 2) }),
+      ],
+    });
+    expect(text).toContain("Teach the rule");
+    expect(text).not.toContain("finish_measuring");
   });
 });
 
@@ -1998,7 +2050,7 @@ describe("lab, faded, and critique problem validation", () => {
           match: null,
         },
       ),
-    ).toContain("Explain why");
+    ).toBeUndefined();
   });
 });
 
@@ -2020,7 +2072,7 @@ describe("sequencePaceLine", () => {
     [
       "two misses in a row",
       [clean, clean, retried, missed],
-      "2 missed in a row: take smaller steps",
+      "2 missed in a row: repair one contrast",
     ],
     ["a rate below the aim", [clean, missed, clean, missed, clean], "Below the aim"],
   ])("%s", (_, results, advice) => {

@@ -104,7 +104,6 @@ const TUTOR_STATE: Record<TutorState, { readonly label: string; readonly dotClas
 export function TutorStateLabel(props: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly className?: string;
-  /** On the añil card, where muted ink and an añil dot would both disappear. */
   readonly tone?: "inverse";
 }) {
   const inverse = props.tone === "inverse";
@@ -154,7 +153,7 @@ function QuickQuestionRow(props: { readonly thread: EnvironmentThreadShell }) {
         {thread.title}
       </Link>
       <TutorStateLabel threads={[thread]} className="max-sm:hidden" />
-      <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
+      <span className="shrink-0 font-mono text-muted-foreground text-xs tabular-nums">
         {formatRelativeTimeLabel(thread.latestUserMessageAt ?? thread.createdAt)}
       </span>
     </li>

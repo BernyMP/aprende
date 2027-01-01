@@ -9,7 +9,7 @@ type ThemeSnapshot = Readonly<{ appearanceMode: AppearanceMode; resolvedTheme: T
 // index.html's boot script reads this key too.
 export const THEME_APPEARANCE_MODE_STORAGE_KEY = "aprende:theme-appearance-mode";
 const MEDIA_QUERY = "(prefers-color-scheme: dark)";
-const DEFAULT_SNAPSHOT: ThemeSnapshot = { appearanceMode: "system", resolvedTheme: "light" };
+const DEFAULT_SNAPSHOT: ThemeSnapshot = { appearanceMode: "dark", resolvedTheme: "dark" };
 const THEME_COLOR_META_NAME = "theme-color";
 
 let listeners: Array<() => void> = [];
@@ -25,7 +25,7 @@ function readAppearanceMode(): AppearanceMode {
     const raw = window.localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY);
     if (isAppearanceMode(raw)) return raw;
   } catch {}
-  return "system";
+  return "dark";
 }
 
 function getSystemDark(): boolean {
@@ -153,9 +153,7 @@ export function useRenderedAppearance(): ThemeAppearance {
 export function setAppearanceMode(next: AppearanceMode): boolean {
   if (typeof window === "undefined") return false;
   try {
-    // System is the default, not a choice to keep: a profile that never chose stores nothing.
-    if (next === "system") window.localStorage.removeItem(THEME_APPEARANCE_MODE_STORAGE_KEY);
-    else window.localStorage.setItem(THEME_APPEARANCE_MODE_STORAGE_KEY, next);
+    window.localStorage.setItem(THEME_APPEARANCE_MODE_STORAGE_KEY, next);
   } catch (cause) {
     console.error("Failed to save the appearance preference.", {
       storageKey: THEME_APPEARANCE_MODE_STORAGE_KEY,

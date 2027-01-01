@@ -1,8 +1,10 @@
+import { ThreadId } from "@aprende/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
   BRIEFING_MAX_BYTES,
   type BriefingInput,
+  applicationLine,
   openingBriefing,
   sessionBriefing,
 } from "./sessionBriefing.ts";
@@ -43,6 +45,36 @@ const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 const brief = (input: BriefingInput) => sessionBriefing(input) ?? "";
 
 describe("sessionBriefing", () => {
+  it("reports a clean saved short run as completed without asking for repair or awarding mastery", () => {
+    const beats = [2, 4].map((n) => ({
+      kind: "choice" as const,
+      prompt: `Is ${n} even?`,
+      options: ["Yes", "No"],
+      correct: 0,
+      explanation: "The last digit is even.",
+    }));
+    const at = "2026-12-01T00:00:00.000Z";
+    const line = applicationLine({
+      id: "short",
+      threadId: ThreadId.make("lesson"),
+      title: "Parity",
+      planNodeId: "even",
+      targets: [],
+      beats,
+      status: "completed",
+      createdAt: at,
+      completedAt: at,
+      pausedAtBeat: null,
+      results: beats.map((_, beatIndex) => ({
+        beatIndex,
+        passed: true,
+        attempts: 1,
+        durationMs: 130,
+      })),
+    });
+    expect(line).toBe("Last practice (completed): “Parity”");
+  });
+
   it("is not given when nothing is recorded, since the outline already shows where the lesson sits", () => {
     expect(sessionBriefing(base)).toBeUndefined();
     expect(sessionBriefing({ ...base, goal: { examDate: "2026-12-18" } })).toBeDefined();
@@ -101,7 +133,7 @@ describe("sessionBriefing", () => {
         "Exam on 2026-12-18, in 17 days.",
         "Last starting point measured (2026-11-28, “Eigenvectors”):",
         "- “Determinants”: breaks at “det(A - λI) as a polynomial”; misconception: “thinks det is linear”",
-        "Due for a warm-up, ideas this topic builds on. Open with a short review on them, one beat each, before anything new, and repair a miss first:",
+        "Due for a warm-up, ideas this topic builds on. Open with a silent unlinked run_sequence on them, one beat each, before any explanation. Repair a miss, then teach the new topic:",
         "- “Idea p-span” (p-span)",
         "- “Idea p-map” (p-map)",
         "Misconceptions seen in more than one session:",
@@ -372,7 +404,7 @@ describe("sessionBriefing", () => {
 });
 
 describe("openingBriefing", () => {
-  it("tells the tutor a new goal has no map, so its first turn opens with an attempt", () => {
+  it("starts a new goal with direct teaching and practice", () => {
     expect(
       openingBriefing({
         inNotebook: true,
@@ -385,7 +417,7 @@ describe("openingBriefing", () => {
       [
         "[From aprende, not shown to the learner]",
         "Today is 2026-12-01.",
-        "A new goal with no map yet. The learner's words above are the goal: open with an attempt, and set the map from what it shows.",
+        "New goal, no map yet. Teach one rule first. Use set_map then run_sequence with a new planNodeId in this reply. Honor any requested format or no-quiz request. No placement question.",
         "Exam on 2026-12-18, in 17 days.",
       ].join("\n"),
     );

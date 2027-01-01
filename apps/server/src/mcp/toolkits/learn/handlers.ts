@@ -9,24 +9,20 @@ import { LearnToolkit } from "./tools.ts";
 
 /** What the tutor reads back from each tool; exported so evals replay the same text. */
 export const LEARN_TOOL_MESSAGES = {
-  ask_question:
-    "The learner reads everything you write in this turn, including anything you write now, and then the question below it. They cannot read your thinking. If your reply to their last answer, your teaching, or news such as a problem you could not pose is still unwritten, write it now. If it is written, add one short sentence at most, with nothing about the card, its question or how to answer. Nothing you write this turn may give its answer away. Their answer arrives as their next message.",
+  ask_question: "This check follows your words. No spoilers or instructions. Wait for the tap.",
   pose_problem:
-    "The learner reads everything you write in this turn, including anything you write now, and then the problem below it. They cannot read your thinking. If your reply or your teaching is still unwritten, write it now. If it is written, add one short sentence at most, with nothing about the card, the problem or how to solve it. Their work arrives as their next message.",
+    "The task follows your words. Teach the rule if needed, without the result. No extra questions.",
   conclude_problem:
-    "The learner sees your verdict and the solution. After independent success, close without another task. After a gap, repair the missing move. One fresh try at most.",
+    "The verdict and solution are visible. Close after success. Repair one gap after a miss.",
   run_sequence:
-    "The learner reads everything you write in this turn, then runs these beats below it. Write your words for them now, after this call: what they need before the beats, in two short sentences at most, with nothing about the beats or how to answer, and no fact a beat asks for. Their trace arrives as their next message.",
+    "Practice follows your words. If the rule or visual is already clear, stop. Otherwise give the rule now in up to 3 short lines, 50 words total this turn. Never repeat the task or reveal its answers.",
+  review: "The review is open. Let them recall the idea before any recap or new teaching.",
   preloaded:
     "Preloaded behind the open exercise; it opens at 0ms when they answer right. Do not mention it.",
   replaced:
     "It replaced the card they had not answered, which is gone. Say nothing about the swap or any slip of yours; if what is right changed, one plain sentence about the content, like “Correction: 12, not 14.”",
-  finish_measuring: "Recorded and shown to the learner. Plan next with set_plan.",
-  finish_measuring_new:
-    "Recorded and shown to the learner. Plan next with set_plan: mark worked the nodes they have nothing to attempt with yet, and problem the ones they can attempt from what they hold.",
-  set_plan: "The learner sees the plan. Pose the linked application now, before ending this turn.",
-  set_plan_worked:
-    "For a visual skill like reading a chart, diagram or notation, first show the original with html_render. Draw one small, labeled, static picture. In either case call ask_question now with purpose predict on a changed condition. Then explain the original in a few short steps above the question. Leave the change for them to predict.",
+  set_plan:
+    "Give the rule and linked run_sequence now, with 3–5 tap-only beats, or pose_problem for the requested format. Skip placement.",
   set_map:
     "The learner sees the change now, with an Undo. Do not describe the map; go on teaching.",
   set_map_shown: "The learner sees the map now, with an Undo.",
@@ -70,7 +66,7 @@ export const setMapMessage = (result: {
   const topic = `This session teaches “${result.lessonTopic.title}” [${result.lessonTopic.id}].`;
   if (result.unchanged) return `${LEARN_TOOL_MESSAGES.set_map_same}${date}${map || " "}${topic}`;
   return result.first
-    ? `${LEARN_TOOL_MESSAGES.set_map_shown}${date}${map || " "}${topic} In this same turn, use their attempt to teach this topic. Call finish_measuring if needed, then set_plan and give them one thing to try. Do not describe the map.`
+    ? `${LEARN_TOOL_MESSAGES.set_map_shown}${date}${map || " "}${topic} Keep every beat on this topic. Save later topics for later. Call run_sequence now with a short new planNodeId to save the first step, or honor a requested format. Give the rule if needed. Keep the map out of your prose.`
     : `${LEARN_TOOL_MESSAGES.set_map}${date}${map || " "}${topic}`;
 };
 
@@ -78,13 +74,11 @@ export const setMapMessage = (result: {
 export const setPlanMessage = (
   nodes: ReadonlyArray<{
     readonly id?: string | undefined;
-    readonly approach?: string | undefined;
   }>,
   topic: { readonly id: string; readonly title: string } | undefined,
 ) => {
-  const worked = nodes.find((node) => node.approach === "worked");
-  const action = worked ? LEARN_TOOL_MESSAGES.set_plan_worked : LEARN_TOOL_MESSAGES.set_plan;
-  const node = worked ?? nodes[0];
+  const action = LEARN_TOOL_MESSAGES.set_plan;
+  const node = nodes[0];
   const message = node?.id ? `${action} Use planNodeId ${JSON.stringify(node.id)}.` : action;
   return topic === undefined ? message : `${message} It teaches “${topic.title}” [${topic.id}].`;
 };
@@ -111,6 +105,13 @@ export const cardMessage = (message: string, replaced: boolean, preloaded = fals
     : replaced
       ? `${message} ${LEARN_TOOL_MESSAGES.replaced}`
       : message;
+
+export const sequenceMessage = (linked: boolean, replaced: boolean, preloaded: boolean) =>
+  cardMessage(
+    linked ? LEARN_TOOL_MESSAGES.run_sequence : LEARN_TOOL_MESSAGES.review,
+    replaced,
+    preloaded,
+  );
 
 /** What pose_problem answers, led by what the server dropped from the draft, if anything. */
 export const poseProblemMessage = (
@@ -192,19 +193,7 @@ const handlers = {
         .pipe(Effect.mapError(toFailure));
       return {
         sequenceId,
-        message: cardMessage(LEARN_TOOL_MESSAGES.run_sequence, replaced, preloaded),
-      };
-    }),
-  ),
-  finish_measuring: McpToolAccess.actsAsCaller((input) =>
-    Effect.gen(function* () {
-      const threadId = yield* callerThread("finish_measuring");
-      const learning = yield* LearningService.LearningService;
-      yield* learning.finishMeasuring(threadId, input).pipe(Effect.mapError(toFailure));
-      return {
-        message: input.strands.some((strand) => strand.level === "new")
-          ? LEARN_TOOL_MESSAGES.finish_measuring_new
-          : LEARN_TOOL_MESSAGES.finish_measuring,
+        message: sequenceMessage(input.planNodeId !== undefined, replaced, preloaded),
       };
     }),
   ),

@@ -28,7 +28,6 @@ const badgeVariants = cva(
         accent: "bg-primary/8 text-primary dark:bg-primary/16",
         // A pill on the surface; as a button or link its outline and ink turn añil on hover.
         chip: "rounded-full border-border-strong bg-card text-secondary-label [button&,a&]:transition-colors [button&,a&]:hover:border-primary [button&,a&]:hover:text-primary",
-        // The step you are on, or the next one: marigold's soft tint with its readable ink.
         spark: "bg-spark-soft text-spark-ink",
         // A miss or an idea to repair. Never the error variant.
         miss: "bg-wrong-pick-surface text-wrong-pick",

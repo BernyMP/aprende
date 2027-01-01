@@ -106,6 +106,30 @@ const card = (view: LearningQuestionView) => (
   <QuestionCard question={view} threadRef={threadRef} markdownCwd="/notebook" />
 );
 
+it("submits a single contrast with one tap and no text or confirmation", async () => {
+  const { command } = setup();
+  const check = {
+    ...question,
+    id: "q-one-tap",
+    format: "choice" as const,
+    options: ["Before", "After"],
+  };
+  await using screen = await render(card(check));
+  await expect.element(screen.getByRole("button", { name: "Answer" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("radio", { name: /After/ }));
+  expect(command).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      input: {
+        threadId: threadRef.threadId,
+        questionId: check.id,
+        selectedOptions: [1],
+        dontKnow: false,
+      },
+    }),
+  );
+});
+
 it("offers a sketch beside a recall answer the tutor grades, and opens it only when asked", async () => {
   setup();
   using _panel = ownSketchPanel();
@@ -127,7 +151,13 @@ it("offers a sketch beside a recall answer the tutor grades, and opens it only w
 
   for (const other of [
     { ...question, id: "q-goal", purpose: "goal" },
-    { ...question, id: "q-choice", format: "choice", options: ["Before", "After"] },
+    {
+      ...question,
+      id: "q-choice",
+      format: "choice",
+      allowMultiple: true,
+      options: ["Before", "After"],
+    },
   ] as const) {
     await using shown = await render(card(other));
     await expect.element(shown.getByRole("button", { name: "Answer" })).toBeVisible();

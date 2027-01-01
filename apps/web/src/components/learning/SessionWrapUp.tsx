@@ -1,6 +1,6 @@
 import type { EnvironmentProject } from "@aprende/client-runtime/state/shell";
 import { goalTitle } from "@aprende/client-runtime/state/projects";
-import type { LearningProblemView, LearningThreadState, ScopedThreadRef } from "@aprende/contracts";
+import type { LearningThreadState, ScopedThreadRef } from "@aprende/contracts";
 import { Link } from "@tanstack/react-router";
 import { ArrowRightIcon, CalendarDaysIcon, CheckIcon, CopyIcon, RotateCcwIcon } from "lucide-react";
 import { useState } from "react";
@@ -8,10 +8,12 @@ import { useThreadShells } from "~/state/entities";
 import { cn } from "~/lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
-import { Flight } from "./Flight";
+import { SignalArt } from "./SignalArt";
 import { Kicker, SHEET_CLASS } from "./Folio";
 import {
   applicationTitle,
+  type LessonApplication,
+  briefTutorText,
   nextReview,
   openLessonCard,
   shortDate,
@@ -20,7 +22,8 @@ import {
 } from "./lesson.logic";
 import { sessionPath } from "./lessonMap.logic";
 import { notebookLessons, notebookNextStep, type NotebookNextStep } from "./notebook.logic";
-import { SubmittedWork, useConcludedProblemSound } from "./ProblemCard";
+import { SubmittedWork } from "./ProblemCard";
+import { SettledSequence } from "./SequenceStage";
 import { useLearningThread } from "./useLearningThread";
 import { useNotebook } from "./useNotebook";
 import { useStartLesson } from "./useStartLesson";
@@ -48,6 +51,14 @@ export function SessionWrapUp(props: SessionProps & { readonly onKeepGoing: () =
       ? here.step.title
       : (state?.topic?.title ?? (props.project ? goalTitle(props.project) : "This lesson"));
   const last = state?.problems.findLast((item) => item.status === "concluded");
+  const sequence = state?.sequences?.findLast(
+    (item) => item.status === "completed" && item.results,
+  );
+  const recentRun =
+    sequence?.completedAt &&
+    (!last?.conclusion || sequence.completedAt > last.conclusion.concludedAt)
+      ? sequence
+      : null;
   const task =
     pending?.tool === "ask_question"
       ? pending.card.prompt
@@ -71,6 +82,11 @@ export function SessionWrapUp(props: SessionProps & { readonly onKeepGoing: () =
             <ChatMarkdown text={task} cwd={undefined} />
           </div>
         </div>
+      ) : recentRun?.results ? (
+        <p>
+          {recentRun.title} · {recentRun.results.filter((beat) => beat.passed).length} of{" "}
+          {recentRun.beats.length} right
+        </p>
       ) : last?.conclusion ? (
         <ChatMarkdown text={readableArithmetic(last.conclusion.verdict)} cwd={undefined} />
       ) : null}
@@ -91,7 +107,7 @@ export function SessionWrapUp(props: SessionProps & { readonly onKeepGoing: () =
 
 export interface ApplicationProps extends SessionProps {
   readonly state: LearningThreadState;
-  readonly problem: LearningProblemView;
+  readonly application: LessonApplication;
   readonly cue: string | null;
   readonly finishing: boolean;
   readonly markdownCwd: string | undefined;
@@ -101,14 +117,14 @@ export interface ApplicationProps extends SessionProps {
 /** Only mounted for the actual, independent application at the end of a turn. The work and
  * feedback come from the record and require no extra model call, even when reopened later. */
 export function ApplicationResult(props: ApplicationProps) {
-  const { problem, state, project, threadRef, markdownCwd } = props;
-  useConcludedProblemSound(problem);
+  const { application, state, project, threadRef, markdownCwd } = props;
+  const problem = "beats" in application ? null : application;
   const notebook = useNotebook(threadRef.environmentId, project?.id ?? null);
   const threads = useThreadShells();
   const [copied, setCopied] = useState<"ready" | "done" | "failed">("ready");
   const [practice, setPractice] = useState<"ready" | "starting" | "failed">("ready");
   const title =
-    applicationTitle(state, problem) ?? (project ? goalTitle(project) : "Your solution");
+    applicationTitle(state, application) ?? (project ? goalTitle(project) : "Your solution");
   const next =
     project &&
     notebook &&
@@ -122,7 +138,7 @@ export function ApplicationResult(props: ApplicationProps) {
       }),
     });
   const review = nextReview(state.ideas);
-  const cue = props.cue ?? state.fieldGuide?.invariants[0] ?? null;
+  const cue = briefTutorText(props.cue ?? state.fieldGuide?.invariants[0] ?? "").text || null;
   const again = async () => {
     if (practice === "starting" || !props.onPractice) return;
     setPractice("starting");
@@ -134,7 +150,7 @@ export function ApplicationResult(props: ApplicationProps) {
   };
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(takeawayText({ title, application: problem, cue }));
+      await navigator.clipboard.writeText(takeawayText({ title, application, cue }));
       setCopied("done");
     } catch {
       setCopied("failed");
@@ -143,26 +159,38 @@ export function ApplicationResult(props: ApplicationProps) {
   return (
     <section
       aria-label="Applied independently"
-      className={cn(SHEET_CLASS, "flex min-w-0 flex-col gap-3.5 p-4 sm:gap-5 sm:p-8")}
+      className={cn(SHEET_CLASS, "flex min-w-0 flex-col gap-3.5 p-4 sm:gap-4 sm:p-6")}
     >
       <div className="flex items-center justify-between gap-5">
         <div className="flex min-w-0 flex-col gap-2">
           <Kicker className="flex items-center gap-2 text-correct">
-            <CheckIcon aria-hidden className="size-4" strokeWidth={3} /> You did it on your own
+            <CheckIcon aria-hidden className="size-4" strokeWidth={3} />{" "}
+            {problem ? "You did it on your own" : "Step verified"}
           </Kicker>
           <h2 className="type-display text-display-sm text-balance wrap-anywhere sm:text-4xl">
             {title}
           </h2>
         </div>
-        <Flight className="w-32 shrink-0 text-foreground max-sm:hidden" />
+        <SignalArt className="w-32 shrink-0 text-foreground max-sm:hidden" />
       </div>
-      {problem.conclusion && (
-        <ChatMarkdown
-          text={readableArithmetic(problem.conclusion.verdict)}
-          cwd={markdownCwd}
-          className="text-base leading-relaxed"
-        />
+      {"beats" in application && (
+        <SettledSequence sequence={application} markdownCwd={markdownCwd} embedded />
       )}
+      {problem &&
+        ((problem.critique || problem.faded || problem.match) && problem.modelSolution ? (
+          <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-muted/50 px-4 py-3">
+            <Kicker>Why</Kicker>
+            <ChatMarkdown text={readableArithmetic(problem.modelSolution)} cwd={markdownCwd} />
+          </div>
+        ) : (
+          problem.conclusion && (
+            <ChatMarkdown
+              text={readableArithmetic(problem.conclusion.verdict)}
+              cwd={markdownCwd}
+              className="text-base leading-relaxed"
+            />
+          )
+        ))}
       <div className="flex flex-wrap items-center gap-2">
         <Button size="lg" variant="press" render={<Link to="/" />} ref={focusOnMount}>
           Back home
@@ -185,26 +213,29 @@ export function ApplicationResult(props: ApplicationProps) {
         )}
       </div>
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 border-y border-border/65 py-2">
-        <details
-          className="min-w-0 open:basis-full"
-          onToggle={(event) => {
-            if (event.currentTarget.open) event.currentTarget.scrollIntoView({ block: "nearest" });
-          }}
-        >
-          <summary className="cursor-pointer rounded py-2 text-sm font-semibold hover:underline">
-            See your solution
-          </summary>
-          <div className="flex min-w-0 flex-col gap-3 pt-2 pb-3 text-sm">
-            <SubmittedWork
-              problem={problem}
-              markdownCwd={markdownCwd}
-              environmentId={threadRef.environmentId}
-              onImageExpand={undefined}
-            />
-            <Kicker>The challenge</Kicker>
-            <ChatMarkdown text={readableArithmetic(problem.statement)} cwd={markdownCwd} />
-          </div>
-        </details>
+        {problem && (
+          <details
+            className="min-w-0 open:basis-full"
+            onToggle={(event) => {
+              if (event.currentTarget.open)
+                event.currentTarget.scrollIntoView({ block: "nearest" });
+            }}
+          >
+            <summary className="cursor-pointer rounded py-2 text-sm font-semibold hover:underline">
+              See your solution
+            </summary>
+            <div className="flex min-w-0 flex-col gap-3 pt-2 pb-3 text-sm">
+              <SubmittedWork
+                problem={problem}
+                markdownCwd={markdownCwd}
+                environmentId={threadRef.environmentId}
+                onImageExpand={undefined}
+              />
+              <Kicker>The challenge</Kicker>
+              <ChatMarkdown text={readableArithmetic(problem.statement)} cwd={markdownCwd} />
+            </div>
+          </details>
+        )}
         <Button
           size="sm"
           variant="ghost-muted"
@@ -223,18 +254,15 @@ export function ApplicationResult(props: ApplicationProps) {
       {props.finishing ? (
         <p
           role="status"
-          className="flex min-h-20 items-center gap-2 rounded-2xl bg-info/8 px-4 py-3 text-sm text-muted-foreground"
+          className="flex min-h-12 items-center gap-2 rounded-lg bg-info/8 px-4 py-3 text-sm text-muted-foreground"
         >
-          <span
-            className="size-2 rounded-full bg-logo-spark motion-safe:animate-pulse"
-            aria-hidden
-          />
+          <span className="size-1.5 rounded-xs bg-logo-spark" aria-hidden />
           Finishing your takeaway…
         </p>
       ) : (
         cue &&
-        cue.trim() !== problem.conclusion?.verdict.trim() && (
-          <div className="rounded-2xl bg-info/8 px-4 py-3">
+        cue.trim() !== problem?.conclusion?.verdict.trim() && (
+          <div className="rounded-lg bg-info/8 px-4 py-3">
             <Kicker className="mb-1.5 text-info">Take it with you</Kicker>
             <ChatMarkdown
               text={readableArithmetic(cue)}

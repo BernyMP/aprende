@@ -8,6 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applicationTitle,
+  briefTutorText,
   cardTitle,
   latestApplication,
   latestLessonResult,
@@ -169,6 +170,12 @@ describe("a skill the learner used independently", () => {
     },
     modelSolution: "Tutor solution",
   } as const;
+  it("keeps a warm-up out of the lesson wrap-up", () => {
+    const match = { ...applied, mode: "discriminate" as const, match: { options: [], items: [] } };
+    expect(latestApplication(lesson({ problems: [{ ...match, planNodeId: null }] }))).toBeNull();
+    expect(latestApplication(lesson({ problems: [match] }))).toBe(match);
+  });
+
   it("shows the specific action, even without a map or on a session linked ahead", () => {
     const state = lesson({
       topic: { id: "next", title: "Percent change", status: "todo" },
@@ -198,6 +205,49 @@ describe("a skill the learner used independently", () => {
     expect(text).toContain("My answer\nA quarter of 60 is 15.");
     expect(text).toContain("Check the whole.");
     expect(text).not.toContain("Tutor solution");
+  });
+
+  it("keeps a filled number with the calculation it completed", () => {
+    const text = takeawayText({
+      title: "Convert dollars to cents",
+      cue: null,
+      application: {
+        ...applied,
+        statement: "What is $2.35 in cents?",
+        attempt: { fadedAnswers: ["200", "235"], gaveUp: false, submittedAt: at },
+        faded: {
+          steps: [
+            { kind: "given", content: "$2.35 is two dollars plus 35 cents." },
+            { kind: "blank", prompt: "2 × 100 = ___¢", expected: "200" },
+            { kind: "blank", prompt: "Total in cents?", expected: "235" },
+          ],
+        },
+      },
+    });
+    expect(text).toContain("2 × 100 = 200¢");
+    expect(text).toContain("Total in cents? · 235");
+  });
+
+  it("copies a flagged mistake as a flaw with the correction, never as a standalone answer", () => {
+    const text = takeawayText({
+      title: "Read a bus time",
+      cue: null,
+      application: {
+        ...applied,
+        statement: "Which step is wrong?",
+        attempt: { critiqueSteps: [1], critiqueCorrect: true, gaveUp: false, submittedAt: at },
+        critique: {
+          allowMultiple: false,
+          steps: [{ content: "Subtract twelve from 19." }, { content: "Write 7:06 AM." }],
+          flawedSteps: [1],
+          pickedCorrect: true,
+        },
+        modelSolution: "The bus leaves at 7:06 PM.",
+      },
+    });
+    expect(text).toContain("Flawed step 2 · Write 7:06 AM.");
+    expect(text).toContain("The bus leaves at 7:06 PM.");
+    expect(text).not.toContain("My answer");
   });
 
   it.each([
@@ -276,5 +326,24 @@ describe("a skill the learner used independently", () => {
     const due = idea("Basis", "2026-12-04T00:00:00.000Z", true);
     expect(nextReview([idea("Rank", at), due])).toBe(due);
     expect(nextReview([])).toBeNull();
+  });
+});
+
+describe("briefTutorText", () => {
+  it("shares the word and line budget across assistant messages in a turn", () => {
+    const intro = briefTutorText("first\n\nsecond");
+    expect(intro.text).toBe("first\n\nsecond");
+    expect(briefTutorText("first\n\nsecond\nthird\nfourth").text).toBe("first\n\nsecond\nthird…");
+    expect(briefTutorText("first\n\nsecond third", { words: 2, lines: 3 }).text).toBe(
+      "first\n\nsecond…",
+    );
+    expect(intro.remaining).toEqual({ words: 48, lines: 1 });
+    const rest = briefTutorText("third\nfourth", intro.remaining);
+    expect(rest.text).toBe("third…");
+    expect(rest.clipped).toBe(true);
+    const long = briefTutorText("tap ".repeat(51));
+    expect(long.text.split(/\s+/)).toHaveLength(50);
+    expect(long.clipped).toBe(true);
+    expect(briefTutorText("tap ".repeat(50)).clipped).toBe(false);
   });
 });

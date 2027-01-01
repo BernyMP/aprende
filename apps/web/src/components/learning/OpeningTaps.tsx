@@ -8,7 +8,7 @@ import { ChevronDownIcon } from "lucide-react";
 import { useId } from "react";
 
 import { cn } from "~/lib/utils";
-import { Flight } from "./Flight";
+import { SignalArt } from "./SignalArt";
 import type { PracticeKind } from "./knowledge.logic";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -89,28 +89,28 @@ export function OpeningTapsPanel(props: {
       aria-label="Getting started"
       className={cn("mx-auto flex w-full max-w-2xl flex-col gap-5 py-5", props.className)}
     >
-      <Flight className="w-32 text-foreground" />
+      <SignalArt className="w-32 text-foreground" />
       {opening && (
         <h1 className="type-display text-balance text-display-md wrap-anywhere">{opening.title}</h1>
       )}
       <div role="status" className="flex items-center gap-2.5 text-foreground">
-        <span aria-hidden className="size-2 rounded-full bg-logo-spark motion-safe:animate-pulse" />
+        <span aria-hidden className="size-2 rounded-full bg-primary" />
         {props.practice === "apply"
           ? "Preparing a new situation…"
           : props.practice === "repair"
-            ? "Preparing a worked example…"
+            ? "Preparing a quick explanation…"
             : props.practice
               ? "Preparing your practice…"
-              : "Preparing your first try…"}
+              : "Preparing your lesson…"}
       </div>
       <p className="max-w-[52ch] text-muted-foreground">
         {props.practice === "apply"
-          ? "Use the idea you just recalled. Explain how you decide."
+          ? "Try the idea in a new situation."
           : props.practice === "repair"
-            ? "Follow one example, then try it with one detail changed."
+            ? "Review the rule, then try a fresh example."
             : props.practice
               ? "Try it from memory. We’ll work through anything you miss."
-              : "Take your best guess. Your answer helps shape what comes next."}
+              : "One key idea, then a few quick taps."}
       </p>
       {opening && (
         <details className="group">

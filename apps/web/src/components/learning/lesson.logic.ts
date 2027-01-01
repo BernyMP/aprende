@@ -1,9 +1,53 @@
 import {
+  isVerifiedSequence,
   isIndependentApplication,
+  LEARNING_MAX_TUTOR_LINES,
+  LEARNING_MAX_TUTOR_WORDS,
   type LearningProblemView,
+  type LearningSequenceView,
+  type LearningSequenceBeatView,
   type LearningThreadIdea,
   type LearningThreadState,
 } from "@aprende/contracts";
+
+export const tutorAllowance = { words: LEARNING_MAX_TUTOR_WORDS, lines: LEARNING_MAX_TUTOR_LINES };
+
+/** Keep full Markdown in History, including long formulas, code and old lessons. */
+export function briefTutorText(
+  text: string,
+  allowance: { words: number; lines: number } = tutorAllowance,
+) {
+  const source = text.trim();
+  let { words, lines } = allowance;
+  const shown: string[] = [];
+  let clipped = false;
+  for (const line of source.split(/\r?\n/)) {
+    const tokens = line.match(/\S+/g);
+    if (!tokens) {
+      shown.push(line);
+      continue;
+    }
+    if (!lines || !words) {
+      clipped = true;
+      break;
+    }
+    lines--;
+    if (tokens.length > words) {
+      shown.push(tokens.slice(0, words).join(" "));
+      words = 0;
+      clipped = true;
+      break;
+    }
+    shown.push(line);
+    words -= tokens.length;
+  }
+  const preview = shown.join("\n").trimEnd();
+  return {
+    text: clipped ? (preview ? preview + "…" : "") : source,
+    clipped,
+    remaining: { words, lines },
+  };
+}
 
 export type WaitingCard = "question" | "problem";
 
@@ -66,18 +110,38 @@ export function latestLessonResult(state: LearningThreadState | null) {
   };
 }
 
-/** Only a finished, unaided application can be offered as a saved solution. */
-export function latestApplication(state: LearningThreadState | null): LearningProblemView | null {
+export type LessonApplication = LearningProblemView | LearningSequenceView;
+
+export function latestApplication(state: LearningThreadState | null): LessonApplication | null {
+  if (!state || openLessonCard(state)) return null;
+  const run = state.sequences?.findLast(
+    (item) => item.completedAt && (item.status === "completed" || item.status === "paused"),
+  );
+  const end = run?.completedAt;
+  if (
+    run &&
+    end &&
+    isVerifiedSequence(run) &&
+    state.plan?.nodes.some((node) => node.id === run.planNodeId) &&
+    (!state.plan?.since || state.plan.since <= end) &&
+    !state.questions.some((q) => q.answer && q.answer.answeredAt > end) &&
+    !state.problems.some(
+      (p) => p.status === "submitted" || (p.conclusion && p.conclusion.concludedAt > end),
+    )
+  ) {
+    return run;
+  }
   return latestLessonResult(state)?.application ?? null;
 }
 
 /** A demonstrated action may be narrower than the topic. Older sessions can be linked ahead. */
-export function applicationTitle(state: LearningThreadState, problem: LearningProblemView) {
+export function applicationTitle(state: LearningThreadState, problem: LessonApplication) {
+  const step = state.plan?.nodes.find((node) => node.id === problem.planNodeId);
+  if ("beats" in problem) return step?.title ?? cardTitle(problem.title);
   // A retry deliberately changes the situation. Its original plan may still describe the
   // first task (packing a bag), while the new one uses the same idea to compare coupons.
   const sharedSkill = problem.targets[0]?.name?.trim();
   if (problem.retestOf && sharedSkill) return sharedSkill;
-  const step = state.plan?.nodes.find((node) => node.id === problem.planNodeId);
   return (
     step?.title ??
     problem.targets[0]?.name ??
@@ -144,15 +208,61 @@ export function lessonPreview(text: string) {
     .trim();
 }
 
+export function beatAnswer(beat: LearningSequenceBeatView) {
+  if ("options" in beat) return beat.options[beat.correct];
+  if (beat.kind === "order") return beat.correctOrder.map((index) => beat.items[index]).join(" → ");
+  if (beat.kind === "spot_flaw")
+    return `Flawed step ${beat.flawedStep + 1} · ${beat.steps[beat.flawedStep]}`;
+  return beat.modelAnswer;
+}
+
 /** Plain text for the learner's own notes. Keep the model solution separate from their work. */
 export function takeawayText(input: {
   readonly title: string;
-  readonly application: LearningProblemView;
+  readonly application: LessonApplication;
   readonly cue: string | null;
 }) {
   const { application: problem, title, cue } = input;
+  if ("beats" in problem) {
+    const examples = problem.beats.map((beat, index) => {
+      const pick = problem.results?.find((entry) => entry.beatIndex === index)?.response;
+      const answer =
+        beat.kind === "spot_flaw" || beat.kind === "order"
+          ? beatAnswer(beat)
+          : pick && `My answer: ${pick}`;
+      return [beat.prompt.replace("___", "…"), answer, beat.explanation].filter(Boolean).join("\n");
+    });
+    return [title, cue, ...examples].filter(Boolean).join("\n\n");
+  }
+  if (problem.critique) {
+    const flagged = problem.attempt?.critiqueSteps?.map(
+      (index) => `Flawed step ${index + 1} · ${problem.critique?.steps[index]?.content}`,
+    );
+    return [title, problem.statement, ...(flagged ?? []), problem.modelSolution, cue]
+      .filter(Boolean)
+      .join("\n\n");
+  }
+  const blanks = problem.faded?.steps.filter((step) => step.kind === "blank");
   const work =
     problem.attempt?.text?.trim() ||
+    problem.attempt?.fadedAnswers
+      ?.map((answer, index) => {
+        const prompt = blanks?.[index]?.prompt;
+        if (!answer || !prompt) return answer;
+        return prompt.includes("___")
+          ? prompt.replace("___", () => answer)
+          : `${prompt} · ${answer}`;
+      })
+      .filter(Boolean)
+      .join("\n") ||
+    problem.attempt?.picks
+      ?.map((pick, index) =>
+        pick === null
+          ? ""
+          : `${problem.match?.items[index]?.prompt} · ${problem.match?.options[pick]}`,
+      )
+      .filter(Boolean)
+      .join("\n") ||
     problem.attempt?.answers
       ?.map((answer, i) => [problem.parts[i], answer].filter(Boolean).join("\n"))
       .join("\n");

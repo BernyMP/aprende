@@ -4,7 +4,6 @@ import type {
   LearningPlanEdge,
   LearningPlanNode,
   LearningSequenceBeat,
-  LearningStrand,
 } from "@aprende/contracts";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -13,17 +12,14 @@ import {
   checkProgram,
   conclusionProblem,
   draftMapTopics,
-  planApproachProblem,
   planProblem,
   placePlanSteps,
   planTopic,
   topicAhead,
-  predictFirstProblem,
   problemAsMeant,
   problemDraftProblem,
   questionDraftProblem,
   sequenceDraftProblem,
-  type PlanNodeDraft,
   type ProblemDraft,
   type QuestionDraft,
 } from "../../apps/server/src/learning/learningLogic.ts";
@@ -96,17 +92,20 @@ export function decodeToolInput(
     return { refusal: `Invalid parameters for ${name}: ${decoded.failure.message}` };
   if (name !== "pose_problem")
     return { input: decoded.success as Readonly<Record<string, unknown>> };
-  const plan = log.findLast(
-    (entry): entry is StubCall => "name" in entry && entry.name === "set_plan" && !entry.refused,
-  );
-  const meant = problemAsMeant(
-    decoded.success as ProblemDraft,
-    listed<LearningPlanNode>(plan?.input.nodes),
-  );
+  const meant = problemAsMeant(decoded.success as ProblemDraft, stubPlan(log) ?? []);
   return { input: meant.draft as unknown as Readonly<Record<string, unknown>>, note: meant.note };
 }
 
 const listed = <A>(value: unknown) => (Array.isArray(value) ? value : []) as ReadonlyArray<A>;
+
+export function stubPlan(log: ReadonlyArray<StubLogEntry>) {
+  const calls = log.filter((e): e is StubCall => "name" in e && !e.refused);
+  const explicit = calls.findLast((call) => call.name === "set_plan");
+  if (explicit) return listed<LearningPlanNode>(explicit.input.nodes);
+  const opening = calls.find((call) => call.name === "run_sequence" && call.input.planNodeId);
+  if (!opening) return null;
+  return [{ id: String(opening.input.planNodeId), title: String(opening.input.title) }];
+}
 
 /** The notebook's map at session start: what get_outline returns. */
 export interface StubOutline {
@@ -164,9 +163,8 @@ export function stubLesson(
 
 /**
  * Why the server would refuse this decoded call, in LearningService's order, or undefined: the draft's
- * own checks, the worked-node gates, then a check program the learner's computer lacks; and a
- * verdict it rejects, such as one on a match the app graded. A predict counts once its card is
- * answered; a refused call is no card or plan.
+ * own checks, then a check program the learner's computer lacks; and a
+ * verdict it rejects, such as one on a match the app graded. A refused call is no card or plan.
  */
 export function refusalFor(
   name: string,
@@ -178,37 +176,17 @@ export function refusalFor(
   const made = log.filter(
     (entry): entry is StubCall => "name" in entry && entry.refused === undefined,
   );
-  const answered = new Set(log.flatMap((entry) => ("answered" in entry ? [entry.answered] : [])));
-  const predicted = new Set(
-    made.flatMap((call) =>
-      call.name === "ask_question" &&
-      call.input.purpose === "predict" &&
-      typeof call.input.planNodeId === "string" &&
-      answered.has((call.result as { questionId?: unknown }).questionId as string)
-        ? [call.input.planNodeId]
-        : [],
-    ),
-  );
-  const latestPlan = made.findLast((call) => call.name === "set_plan");
-  const plan =
-    latestPlan === undefined ? null : { nodes: listed<LearningPlanNode>(latestPlan.input.nodes) };
-  const planNodeIds = plan === null ? null : new Set(plan.nodes.map((node) => node.id));
+  const plan = stubPlan(made);
+  const planNodeIds = plan && new Set(plan.map((node) => node.id));
   const planNodeId = typeof input.planNodeId === "string" ? input.planNodeId : undefined;
   switch (name) {
     case "set_plan": {
-      const nodes = listed<PlanNodeDraft>(input.nodes);
-      const measured = made.findLast((call) => call.name === "finish_measuring");
+      const nodes = listed<LearningPlanNode>(input.nodes);
       const lesson = stubLesson(log, outline);
       const own = planTopic(lesson.topics, input.topicId as string | undefined, lesson.topicId);
       const placed = "problem" in own ? own : placePlanSteps(nodes, lesson.topics, own.topicId);
       return (
         planProblem(nodes, listed<LearningPlanEdge>(input.edges)) ??
-        planApproachProblem(
-          nodes,
-          listed<LearningStrand>(measured?.input.strands),
-          plan,
-          predicted,
-        ) ??
         ("problem" in placed ? placed.problem : undefined)
       );
     }
@@ -216,6 +194,7 @@ export function refusalFor(
       return sequenceDraftProblem(
         {
           title: typeof input.title === "string" ? input.title : "",
+          preload: input.preload === true,
           ...(planNodeId === undefined ? {} : { planNodeId }),
           targets: listed<string>(input.targets),
           beats: listed<LearningSequenceBeat>(input.beats),
@@ -224,19 +203,12 @@ export function refusalFor(
         "lesson",
       );
     case "ask_question":
-      return (
-        // Match the live lesson rules, including a standalone prediction after review.
-        questionDraftProblem(input as unknown as QuestionDraft, planNodeIds, "lesson") ??
-        (input.purpose === "check" ? predictFirstProblem(plan, predicted, planNodeId) : undefined)
-      );
+      return questionDraftProblem(input as unknown as QuestionDraft, planNodeIds, "lesson");
     case "pose_problem": {
       const command = (input as Partial<ProblemDraft>).workspace?.checkCommand;
       const program = typeof command === "string" ? checkProgram(command) : undefined;
       return (
         problemDraftProblem(input as unknown as ProblemDraft, planNodeIds, "lesson") ??
-        (input.retestOf === undefined
-          ? predictFirstProblem(plan, predicted, planNodeId)
-          : undefined) ??
         (program === undefined ? undefined : missingPrograms[program])
       );
     }
@@ -248,7 +220,7 @@ export function refusalFor(
       );
       return conclusionProblem({
         ...(input as unknown as Parameters<typeof conclusionProblem>[0]),
-        appGraded: posed?.input.match !== undefined,
+        appGraded: !!(posed?.input.match || posed?.input.critique || posed?.input.faded),
       });
     }
     default:

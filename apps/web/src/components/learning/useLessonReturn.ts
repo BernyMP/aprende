@@ -6,6 +6,7 @@ import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import {
   applicationTitle,
   cardTitle,
+  latestApplication,
   latestLessonResult,
   lessonPreview,
   openLessonCard,
@@ -37,7 +38,7 @@ export function useLessonReturn(
     : undefined;
   const interrupted = canResume && !olderCard && (record?.awaitingFirstExercise || saved);
   const result = latestLessonResult(record);
-  const applied = result?.application ?? null;
+  const applied = latestApplication(record);
   // Some older versions advanced the session link before the next exercise even existed.
   const movedAhead =
     applied &&

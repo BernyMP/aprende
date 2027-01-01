@@ -1,13 +1,16 @@
 import {
+  cleanSequenceResults,
   isBlankStrandPhrase,
   isEmptyNotebookGoal,
   isIndependentApplication,
+  isVerifiedSequence,
   type LearnerGoalKind,
   type LearningNotebookGoal,
   type LearningOutlineTopic,
   type LearningProblemConclusion,
   type LearningProblemTarget,
   type LearningProblemView,
+  type LearningSequenceView,
   type LearningStrand,
   type LearningTopicStatus,
 } from "@aprende/contracts";
@@ -38,7 +41,7 @@ export interface BriefingInput {
   readonly goal: LearningNotebookGoal;
   /** The learner's calendar day, YYYY-MM-DD. */
   readonly today: string;
-  readonly lastApplication?: LearningProblemView;
+  readonly lastApplication?: LearningProblemView | LearningSequenceView;
   /** Starting points earlier sessions in this notebook recorded. */
   readonly assessments: ReadonlyArray<{
     readonly threadId: string;
@@ -130,8 +133,27 @@ export const clip = (text: string, max: number) => {
 /** Quoted, with any quote marks inside made plain so the quote ends where it should. */
 const quote = (text: string, max: number) => `“${clip(text.replace(/[“”"]/g, "'"), max)}”`;
 
+export function latestPractice(
+  problem: LearningProblemView | undefined,
+  sequence: LearningSequenceView | undefined,
+) {
+  return sequence?.completedAt && sequence.completedAt > (problem?.conclusion?.concludedAt ?? "")
+    ? sequence
+    : problem;
+}
+
 /** Keep only the task and the evidence. No answer, verdict, model solution or hints. */
-export function applicationLine(problem: LearningProblemView): string {
+export function applicationLine(problem: LearningProblemView | LearningSequenceView): string {
+  if ("beats" in problem) {
+    const result = isVerifiedSequence(problem)
+      ? "verified"
+      : problem.status === "paused"
+        ? "paused"
+        : problem.results && cleanSequenceResults(problem.results, problem.beats.length)
+          ? "completed"
+          : "needs another try";
+    return `Last practice (${result}): ${quote(problem.title, 160)}`;
+  }
   const result = isIndependentApplication(problem)
     ? "solved independently"
     : problem.attempt?.gaveUp
@@ -292,7 +314,7 @@ function propositionSections(input: BriefingInput) {
       fading.length === 0
         ? []
         : [
-            `${hasTopic ? "Due for a warm-up, ideas this topic builds on." : "Due for a warm-up."} Open with a short review on ${fading.length === 1 ? "it, two beats" : "them, one beat each"}, before anything new, and repair a miss first:`,
+            `${hasTopic ? "Due for a warm-up, ideas this topic builds on." : "Due for a warm-up."} Open with a silent unlinked run_sequence on ${fading.length === 1 ? "it, two beats" : "them, one beat each"}, before any explanation. Repair a miss, then teach the new topic:`,
             ...fading.map(
               (proposition) => `- ${quote(proposition.name, CLIP.name)} (${proposition.id})`,
             ),
@@ -384,7 +406,7 @@ export function sessionBriefing(input: BriefingInput): string | undefined {
 /**
  * What the app tells the tutor with a session's opening message: the goal, the map with each
  * topic's state and this session's topic, and what earlier sessions recorded. A notebook with no
- * map says so, so the first turn opens with an attempt instead of an interview.
+ * map says so, so teaching can start immediately.
  */
 export function openingBriefing(
   input:
@@ -406,7 +428,7 @@ export function openingBriefing(
   }
   if (input.topics.length === 0) {
     lines.push(
-      "A new goal with no map yet. The learner's words above are the goal: open with an attempt, and set the map from what it shows.",
+      "New goal, no map yet. Teach one rule first. Use set_map then run_sequence with a new planNodeId in this reply. Honor any requested format or no-quiz request. No placement question.",
     );
     lines.push(...goalLines(input));
     return lines.join("\n");

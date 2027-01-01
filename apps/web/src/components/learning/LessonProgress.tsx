@@ -50,7 +50,7 @@ export function LessonProgress(props: {
       {path.place === null ? null : <Kicker>{pathPlaceLabel(path.place)}</Kicker>}
       {steps.length > 0 ? <StepList steps={steps} hereId={hereStepId} /> : null}
       {topics.length > 0 ? (
-        <ol aria-label="Topics" className="-mx-2.5 flex flex-col">
+        <ol aria-label="Topics" className="flex flex-col">
           {topics.map((topic) => (
             <TopicRow key={topic.id} topic={topic} hereStepId={hereStepId} />
           ))}
@@ -129,7 +129,7 @@ function PathRow(props: {
     <li
       aria-current={props.here ? "step" : undefined}
       className={cn(
-        "flex items-start gap-3 rounded-xl px-2.5 py-2",
+        "flex items-start gap-2.5 rounded-md px-2 py-2",
         props.here
           ? "bg-background font-medium text-foreground shadow-xs"
           : props.muted
@@ -167,9 +167,9 @@ function StepList(props: {
   readonly nested?: boolean;
 }) {
   return (
-    <ol aria-label="Steps" className={cn("flex flex-col", props.nested ? "ms-6" : "-mx-2.5")}>
+    <ol aria-label="Steps" className={cn("flex flex-col", props.nested && "ms-6")}>
       {props.steps.map((step) => {
-        const here = step.id === props.hereId;
+        const here = step.id === props.hereId && step.state !== "solid";
         return (
           <PathRow
             key={step.id}
@@ -191,16 +191,17 @@ function StepList(props: {
 function TopicRow(props: { readonly topic: PathTopic; readonly hereStepId: string | null }) {
   const { topic } = props;
   // The current topic holds the marker itself unless one of its steps does.
-  const here = topic.current && props.hereStepId === null;
+  const active = topic.current && topic.state !== "solid";
+  const here = active && props.hereStepId === null;
   return (
     <>
       <PathRow
-        tile={topic.current ? "now" : PATH_TILE[topic.state]}
+        tile={active ? "now" : PATH_TILE[topic.state]}
         title={topic.title}
         note={
           here
             ? "You are here"
-            : topic.current
+            : active
               ? null
               : topic.next
                 ? "Next"

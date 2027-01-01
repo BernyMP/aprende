@@ -1,13 +1,10 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 
-import "@fontsource-variable/gabarito";
-import "@fontsource-variable/literata";
-import "@fontsource-variable/literata/wght-italic.css";
-import "@fontsource-variable/figtree";
-import "@fontsource-variable/figtree/wght-italic.css";
-import "@fontsource-variable/atkinson-hyperlegible-mono";
-import "@fontsource-variable/atkinson-hyperlegible-mono/wght-italic.css";
+import "@fontsource-variable/geist";
+import "@fontsource-variable/geist/wght-italic.css";
+import "@fontsource-variable/geist-mono";
+import "@fontsource-variable/geist-mono/wght-italic.css";
 import "./index.css";
 
 import { startAppServices } from "./appInit";

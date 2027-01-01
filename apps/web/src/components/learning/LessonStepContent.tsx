@@ -13,7 +13,8 @@ import { McpAppFrame } from "../chat/McpAppFrame";
 import { AttachmentImage } from "../media/AttachmentImage";
 import type { MessagesTimeline } from "../chat/MessagesTimeline";
 import type { StepEntry } from "./lessonStep";
-import { readableArithmetic } from "./lesson.logic";
+import { briefTutorText, readableArithmetic, tutorAllowance } from "./lesson.logic";
+import { Button } from "../ui/button";
 
 type TimelineProps = ComponentProps<typeof MessagesTimeline>;
 export interface StepContentProps {
@@ -25,7 +26,29 @@ export interface StepContentProps {
   readonly skills: TimelineProps["skills"];
 }
 
-export function LessonStepContent({ entry, ...props }: StepContentProps & { entry: StepEntry }) {
+type ProseAllowance = { readonly words: number; readonly lines: number };
+
+/** A provider may split one tutor reply around several tool calls. */
+export function stepWithLimits(entries: ReadonlyArray<StepEntry>) {
+  const remaining = new Map<ChatMessage["runId"], ProseAllowance | null>();
+  return entries.flatMap<{ entry: StepEntry; allowance: ProseAllowance | null }>((entry) => {
+    if (entry.kind !== "message" || entry.message.role !== "assistant")
+      return { entry, allowance: tutorAllowance };
+    const { runId, text } = entry.message;
+    const allowance = remaining.has(runId) ? remaining.get(runId) : tutorAllowance;
+    if (!allowance && !entry.message.attachments?.length) return [];
+    const preview = briefTutorText(text, allowance ?? { words: 0, lines: 0 });
+    remaining.set(runId, preview.clipped ? null : preview.remaining);
+    return { entry, allowance: allowance ?? null };
+  });
+}
+
+type StepProps = StepContentProps & {
+  readonly allowance?: ProseAllowance | null;
+  readonly onFullReply: () => void;
+};
+
+export function LessonStepContent({ entry, ...props }: StepProps & { entry: StepEntry }) {
   if (entry.kind === "html-render") {
     return (
       <HtmlRenderFrame
@@ -58,7 +81,9 @@ function StepMessage({
   skills,
   onImageExpand,
   onUseArtifactTemplate,
-}: StepContentProps & {
+  allowance,
+  onFullReply,
+}: StepProps & {
   entry: Extract<StepEntry, { kind: "message" }>;
 }) {
   const { message } = entry;
@@ -66,7 +91,13 @@ function StepMessage({
     message.streaming ? threadRef : null,
     entry.projectedItem?.item.id,
   );
-  const text = live ?? resolveUserMessagePresentation(message).text;
+  const original = live ?? resolveUserMessagePresentation(message).text;
+  const { text, clipped } =
+    allowance === null
+      ? { text: "", clipped: false }
+      : message.role === "assistant"
+        ? briefTutorText(original, allowance)
+        : { text: original, clipped: false };
   return (
     <div
       className={
@@ -91,6 +122,11 @@ function StepMessage({
           onUseArtifactTemplate={onUseArtifactTemplate}
         />
       ) : null}
+      {clipped && (
+        <Button variant="ghost-muted" size="xs" onClick={onFullReply}>
+          Full reply in History
+        </Button>
+      )}
     </div>
   );
 }

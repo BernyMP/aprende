@@ -28,11 +28,11 @@ export type PracticeKind = "practice" | "review" | "apply" | "repair";
 
 const practiceOpenings = {
   repair:
-    "I had trouble recalling these ideas. Show me one short worked example using the first idea. Use ask_question with purpose predict and format choice on one changed condition. No plan needed. Wait for my answer. Then let me use the same idea in a new context with pose_problem in compose mode, targeting its id.",
+    "I had trouble recalling these ideas. Teach the first rule directly, then give me 3 quick taps with run_sequence targeting its id. No writing.",
   review: "Let's review these propositions, which are due for review:",
   practice: "Let's practice these propositions:",
   apply:
-    "I just recalled this idea. Give me one new situation to use it in on my own. Keep this idea as the target, changing the setting and the decision. Use its original topic for the plan and its id for pose_problem in compose mode. Skip recall and examples. Wait for my work before showing a solution.",
+    "I just recalled this idea. Use its id as the target for a 3–5 beat run_sequence in a new situation. Change the decision. Keep the answers hidden until I tap.",
 } as const;
 
 export const openingPracticeKind = (message: string) =>

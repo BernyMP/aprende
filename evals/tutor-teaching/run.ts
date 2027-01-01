@@ -462,8 +462,7 @@ const runSample = async (entry: TutorCase, sample: number): Promise<SampleResult
     const startedAt = Effect.runSync(Clock.currentTimeMillis);
     let log: ReturnType<typeof parseStubLog> = [];
     while (turns.length < entry.maxTurns) {
-      // The stub's gates count a predict only once the learner's message answers it, and a card
-      // replaces only one left unanswered.
+      // A new exercise replaces only one the learner left unanswered.
       const answered =
         learningAnswerMessageQuestionId(message) ??
         learningSolutionMessageProblemId(message) ??
