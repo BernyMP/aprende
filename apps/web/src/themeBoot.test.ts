@@ -59,7 +59,8 @@ function runBootScript(options: {
 
 describe("index.html boot script", () => {
   it.each([
-    { storedMode: undefined, prefersDark: false, expected: "light" },
+    { storedMode: undefined, prefersDark: false, expected: "dark" },
+    { storedMode: "system", prefersDark: false, expected: "light" },
     { storedMode: undefined, prefersDark: true, expected: "dark" },
     { storedMode: "system", prefersDark: true, expected: "dark" },
     { storedMode: "light", prefersDark: true, expected: "light" },
@@ -82,7 +83,7 @@ const indexCss = NodeFS.readFileSync(new URL("./index.css", import.meta.url), "u
 
 // index.css carries a copy of the palette: light at the block's top level, dark under @variant dark.
 function stylesheetPalette(appearance: ThemeAppearance): Record<string, string> {
-  const start = indexCss.indexOf('html[data-theme-id="lampara"] {\n  --app-theme-canvas');
+  const start = indexCss.indexOf('html[data-theme-id="axon"] {\n  --app-theme-canvas');
   const darkStart = indexCss.indexOf("@variant dark {", start);
   const block =
     appearance === "light"
@@ -132,6 +133,9 @@ describe.each(["light", "dark"] as const)("the %s palette", (appearance) => {
       mutedInk: [colors.mutedForeground, colors.surface],
       accentText: [colors.accent, colors.surface],
       textOnAccent: [colors.messageActionForeground, colors.messageAction],
+      selected: [colors.accentForeground, colors.accent],
+      actionHover: [colors.messageActionForeground, colors.messageActionHover],
+      mutedOnCanvas: [colors.mutedForeground, colors.canvas],
       wrongPick: [stylesheet["wrong-pick"] ?? "", colors.surface],
       wrongPickOnItsTint: [stylesheet["wrong-pick"] ?? "", stylesheet["wrong-pick-surface"] ?? ""],
       correct: [stylesheet["correct"] ?? "", colors.surface],

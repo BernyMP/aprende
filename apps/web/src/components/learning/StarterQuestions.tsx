@@ -9,24 +9,20 @@ import { Button } from "../ui/button";
 /** Each shows one way to use the tutor; its request reads as complete when sent unchanged. */
 const STARTER_QUESTIONS = [
   {
-    label: "Can you find the gaps in what I know?",
-    request:
-      "There's something I sort of understand but can't explain. Ask me questions until you find where it breaks.",
+    label: "Explain compound interest",
+    request: "Explain compound interest in two lines. Just the explanation, please.",
   },
   {
-    label: "Where do I start with something new?",
-    request:
-      "I want to learn something new and don't know where to start. Ask me a few questions, then map out a path for me.",
+    label: "Practice comparing prices",
+    request: "Show me how to compare prices per unit, then give me three quick examples to try.",
   },
   {
-    label: "Can I study from my own notes?",
-    request:
-      "I want to study from my own notes. I'll attach them with the paperclip; first ask me what I need to get out of them.",
+    label: "Study from my notes",
+    request: "Teach me one key idea from my attached notes, then let me practice it.",
   },
   {
-    label: "Can you quiz me?",
-    request:
-      "Quiz me on something I've been studying, one problem at a time, and don't show me the answer until I've tried.",
+    label: "Spot the mistake",
+    request: "Show me how percentage discounts work. Let me spot the mistake in a calculation.",
   },
   {
     label: "What's due for review today?",

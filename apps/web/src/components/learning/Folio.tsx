@@ -2,7 +2,6 @@ import type { CSSProperties, ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
-/** The small uppercase line over a Folio heading or section. */
 export function Kicker(props: {
   readonly children: ReactNode;
   readonly className?: string;
@@ -14,7 +13,7 @@ export function Kicker(props: {
     <Tag
       id={props.id}
       className={cn(
-        "font-semibold font-ui text-kicker text-muted-foreground uppercase",
+        "font-mono font-medium text-kicker tabular-nums text-muted-foreground uppercase",
         props.className,
       )}
     >
@@ -23,11 +22,11 @@ export function Kicker(props: {
   );
 }
 
-/** A reading surface: paper on the canvas, lifted by a soft shadow. */
-export const SHEET_CLASS = "rounded-3xl border bg-card text-card-foreground shadow-sheet";
+export const SHEET_CLASS = "rounded-xl border bg-card text-card-foreground shadow-sheet";
 
-/** Staggers a Folio entrance; the n-th item starts 40ms after the one before. */
-export const enterDelay = (index: number): CSSProperties => ({ animationDelay: `${index * 40}ms` });
+export const enterDelay = (index: number): CSSProperties => ({
+  animationDelay: `${Math.min(index, 4) * 20}ms`,
+});
 
 /** A tick that draws itself once when `draw` is set. */
 export function Tick(props: { readonly className?: string; readonly draw?: boolean }) {
@@ -48,7 +47,6 @@ export function Tick(props: { readonly className?: string; readonly draw?: boole
   );
 }
 
-/** The mark for a miss: a soft dash in a ring, never a red cross. */
 export function MissMark(props: { readonly className?: string }) {
   return (
     <svg aria-hidden viewBox="0 0 16 16" className={cn("size-4 shrink-0", props.className)}>

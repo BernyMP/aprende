@@ -260,6 +260,7 @@ export const problemView = (row: ProblemRow): LearningProblemView => {
                     kind: "blank" as const,
                     ...(step.label === undefined ? {} : { label: step.label }),
                     prompt: step.prompt,
+                    ...(step.options && { options: step.options }),
                     expected: concluded ? (step.expected ?? null) : null,
                   },
             ),
@@ -499,7 +500,13 @@ export const makeThreadRecord = Effect.gen(function* () {
       activeCards.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1)?.planNodeId ??
       null;
     const phase: LearningPhase =
-      mode !== "lesson" || plan !== null ? "teach" : assessment !== null ? "plan" : "measure";
+      mode !== "lesson" || plan
+        ? "teach"
+        : assessment
+          ? "plan"
+          : questions.some((q) => q.purpose === "measure")
+            ? "measure"
+            : "teach";
     return {
       mode,
       phase,

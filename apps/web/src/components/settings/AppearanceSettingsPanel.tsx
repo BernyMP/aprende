@@ -50,11 +50,8 @@ export function AppearanceSettingsPanel() {
           {...searchableSetting("color-scheme")}
           description="Follow your system, or keep the app light or dark."
           resetAction={
-            appearanceMode !== "system" ? (
-              <SettingResetButton
-                label="color scheme"
-                onClick={() => setAppearanceMode("system")}
-              />
+            appearanceMode !== "dark" ? (
+              <SettingResetButton label="color scheme" onClick={() => setAppearanceMode("dark")} />
             ) : null
           }
           control={
@@ -70,9 +67,9 @@ export function AppearanceSettingsPanel() {
                   <SelectValue>{APPEARANCE_MODE_LABELS[appearanceMode]}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
-                  <SelectItem value="system">System (default)</SelectItem>
+                  <SelectItem value="system">System</SelectItem>
                   <SelectItem value="light">Light</SelectItem>
-                  <SelectItem value="dark">Dark</SelectItem>
+                  <SelectItem value="dark">Dark (default)</SelectItem>
                 </SelectPopup>
               </Select>
             </div>

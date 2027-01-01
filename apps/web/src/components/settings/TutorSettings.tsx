@@ -61,7 +61,7 @@ const CHOICES: {
 } = {
   goalKind: {
     title: "What you're after",
-    description: "Shapes the path. The tutor still checks your understanding either way.",
+    description: "Shapes the examples and practice the tutor offers.",
     labels: GOAL_KIND_LABEL,
   },
   returnCadence: {
@@ -81,7 +81,7 @@ const CHOICES: {
   },
   explanationLength: {
     title: "Explanations",
-    description: "Every step still comes with its reason.",
+    description: "Detailed lessons build depth over several short steps.",
     labels: { brief: "Brief", standard: "Standard", detailed: "Detailed" },
   },
 };

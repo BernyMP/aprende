@@ -1,11 +1,10 @@
 # Appearance
 
-aprende has one theme, built for long study sessions: white cards on a warm porcelain page and
-deep indigo ink. Colour means something. Indigo is what you know: selection, links, and progress.
-The marigold button is the next step, one per screen. Green is a right answer and pink is a miss,
-never red. Dark mode is the same room by lamplight. Open **Settings → Appearance** to follow the
-system appearance or stay in light or dark mode. The choice is saved separately on each device or
-browser.
+aprende opens in dark mode. Cyan marks the current step and the next action. Green marks a
+correct answer and coral marks a miss. You can also tell them apart by their symbols.
+
+Choose **Light**, **Dark** or **System** in **Settings → Appearance**. System follows your
+device. Each browser or desktop installation remembers its own choice.
 
 **Cmd+Option+Shift+A** on macOS or **Ctrl+Alt+Shift+A** on Windows/Linux cycles through
 System, Light and Dark. [Customize the shortcut](./keybindings.md#edit-the-configuration-file)

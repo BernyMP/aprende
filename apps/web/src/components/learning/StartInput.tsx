@@ -79,7 +79,7 @@ export function StartInput(props: {
     <div className="flex min-w-0 flex-col gap-7">
       <form
         className={cn(
-          "flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-card shadow-sheet transition-[box-shadow,border-color] focus-within:border-primary/65 focus-within:ring-2 focus-within:ring-inset focus-within:ring-primary/15",
+          "flex min-w-0 flex-col overflow-hidden rounded-xl border border-border-strong bg-card shadow-sheet transition-[box-shadow,border-color] focus-within:border-primary/75 focus-within:ring-2 focus-within:ring-inset focus-within:ring-primary/10",
           hero ? "gap-3 p-3 sm:p-4" : "gap-2 p-3",
           dragging && "border-primary ring-4 ring-primary/20",
         )}
@@ -112,7 +112,7 @@ export function StartInput(props: {
             aria-describedby={hintId}
             className={cn(
               "field-sizing-content max-h-44 min-w-0 flex-1 resize-none bg-transparent px-2 py-1 leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/85",
-              hero ? "min-h-17 text-lg sm:text-xl" : "min-h-9 text-base",
+              hero ? "min-h-16 text-base sm:text-lg" : "min-h-9 text-base",
             )}
             placeholder={
               hero ? "A topic, a question, or something you’d like to try…" : "Learn something new…"
@@ -266,13 +266,13 @@ export function StartInput(props: {
       {props.help}
       {hero && (
         <section aria-label="Examples" className="flex flex-col gap-3.5">
-          <h2 className="text-sm font-medium text-muted-foreground">Try an example</h2>
+          <h2 className="font-mono text-kicker uppercase text-muted-foreground">Try an example</h2>
           <ul className="grid gap-3 sm:grid-cols-3">
             {examples.map(({ subject, goal }) => (
               <li key={subject} className="min-w-0">
                 <button
                   type="button"
-                  className="group/example flex h-full w-full cursor-pointer items-center gap-3 rounded-2xl border border-border/85 bg-card/55 px-3 py-3 text-left font-ui text-base font-medium leading-snug text-foreground transition-colors outline-none hover:border-primary/40 hover:bg-card focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:gap-2.5 sm:py-4"
+                  className="group/example flex h-full w-full cursor-pointer items-center gap-3 rounded-lg border border-border bg-card px-3 py-3 text-left text-sm font-medium leading-snug text-foreground transition-colors outline-none hover:border-primary/50 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:gap-2.5 sm:py-3.5"
                   onClick={() => {
                     props.onValueChange(goal);
                     inputRef.current?.focus();

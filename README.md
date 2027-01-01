@@ -2,9 +2,9 @@
 
 aprende is an open-source desktop app for learning difficult things.
 
-You tell it what you want to understand. A tutor finds where your understanding ends, shows you a
-map from there to your goal, and teaches one reasoning step at a time: you predict, it explains,
-then you check yourself. Confusions get repaired before anything is built on them.
+Tell the tutor what you want to learn. It shows you one rule or picture, then gives you a few
+quick ways to use it. You get feedback as you tap. If you miss a step, the tutor helps you
+spot the difference and try it again. Your path and review schedule carry over between sessions.
 
 aprende runs the AI coding CLI you already have, `claude` (Claude Code) or `codex` (Codex CLI),
 with your own login. It never asks for or stores API keys or account credentials. Your learning

@@ -3,19 +3,15 @@ import type * as React from "react";
 
 import { cn } from "~/lib/utils";
 
-/**
- * neutral: not chosen. picked: the learner's choice, before the check. right: the answer
- * that holds. miss: the learner's guess that did not; bougainvillea, never red.
- */
 export type AnswerOptionState = "neutral" | "picked" | "right" | "miss";
 
 const answerOptionVariants = cva(
-  "@container/option flex min-h-13 w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border-[1.5px] py-2 ps-2.5 pe-3.5 text-left font-medium text-[0.9375rem] text-foreground outline-none transition-[border-color,background-color] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none",
+  "@container/option flex min-h-12 w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border py-2 ps-2.5 pe-3.5 text-left font-medium text-[0.9375rem] text-foreground outline-none transition-[border-color,background-color] duration-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none",
   {
     variants: {
       state: {
         neutral:
-          "border-border-strong bg-card enabled:cursor-pointer enabled:hover:border-border-control disabled:text-muted-foreground",
+          "border-border-strong bg-card enabled:cursor-pointer enabled:hover:border-primary/65 enabled:hover:bg-accent/50 disabled:text-muted-foreground",
         picked: "border-primary bg-accent enabled:cursor-pointer",
         right: "border-correct-solid bg-correct-surface",
         miss: "border-wrong-pick-solid bg-wrong-pick-surface",
@@ -25,14 +21,14 @@ const answerOptionVariants = cva(
 );
 
 const keycapVariants = cva(
-  "flex size-7 shrink-0 items-center justify-center rounded-md border border-b-2 font-mono font-semibold text-[0.8125rem] leading-none transition-[border-color,background-color,color] duration-150 motion-reduce:transition-none",
+  "flex size-6 shrink-0 items-center justify-center rounded-sm border font-mono font-medium text-xs tabular-nums leading-none transition-[border-color,background-color,color] duration-100 motion-reduce:transition-none",
   {
     variants: {
       state: {
         neutral: "border-border-strong bg-secondary text-secondary-label",
         picked: "border-primary bg-primary text-primary-foreground",
-        right: "border-correct-solid bg-correct-solid text-white",
-        miss: "border-wrong-pick-solid bg-wrong-pick-solid text-white",
+        right: "border-correct/40 bg-card/60 text-correct",
+        miss: "border-wrong-pick/40 bg-card/60 text-wrong-pick",
       },
     },
   },
@@ -107,7 +103,7 @@ export function AnswerOption({
         <span
           className={cn(
             // On a narrow card the word goes under the answer, so a long one keeps its width.
-            "ms-auto inline-flex shrink-0 items-center gap-1 font-bold text-[0.71875rem] tracking-[0.06em] uppercase @max-[22rem]/option:ms-0 @max-[22rem]/option:basis-full @max-[22rem]/option:ps-10",
+            "ms-auto inline-flex shrink-0 items-center gap-1 font-mono font-medium text-kicker uppercase @max-[16rem]/option:ms-0 @max-[16rem]/option:basis-full @max-[16rem]/option:ps-10",
             outcome.className,
           )}
         >

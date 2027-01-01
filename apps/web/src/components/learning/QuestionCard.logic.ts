@@ -24,6 +24,8 @@ export function remarkPhrasingOnly() {
 
 export const OPTION_MARKDOWN_PLUGINS: PluggableList = [remarkPhrasingOnly];
 
+export const optionLabel = (index: number) => String.fromCharCode(65 + index);
+
 /** The option a key picks: A, B, C… or 1, 2, 3…, within the options there are. */
 export function answerKeyIndex(key: string, optionCount: number): number | null {
   const letter = key.length === 1 ? key.toUpperCase().charCodeAt(0) - 65 : -1;

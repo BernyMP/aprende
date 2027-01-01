@@ -25,7 +25,7 @@ import { serverEnvironment } from "~/state/server";
 import { isReconnectedTutor, isTutorSignInFailure } from "../chat/tutorSignIn";
 
 import { ArrowRightIcon, BookOpenIcon, CompassIcon, CheckIcon } from "lucide-react";
-import { Flight } from "./Flight";
+import { SignalArt } from "./SignalArt";
 import { useLessonReturn } from "./useLessonReturn";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
@@ -67,7 +67,7 @@ import { useStartLesson } from "./useStartLesson";
 import { useStudyToday } from "./useStudyToday";
 
 const NO_SESSIONS: ReadonlyArray<EnvironmentThreadShell> = [];
-const SECTION_HEADING_CLASS = "font-semibold font-ui text-kicker text-muted-foreground uppercase";
+const SECTION_HEADING_CLASS = "font-mono font-medium text-kicker text-muted-foreground uppercase";
 const HAD_GOALS_KEY = "aprende:home:had-goals";
 
 const goalKey = (project: EnvironmentProject) => `${project.environmentId}:${project.id}`;
@@ -202,7 +202,7 @@ export function Home(props: {
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
         <WorkspacePageHeader electron={isElectron} className="bg-transparent!">
-          <span aria-hidden className="font-display text-prompt font-bold tracking-tight">
+          <span aria-hidden className="font-display text-lg font-semibold tracking-tight">
             aprende
           </span>
           <HomeHeaderActions />
@@ -213,7 +213,7 @@ export function Home(props: {
               <OpeningTapsPanel environmentId={opening.environmentId} threadId={opening.threadId} />
             </div>
           ) : showToday ? (
-            <div className="mx-auto flex w-full max-w-[54rem] flex-col gap-6 px-5 py-8 sm:px-8 sm:py-12">
+            <div className="mx-auto flex w-full max-w-[55rem] flex-col gap-6 px-5 py-6 sm:px-8 sm:py-10">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h1 className="type-display text-display-md text-foreground sm:text-display-lg">
                   {greeting(today.getHours())}
@@ -242,7 +242,7 @@ export function Home(props: {
           ) : (
             <section
               aria-labelledby={headingId}
-              className="mx-auto my-auto flex w-full max-w-[56rem] flex-col gap-7 px-5 py-8 sm:px-10 sm:py-12"
+              className="mx-auto my-auto flex w-full max-w-[56rem] flex-col gap-6 px-5 py-8 sm:gap-8 sm:px-10 sm:py-12"
             >
               <div className="relative flex items-center justify-between gap-6">
                 <div className="flex min-w-0 flex-col gap-4">
@@ -254,10 +254,10 @@ export function Home(props: {
                     to <em>be able to do?</em>
                   </h1>
                   <p className="text-base leading-relaxed text-muted-foreground sm:text-lg">
-                    Try it, see how it works, then use it on your own.
+                    Learn the rule. Try it in a few quick taps.
                   </p>
                 </div>
-                <Flight className="w-[32%] shrink-0 text-foreground max-sm:hidden" />
+                <SignalArt className="w-[34%] shrink-0 text-muted-foreground max-sm:hidden" />
               </div>
               {input(true)}
               {!showHelp && tutor}
@@ -518,7 +518,7 @@ function ContinueCard(
   return (
     <article
       aria-labelledby="home-continue-title"
-      className="relative flex min-w-0 flex-col gap-4 overflow-hidden rounded-3xl border border-border bg-card px-5 py-6 shadow-sheet sm:gap-5 sm:px-8 sm:py-7"
+      className="flex min-w-0 flex-col gap-4 overflow-hidden rounded-xl border border-border bg-card bg-linear-to-bl from-spark-soft via-card to-card px-5 py-5 shadow-sheet sm:px-6 sm:py-6"
     >
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <Kicker as="span" className="flex items-center gap-2 text-emphasis">
@@ -590,7 +590,7 @@ function ContinueCard(
           params={lastResult}
         >
           <CheckIcon aria-hidden className="size-4 shrink-0 text-correct" />
-          <span className="line-clamp-2">Last solution · {resultTitle}</span>
+          <span className="line-clamp-2">Last practice · {resultTitle}</span>
         </Link>
       )}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -607,7 +607,7 @@ function ContinueCard(
               ? feedback.ready
                 ? (feedback.retry?.label ?? "Read feedback")
                 : "View submission"
-              : "Revisit your solution"}
+              : "Review your practice"}
           </Button>
         ) : (
           <GoalAction
@@ -649,7 +649,7 @@ function GoalCard(props: GoalProps & StartGuard) {
     <li className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-border/60 py-3">
       <div className="flex min-w-0 flex-col gap-1">
         <Link
-          className="truncate font-semibold font-ui text-foreground underline-offset-2 hover:underline"
+          className="truncate font-semibold text-foreground underline-offset-2 hover:underline"
           to="/notebook/$environmentId/$projectId"
           params={{ environmentId: project.environmentId, projectId: project.id }}
         >
@@ -659,7 +659,7 @@ function GoalCard(props: GoalProps & StartGuard) {
         <TutorStateLabel threads={state.listed} />
       </div>
       {state.notice === null ? null : <MapNotice key={state.notice.key} notice={state.notice} />}
-      <div className="flex min-w-0 flex-wrap items-center gap-3 text-xs text-muted-foreground">
+      <div className="flex min-w-0 flex-wrap items-center gap-3 font-mono text-xs text-muted-foreground tabular-nums">
         <span className="min-w-0 truncate">{facts.join(" · ")}</span>
         <span className="ml-auto flex">
           <GoalAction

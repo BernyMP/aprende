@@ -53,11 +53,11 @@ export const writeLearnerProfile = Effect.fn("LearnerProfile.write")(function* (
 
 const GOAL_LINES: Record<LearnerGoalKind, string> = {
   understanding:
-    "They want deep understanding. Derive each idea so they could rebuild it, and check that it transfers to cases they have not seen.",
+    "They want deep understanding. Show why each rule works in one line and test transfer to a fresh case.",
   exam: "They are preparing for an exam. Weight practice toward recall and retests in the form the exam asks, and cover what the exam covers.",
   skill:
     "They want a skill they can use. Move to practice on realistic tasks early, and teach the theory a task needs when it needs it.",
-  gist: "They want the gist. Plan the shortest path to the main ideas, leave out detail they did not ask for, and check each main idea with one quick card.",
+  gist: "They want the gist. Plan the shortest path to the main ideas, leave out detail they did not ask for, and keep practice short. Honor requests for no quiz.",
 };
 
 /**
@@ -82,7 +82,7 @@ export function learnerProfileSection(profile: LearnerProfile): string {
     profile.explanationLength === "brief"
       ? "They like brief explanations. Keep them short, but still give the reason for each step."
       : profile.explanationLength === "detailed"
-        ? "They like thorough explanations. Say more and give more examples, still one step at a time."
+        ? "They like detail. Use a precise contrast and build depth over several short turns. Keep the prose limit."
         : null,
   ].filter((line) => line !== null);
   if (lines.length === 0) return "";

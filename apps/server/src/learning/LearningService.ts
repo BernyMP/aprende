@@ -6,7 +6,6 @@ import {
   LEARNING_CHECK_MAX_OUTPUT_BYTES,
   LEARNING_CHECK_TIMEOUT_SECONDS,
   LearningAnswer,
-  LearningAssessment,
   LEARNING_REVIEW_BATCH_SIZE,
   LearningError,
   LearningOutlineOp,
@@ -24,7 +23,8 @@ import {
   byLeastRetained,
   isEmptyNotebookGoal,
   planNodeMastery,
-  predictedPlanNodes,
+  cleanSequenceResults,
+  type LearningPlanNode,
   type LearningAnswerInput,
   type LearningMapChange,
   type LearningUndoMapChangeInput,
@@ -53,6 +53,7 @@ import {
   type LearningNotebookGoalPatch,
   type LearningProblemOutcome,
   type LearningProblemResult,
+  type LearningProblemTarget,
   type LearningPlanEdge,
   type LearningProposition,
   type LearningRevealHintInput,
@@ -116,28 +117,27 @@ import { inNotebookScope, type NotebookScope, rankGraph } from "./graphSearch.ts
 import {
   answerProblem,
   applyOutlineOps,
-  assessedStrand,
-  assessmentProblem,
   checkProgram,
   compileSequenceBeats,
   conclusionProblem,
   draftMapTopics,
   formatAnswerMessage,
   formatSequenceMessage,
+  promotedTutorNote,
   sequencePaceLine,
   formatSolutionMessage,
   gradeAnswer,
   gradeCritique,
+  gradeBlanks,
+  hasTapBlanks,
   gradeMatch,
   lessonPlanChecked,
   missingProgramMessage,
-  planApproachProblem,
   planProblem,
   placePlanSteps,
   planTopic,
   topicAhead,
   practiceFolderName,
-  predictFirstProblem,
   problemAsMeant,
   problemDraftProblem,
   questionDraftProblem,
@@ -150,11 +150,9 @@ import {
   solutionProblem,
   workspaceUsesPython,
   type MapTopicDraft,
-  type PlanNodeDraft,
   type ProblemDraft,
   type QuestionDraft,
   type SequenceDraft,
-  type StrandDraft,
   type WorkspaceDraft,
 } from "./learningLogic.ts";
 import { applyProfilePatch, readLearnerProfile, writeLearnerProfile } from "./learnerProfile.ts";
@@ -187,6 +185,7 @@ import {
   type ReviewRow,
 } from "./reviewSchedule.ts";
 import {
+  latestPractice,
   mapUndoneNote,
   openingBriefing,
   recordedMisconceptions,
@@ -328,18 +327,10 @@ export class LearningService extends Context.Service<
     readonly submitSequence: (
       input: LearningSubmitSequenceInput,
     ) => Effect.Effect<LearningSequenceResult, LearningError>;
-    readonly finishMeasuring: (
-      threadId: ThreadId,
-      input: {
-        readonly goal: string;
-        readonly strands: ReadonlyArray<StrandDraft>;
-        readonly summary?: string | undefined;
-      },
-    ) => Effect.Effect<void, LearningError>;
     readonly setPlan: (
       threadId: ThreadId,
       input: {
-        readonly nodes: ReadonlyArray<PlanNodeDraft>;
+        readonly nodes: ReadonlyArray<LearningPlanNode>;
         readonly edges: ReadonlyArray<LearningPlanEdge>;
         /** The map topic the plan teaches; naming another moves the session there. */
         readonly topicId?: string | undefined;
@@ -666,11 +657,22 @@ const proposalView = (row: ProposalRow): LearningOutlineProposal => ({
   createdAt: row.created_at,
 });
 
+// A merge can happen while a card is open. Count each survivor once. Deleted and
+// name-only ideas still make a miss ambiguous, but get no review of their own.
+function reviewTargets(targets: ReadonlyArray<LearningProblemTarget>, lifecycle: Lifecycle) {
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  for (const target of targets) {
+    if (target.propositionId === null) names.add(target.name);
+    else ids.add(lifecycle.canonical(target.propositionId));
+  }
+  return { propositionIds: [...ids].filter(lifecycle.isLive), targetCount: ids.size + names.size };
+}
+
 const encodeStrings = Schema.encodeSync(StringsJson);
 const encodeInts = Schema.encodeSync(IntsJson);
 const encodeAnswer = Schema.encodeSync(Schema.fromJsonString(LearningAnswer));
 const encodePlan = Schema.encodeSync(Schema.fromJsonString(LearningPlan));
-const encodeAssessment = Schema.encodeSync(Schema.fromJsonString(LearningAssessment));
 const encodeTargets = Schema.encodeSync(TargetsJson);
 const encodeAttempt = Schema.encodeSync(Schema.fromJsonString(LearningProblemAttempt));
 const encodeConclusion = Schema.encodeSync(Schema.fromJsonString(LearningProblemConclusion));
@@ -931,22 +933,6 @@ export const layer = Layer.effect(
       return { cadence, nowMs, reviews, dueAtMs };
     });
 
-    const readPredictedNodes = (threadId: ThreadId, since?: string) =>
-      sql<QuestionRow>`SELECT * FROM learning_questions WHERE thread_id = ${threadId}`.pipe(
-        Effect.map((rows) => predictedPlanNodes(rows.map(questionView), since)),
-        Effect.mapError(dbError("Could not read the questions.")),
-      );
-
-    // Read before a card replaces an open one, so a refused check never skips the learner's predict.
-    const predictFirst = (
-      threadId: ThreadId,
-      plan: LearningPlan | null,
-      planNodeId: string | undefined,
-    ) =>
-      readPredictedNodes(threadId, plan?.since).pipe(
-        Effect.map((predicted) => predictFirstProblem(plan, predicted, planNodeId)),
-      );
-
     const readOutline = Effect.fn("LearningService.readOutline")(function* (projectId: ProjectId) {
       const rows = yield* sql<{ outline_json: string }>`
         SELECT outline_json FROM learning_outlines WHERE project_id = ${projectId}
@@ -1111,7 +1097,7 @@ export const layer = Layer.effect(
       "LearningService.getThreadState",
     )(
       function* (threadId) {
-        const [{ mode, ...record }, lesson, proposalRows, ideas, mapChange] = yield* Effect.all(
+        const [record, lesson, proposalRows, ideas, mapChange] = yield* Effect.all(
           [
             readThreadRecord(threadId),
             lessonOf(threadId),
@@ -1127,7 +1113,7 @@ export const layer = Layer.effect(
         // An opening can end with just an introduction. Its briefing is durable even if
         // the first exercise was refused before it could create a topic link or card.
         const awaitingFirstExercise =
-          mode === "lesson" &&
+          record.mode === "lesson" &&
           !record.questions.length &&
           !record.problems.length &&
           !record.sequences.length &&
@@ -1396,11 +1382,6 @@ export const layer = Layer.effect(
       yield* followStep(threadId, plan, promoted.planNodeId);
     });
 
-    const promotedTutorNote = (promoted: QueuedItem | undefined) =>
-      promoted === undefined
-        ? undefined
-        : `[Preloaded exercise ${promoted.id} is already open for the learner. Keep it open unless immediate repair is needed; you may stage the next step ahead with preload: true.]`;
-
     const releaseClaims = (claimed: AttachmentClaims.ClaimedAttachments) =>
       AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths).pipe(
         Effect.provide(claimContext),
@@ -1497,10 +1478,6 @@ export const layer = Layer.effect(
             mode,
           );
           if (problem !== undefined) return yield* fail(problem);
-          if (draft.purpose === "check") {
-            const waiting = yield* predictFirst(threadId, plan, draft.planNodeId);
-            if (waiting !== undefined) return yield* fail(waiting);
-          }
           const questionId = yield* newId("q");
           const createdAt = yield* nowIso;
           const options = (draft.options ?? []).map((option) => option.trim());
@@ -1543,32 +1520,6 @@ export const layer = Layer.effect(
       );
     });
 
-    const finishMeasuring: LearningService["Service"]["finishMeasuring"] = Effect.fn(
-      "LearningService.finishMeasuring",
-    )(function* (threadId, input) {
-      return yield* threadWriteLock.withLock(
-        threadId,
-        Effect.gen(function* () {
-          if (input.strands.length === 0) return yield* fail("Describe at least one strand.");
-          const problem = assessmentProblem(input);
-          if (problem !== undefined) return yield* fail(problem);
-          const summary = input.summary?.trim() ?? "";
-          const assessment: LearningAssessment = {
-            goal: input.goal.trim(),
-            strands: input.strands.map(assessedStrand),
-            ...(summary.length === 0 ? {} : { summary }),
-            updatedAt: yield* nowIso,
-          };
-          yield* sql`
-            INSERT INTO learning_assessments (thread_id, assessment_json)
-            VALUES (${threadId}, ${encodeAssessment(assessment)})
-            ON CONFLICT (thread_id) DO UPDATE SET assessment_json = excluded.assessment_json
-          `.pipe(Effect.mapError(dbError("Could not save the assessment.")));
-          yield* changed(threadId);
-        }),
-      );
-    });
-
     const setPlan: LearningService["Service"]["setPlan"] = Effect.fn("LearningService.setPlan")(
       function* (threadId, input) {
         return yield* threadWriteLock.withLock(
@@ -1576,23 +1527,9 @@ export const layer = Layer.effect(
           Effect.gen(function* () {
             const problem = planProblem(input.nodes, input.edges);
             if (problem !== undefined) return yield* fail(problem);
-            const assessed = yield* sql<{ assessment_json: string }>`
-              SELECT assessment_json FROM learning_assessments WHERE thread_id = ${threadId}
-            `.pipe(Effect.mapError(dbError("Could not read the assessment.")));
-            const strands =
-              assessed[0] === undefined
-                ? []
-                : decodeAssessment(assessed[0].assessment_json).strands;
             const previous = yield* readPlan(threadId).pipe(
               Effect.mapError(dbError("Could not read the plan.")),
             );
-            const unworked = planApproachProblem(
-              input.nodes,
-              strands,
-              previous,
-              yield* readPredictedNodes(threadId, previous?.since),
-            );
-            if (unworked !== undefined) return yield* fail(unworked);
             const lesson = yield* lessonOf(threadId).pipe(
               Effect.mapError(dbError("Could not read the lesson.")),
             );
@@ -2232,10 +2169,6 @@ export const layer = Layer.effect(
             yield* sessionMode(threadId),
           );
           if (problem !== undefined) return yield* fail(problem);
-          if (draft.retestOf === undefined) {
-            const waiting = yield* predictFirst(threadId, plan, draft.planNodeId);
-            if (waiting !== undefined) return yield* fail(waiting);
-          }
           const program = checkProgram(draft.workspace?.checkCommand ?? "");
           if (program !== undefined && (yield* runtimes.isMissing(program)))
             return yield* fail(missingProgramMessage(program));
@@ -2365,7 +2298,7 @@ export const layer = Layer.effect(
                     draft.faded === undefined
                       ? null
                       : encodeFaded(
-                          draft.faded.map((step) =>
+                          draft.faded.map((step, index) =>
                             step.kind === "given"
                               ? {
                                   kind: "given" as const,
@@ -2377,9 +2310,12 @@ export const layer = Layer.effect(
                                   kind: "blank" as const,
                                   ...(step.label?.trim() ? { label: step.label.trim() } : {}),
                                   prompt: step.prompt.trim(),
-                                  ...(step.expected?.trim()
-                                    ? { expected: step.expected.trim() }
-                                    : {}),
+                                  options: shuffleOptions(
+                                    step.options!.map((option) => option.trim()),
+                                    [],
+                                    `${problemId}:${index}`,
+                                  ).options,
+                                  expected: step.expected!.trim(),
                                 },
                           ),
                         ),
@@ -2502,28 +2438,16 @@ export const layer = Layer.effect(
                   `;
             const row = rows[0];
             if (row === undefined) return undefined;
-            // A problem posed before a merge practises the survivor, once; a deleted idea still
-            // counts as a target but keeps no review.
             const lifecycle = yield* loadLifecycle();
-            const targets = decodeTargets(row.targets_json);
-            const propositionIds = [
-              ...new Set(
-                targets.flatMap((target) =>
-                  target.propositionId === null || !lifecycle.isLive(target.propositionId)
-                    ? []
-                    : [lifecycle.canonical(target.propositionId)],
-                ),
-              ),
-            ];
-            // Name-only targets count too: a miss on a problem with one is not the proposition's alone.
-            const targetCount = new Set(
-              targets.map((target) =>
-                target.propositionId === null
-                  ? `name:${target.name}`
-                  : lifecycle.canonical(target.propositionId),
-              ),
-            ).size;
+            const { propositionIds, targetCount } = reviewTargets(
+              decodeTargets(row.targets_json),
+              lifecycle,
+            );
             const failedSet = new Set(conclusion.failedTargets?.map(lifecycle.canonical));
+            const recognition =
+              row.match_json !== null ||
+              row.critique_json !== null ||
+              (row.faded_json !== null && hasTapBlanks(storedProblem(row).faded));
             const { cadence, reviews } = yield* reviewsOf(propositionIds, lifecycle);
             for (const { row: current, createdAt, view } of reviews) {
               const next = nextReview({
@@ -2533,8 +2457,7 @@ export const layer = Layer.effect(
                 outcome: conclusion.outcome,
                 hintsUsed: row.hints_used,
                 isRetest: row.retest_of !== null,
-                // A match is picked, not produced: it holds a due review and never raises stability.
-                recognition: row.match_json !== null,
+                recognition,
                 targetCount,
                 failedTarget:
                   failedSet.size === 0
@@ -2553,7 +2476,7 @@ export const layer = Layer.effect(
               conclusion.outcome === "solved" &&
               row.hints_used === 0 &&
               row.retest_of === null &&
-              row.match_json === null &&
+              !recognition &&
               propositionIds.length > 0
             ) {
               const chains = canonicalChains(
@@ -2772,33 +2695,57 @@ export const layer = Layer.effect(
             : { optionCount: match.options.length, itemCount: match.items.length },
       });
       if (problem !== undefined) return yield* fail(problem);
-      if (match !== null) {
-        const attempt: LearningProblemAttempt = {
-          ...(input.picks === undefined || input.gaveUp ? {} : { picks: [...input.picks] }),
-          gaveUp: input.gaveUp,
-          submittedAt: yield* nowIso,
-        };
-        // Graded on the ideas as they are now, so two targets merged into one count once.
-        const lifecycle = yield* loadLifecycle().pipe(
-          Effect.mapError(dbError("Could not read the knowledge graph.")),
-        );
-        const graded = gradeMatch(
-          {
-            ...match,
-            items: match.items.map((item) =>
-              item.target === undefined
-                ? item
-                : { ...item, target: lifecycle.canonical(item.target) },
+      if (match || critique || hasTapBlanks(faded)) {
+        const submittedAt = yield* nowIso;
+        const { gaveUp } = input;
+        const baseAttempt = { gaveUp, submittedAt };
+        let attempt: LearningProblemAttempt;
+        let graded: Pick<ReturnType<typeof gradeMatch>, "outcome" | "verdict" | "failedTargets">;
+        if (match) {
+          attempt = gaveUp ? baseAttempt : { ...baseAttempt, picks: input.picks! };
+          // Merged targets count as a single idea, even on an older problem.
+          const lifecycle = yield* loadLifecycle().pipe(
+            Effect.mapError(dbError("Could not read the knowledge graph.")),
+          );
+          graded = gradeMatch(
+            {
+              ...match,
+              items: match.items.map((item) =>
+                item.target === undefined
+                  ? item
+                  : { ...item, target: lifecycle.canonical(item.target) },
+              ),
+            },
+            stored.targets.map((target) =>
+              target.propositionId === null
+                ? target
+                : { ...target, propositionId: lifecycle.canonical(target.propositionId) },
             ),
-          },
-          stored.targets.map((target) =>
-            target.propositionId === null
-              ? target
-              : { ...target, propositionId: lifecycle.canonical(target.propositionId) },
-          ),
-          attempt,
-        );
-        const settledMatch = yield* threadWriteLock.withLock(
+            attempt,
+          );
+        } else if (critique) {
+          const critiqueSteps = gaveUp
+            ? []
+            : [...new Set(input.critiqueSteps)].toSorted((a, b) => a - b);
+          const critiqueCorrect = gradeCritique(critique, critiqueSteps, gaveUp);
+          attempt = { ...baseAttempt, critiqueSteps, critiqueCorrect };
+          graded = {
+            outcome: critiqueCorrect ? "solved" : "missed",
+            verdict: critiqueCorrect ? "You spotted the flaw." : "Check the highlighted step.",
+            failedTargets: [],
+          };
+        } else {
+          const blanks = faded!.filter((step) => step.kind === "blank");
+          const fadedAnswers = blanks.map((_, index) => input.fadedAnswers?.[index]?.trim() ?? "");
+          if (
+            !gaveUp &&
+            blanks.some((blank, index) => !blank.options?.includes(fadedAnswers[index]!))
+          )
+            return yield* fail("Pick one of the options for every blank.");
+          attempt = { ...baseAttempt, fadedAnswers };
+          graded = gradeBlanks(faded!, attempt);
+        }
+        const settledGrade = yield* threadWriteLock.withLock(
           input.threadId,
           settleProblem(
             input.threadId,
@@ -2814,9 +2761,9 @@ export const layer = Layer.effect(
           ),
         );
         // Two submits can race; only the one that graded it tells the tutor.
-        if (settledMatch === undefined)
+        if (settledGrade === undefined)
           return yield* fail("That problem was already submitted or replaced.");
-        const { row, promoted } = settledMatch;
+        const { row, promoted } = settledGrade;
         // The grade stands when the send fails, so the card shows it and the tutor is not told.
         yield* Effect.gen(function* () {
           const [problem] = yield* withCurrentTargets([storedProblem(row)]);
@@ -2835,7 +2782,7 @@ export const layer = Layer.effect(
           // Unsent, the topic settles with the next result the tutor does hear.
           if (settlement !== undefined) yield* quietly(settlement.apply);
         }).pipe(
-          Effect.ignore({ log: true, message: "Could not send a match result to the tutor." }),
+          Effect.ignore({ log: true, message: "Could not send an exercise result to the tutor." }),
         );
         return { problem: problemView(row) };
       }
@@ -2866,10 +2813,6 @@ export const layer = Layer.effect(
                     : "The picture of your drawing did not arrive. Submit it again.",
                 ),
           save: (picture) => {
-            const critiqueSteps =
-              critique === undefined || critique === null || input.gaveUp
-                ? undefined
-                : [...new Set(input.critiqueSteps ?? [])].toSorted((a, b) => a - b);
             const attempt: LearningProblemAttempt = {
               ...(parts.length > 0
                 ? { answers: parts.map((_, index) => input.answers?.[index]?.trim() ?? "") }
@@ -2885,12 +2828,6 @@ export const layer = Layer.effect(
                     : {}),
               ...(lab !== undefined && lab !== null && input.lab !== undefined
                 ? { lab: input.lab }
-                : {}),
-              ...(critique !== undefined && critique !== null
-                ? {
-                    ...(critiqueSteps === undefined ? {} : { critiqueSteps }),
-                    critiqueCorrect: gradeCritique(critique, critiqueSteps, input.gaveUp),
-                  }
                 : {}),
               ...(check === undefined
                 ? {}
@@ -2968,7 +2905,14 @@ export const layer = Layer.effect(
       "LearningService.concludeProblem",
     )(function* (threadId, input) {
       const current = yield* readProblem(threadId, input.problemId);
-      const problem = conclusionProblem({ ...input, appGraded: current.match_json !== null });
+      const problem = conclusionProblem({
+        ...input,
+        // A legacy critique handed in before automatic grading still needs its verdict.
+        appGraded:
+          current.match_json !== null ||
+          (current.critique_json !== null && current.status !== "submitted") ||
+          (current.faded_json !== null && hasTapBlanks(storedProblem(current).faded)),
+      });
       if (problem !== undefined) return yield* fail(problem);
       // Targets never change after the problem is posed, so these checks need no transaction.
       if (current.status !== "submitted") return yield* fail(unconcludable(current.status));
@@ -3064,6 +3008,22 @@ export const layer = Layer.effect(
           const { replaced, preloaded } = yield* sql
             .withTransaction(
               Effect.gen(function* () {
+                // A first linked run is the one-step plan. Save both together so an invalid
+                // exercise cannot leave an empty step or replace a learner's existing plan.
+                if (plan === null && draft.planNodeId !== undefined) {
+                  const lesson = yield* lessonOf(threadId);
+                  const topic = lesson ? { topicId: lesson.topic.id } : {};
+                  const first: LearningPlan = {
+                    nodes: [{ id: draft.planNodeId, title: draft.title.trim(), ...topic }],
+                    edges: [],
+                    version: 1,
+                    since: createdAt,
+                    updatedAt: createdAt,
+                    ...topic,
+                  };
+                  yield* sql`INSERT INTO learning_plans (thread_id, plan_json)
+                    VALUES (${threadId}, ${encodePlan(first)})`;
+                }
                 const preload = draft.preload === true && (yield* hasActiveCard(threadId));
                 const replaced = preload ? false : yield* skipOpenItems(threadId);
                 const rowCreatedAt = preload
@@ -3105,11 +3065,13 @@ export const layer = Layer.effect(
         return yield* fail("That sequence was already finished or replaced.");
       const view = sequenceView(row);
       const pausedAtBeat = input.pausedAtBeat ?? null;
-      const validation = sequenceSubmissionProblem(input.results, view.beats.length, pausedAtBeat);
+      const validation = sequenceSubmissionProblem(input.results, view.beats, pausedAtBeat);
       if (validation !== undefined) return yield* fail(validation);
 
       const completedAt = yield* nowIso;
       const status = pausedAtBeat !== null ? "paused" : "completed";
+      const cleanPass =
+        status === "completed" && cleanSequenceResults(input.results, view.beats.length);
       const settled = yield* threadWriteLock.withLock(
         input.threadId,
         sql
@@ -3127,26 +3089,19 @@ export const layer = Layer.effect(
               const nextRow = updated[0];
               if (nextRow === undefined) return undefined;
 
-              // Update FSRS + FIRe when a completed sequence cleanly verifies targets.
               const lifecycle = yield* loadLifecycle();
-              const propositionIds = [
-                ...new Set(
-                  view.targets.flatMap((target) =>
-                    target.propositionId === null || !lifecycle.isLive(target.propositionId)
-                      ? []
-                      : [lifecycle.canonical(target.propositionId)],
-                  ),
-                ),
-              ];
+              const { propositionIds, targetCount } = reviewTargets(view.targets, lifecycle);
               const boostedIds: Array<string> = [];
               if (status === "completed" && propositionIds.length > 0 && input.results.length > 0) {
-                const allPassed = input.results.every((r) => r.passed && r.attempts <= 1);
-                const anyMissed = input.results.some((r) => !r.passed);
-                const outcome: LearningProblemOutcome = allPassed
+                const outcome = cleanPass
                   ? "solved"
-                  : anyMissed
-                    ? "partial"
-                    : "solved";
+                  : input.results.every((result) => !result.passed)
+                    ? "missed"
+                    : "partial";
+                const recognition = view.beats.every(
+                  (beat) =>
+                    beat.kind === "choice" || beat.kind === "cloze" || beat.kind === "spot_flaw",
+                );
                 const { cadence, reviews } = yield* reviewsOf(propositionIds, lifecycle);
                 for (const { row: current, createdAt, view: review } of reviews) {
                   const next = nextReview({
@@ -3156,14 +3111,14 @@ export const layer = Layer.effect(
                     outcome,
                     hintsUsed: 0,
                     isRetest: false,
-                    recognition: false,
-                    targetCount: propositionIds.length,
+                    recognition,
+                    targetCount,
                     cadence,
                     now: completedAt,
                   });
                   if (next !== null) yield* saveReview(review.propositionId, next);
                 }
-                if (allPassed) {
+                if (cleanPass && !recognition) {
                   const chains = canonicalChains(
                     (yield* sql<ChainRow>`SELECT * FROM learning_chains ORDER BY created_at`).map(
                       chainView,
@@ -3197,10 +3152,6 @@ export const layer = Layer.effect(
                   }
                 }
               }
-              const cleanPass =
-                status === "completed" &&
-                input.results.length === view.beats.length &&
-                input.results.every((r) => r.passed);
               const promoted = cleanPass
                 ? yield* promoteNextQueued(input.threadId)
                 : yield* skipQueuedItems(input.threadId).pipe(Effect.as(undefined));
@@ -3220,8 +3171,7 @@ export const layer = Layer.effect(
       yield* ideasChanged([...settled.propositionIds, ...settled.boostedIds], [input.threadId]);
       const byBeat = (results: ReadonlyArray<LearningSequenceBeatResult>) =>
         results.toSorted((a, b) => a.beatIndex - b.beatIndex);
-      // Placement beats are built to be missed, so the pace counts sequences posed since the plan
-      // began. It is advice, so a failed read skips it.
+      // Exclude prerequisite warm-ups when estimating pace on the current skill.
       const plan = yield* readPlan(input.threadId).pipe(Effect.orElseSucceed(() => null));
       const paceSince = plan === null ? undefined : (plan.since ?? "");
       const earlier = yield* sql<{ readonly results_json: string }>`
@@ -3240,11 +3190,16 @@ export const layer = Layer.effect(
       const [currentSeq] = yield* withCurrentTargets([sequenceView(settled.nextRow)]).pipe(
         Effect.mapError(dbError("Could not read updated sequence targets.")),
       );
+      const settlement = yield* quietly(topicSettlement(input.threadId));
+      const note = [settlement?.note, promotedTutorNote(settled.promoted)]
+        .filter(Boolean)
+        .join("\n");
       yield* sendToTutor(
         input.threadId,
         "learning-sequence",
         withNote(
           formatSequenceMessage({
+            planNodeId: currentSeq!.planNodeId,
             id: currentSeq!.id,
             title: currentSeq!.title,
             targets: currentSeq!.targets,
@@ -3257,9 +3212,12 @@ export const layer = Layer.effect(
                 ? undefined
                 : sequencePaceLine([...earlier, ...byBeat(input.results)]),
           }),
-          promotedTutorNote(settled.promoted),
+          note || undefined,
         ),
-      ).pipe(Effect.ignore({ log: true, message: "Could not send sequence trace to the tutor." }));
+      ).pipe(
+        Effect.tap(() => (settlement === undefined ? Effect.void : quietly(settlement.apply))),
+        Effect.ignore({ log: true, message: "Could not send sequence trace to the tutor." }),
+      );
       return { sequence: currentSeq! };
     });
 
@@ -3571,13 +3529,24 @@ export const layer = Layer.effect(
               : { ...conclusion, failedTargets: conclusion.failedTargets.map(lifecycle.canonical) },
         };
       });
-      const [application] = yield* sql<ProblemRow>`
+      const [lastProblem] = yield* sql<ProblemRow>`
         SELECT p.* FROM learning_problems p
         JOIN orchestration_v2_projection_threads t ON t.thread_id = p.thread_id
         WHERE t.project_id = ${projectId} AND t.deleted_at IS NULL AND p.thread_id != ${threadId}
-          AND p.plan_node_id IS NOT NULL AND p.mode = 'compose' AND p.status = 'concluded'
-        ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1
+          AND p.plan_node_id IS NOT NULL AND p.status = 'concluded'
+        ORDER BY json_extract(p.conclusion_json, '$.concludedAt') DESC, p.rowid DESC LIMIT 1
       `;
+      const [lastRun] = yield* sql<SequenceRow>`
+        SELECT s.* FROM learning_sequences s
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id
+        WHERE t.project_id = ${projectId} AND t.deleted_at IS NULL AND s.thread_id != ${threadId}
+          AND s.plan_node_id IS NOT NULL AND s.status IN ('completed', 'paused')
+        ORDER BY s.completed_at DESC, s.rowid DESC LIMIT 1
+      `;
+      const application = latestPractice(
+        lastProblem && problemView(lastProblem),
+        lastRun && sequenceView(lastRun),
+      );
       const graph = everything.filter((entry) => entry.notebookIds.includes(projectId));
       const { nowMs, reviews } = yield* reviewsOf(
         graph.map((entry) => entry.view.id),
@@ -3592,7 +3561,7 @@ export const layer = Layer.effect(
         goal: outline.goal ?? {},
         today: calendarDay(nowMs, zone),
         assessments,
-        ...(application === undefined ? {} : { lastApplication: problemView(application) }),
+        ...(application === undefined ? {} : { lastApplication: application }),
         propositions: graph.flatMap(({ view }) => {
           const state = review.get(view.id);
           if (state === undefined) return [];
@@ -3808,10 +3777,10 @@ export const layer = Layer.effect(
     ) {
       const lesson = yield* lessonOf(threadId);
       if (lesson === null) return undefined;
-      const { plan, questions, problems } = yield* readThreadRecord(threadId);
+      const { plan, questions, problems, sequences } = yield* readThreadRecord(threadId);
       if (plan === null) return undefined;
       const topics = lesson.outline.topics;
-      const mastery = planNodeMastery(questions, problems, plan.since);
+      const mastery = planNodeMastery(questions, problems, plan.since, sequences);
       const placed = plan.nodes.some((node) => node.topicId !== undefined);
       const stepsOf = (topicId: string) =>
         placed ? plan.nodes.filter((node) => node.topicId === topicId) : plan.nodes;
@@ -3849,7 +3818,7 @@ export const layer = Layer.effect(
         yield* notebookChanged(lesson.projectId, [threadId]);
       });
       const titles = settled.map((topic) => `“${topic.title}”`).join(" and ");
-      const learned = `Independent application recorded for ${titles}. Close with what their work showed. Wait for them to ask before starting more work.`;
+      const learned = `Clean practice verified ${titles}. Keep any preloaded exercise open.`;
       return {
         apply,
         note: !completedHere
@@ -4756,7 +4725,6 @@ export const layer = Layer.effect(
       concludeProblem,
       poseSequence,
       submitSequence,
-      finishMeasuring,
       setPlan,
       searchGraph,
       recordGraph,

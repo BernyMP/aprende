@@ -646,7 +646,7 @@ it.each([false, true])(
     await screen.rerender(home(view(resultAt)));
     await expect.element(link("Read feedback")).not.toBeInTheDocument();
     await expect.element(screen.getByText("Lead with the main point")).toBeVisible();
-    await expect.element(screen.getByText(/Last solution/)).toBeVisible();
+    await expect.element(screen.getByText(/Last practice/)).toBeVisible();
     if (otherOpen) {
       await expect.element(link("Continue")).toHaveAttribute("href", "/environment/older");
       await expect.element(screen.getByText("What should I say first?")).toBeVisible();
@@ -717,7 +717,7 @@ it.each([
     await expect.element(link(action)).toHaveAttribute("href", "/environment/lesson");
     await expect.element(feedback).toBeVisible();
     await expect.element(screen.getByText(retry.statement)).not.toBeInTheDocument();
-    await expect.element(screen.getByText(/Last solution/)).not.toBeInTheDocument();
+    await expect.element(screen.getByText(/Last practice/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByText("Review your answer"));
     await expect.element(screen.getByText(answer)).toBeVisible();
     await expect.element(screen.getByText(first.statement)).toBeVisible();

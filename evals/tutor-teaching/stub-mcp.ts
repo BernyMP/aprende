@@ -17,6 +17,7 @@ import {
   cardMessage,
   LEARN_TOOL_MESSAGES,
   poseProblemMessage,
+  sequenceMessage,
   setMapMessage,
   setPlanMessage,
   setProfileMessage,
@@ -76,11 +77,6 @@ const variantOf = (name: string, input: unknown, log: ReadonlyArray<StubLogEntry
   )
     return "get_outline_first";
   if (
-    name === "finish_measuring" &&
-    listed(input, "strands").some((strand) => strand.level === "new")
-  )
-    return "finish_measuring_new";
-  if (
     (name === "graph_search" || name === "review_due") &&
     (input as Record<string, unknown>).allNotebooks === true
   )
@@ -96,6 +92,7 @@ const resultFor = (
 ): unknown => {
   const number = log.length + 1;
   const replaced = leavesCardOpen(log);
+  const staged = replaced && (input as Record<string, unknown>).preload === true;
   if (name === "graph_record")
     return {
       propositions: listed(input, "propositions").map(({ key, sameAs }, index) => ({
@@ -106,10 +103,10 @@ const resultFor = (
   if (name === "ask_question")
     return {
       questionId: `q-${number}`,
-      message: cardMessage(LEARN_TOOL_MESSAGES.ask_question, replaced),
+      message: cardMessage(LEARN_TOOL_MESSAGES.ask_question, replaced, staged),
     };
   if (name === "pose_problem")
-    return { problemId: `prob-${number}`, message: poseProblemMessage(note, replaced) };
+    return { problemId: `prob-${number}`, message: poseProblemMessage(note, replaced, staged) };
   if (name === "set_plan") {
     const lesson = stubLesson(
       [...log, { name, input: input as Record<string, unknown>, result: {} }],
@@ -141,7 +138,11 @@ const resultFor = (
   if (name === "run_sequence")
     return {
       sequenceId: `seq-${number}`,
-      message: cardMessage(LEARN_TOOL_MESSAGES.run_sequence, replaced),
+      message: sequenceMessage(
+        (input as Record<string, unknown>).planNodeId !== undefined,
+        replaced,
+        staged,
+      ),
     };
   if (name === "set_map") {
     // As the server answers: the session moves to the first topic the map leaves to do.

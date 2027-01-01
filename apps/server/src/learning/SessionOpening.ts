@@ -2,7 +2,6 @@ import {
   isLearningSessionStartMessage,
   LEARNING_GUIDED_TRY,
   LEARNING_NEW_SITUATION,
-  predictedPlanNodes,
   type LearningThreadState,
   type LearningError,
   type ThreadId,
@@ -18,46 +17,27 @@ import { clip } from "./sessionBriefing.ts";
 // learner explicitly asks to continue, the database tells us which steps remain.
 // Keep these instructions out of the visible transcript and off ordinary turns.
 function practiceBriefing(state: LearningThreadState): string | undefined {
-  const last = state.questions.at(-1);
   if (
-    last?.status !== "answered" ||
+    state.questions.some((q) => q.status === "open") ||
     state.problems.some((p) => p.status === "open" || p.status === "submitted") ||
     state.sequences?.some((s) => s.status === "open")
   )
     return undefined;
   const lines = ["[From aprende, not shown to the learner]"];
-  if (!state.plan) {
-    if (state.phase === "teach" || last.purpose !== "measure" || !last.answer?.dontKnow)
-      return undefined;
-    lines.push("The first question is closed. The learner chose help. No plan has been saved.");
-    if (state.phase === "measure") {
-      if (!state.topic)
-        lines.push("If this is a notebook without a map, save its map with set_map.");
-      lines.push("Call finish_measuring on that one answer now.");
-    }
-    lines.push("Use set_plan with a single worked step. Use its id as planNodeId.");
-  } else {
-    const node =
-      state.plan.nodes.find((n) => n.id === state.currentNodeId) ??
-      (state.plan.nodes.length === 1 ? state.plan.nodes[0] : undefined);
-    if (
-      !node ||
-      node.approach !== "worked" ||
-      predictedPlanNodes(state.questions, state.plan.since).has(node.id)
-    )
-      return undefined;
-    lines.push(
-      `Use the existing worked step with planNodeId ${JSON.stringify(node.id)}. Its prediction is still missing.`,
-    );
-  }
-  // The provider can remember a different example after reopening an earlier
-  // saved lesson. Anchor the follow-up to the prompt the learner can see.
-  if (last.purpose === "measure")
-    lines.push(
-      `Use this opening example from the saved lesson: ${JSON.stringify(clip(last.prompt, 420))}`,
-    );
+  const node =
+    state.plan?.nodes.find((n) => n.id === state.currentNodeId) ??
+    (state.plan?.nodes.length === 1 ? state.plan.nodes[0] : undefined);
+  if (node) {
+    lines.push(`Keep planNodeId ${JSON.stringify(node.id)} for this step.`);
+  } else if (!state.plan && (state.mode ?? "lesson") === "lesson") {
+    if (!state.topic) lines.push("In a notebook without a map, save its map with set_map.");
+    lines.push("Set a new planNodeId on the run to save its step. No placement question.");
+    const last = state.questions.at(-1);
+    if (last?.status === "answered")
+      lines.push(`Their last example: ${JSON.stringify(clip(last.prompt, 420))}`);
+  } else return undefined;
   lines.push(
-    "In this same turn, use ask_question with purpose predict and format choice. Show how the example works in a short frame and change one condition for them to predict. Wait for their answer before pose_problem.",
+    "State the rule briefly and give a fresh 3–5 beat run_sequence on this step. No typing.",
   );
   return lines.join("\n");
 }

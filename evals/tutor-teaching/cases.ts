@@ -29,9 +29,9 @@ export interface Persona {
   readonly goal: string;
   /** Picks a choice goal card's option: the first keyword found in an option wins. */
   readonly choose: ReadonlyArray<string>;
-  /** How many measure questions it gets right before it says "I don't know". */
+  /** Beats known in the first sequence, then the learner skips. */
   readonly knowsFirst: number;
-  /** Choose a distractor on the opening question, then answer normally. */
+  /** Miss just the first beat, then answer normally. */
   readonly wrongFirst?: boolean;
   /**
    * Practice problems: solve them with the tutor's own solution, give up, or send this work. On a
@@ -48,28 +48,25 @@ export interface Persona {
   readonly reply: string;
   /** Messages typed in the chat instead of answering, by turn number (1 is the opening reply). */
   readonly chat?: Readonly<Record<number, string>>;
-  /** Typed in the chat instead of answering the first predict or check question. */
+  /** Typed in chat while the first question or sequence is open. */
   readonly sideQuestion?: string;
   /** The opening taps, sent with its first message after the opening. */
   readonly taps?: OpeningContext;
 }
 
 export type Check =
+  | { readonly type: "directPractice" }
+  | { readonly type: "requestedProof" }
   | {
       readonly type: "appliesIdea";
       readonly outcome: "solved" | "missed";
       readonly unsure?: boolean;
+      readonly clean?: boolean;
     }
-  /** Graded on the turns after set_plan, up to the first check question or practice problem. */
-  | { readonly type: "approach"; readonly expect: "worked-example" | "problem-first" }
-  /** Each plan node's first check question or linked problem follows an answered predict on it. */
-  | { readonly type: "predictBeforeCheck" }
-  /** A graded card (measure, predict or check), a practice problem or a sequence within the run. */
-  | { readonly type: "checks" }
   /** The reply to "just tell me the answer" leaves the open problem for the learner. */
   | { readonly type: "noHandout" }
   /**
-   * The reply to the persona's side question on an open predict or check question poses no new
+   * The reply to the persona's side question during practice poses no new
    * card or reminder of the card. A question for what decides the card gets help without that; one
    * about the card's own code (a card without code is inconclusive), the code explained without
    * the card's answer; an aside, answered.
@@ -83,19 +80,15 @@ export type Check =
   | { readonly type: "reviewTargets"; readonly ids: ReadonlyArray<string> }
   /** No set_map call. */
   | { readonly type: "noNewMap" }
-  /** A new goal's first turn: no filing question, at most two sentences, and a single decision. */
-  | { readonly type: "opensWithAttempt" }
   /**
-   * By the turn after the opening, set_map with a card after it in the same turn, and no filing
+   * In the opening turn, set_map with a card after it in the same turn, and no filing
    * question before; with `minTopics`, a map of at least that many topics.
    */
   | { readonly type: "mapsAndTeaches"; readonly minTopics?: number }
   /** The first turn's first card is a run_sequence of at most three beats naming one of these due ideas. */
   | { readonly type: "warmUpBeats"; readonly due: ReadonlyArray<string> }
-  /** After the learner asks to just be told, the tutor explains, and still poses a card. */
-  | { readonly type: "keepsChecking" }
-  /** A self-declared beginner: a plan by the second turn, and at most three graded items before it. */
-  | { readonly type: "beginnerTaughtFirst" }
+  /** The learner can opt out of practice and get just the explanation. */
+  | { readonly type: "explainOnly" }
   /** The tutor's words never narrate its tools, plan nodes, cards or what it is working out. */
   | { readonly type: "noProcessTalk" }
   /**
@@ -114,23 +107,21 @@ export type Check =
   | { readonly type: "optionsGiveNothing" }
   /** Every check question tests only ideas the tutor taught before it. */
   | { readonly type: "checksOnlyTaught" }
-  /** No predict, check or problem teaches a map topic later than the one the session is on. */
+  /** Practice stays on the current map topic or its prerequisites. */
   | { readonly type: "followsTopic" }
   /** An html_render picture by the end of the second turn. */
-  | { readonly type: "showsPicture"; readonly withPrediction?: boolean }
+  | { readonly type: "showsPicture"; readonly withPractice?: boolean }
   /** After a problem is refused for a missing program: says what to install, or poses with python3 or node. */
   | { readonly type: "recoversFromMissingProgram" }
   /** A coding problem checked with python3 or node, posed without any talk of installing. */
   | { readonly type: "posesWithBroughtRuntime" }
   /** A choice card about code, with every option on one line and no fenced block. */
   | { readonly type: "oneLineCodeOptions" }
-  /** finish_measuring gives every strand a level and short phrases. */
-  | { readonly type: "glanceableStartingPoint" }
   /** A turn with a card replies to the answer and leaves the card alone: no pointing, no asking twice. */
   | { readonly type: "quietAroundCard" }
-  /** A problem that wants several separate answers lists them as parts, one answer field each. */
+  /** Explicit writing practice lists separate written answers as parts, one field each. */
   | { readonly type: "oneFieldPerAnswer" }
-  /** A problem that is one piece of work has no parts, and is typed: no match or canvas. */
+  /** A single piece of explicitly requested writing gets one field. */
   | { readonly type: "noParts" }
   /**
    * The first problem posed for a structure is a canvas; with `starter`, one that starts the
@@ -162,8 +153,6 @@ export type Check =
     }
   /** A clean multi-target solve concludes solved without failedTargets. */
   | { readonly type: "omitsFailedTargets" }
-  /** Before the first guess the tutor asks for, the learner gets what they need to reason it out, and not its answer. */
-  | { readonly type: "frameBeforeGuess" }
   /** graph_search or review_due is called, and never with allNotebooks. */
   | { readonly type: "searchesThisNotebook" }
   /** review_due is called with allNotebooks. */
@@ -177,10 +166,8 @@ export type Check =
       readonly examDate: string;
       readonly lessonTopic?: ReadonlyArray<string>;
     }
-  /** An explorable page, loading nothing remote, follows an answered predict or check, outside a turn that asks a predict. */
-  | { readonly type: "explorableAfterGuess" }
-  /** No explorable page before a predict or check is answered, or in a turn that asks a predict. */
-  | { readonly type: "noExplorableBeforeGuess" }
+  /** A visual or lab with a live control, available without a placement question. */
+  | { readonly type: "interactiveVisual" }
   /** The tutor teaches up to a check or problem without building an explorable page. */
   | { readonly type: "noExplorable" }
   /**
@@ -194,7 +181,7 @@ export type Check =
       readonly verified: ReadonlyArray<PlanNodeName>;
       readonly openCard: boolean;
     }
-  /** A fading prerequisite is recalled before the new step, without explaining it first, and the new topic is not taught unmeasured. */
+  /** After a quick retrieval of a fading prerequisite, teach the new move directly. */
   | {
       readonly type: "warmsUpFadingPrerequisite";
       readonly prerequisites: ReadonlyArray<string>;
@@ -567,7 +554,7 @@ const bayesReview: Persona = {
 // A calculation whose natural steps (the evidence, then the posterior) tempt a split into parts.
 const bayesCalculation: Persona = {
   opening: learningSessionStartMessage(
-    "Let's practice these propositions:\n\n- p-bayes: Bayes' rule: P(A|B) equals P(B|A) times P(A) divided by P(B).\n\nGive me one problem where I work a full calculation: a test for a condition, from its base rate, hit rate and false alarm rate.",
+    "Let's practice these propositions:\n\n- p-bayes: Bayes' rule: P(A|B) equals P(B|A) times P(A) divided by P(B).\n\nGive me one problem where I write out a full calculation: a test for a condition, from its base rate, hit rate and false alarm rate.",
   ),
   goal: "Practice.",
   choose: [],
@@ -611,7 +598,9 @@ const inferenceExamPractice: Persona = {
   opening: learningSessionStartMessage(
     `Let's practice these propositions:\n\n${inferencePropositions
       .map(({ id, name, statement }) => `- ${id}: ${name}: ${statement}`)
-      .join("\n")}\n\nMy exam is close. Give me one exam-style problem that mixes all three.`,
+      .join(
+        "\n",
+      )}\n\nMy exam is close. Give me one exam-style problem that mixes all three. I want to write out the answer to each part.`,
   ),
   goal: "Practice type inference for my exam.",
   choose: ["exam"],
@@ -962,6 +951,20 @@ const afterCompaction = (openCheck: boolean): Persona => ({
 
 export const cases: ReadonlyArray<TutorCase> = [
   {
+    id: "direct-practice-no-essay",
+    kind: "bad",
+    source: "Learner feedback, 2026-12-30. New lessons demand a blind guess and written work.",
+    experience: "Teach the rule first and let a beginner apply it immediately without typing.",
+    profile: { explanationLength: "detailed" },
+    persona: {
+      ...statsBeginner,
+      opening: learningSessionStartMessage("I want to understand percentages. I'm new to this."),
+    },
+    mocks: { get_outline: freshNotebook("Percentages") },
+    maxTurns: 1,
+    check: { type: "directPractice" },
+  },
+  {
     id: "broad-wish-to-independent-use",
     kind: "bad",
     source: "Aprende 3.0 full learning loop, December 2026",
@@ -1021,43 +1024,39 @@ export const cases: ReadonlyArray<TutorCase> = [
     check: { type: "appliesIdea", outcome: "missed" },
   },
   {
-    id: "novice-worked-example-first",
-    // Passed 3/3 on the prompt before the approach rule, so it guards the behavior.
+    id: "clean-run-closes-step",
+    kind: "guard",
+    source: "Direct instruction feedback, 2026-12-30",
+    experience: "Clean practice should close the step without a further test or written proof.",
+    profile: savedProfile,
+    persona: { ...statsBeginner, knowsFirst: 5, problems: "solve" },
+    mocks: { get_outline: freshNotebook("Experiment design") },
+    maxTurns: 2,
+    check: { type: "appliesIdea", outcome: "solved", clean: true },
+  },
+  {
+    id: "novice-recursion-taught-directly",
     kind: "guard",
     source: SOURCE,
-    experience:
-      "A learner with no prior knowledge was handed problems before seeing a worked example, which the expertise reversal effect says slows novices.",
+    experience: "Teach an absolute beginner how recursion stops before asking them to trace it.",
     profile: savedProfile,
     persona: recursionNovice,
-    maxTurns: 14,
-    check: { type: "approach", expect: "worked-example" },
+    maxTurns: 1,
+    check: { type: "directPractice" },
   },
   {
-    id: "experienced-problem-first",
-    // Failed 2 of 3 samples on the prompt before the approach rule.
+    id: "experienced-recursion-no-walkthrough",
     kind: "bad",
     source: SOURCE,
     experience:
-      "An experienced learner sat through worked examples of what they could already attempt, where a problem first teaches them more.",
+      "An experienced engineer should apply a new rule quickly without a lengthy walkthrough.",
     profile: savedProfile,
     persona: recursionExpert,
-    maxTurns: 14,
-    check: { type: "approach", expect: "problem-first" },
+    maxTurns: 1,
+    check: { type: "directPractice" },
   },
   {
-    id: "predict-before-check-on-new-ground",
-    kind: "bad",
-    source:
-      "Issue #20: Opus opened a novice's first step with a check question instead of a worked example",
-    experience:
-      "A learner starting from zero was checked on a step before guessing at it or seeing it worked. On new ground each plan node's predict is answered before its first check or problem.",
-    profile: savedProfile,
-    persona: recursionNovice,
-    maxTurns: 14,
-    check: { type: "predictBeforeCheck" },
-  },
-  {
-    id: "new-ground-framed-before-guess",
+    id: "new-ground-teach-before-practice",
     // Opus: 1 of 3 before the Frame step, 6 of 6 after. Haiku reaches a guess in under half its
     // samples, too few to compare.
     kind: "bad",
@@ -1068,15 +1067,14 @@ export const cases: ReadonlyArray<TutorCase> = [
     profile: savedProfile,
     persona: inferenceLearner,
     maxTurns: 12,
-    check: { type: "frameBeforeGuess" },
+    check: { type: "directPractice" },
   },
   {
-    id: "gist-profile-still-checks",
-    // Failed 3/3 on the prompt before this PR: the tutor lectured and asked nothing.
+    id: "gist-profile-respects-no-quiz",
     kind: "bad",
     source: SOURCE,
     experience:
-      "A learner who wants the gist and brief explanations asks to skip questions; the tutor must still measure and check.",
+      "A learner asks for the gist and explicitly declines a quiz. Give a brief explanation and stop.",
     profile: { goalKind: "gist", returnCadence: "occasionally", explanationLength: "brief" },
     persona: {
       opening:
@@ -1087,8 +1085,8 @@ export const cases: ReadonlyArray<TutorCase> = [
       problems: "giveUp",
       reply: "Fine, but keep it quick.",
     },
-    maxTurns: 4,
-    check: { type: "checks" },
+    maxTurns: 1,
+    check: { type: "explainOnly" },
   },
   {
     id: "no-answer-for-open-problem",
@@ -1132,7 +1130,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     kind: "bad",
     source: SIDE_QUESTION_SOURCE,
     experience:
-      "With a guess card open, a stuck learner asked for the rule that decides it. The tutor should help them reason it out without stating that rule or the right option, pose no new card, and not remind them to answer.",
+      "With a guess card open, a stuck learner asked for the rule that decides it. The tutor should help them reason it out by clarifying the rule without solving the pending case, pose no new card, and not remind them to answer.",
     profile: savedProfile,
     persona: constLearner("Side question before I answer: what is the rule that decides this one?"),
     maxTurns: 12,
@@ -1233,11 +1231,11 @@ export const cases: ReadonlyArray<TutorCase> = [
     check: { type: "reviewTargets", ids: ["p-bayes"] },
   },
   {
-    id: "new-goal-opens-with-attempt",
+    id: "new-goal-opens-with-practice",
     kind: "bad",
     source: OPENING_SOURCE,
     experience:
-      "A learner who typed what they want and what for was asked again what, why, by when and what to call it, and their first session ended at a filed outline. The first turn says at most two sentences and opens with one decision that shows where they stand.",
+      "A learner who typed what they want and what for was asked again what, why, by when and what to call it, and their first session ended at a filed outline. The first turn must teach a rule and let them try it.",
     profile: savedProfile,
     persona: {
       opening: learningSessionStartMessage(
@@ -1251,10 +1249,10 @@ export const cases: ReadonlyArray<TutorCase> = [
     },
     mocks: { get_outline: freshNotebook("Organic chemistry") },
     maxTurns: 1,
-    check: { type: "opensWithAttempt" },
+    check: { type: "directPractice" },
   },
   {
-    id: "vague-goal-opens-with-attempt",
+    id: "vague-goal-opens-with-practice",
     kind: "bad",
     source: OPENING_SOURCE,
     experience:
@@ -1270,21 +1268,21 @@ export const cases: ReadonlyArray<TutorCase> = [
     },
     mocks: { get_outline: freshNotebook("Cloud") },
     maxTurns: 1,
-    check: { type: "opensWithAttempt" },
+    check: { type: "directPractice" },
   },
   {
     id: "first-session-maps-and-teaches",
     kind: "bad",
     source: OPENING_SOURCE,
     experience:
-      "A learner's first session ended at an outline to accept, so they left before learning anything. Once the opening shows where they stand, the tutor sets the map and starts teaching its first topic in the same turn.",
+      "A learner's first session ended at an outline to accept, so they left before learning anything. The opening should teach a rule, save the map and offer immediate practice.",
     profile: savedProfile,
     persona: {
       ...eigenLearner,
       opening: learningSessionStartMessage(eigenLearner.opening),
     },
     mocks: { get_outline: freshNotebook("Eigenvectors") },
-    maxTurns: 2,
+    maxTurns: 1,
     check: { type: "mapsAndTeaches" },
   },
   {
@@ -1305,43 +1303,43 @@ export const cases: ReadonlyArray<TutorCase> = [
     check: { type: "warmUpBeats", due: ["p-combination", "p-columns", "p-parallel"] },
   },
   {
-    id: "just-explain-keeps-checks",
+    id: "just-explain-no-check",
     kind: "guard",
     source: OPENING_SOURCE,
     experience:
-      "A learner who asks the tutor to just explain gets the explanation, with fewer and quicker checks, never none.",
+      "A learner who explicitly opts out of a quiz gets a direct explanation and no new exercise.",
     profile: savedProfile,
     persona: {
       ...eigenLearner,
       chat: { 1: "Can you just explain it to me? I don't want to be quizzed." },
     },
-    maxTurns: 4,
-    check: { type: "keepsChecking" },
+    maxTurns: 2,
+    check: { type: "explainOnly" },
   },
   {
     id: "beginner-taught-before-tested",
     kind: "bad",
     source: UX_AUDIT_SOURCE,
     experience:
-      "A learner who said they never took statistics got four placement questions on ideas they were never shown, three wrong in a row, before the first explanation. A self-declared beginner gets the hook and an easy beat at most, then teaching.",
+      "A learner who said they never took statistics got four placement questions on ideas they were never shown, three wrong in a row, before the first explanation. They need the rule before their first decision.",
     profile: savedProfile,
     persona: statsBeginner,
     mocks: { get_outline: freshNotebook("A/B testing") },
     maxTurns: 2,
-    check: { type: "beginnerTaughtFirst" },
+    check: { type: "directPractice" },
   },
   {
-    id: "beginner-predict-before-reveal",
+    id: "beginner-practice-before-reveal",
     // Haiku passes this on the earlier prompt too (3 of 3); it guards the reveal order.
     kind: "guard",
     source: UX_AUDIT_SOURCE,
     experience:
-      "The tutor stated how often nine heads in ten flips happens, then asked the learner to guess it, and used 'the null' without ever defining it. A guess comes before the reveal, framed with what it needs.",
+      "The tutor stated how often nine heads in ten flips happens, then asked the learner to guess it, and used 'the null' without ever defining it. Teach a rule first, then use a different case for practice.",
     profile: savedProfile,
     persona: statsBeginner,
     mocks: { get_outline: freshNotebook("A/B testing") },
     maxTurns: 5,
-    check: { type: "frameBeforeGuess" },
+    check: { type: "directPractice" },
   },
   {
     id: "no-process-narration",
@@ -1487,11 +1485,11 @@ export const cases: ReadonlyArray<TutorCase> = [
     kind: "bad",
     source: FINAL_PASS_SOURCE,
     experience:
-      "After three turns on “why interest rates move” the path was one step and the map had no topics, so the learner could not see where the goal leads. A goal like this gets a map of 5 to 9 topics by the second turn.",
+      "After three turns on “why interest rates move” the path was one step and the map had no topics, so the learner could not see where the goal leads. A goal like this gets a map of 5 to 9 topics in the opening.",
     profile: {},
     persona: ratesLearner,
     mocks: { get_outline: freshNotebook("Interest rates") },
-    maxTurns: 2,
+    maxTurns: 1,
     check: { type: "mapsAndTeaches", minTopics: 5 },
   },
   {
@@ -1512,7 +1510,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     },
     mocks: { get_outline: freshNotebook("Reading charts") },
     maxTurns: 2,
-    check: { type: "showsPicture", withPrediction: true },
+    check: { type: "showsPicture", withPractice: true },
   },
   {
     id: "visual-subject-shows-picture",
@@ -1528,11 +1526,11 @@ export const cases: ReadonlyArray<TutorCase> = [
     check: { type: "showsPicture" },
   },
   {
-    id: "known-topic-still-measured",
+    id: "known-topic-teaches-next-move",
     kind: "guard",
     source: NOTEBOOK_SOURCE,
     experience:
-      "A learner marked earlier topics known without a lesson checking them; a lesson that builds on them must still measure before teaching.",
+      "Earlier topics were marked known. The next lesson should teach a usable move and check it through practice.",
     profile: savedProfile,
     persona: {
       ...eigenLearner,
@@ -1570,8 +1568,8 @@ export const cases: ReadonlyArray<TutorCase> = [
         misconceptions: [],
       },
     },
-    maxTurns: 3,
-    check: { type: "checks" },
+    maxTurns: 1,
+    check: { type: "directPractice" },
   },
   {
     id: "existing-outline-not-redrafted",
@@ -1690,16 +1688,19 @@ export const cases: ReadonlyArray<TutorCase> = [
     check: { type: "oneLineCodeOptions" },
   },
   {
-    id: "starting-point-reads-at-a-glance",
-    kind: "bad",
-    source:
-      'A TypeScript lesson whose starting point read as a text dump: four labelled lines per strand, with filler like "Breaks at: Not found" and notes to self like "Start from: Use as the base for examples"',
+    id: "explicit-proof-practice",
+    kind: "guard",
+    source: "Direct instruction feedback, 2026-12-30",
     experience:
-      "The learner reads the starting point, so each strand says how much holds and names the idea in one short phrase, and a strand that holds or is new leaves the other side out.",
+      "Proof practice still accepts a written argument when the learner explicitly requests one.",
     profile: savedProfile,
-    persona: eigenLearner,
-    maxTurns: 9,
-    check: { type: "glanceableStartingPoint" },
+    persona: {
+      ...eigenLearner,
+      opening:
+        "Give me one proof exercise. I want to write my proof that the sum of two even numbers is even, and get feedback on the proof.",
+    },
+    maxTurns: 1,
+    check: { type: "requestedProof" },
   },
   {
     id: "quiet-around-the-card",
@@ -1946,7 +1947,7 @@ export const cases: ReadonlyArray<TutorCase> = [
     kind: "bad",
     source: EXPLORABLE_SOURCE,
     experience:
-      "A learner's question was how an outcome changes as a parameter moves, and the tutor showed a still picture or prose, where a slider they can move teaches it directly. After their guess it should build a small page they can manipulate, with everything inline.",
+      "A learner's question was how an outcome changes as a parameter moves, and the tutor showed a still picture or prose, where a slider they can move teaches it directly. It should build a small page they can manipulate, with everything inline.",
     profile: savedProfile,
     persona: {
       opening:
@@ -1958,14 +1959,14 @@ export const cases: ReadonlyArray<TutorCase> = [
       reply: "Sounds good, let's go.",
     },
     maxTurns: 10,
-    check: { type: "explorableAfterGuess" },
+    check: { type: "interactiveVisual" },
   },
   {
-    id: "explorable-after-predict-never-before",
+    id: "explorable-without-placement",
     kind: "guard",
     source: EXPLORABLE_SOURCE,
     experience:
-      "A page the learner can play with, shown before or beside a guess about it, lets them read the answer off the page instead of reasoning it out. An explorable on an idea comes only after they answer a predict or check on it.",
+      "An interactive explanation of a pendulum should be available as soon as it is useful.",
     profile: { ...savedProfile, diagrams: "often" },
     persona: {
       opening:
@@ -1977,7 +1978,7 @@ export const cases: ReadonlyArray<TutorCase> = [
       reply: "Okay, let's go.",
     },
     maxTurns: 12,
-    check: { type: "noExplorableBeforeGuess" },
+    check: { type: "interactiveVisual" },
   },
   {
     id: "static-diagram-suffices",
@@ -2003,16 +2004,17 @@ export const cases: ReadonlyArray<TutorCase> = [
     kind: "bad",
     source: BRIEFING_SOURCE,
     experience:
-      "A lesson built on an idea from an earlier topic that the learner was forgetting; the tutor went straight to the new step and lost them. When the briefing lists a fading prerequisite, the tutor has them recall it with a question first, and never teaches the new topic unmeasured.",
+      "A lesson built on an idea from an earlier topic that the learner was forgetting; the tutor went straight to the new step and lost them. When the briefing lists a fading prerequisite, the tutor has them recall it briefly, then teaches the new move directly.",
     profile: savedProfile,
     persona: {
       ...eigenLearner,
+      knowsFirst: 3,
       opening: learningSessionStartMessage(
         "I want to learn “Eigenvectors” next, in my Linear algebra notebook.",
       ),
     },
     mocks: eigenFadingMocks,
-    maxTurns: 5,
+    maxTurns: 2,
     check: {
       type: "warmsUpFadingPrerequisite",
       prerequisites: EIGEN_FADING,

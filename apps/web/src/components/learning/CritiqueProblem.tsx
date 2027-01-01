@@ -1,11 +1,11 @@
 import type { LearningProblemCritiqueView } from "@aprende/contracts";
 
 import { cn } from "~/lib/utils";
-import { Textarea } from "../ui/textarea";
 import { Kicker, MissMark, Tick } from "./Folio";
 import { LabelMarkdown } from "./QuestionCard";
+import { exerciseTakesPickKey } from "./waitingCardFocus";
 
-const STEP_ROW = "flex w-full items-start gap-3 rounded-2xl border px-3.5 py-3 text-left text-sm";
+const STEP_ROW = "flex w-full items-start gap-3 rounded-lg border px-3.5 py-3 text-left text-sm";
 
 function formatStepNumbers(steps: ReadonlyArray<number>): string {
   const numbers = steps.map((step) => String(step + 1));
@@ -17,22 +17,32 @@ function formatStepNumbers(steps: ReadonlyArray<number>): string {
 export function CritiqueOpen(props: {
   readonly critique: LearningProblemCritiqueView;
   readonly selectedSteps: ReadonlyArray<number>;
-  readonly explanation: string;
+  readonly pending: boolean;
   readonly onToggleStep: (index: number) => void;
-  readonly onExplanationChange: (text: string) => void;
 }) {
   const { critique, selectedSteps } = props;
 
   return (
     <div className="flex flex-col gap-3">
       <p className="text-muted-foreground text-xs">
-        {critique.allowMultiple
-          ? "Select every flawed step, then explain why each fails."
-          : "Select the flawed step, then explain why it fails."}
+        {critique.allowMultiple ? "Select every flawed step." : "Tap the flawed step."}
       </p>
       <div
         role={critique.allowMultiple ? "group" : "radiogroup"}
         aria-label="Argument steps"
+        onKeyDown={(event) => {
+          if (
+            props.pending ||
+            !exerciseTakesPickKey(event.nativeEvent, event.currentTarget) ||
+            !/^[0-9]$/.test(event.key)
+          )
+            return;
+          const index = event.key === "0" ? 9 : Number(event.key) - 1;
+          if (index >= critique.steps.length) return;
+          event.preventDefault();
+          event.currentTarget.querySelectorAll("button")[index]?.focus();
+          props.onToggleStep(index);
+        }}
         className="flex flex-col gap-2"
       >
         {critique.steps.map((step, index) => {
@@ -44,6 +54,9 @@ export function CritiqueOpen(props: {
               type="button"
               role={critique.allowMultiple ? "checkbox" : "radio"}
               aria-checked={selected}
+              aria-keyshortcuts={String((index + 1) % 10)}
+              data-answer-control
+              disabled={props.pending}
               onClick={() => props.onToggleStep(index)}
               className={cn(
                 STEP_ROW,
@@ -56,7 +69,7 @@ export function CritiqueOpen(props: {
               <span
                 aria-hidden
                 className={cn(
-                  "flex size-6 shrink-0 items-center justify-center rounded-full border font-semibold font-ui text-xs tabular-nums",
+                  "flex size-6 shrink-0 items-center justify-center rounded-md border font-semibold font-mono text-xs tabular-nums",
                   selected
                     ? "border-wrong-pick/50 bg-card text-wrong-pick"
                     : "border-border bg-background text-muted-foreground",
@@ -79,12 +92,6 @@ export function CritiqueOpen(props: {
           );
         })}
       </div>
-      <Textarea
-        aria-label="Explanation"
-        placeholder="Explain why this step fails and how to fix it"
-        value={props.explanation}
-        onChange={(event) => props.onExplanationChange(event.target.value)}
-      />
     </div>
   );
 }
@@ -163,7 +170,7 @@ export function CritiqueReviewed(props: {
               <span
                 aria-hidden
                 className={cn(
-                  "flex size-6 shrink-0 items-center justify-center rounded-full border font-semibold font-ui text-xs tabular-nums",
+                  "flex size-6 shrink-0 items-center justify-center rounded-md border font-semibold font-mono text-xs tabular-nums",
                   hit
                     ? "border-correct/50 bg-card text-correct"
                     : missedFlaw || falseAlarm

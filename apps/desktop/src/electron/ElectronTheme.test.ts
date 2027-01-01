@@ -30,6 +30,14 @@ function setup() {
 }
 
 describe("ElectronTheme", () => {
+  it.effect("starts dark until the renderer supplies a saved preference", () =>
+    Effect.gen(function* () {
+      const { portal, watch } = setup();
+      yield* ElectronTheme.makeWith(watch);
+      portal.report("light");
+      assert.equal(nativeTheme.themeSource, "dark");
+    }).pipe(Effect.scoped),
+  );
   it.effect("resolves the system appearance from the desktop color scheme as it changes", () =>
     Effect.gen(function* () {
       const { portal, watch } = setup();

@@ -6,8 +6,11 @@ import {
   LEARNING_MAX_MATCH_ITEMS,
   LEARNING_MAX_MATCH_OPTIONS,
   LEARNING_MAX_OPTIONS,
+  LEARNING_MAX_ORDER_ITEMS,
+  LEARNING_MAX_SPOT_FLAW_STEPS,
+  LEARNING_MIN_PRACTICE_BEATS,
   LEARNING_MAX_PROBLEM_PARTS,
-  LEARNING_MAX_SEQUENCE_BEATS,
+  LEARNING_MAX_PRACTICE_BEATS,
   LEARNING_MAX_WORKSPACE_FILES,
   LEARNING_MIN_SEQUENCE_BEATS,
   LearnerProfile,
@@ -20,7 +23,6 @@ import {
   LearningNotebookGoal,
   LearningOutlineTopic,
   NotebookName,
-  LearningPlanApproach,
   LearningPlanEdge,
   LearningPlanNode,
   LearningProblemCanvas,
@@ -29,9 +31,8 @@ import {
   LearningProblemMode,
   LearningProblemOutcome,
   LearningQuestionFormat,
-  LearningQuestionPurpose,
+  LearningWrittenTask,
   LearningSequenceBeat,
-  LearningStrandLevel,
   OrchestratorMcpFailure,
 } from "@aprende/contracts";
 import * as Schema from "effect/Schema";
@@ -50,52 +51,45 @@ const dependencies = [
   LearningService.LearningService,
 ];
 
+const Written = Schema.optional(
+  LearningWrittenTask.annotate({
+    description: "Set only for a learner's explicit request to practice writing or proofs.",
+  }),
+);
+const Preload = Schema.optional(
+  Schema.Boolean.annotate({
+    description: "Queue behind the open exercise for instant promotion on success.",
+  }),
+);
+
 const AskQuestionTool = Tool.make("ask_question", {
-  description: `Show one question as a card below everything you write this turn, replacing an unanswered one. Commit the answer first; nothing you write this turn may give it away. Their answer arrives next turn.`,
+  description:
+    "After a miss, ask one pointed contrast. Default to a choice. Never start with a cold guess. Shown last, answered next turn.",
   parameters: Schema.Struct({
-    purpose: LearningQuestionPurpose.annotate({
-      description:
-        "measure: the opening decision. predict: a guess about a changed condition before the reveal. check: quick practice. For a missed review, predict after a worked example without a plan. No question verifies independent application. goal: ungraded.",
-    }),
+    purpose: Schema.Literal("check"),
     format: LearningQuestionFormat.annotate({
-      description: "choice: options the app grades. recall: free text you grade next turn.",
+      description: "choice for taps. recall requires written.",
     }),
-    frame: Schema.optional(
-      Text.annotate({
-        description:
-          "predict and check: what they need to reason it out (the picture, the terms, what it builds on), shown on the card above the question. Never its answer; the app refuses a frame that says the right option.",
-      }),
-    ),
-    question: Text,
+    written: Written,
+    frame: Schema.optional(Text),
+    question: Text.annotate({ description: "35 words including any frame. Leave the answer out." }),
     options: Schema.optional(
       Schema.Array(Text).annotate({
-        description: `choice only: 2 to ${LEARNING_MAX_OPTIONS} plain claims of similar length and form; the app refuses a right option far longer than the rest. Each shows as one line of Markdown: put code in backticks, and put a multi-line snippet in the question and name it in the options. The app shuffles graded options.`,
+        description: `2 to ${LEARNING_MAX_OPTIONS} balanced, single-line options, up to 12 words each. Shuffled.`,
       }),
     ),
     correctOptions: Schema.optional(
       Schema.Array(Schema.Int).annotate({
-        description:
-          "choice only: indexes of the correct options, counting from 0. Omit for goal questions.",
+        description: "Correct indexes from 0 for choice.",
       }),
     ),
     allowMultiple: Schema.optional(Schema.Boolean),
-    modelAnswer: Schema.optional(
-      Text.annotate({ description: "recall only: the answer you will grade against." }),
-    ),
-    explanation: Schema.optional(
-      Text.annotate({
-        description:
-          "One short reason shown after they answer. Save feedback specific to their choice for your reply. Required unless purpose is goal.",
-      }),
-    ),
-    planNodeId: Schema.optional(
-      Schema.String.annotate({
-        description: "In lessons, check needs a plan node. For predict, give it if a plan exists.",
-      }),
-    ),
-    preload: Schema.optional(
-      Schema.Boolean.annotate({ description: "Stage behind an open card for 0ms next-step flow." }),
-    ),
+    modelAnswer: Schema.optional(Text.annotate({ description: "Required for recall." })),
+    explanation: Text.annotate({
+      description: "Why in 1–2 short sentences. Refer to content, never position.",
+    }),
+    planNodeId: Schema.optional(Schema.String),
+    preload: Preload,
   }),
   success: Schema.Struct({ questionId: Schema.String, message: Schema.String }),
   failure: OrchestratorMcpFailure,
@@ -109,19 +103,18 @@ const AskQuestionTool = Tool.make("ask_question", {
   .annotate(Tool.OpenWorld, false);
 
 const PoseProblemTool = Tool.make("pose_problem", {
-  description: `Pose one problem last in this turn, replacing any unanswered card. Commit a model solution and hints. Choose one format (text, parts, match, canvas, workspace, lab, faded or critique). Work and hints used arrive next turn.`,
+  description:
+    "Pose one interactive task. Choose match, critique, faded, lab, canvas or workspace. Only explicit writing or proof practice takes text. Match, critique and faded are app-graded.",
   parameters: Schema.Struct({
     mode: LearningProblemMode.annotate({
       description:
-        "compose: independently apply the idea to a different realistic situation. Change the decision or constraints, not just names or numbers. recall retrieves from memory. discriminate tells similar cases apart.",
+        "compose applies a rule to a new case, discriminate sorts similar cases, recall retrieves.",
     }),
-    statement: Text.annotate({
-      description:
-        "The task, and what to hand in. With parts: only what they share, such as the code they refer to.",
-    }),
+    statement: Text.annotate({ description: "One concrete task, at most 35 words." }),
+    written: Written,
     parts: Schema.optional(
       Schema.Array(Text).annotate({
-        description: `Only when the problem wants several separate typed answers: 2 to ${LEARNING_MAX_PROBLEM_PARTS} short prompts, each asking for one, like "The type of \`theme.mode\`" or "Does line 4 compile? Say why." Say in the prompt what it refers to, never by a letter in a code comment. Never the steps of one solution.`,
+        description: `Only for 2 to ${LEARNING_MAX_PROBLEM_PARTS} separate explicitly requested written answers.`,
       }),
     ),
     match: Schema.optional(
@@ -137,8 +130,7 @@ const PoseProblemTool = Tool.make("pose_problem", {
           }),
         ).annotate({ description: `2 to ${LEARNING_MAX_MATCH_ITEMS}.` }),
       }).annotate({
-        description:
-          "When the answer is which of a few named things fits each item, or which category each belongs to; not when it must be produced or explained. The app grades and concludes it.",
+        description: "Classify each item with a tap. The app grades it.",
       }),
     ),
     targets: Schema.Array(Text).annotate({
@@ -146,11 +138,10 @@ const PoseProblemTool = Tool.make("pose_problem", {
     }),
     modelSolution: Text.annotate({
       description:
-        "A complete worked solution; with parts, a numbered list with the answer to each; with a canvas, the labels, connections or shape to expect. Shown after you conclude.",
+        "Shown after grading. Give the result and why in 1–2 short sentences. For a drawing, name the structure.",
     }),
     hints: Schema.Array(Text).annotate({
-      description:
-        "1 to 3 hints, gentlest first. Each points to the next move without giving the answer.",
+      description: "1 to 3 hints, gentlest first. Each ≤2 short sentences, no spoilers.",
     }),
     retestOf: Schema.optional(
       Schema.String.annotate({
@@ -159,13 +150,10 @@ const PoseProblemTool = Tool.make("pose_problem", {
     ),
     planNodeId: Schema.optional(
       Schema.String.annotate({
-        description:
-          "Link the lesson step. Only an unaided solved compose problem (no match/faded) verifies it.",
+        description: "Link the step. An unaided solved interactive problem verifies it.",
       }),
     ),
-    preload: Schema.optional(
-      Schema.Boolean.annotate({ description: "Stage behind an open card for 0ms next-step flow." }),
-    ),
+    preload: Preload,
     workspace: Schema.optional(
       Schema.Struct({
         name: Schema.optional(
@@ -190,23 +178,23 @@ const PoseProblemTool = Tool.make("pose_problem", {
     ),
     canvas: Schema.optional(
       LearningProblemCanvas.annotate({
-        description: `When the answer is a structure: a tree, a flow, a labelled diagram, points or a rough sketch on axes; never have them type one out as links, indents or brackets. Not for a definition (text), code (workspace), a pairing or sorting (match), or a point or curve whose exact position is the answer (have them write its values). x, y (an element's top-left corner), w and h count whole cells of a ${LEARNING_CANVAS_GRID_CELLS} by ${LEARNING_CANVAS_GRID_CELLS} grid from the top left. With background axes, axes span the grid: xMin to xMax left to right, yMin to yMax bottom to top. An arrow joins the ids in from and to, the same id for a loop. fixed: they cannot move, delete or label it. Leave the answer out of the starter. The drawing is all they hand in: the card has no answer box, so any words go on the canvas as text.`,
+        description: `When the answer is a structure: a tree, a flow, a labelled diagram, points or a rough sketch on axes; never have them type one out as links, indents or brackets. Use choices for definitions or exact values, workspace for code, match for sorting. x, y (an element's top-left corner), w and h count whole cells of a ${LEARNING_CANVAS_GRID_CELLS} by ${LEARNING_CANVAS_GRID_CELLS} grid from the top left. With background axes, axes span the grid: xMin to xMax left to right, yMin to yMax bottom to top. An arrow joins the ids in from and to, the same id for a loop. fixed: they cannot move, delete or label it. Leave the answer out of the starter. The drawing is all they hand in: the card has no answer box, so any words go on the canvas as text.`,
       }),
     ),
     lab: Schema.optional(
       LearningProblemLab.annotate({
         description:
-          "Interactive HTML micro-lab the learner manipulates to solve the task (sliders, draggable points, live simulation). Self-contained HTML/CSS/JS using theme CSS variables and no vh units. Call window.aprendeLab.report({ summary, values?, checks?, autoSolved? }) on every change so their live configuration submits to you, and window.aprendeLab.onReset(fn) to support Reset.",
+          "Slider or draggable visual with live checks. No text entry. Self-contained HTML/CSS/JS using theme CSS variables and no vh units. Call window.aprendeLab.report({ summary, values?, checks?, autoSolved? }) on every change so their live configuration submits to you, and window.aprendeLab.onReset(fn) to support Reset.",
       }),
     ),
     faded: Schema.optional(
       Schema.Array(LearningFadedStep).annotate({
-        description: `Faded worked example: 2 to ${LEARNING_MAX_FADED_STEPS} ordered steps mixing kind "given" (content + optional reason) and kind "blank" (prompt + optional expected answer hidden until concluded). Start with only the last step blank, then fade earlier steps across examples.`,
+        description: `2 to ${LEARNING_MAX_FADED_STEPS} steps. Mix given and blank. Each blank needs 2–6 tappable options and an exact expected option, hidden until graded.`,
       }),
     ),
     critique: Schema.optional(
       LearningProblemCritique.annotate({
-        description: `Spot-the-flaw critique: 2 to ${LEARNING_MAX_CRITIQUE_STEPS} numbered steps of an argument, proof or snippet with 0-based flawedSteps committed up front (hidden until submit). The learner flags the flawed step(s) and explains why it fails.`,
+        description: `Tap the flawed step(s) only. Give 2 to ${LEARNING_MAX_CRITIQUE_STEPS} steps and commit flawedSteps indexes from 0.`,
       }),
     ),
   }),
@@ -223,7 +211,7 @@ const PoseProblemTool = Tool.make("pose_problem", {
 
 const ConcludeProblemTool = Tool.make("conclude_problem", {
   description:
-    "Judge submitted work against the model solution. Both are revealed with your verdict.",
+    "Judge submitted workspace, drawing, lab or requested writing. Never regrade match, critique or tap blanks.",
   parameters: Schema.Struct({
     problemId: Schema.String,
     outcome: LearningProblemOutcome.annotate({
@@ -232,7 +220,7 @@ const ConcludeProblemTool = Tool.make("conclude_problem", {
     }),
     verdict: Text.annotate({
       description:
-        "Cite the decisive part of their work and why it holds or the first place it breaks. With parts, add a short numbered judgment per answer in order. Use Markdown. The model solution follows automatically.",
+        "One or two short sentences on the decisive success or first gap. The solution follows.",
     }),
     missType: Schema.optional(
       LearningMissType.annotate({
@@ -261,75 +249,19 @@ const ConcludeProblemTool = Tool.make("conclude_problem", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false);
 
-const FinishMeasuringTool = Tool.make("finish_measuring", {
-  description:
-    "Record where the learner's understanding ends, as their starting point. Write each phrase as the idea itself in ten words or fewer, never as a report on the learner: `Narrowing a union with typeof`, not `Doesn't know how to narrow`.",
-  parameters: Schema.Struct({
-    goal: Text.annotate({ description: "The one action this lesson will teach, in a sentence." }),
-    strands: Schema.Array(
-      Schema.Struct({
-        name: Text.annotate({ description: "The idea or skill, in a few words." }),
-        level: LearningStrandLevel.annotate({
-          description:
-            "solid: demonstrated. partial: some grounding. new: no foothold, requires a worked step. Leave untested strands out.",
-        }),
-        solid: Schema.optional(
-          Schema.String.annotate({
-            description:
-              "The ideas that hold, like `Adding and scaling vectors`. Leave out when new.",
-          }),
-        ),
-        breaksAt: Schema.optional(
-          Schema.String.annotate({
-            description:
-              "The first idea that does not hold yet, like `What a zero determinant means`. Leave out when solid.",
-          }),
-        ),
-        misconceptions: Schema.optional(
-          Schema.String.annotate({
-            description:
-              "A wrong idea they were sure of, like `Optional means loosely checked`. Leave out if none.",
-          }),
-        ),
-      }),
-    ).annotate({
-      description: "What the goal depends on, six at most, from what holds best to what is new.",
-    }),
-    summary: Schema.optional(
-      Schema.String.annotate({
-        description:
-          "One or two sentences to the learner: what they bring, and what you will build on it.",
-      }),
-    ),
-  }),
-  success: Schema.Struct({ message: Schema.String }),
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-  dependencies,
-})
-  .annotate(Tool.Title, "Finish measuring")
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, false);
-
 const SetPlanTool = Tool.make("set_plan", {
   description:
-    "Plan this lesson around one action the learner can demonstrate. A single step takes edges: []. On a larger plan an edge from A to B puts A first. Keep ids stable on revision.",
+    "Revise steps or plan a task outside run_sequence. A single step takes edges: []. A to B puts A first. Keep ids stable.",
   parameters: Schema.Struct({
     nodes: Schema.Array(
       Schema.Struct({
-        ...LearningPlanNode.fields,
+        ...Struct.omit(LearningPlanNode.fields, ["approach"]),
         topicId: Schema.optional(
           Schema.String.annotate({
             description:
               "On a map each step needs the exact topic title or the id returned by set_map. Posing work on a later topic moves there.",
           }),
         ),
-        approach: LearningPlanApproach.annotate({
-          description:
-            "worked: they have nothing to attempt it with yet; a worked example and an answered predict come before any check or problem. problem: they can attempt it from what they hold, even when the idea is new; open with a problem.",
-        }),
       }),
     ),
     edges: Schema.Array(LearningPlanEdge),
@@ -476,7 +408,7 @@ const GetOutlineTool = Tool.make("get_outline", {
 
 const SetMapTool = Tool.make("set_map", {
   description:
-    "Send the whole map in teaching order, foundations first. Changes apply immediately with undo. Omit topics to save just a title, goal or date. New topics get ids here. Use the returned id or exact title in set_plan.",
+    "Send distinct skills in teaching order. Keep each rule with the distinction it needs, prerequisites first. Changes apply immediately with undo. Omit topics to save just a title, goal or date. New topics get ids here. Then start linked practice on the current topic.",
   parameters: Schema.Struct({
     title: Schema.optional(
       NotebookName.annotate({
@@ -524,18 +456,19 @@ const SetMapTool = Tool.make("set_map", {
   .annotate(Tool.OpenWorld, false);
 
 const RunSequenceTool = Tool.make("run_sequence", {
-  description: `Run ${LEARNING_MIN_SEQUENCE_BEATS} to ${LEARNING_MAX_SEQUENCE_BEATS} local 0ms beats (choice, order, spot_flaw, faded_blank with given+blankPrompt, predict for short answer) below your words without leaking answers. Draw visuals first with html_render. Two misses or help pause it.`,
+  description: `Default after teaching one rule. Run ${LEARNING_MIN_PRACTICE_BEATS}–${LEARNING_MAX_PRACTICE_BEATS} local taps with instant feedback, no typing. Use ${LEARNING_MIN_SEQUENCE_BEATS}–3 for an unlinked review. Two misses offer a pause.`,
   parameters: Schema.Struct({
-    title: Text.annotate({ description: "Short sequence title, like 'Narrowing quick check'." }),
-    planNodeId: Schema.optional(Schema.String.annotate({ description: "Optional plan node id." })),
-    preload: Schema.optional(
-      Schema.Boolean.annotate({ description: "Stage behind an open card for 0ms next-step flow." }),
+    title: Text.annotate({ description: "Short skill name." }),
+    planNodeId: Schema.optional(
+      Schema.String.annotate({
+        description:
+          "Step id. With no plan, a new id saves this title as the first step. Otherwise use an existing id. Omit for review.",
+      }),
     ),
-    targets: Schema.Array(Text).annotate({
-      description: "Proposition ids from graph_search, or short names for ideas not in the graph.",
-    }),
+    preload: Preload,
+    targets: Schema.Array(Text).annotate({ description: "Proposition ids or short skill names." }),
     beats: Schema.Array(LearningSequenceBeat).annotate({
-      description: `${LEARNING_MIN_SEQUENCE_BEATS} to ${LEARNING_MAX_SEQUENCE_BEATS} beats executed in order, the background first. Each beat's explanation shows before the next beat, so it never answers a later one.`,
+      description: `Choice (2–${LEARNING_MAX_OPTIONS} balanced options) or cloze (one ___ in prompt, tap a token), correct index from 0. Order 3–${LEARNING_MAX_ORDER_ITEMS} items canonically. For spot_flaw give 2–${LEARNING_MAX_SPOT_FLAW_STEPS} steps, index from 0. Prompts ≤35 words, options ≤12. Why 1–2 sentences. No position references or spoilers for later beats.`,
     }),
   }),
   success: Schema.Struct({ sequenceId: Schema.String, message: Schema.String }),
@@ -554,7 +487,6 @@ export const LearnToolkit = Toolkit.make(
   PoseProblemTool,
   ConcludeProblemTool,
   RunSequenceTool,
-  FinishMeasuringTool,
   SetPlanTool,
   SetMapTool,
   GraphSearchTool,

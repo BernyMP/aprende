@@ -135,7 +135,7 @@ const sameTitle = (title: string) => title.trim().replace(/\s+/g, " ").toLowerCa
 export function sessionPath(
   state: Pick<
     LearningThreadState,
-    "plan" | "questions" | "problems" | "currentNodeId" | "topic"
+    "plan" | "questions" | "problems" | "sequences" | "currentNodeId" | "topic"
   > | null,
   notebook: Pick<LearningNotebook, "outline" | "lessons" | "topicReviews"> | null,
 ): SessionPath {
@@ -146,7 +146,7 @@ export function sessionPath(
       ? []
       : mapSteps(
           plan,
-          planNodeMastery(state.questions, state.problems, plan.since),
+          planNodeMastery(state.questions, state.problems, plan.since, state.sequences),
           state.currentNodeId,
         );
   const currentId = outline.find((topic) => topic.id === state?.topic?.id)?.id ?? null;

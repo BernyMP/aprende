@@ -376,7 +376,7 @@ export function useSettingsRestore(onRestored?: () => void) {
   const isBackgroundActivityDirty = hasChangedBackgroundActivitySettings(settings);
 
   const changedSettingLabels = [
-    ...(appearanceMode !== "system" ? ["Color scheme"] : []),
+    ...(appearanceMode !== "dark" ? ["Color scheme"] : []),
     ...(settings.appearanceContrast !== DEFAULT_UNIFIED_SETTINGS.appearanceContrast
       ? ["Contrast"]
       : []),
@@ -473,7 +473,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     );
     if (!confirmed) return;
 
-    if (appearanceMode !== "system" && !setAppearanceMode("system")) {
+    if (appearanceMode !== "dark" && !setAppearanceMode("dark")) {
       toastManager.add(
         stackedThreadToast({
           type: "error",

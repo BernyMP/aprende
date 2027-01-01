@@ -5,6 +5,7 @@ import {
   ChatAttachmentId,
   type ChatImageAttachment,
   EnvironmentId,
+  type LearningAssessment,
   type LearningProblemView,
   type OrchestrationV2ServerCommand,
   NEW_NOTEBOOK_TITLE,
@@ -236,6 +237,15 @@ const makeLayer = (
   );
 };
 
+const insertLegacyAssessment = Effect.fn(function* (
+  id: ThreadId,
+  data: Omit<LearningAssessment, "updatedAt">,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const assessment = { ...data, updatedAt: DateTime.formatIso(yield* DateTime.now) };
+  yield* sql`INSERT INTO learning_assessments (thread_id, assessment_json) VALUES (${id}, ${JSON.stringify(assessment)})`;
+});
+
 const measureQuestion = {
   purpose: "measure" as const,
   format: "choice" as const,
@@ -351,27 +361,9 @@ it.effect("replaces an unanswered question and derives the phase and current nod
       const first = yield* learning.askQuestion(threadId, measureQuestion);
       assert.equal((yield* learning.getThreadState(threadId)).phase, "measure");
 
-      const dump = yield* learning
-        .finishMeasuring(threadId, {
-          goal: "Understand plans",
-          strands: [{ name: "Graphs", level: "new", breaksAt: "Edges. ".repeat(40) }],
-        })
-        .pipe(Effect.exit);
-      assert.include(JSON.stringify(dump), "Shorten breaksAt");
-      assert.equal((yield* learning.getThreadState(threadId)).phase, "measure");
-
-      yield* learning.finishMeasuring(threadId, {
+      yield* insertLegacyAssessment(threadId, {
         goal: "Understand plans",
-        strands: [
-          {
-            name: "Graphs",
-            level: "partial",
-            solid: " Nodes ",
-            breaksAt: "Edges",
-            misconceptions: "None observed.",
-          },
-        ],
-        summary: " ",
+        strands: [{ name: "Graphs", level: "partial", solid: "Nodes", breaksAt: "Edges" }],
       });
       const measured = yield* learning.getThreadState(threadId);
       assert.equal(measured.phase, "plan");
@@ -424,6 +416,7 @@ it.effect("replaces an unanswered question and derives the phase and current nod
 );
 
 const problemDraft = {
+  written: "writing" as const,
   mode: "compose" as const,
   statement: "Order: build, test, deploy, where deploy needs test and test needs build.",
   targets: ["prerequisites first"],
@@ -538,7 +531,7 @@ const matchDraft = {
   mode: "discriminate" as const,
   statement: "Which service fits each scenario?",
   targets: ["Azure Arc", "Azure VMware Solution"],
-  modelSolution: "1. Azure Arc\n2. Azure VMware Solution\n3. Azure Arc",
+  modelSolution: "Use Arc for hybrid systems and Azure VMware Solution for vSphere.",
   hints: ["Where does each workload end up running?"],
   match: {
     options: [
@@ -761,6 +754,7 @@ const answerOn = Effect.fn(function* (
       ? {
           purpose,
           format: "recall",
+          written: "proof",
           question: "What does an edge mean?",
           modelAnswer: "A must come before B.",
           explanation: "Edges point from prerequisite to dependent.",
@@ -1061,57 +1055,95 @@ it.effect("moves the session to a later topic once work starts on its steps", ()
   }),
 );
 
-it.effect("needs a worked node in a plan over new ground", () =>
-  Effect.gen(function* () {
-    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
-    yield* Effect.gen(function* () {
-      const learning = yield* LearningService.LearningService;
-      const graphs = {
-        name: "Graphs",
-        level: "partial" as const,
-        solid: "Nodes",
-        breaksAt: "Edges",
-      };
-      const allProblem = {
-        nodes: [{ id: "a", title: "A", approach: "problem" as const }],
-        edges: [],
-      };
-      yield* learning.finishMeasuring(threadId, {
-        goal: "Understand plans",
-        strands: [graphs, { name: "Cycles", level: "new" }],
-      });
-      const refused = yield* learning.setPlan(threadId, allProblem).pipe(Effect.flip);
-      assert.include(refused.message, "worked");
-      assert.isNull((yield* learning.getThreadState(threadId)).plan);
-      yield* learning.setPlan(threadId, {
-        nodes: [...allProblem.nodes, { id: "b", title: "B", approach: "worked" }],
-        edges: [],
-      });
-      // The worked node may move to problems once the learner has answered its predict.
-      assert.include(
-        (yield* learning.setPlan(threadId, allProblem).pipe(Effect.flip)).message,
-        "worked",
-      );
-      yield* answerOn(learning, "b", "dontKnow", "predict");
-      yield* learning.setPlan(threadId, {
-        nodes: [...allProblem.nodes, { id: "b", title: "B", approach: "problem" }],
-        edges: [],
-      });
-
-      // Without new ground every node may open with a problem, ungated.
-      yield* learning.finishMeasuring(threadId, { goal: "Understand plans", strands: [graphs] });
-      yield* learning.setPlan(threadId, allProblem);
-      yield* learning.askQuestion(threadId, {
-        ...measureQuestion,
-        purpose: "check",
-        planNodeId: "a",
-      });
-      yield* learning.poseProblem(threadId, problemDraft);
-    }).pipe(Effect.provide(makeLayer(sent)));
-  }),
+it.effect(
+  "a clean linked run settles its topic without a placement, text answer or tutor verdict",
+  () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+      yield* Effect.gen(function* () {
+        const learning = yield* LearningService.LearningService;
+        yield* insertThread(threadId, "project-learning");
+        yield* insertThread(otherThreadId, "project-learning");
+        const { topics } = yield* learning.setMap(threadId, mapOf(["Percentages"]));
+        const run = () =>
+          learning.poseSequence(threadId, {
+            title: "Out of a hundred",
+            planNodeId: "rate",
+            targets: ["Rates"],
+            beats: [10, 20, 30].map((n) => ({
+              kind: "cloze" as const,
+              prompt: `${n} out of 100 is ___.`,
+              options: [`${n}%`, "1%"],
+              correct: 0,
+              explanation: "The percent sign means out of a hundred.",
+            })),
+          });
+        const topic = Effect.map(learning.getThreadState(threadId), (state) => state.topic?.status);
+        const results = [0, 1, 2].map((beatIndex) => ({
+          beatIndex,
+          response: `${(beatIndex + 1) * 10}%`,
+          passed: true,
+          attempts: 1,
+          durationMs: 200,
+        }));
+        const first = yield* run();
+        const opening = yield* learning.getThreadState(threadId);
+        assert.deepEqual(opening.plan?.nodes, [
+          { id: "rate", title: "Out of a hundred", topicId: topics![0]!.id },
+        ]);
+        assert.equal(opening.currentNodeId, "rate");
+        assert.equal(opening.plan?.topicId, topics![0]!.id);
+        yield* learning
+          .submitSequence({ threadId, sequenceId: first.sequenceId, results: results.slice(0, 2) })
+          .pipe(Effect.flip);
+        for (const invalid of [
+          { response: "1%" },
+          { response: "" },
+          { skipped: true },
+          { attempts: 0 },
+        ]) {
+          const rejected = yield* learning
+            .submitSequence({
+              threadId,
+              sequenceId: first.sequenceId,
+              results: results.map((beat, i) => (i === 0 ? { ...beat, ...invalid } : beat)),
+            })
+            .pipe(Effect.flip);
+          assert.include(rejected.message, "Beat 1");
+        }
+        yield* learning.submitSequence({
+          threadId,
+          sequenceId: first.sequenceId,
+          results: results.map((beat, i) =>
+            i === 0 ? { ...beat, response: "1%", passed: false } : beat,
+          ),
+        });
+        const instructions = yield* TutorInstructions.TutorInstructions;
+        assert.include(
+          yield* instructions.lessonState(threadId),
+          "Last practice (needs another try): “Out of a hundred”",
+        );
+        assert.equal(yield* topic, "todo");
+        yield* TestClock.adjust("1 second");
+        const next = yield* run();
+        assert.deepEqual((yield* learning.getThreadState(threadId)).plan, opening.plan);
+        yield* learning.submitSequence({ threadId, sequenceId: next.sequenceId, results });
+        assert.equal(yield* topic, "learned");
+        const summary = "Last practice (verified): “Out of a hundred”";
+        for (const record of [
+          yield* instructions.lessonState(threadId),
+          yield* learning.sessionOpening(otherThreadId),
+        ]) {
+          assert.include(record, summary);
+          assert.notInclude(record, "The percent sign");
+          assert.notInclude(record, "30%");
+        }
+        assert.include((yield* Ref.get(sent)).at(-1)!, "verified");
+      }).pipe(Effect.provide(TutorInstructions.layer.pipe(Layer.provideMerge(makeLayer(sent)))));
+    }),
 );
 
-it.effect("holds a worked node's check and problems until its predict is answered", () =>
+it.effect("allows immediate practice on new ground and on previously worked steps", () =>
   Effect.gen(function* () {
     const sent = yield* Ref.make<ReadonlyArray<string>>([]);
     yield* Effect.gen(function* () {
@@ -1119,50 +1151,26 @@ it.effect("holds a worked node's check and problems until its predict is answere
       const refusal = <A, E extends { readonly message: string }, R>(
         effect: Effect.Effect<A, E, R>,
       ) => Effect.map(Effect.flip(effect), (error) => error.message);
-      const checkOn = (planNodeId: string) =>
-        learning.askQuestion(threadId, { ...measureQuestion, purpose: "check", planNodeId });
-
-      // A session without a plan reviews with problems on no node.
-      yield* learning.poseProblem(threadId, problemDraft);
+      yield* insertLegacyAssessment(threadId, {
+        goal: "Understand plans",
+        strands: [{ name: "Cycles", level: "new" }],
+      });
+      yield* learning.setPlan(threadId, { nodes: [{ id: "a", title: "A" }], edges: [] });
+      yield* learning.poseProblem(threadId, { ...matchDraft, planNodeId: "a" });
       yield* learning.setPlan(threadId, {
-        nodes: [
-          { id: "w", title: "W", approach: "worked" },
-          { id: "p", title: "P", approach: "problem" },
-        ],
+        nodes: [{ id: "w", title: "W", approach: "worked" }],
         edges: [],
       });
-      assert.include(
-        yield* refusal(learning.poseProblem(threadId, { ...problemDraft, planNodeId: "w" })),
-        "predict",
-      );
-      assert.include(yield* refusal(learning.poseProblem(threadId, problemDraft)), "planNodeId");
-      assert.include(
-        yield* refusal(learning.poseProblem(threadId, { ...matchDraft, planNodeId: "w" })),
-        "predict",
-      );
-      const onProblemNode = yield* learning.poseProblem(threadId, {
-        ...problemDraft,
-        planNodeId: "p",
-      });
-      yield* learning.poseProblem(threadId, { ...problemDraft, retestOf: onProblemNode.problemId });
-
-      const predict = yield* learning.askQuestion(threadId, {
+      yield* learning.askQuestion(threadId, {
         ...measureQuestion,
-        purpose: "predict",
+        purpose: "check",
         planNodeId: "w",
       });
-      assert.include(yield* refusal(checkOn("w")), "predict");
-      const open = (yield* learning.getThreadState(threadId)).questions.find(
-        (question) => question.id === predict.questionId,
+      assert.include(
+        yield* refusal(learning.poseProblem(threadId, { ...matchDraft, planNodeId: "unknown" })),
+        "not a node",
       );
-      assert.equal(open?.status, "open");
-      // A predict replaced before it was answered does not count.
-      yield* checkOn("p");
-      assert.include(yield* refusal(checkOn("w")), "predict");
-
-      yield* answerOn(learning, "w", "dontKnow", "predict");
-      yield* checkOn("w");
-      yield* learning.poseProblem(threadId, { ...problemDraft, planNodeId: "w", targets: [] });
+      yield* learning.poseProblem(threadId, { ...matchDraft, planNodeId: "w", targets: [] });
       const linked = (yield* learning.getThreadState(threadId)).problems.at(-1)!;
       assert.deepEqual(linked.targets, [{ name: "W", propositionId: null }]);
       assert.include(
@@ -1413,6 +1421,49 @@ const storedReview = Effect.fn(function* (propositionId: string) {
   `;
   return rows[0] ?? null;
 });
+
+it.effect("a missed sequence lapses a single surviving target once after a merge", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const learning = yield* LearningService.LearningService;
+      const { propositions } = yield* learning.recordGraph(threadId, {
+        propositions: [
+          { key: "half", name: "Half", statement: "One of two equal shares." },
+          { key: "mid", name: "Fifty percent", statement: "One half of the whole." },
+        ],
+        chains: [],
+      });
+      const keepId = propositions[0]!.id;
+      const mergeId = propositions[1]!.id;
+      const { sequenceId } = yield* learning.poseSequence(threadId, {
+        title: "Equal shares",
+        targets: [keepId, mergeId],
+        beats: [4, 6].map((value) => ({
+          kind: "choice" as const,
+          prompt: `What is half of ${value}?`,
+          options: [String(value / 2), String(value)],
+          correct: 0,
+          explanation: "Divide the whole by two.",
+        })),
+      });
+      yield* learning.mergePropositions({ keepId, mergeIds: [mergeId] });
+      yield* learning.submitSequence({
+        threadId,
+        sequenceId,
+        results: [4, 6].map((value, beatIndex) => ({
+          beatIndex,
+          passed: false,
+          attempts: 1,
+          durationMs: 300,
+          response: String(value),
+        })),
+      });
+      assert.deepInclude(yield* storedReview(keepId), { lapses: 1, reps: 1 });
+      assert.isNull(yield* storedReview(mergeId));
+    }).pipe(Effect.provide(makeLayer(sent)));
+  }),
+);
 
 it.effect("schedules practiced propositions for spaced review from practice outcomes", () =>
   Effect.gen(function* () {
@@ -2288,6 +2339,7 @@ it.effect("hands the tutor the learner's drawing and a summary of it, once there
 const recallQuestion = {
   purpose: "measure" as const,
   format: "recall" as const,
+  written: "writing" as const,
   question: "Where does the cache go?",
   modelAnswer: "Between the server and the database.",
   explanation: "Reads stop there before the database.",
@@ -3182,7 +3234,7 @@ it.effect("briefs a session on its first outline read or never, across a restart
           propositions: [{ key: "span", name: "Span", statement: "All combinations." }],
           chains: [],
         })).propositions;
-        yield* learning.finishMeasuring(otherThreadId, {
+        yield* insertLegacyAssessment(otherThreadId, {
           goal: "Spans",
           strands: [{ name: "Spans", level: "partial", breaksAt: "parallel vectors" }],
         });
@@ -3225,7 +3277,7 @@ it.effect("briefs a session on its first outline read or never, across a restart
           edges: [],
         });
         yield* TestClock.adjust("1 second");
-        yield* learning.finishMeasuring(threadId, {
+        yield* insertLegacyAssessment(threadId, {
           goal: "Eigenvectors",
           strands: [
             {
@@ -3493,7 +3545,7 @@ it.effect("reads a merged idea as its survivor everywhere until it is unmerged",
       const matchPosed = yield* learning.poseProblem(thirdThread, {
         ...matchDraft,
         targets: [span, spanning, basis],
-        modelSolution: "1. Azure Arc\n2. Azure VMware Solution",
+        modelSolution: "Arc for hybrid systems and Azure VMware Solution for vSphere.",
         match: {
           ...matchDraft.match,
           items: [
@@ -3702,15 +3754,18 @@ it.effect("chooses a session's mode once, before its first turn, and never chang
         changed.message,
         "This session is a drill, and a session keeps the mode it started with. Start a new session for a teach-back.",
       );
-      // A drill never measures, so it is not left in the measuring phase.
-      assert.equal((yield* learning.getThreadState(threadId)).phase, "teach");
+      const drill = yield* learning.getThreadState(threadId);
+      assert.equal(drill.mode, "drill");
+      assert.equal(drill.phase, "teach");
 
       const late = yield* learning
         .setSessionMode({ threadId: otherThreadId, mode: "drill" })
         .pipe(Effect.flip);
       assert.include(late.message, "has started as a lesson");
       yield* learning.setSessionMode({ threadId: otherThreadId, mode: "lesson" });
-      assert.equal((yield* learning.getThreadState(otherThreadId)).phase, "measure");
+      const fresh = yield* learning.getThreadState(otherThreadId);
+      assert.equal(fresh.mode, "lesson");
+      assert.equal(fresh.phase, "teach");
 
       // A lesson is chosen once too, and only for a session the app knows.
       const lesson = ThreadId.make("thread-learning-lesson");
@@ -3986,6 +4041,7 @@ it.effect("runs interactive lab, faded worked example, and spot-the-flaw critiqu
             label: "Multiply derivatives",
             prompt: "Write $f'(u) \\cdot u'(x)$ in terms of $x$.",
             expected: "$2x \\cos(x^2)$",
+            options: ["$2x \\cos(x^2)$", "$\\cos(x^2)$"],
           },
         ],
       });
@@ -3997,19 +4053,26 @@ it.effect("runs interactive lab, faded worked example, and spot-the-flaw critiqu
       assert.equal(blankBefore.kind, "blank");
       if (blankBefore.kind === "blank") assert.isNull(blankBefore.expected);
 
-      yield* learning.submitSolution({
-        threadId,
-        problemId: fadedId,
-        fadedAnswers: ["2x cos(x^2)"],
-        gaveUp: false,
-      });
-      assert.include((yield* Ref.get(sent)).at(-1)!, "Answer: 2x cos(x^2)");
-      yield* learning.concludeProblem(threadId, {
-        problemId: fadedId,
-        outcome: "solved",
-        verdict: "Spot on.",
-        retest: false,
-      });
+      const selectBlank = (answer: string) =>
+        learning.submitSolution({
+          threadId,
+          problemId: fadedId,
+          fadedAnswers: [answer],
+          gaveUp: false,
+        });
+      yield* selectBlank("not an option").pipe(Effect.flip);
+      const { problem: solvedBlank } = yield* selectBlank("$2x \\cos(x^2)$");
+      assert.equal(solvedBlank.status, "concluded");
+      assert.equal(solvedBlank.conclusion?.outcome, "solved");
+      assert.include((yield* Ref.get(sent)).at(-1)!, "Do not call conclude_problem");
+      yield* learning
+        .concludeProblem(threadId, {
+          problemId: fadedId,
+          outcome: "missed",
+          verdict: "Cannot override the app.",
+          retest: false,
+        })
+        .pipe(Effect.flip);
       const concludedFaded = (yield* learning.getThreadState(threadId)).problems.find(
         (p) => p.id === fadedId,
       )!;
@@ -4038,11 +4101,12 @@ it.effect("runs interactive lab, faded worked example, and spot-the-flaw critiqu
         threadId,
         problemId: critiqueId,
         critiqueSteps: [2],
-        text: "Since a = b, a - b is zero so dividing by it is invalid.",
         gaveUp: false,
       });
       assert.deepEqual(submittedCritique.critique!.flawedSteps, [2]);
       assert.isTrue(submittedCritique.critique!.pickedCorrect);
+      assert.equal(submittedCritique.status, "concluded");
+      assert.equal(submittedCritique.conclusion?.outcome, "solved");
       assert.include((yield* Ref.get(sent)).at(-1)!, "matched the committed flaw");
     }).pipe(Effect.provide(makeLayer(sent)));
   }),
@@ -4117,8 +4181,14 @@ it.effect(
           threadId,
           sequenceId,
           results: [
-            { beatIndex: 0, passed: true, attempts: 1, durationMs: 1400 },
-            { beatIndex: 1, passed: true, attempts: 1, durationMs: 2200 },
+            { beatIndex: 0, passed: true, attempts: 1, durationMs: 1400, response: "string" },
+            {
+              beatIndex: 1,
+              passed: true,
+              attempts: 1,
+              durationMs: 2200,
+              response: "Read literal -> Check mutability -> Widen to string",
+            },
           ],
         });
         assert.equal(sequence.status, "completed");
@@ -4164,9 +4234,9 @@ it.effect(
           threadId,
           sequenceId: next.sequenceId,
           results: [
-            { beatIndex: 0, passed: true, attempts: 1, durationMs: 900 },
-            { beatIndex: 1, passed: true, attempts: 1, durationMs: 1100 },
-            { beatIndex: 2, passed: true, attempts: 1, durationMs: 1000 },
+            { beatIndex: 0, passed: true, attempts: 1, durationMs: 900, response: "'hi'" },
+            { beatIndex: 1, passed: true, attempts: 1, durationMs: 1100, response: "string" },
+            { beatIndex: 2, passed: true, attempts: 1, durationMs: 1000, response: "string" },
           ],
         });
         assert.include(
@@ -4267,11 +4337,6 @@ it.effect(
       const sent = yield* Ref.make<ReadonlyArray<string>>([]);
       yield* Effect.gen(function* () {
         const learning = yield* LearningService.LearningService;
-        yield* learning.finishMeasuring(threadId, {
-          goal: "Compare rates",
-          strands: [{ name: "Rates", level: "partial" }],
-          summary: "Knows ratios.",
-        });
         yield* learning.setPlan(threadId, {
           nodes: [{ id: "n1", title: "Compare rates", approach: "problem" }],
           edges: [],
@@ -4347,6 +4412,13 @@ it.effect(
               correct: 0,
               explanation: "3/10 = 0.30.",
             },
+            {
+              kind: "cloze",
+              prompt: "6 out of 10 is ___.",
+              options: ["60%", "6%"],
+              correct: 0,
+              explanation: "Six tenths is sixty hundredths.",
+            },
           ],
         });
         assert.isTrue(seq.preloaded);
@@ -4384,6 +4456,13 @@ it.effect(
               correct: 0,
               explanation: "1/4 = 0.25.",
             },
+            {
+              kind: "cloze",
+              prompt: "6 out of 10 is ___.",
+              options: ["60%", "6%"],
+              correct: 0,
+              explanation: "Six tenths is sixty hundredths.",
+            },
           ],
         });
         const prob = yield* learning.poseProblem(threadId, {
@@ -4396,8 +4475,9 @@ it.effect(
           threadId,
           sequenceId: seq2.sequenceId,
           results: [
-            { beatIndex: 0, passed: true, attempts: 1, durationMs: 500 },
-            { beatIndex: 1, passed: true, attempts: 1, durationMs: 500 },
+            { beatIndex: 0, passed: true, attempts: 1, durationMs: 500, response: "50%" },
+            { beatIndex: 1, passed: true, attempts: 1, durationMs: 500, response: "25%" },
+            { beatIndex: 2, passed: true, attempts: 1, durationMs: 500, response: "60%" },
           ],
         });
         const afterSeq = yield* learning.getThreadState(threadId);
@@ -4480,11 +4560,6 @@ it.effect(
       const sent = yield* Ref.make<ReadonlyArray<string>>([]);
       yield* Effect.gen(function* () {
         const learning = yield* LearningService.LearningService;
-        yield* learning.finishMeasuring(threadId, {
-          goal: "Compare rates",
-          strands: [{ name: "Rates", level: "partial" }],
-          summary: "Knows ratios.",
-        });
         yield* learning.setPlan(threadId, {
           nodes: [
             { id: "n1", title: "Step 1", approach: "problem" },

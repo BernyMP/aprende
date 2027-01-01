@@ -5,14 +5,11 @@ import type * as React from "react";
 
 import { cn } from "~/lib/utils";
 
-// Things you press have weight: these stand on a 2px lip and travel down onto it in 100ms.
-const LIP_PRESS =
-  "[&:active:not([aria-haspopup])]:scale-100 [--control-icon-color:currentColor] font-[650] font-ui transition-[translate,box-shadow,background-color] duration-100 ease-press active:translate-y-0.5 data-pressed:translate-y-0.5 disabled:shadow-none motion-reduce:active:translate-y-0 motion-reduce:data-pressed:translate-y-0";
-// Marigold is the one next step on a screen. Use it once per view.
-const NEXT_STEP = `${LIP_PRESS} border-transparent bg-spark text-spark-foreground shadow-lip-strong [:hover,[data-pressed]]:bg-spark-hover [:active,[data-pressed]]:shadow-lip-strong-pressed`;
+const NEXT_STEP =
+  "border-transparent bg-spark font-semibold text-spark-foreground [:hover,[data-pressed]]:bg-spark-hover";
 
 const buttonVariants = cva(
-  "[--control-icon-color:currentColor] [&_svg]:-mx-0.5 relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-[var(--control-radius)] border font-medium text-base outline-none transition-[box-shadow,scale] [&:not([aria-haspopup]):not(:disabled):not([aria-disabled=true])]:will-change-[scale] [&:active:not([aria-haspopup])]:scale-[0.97] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--control-radius)-1px)] pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 aria-disabled:cursor-not-allowed aria-disabled:opacity-64 sm:text-sm [&_svg:not([class*='text-'])]:text-[var(--control-icon-color)] [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  "[--control-icon-color:currentColor] [&_svg]:-mx-0.5 relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-[var(--control-radius)] border font-medium text-base outline-none transition-[scale,background-color,border-color,color] duration-100 motion-safe:[&:active:not([aria-haspopup])]:scale-[0.98] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--control-radius)-1px)] pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 aria-disabled:cursor-not-allowed aria-disabled:opacity-64 sm:text-sm [&_svg:not([class*='text-'])]:text-[var(--control-icon-color)] [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
   {
     defaultVariants: {
       size: "default",
@@ -28,7 +25,7 @@ const buttonVariants = cva(
         "icon-micro":
           "size-5 rounded-sm p-0 before:rounded-[calc(var(--radius-sm)-1px)] [&_svg:not([class*='size-'])]:size-3",
         "icon-tiny": "size-4 p-0 [&_svg:not([class*='size-'])]:size-3",
-        hero: "h-13 gap-2.5 rounded-[0.875rem] px-5.5 text-[1.0625rem] before:rounded-[calc(0.875rem-1px)] sm:h-13 sm:text-[1.0625rem] [&_svg:not([class*='size-'])]:size-4.5",
+        hero: "h-11 gap-2.5 rounded-lg px-4.5 text-base sm:h-11 sm:text-base [&_svg:not([class*='size-'])]:size-4.5",
         "icon-sm": "size-8 sm:size-7",
         "icon-xl":
           "size-11 sm:size-10 [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-4.5",
@@ -64,14 +61,13 @@ const buttonVariants = cva(
           "[--control-icon-color:currentColor] border-transparent bg-black/65 text-white shadow-sm ring-1 ring-white/20 [:hover,[data-pressed]]:bg-black/80 focus-visible:ring-white",
         "media-navigation":
           "[--control-icon-color:currentColor] absolute top-1/2 z-20 -translate-y-1/2 border-transparent text-white/90 [:hover,[data-pressed]]:bg-white/10 [:hover,[data-pressed]]:text-white focus-visible:ring-white focus-visible:ring-offset-transparent",
-        // The quiet second option: it lies flat so the marigold step stays the one that stands out.
         outline:
           "[--control-icon-color:var(--contrast-muted-foreground)] border-input bg-card text-foreground [:hover,[data-pressed]]:bg-secondary",
         overlay: "border-transparent bg-black/70 text-white/65 [:hover,[data-pressed]]:bg-black/90",
         // The same look as default, kept as a name for the learning cards.
         press: NEXT_STEP,
-        // The neutral pressable, for a second real action beside the marigold one.
-        "press-outline": `${LIP_PRESS} border-border-strong bg-card text-foreground shadow-lip [:hover,[data-pressed]]:bg-secondary [:active,[data-pressed]]:shadow-lip-pressed`,
+        "press-outline":
+          "border-border-strong bg-card font-semibold text-foreground [:hover,[data-pressed]]:border-primary/60 [:hover,[data-pressed]]:bg-secondary",
         secondary:
           "border-transparent bg-secondary text-secondary-foreground [:active,[data-pressed]]:bg-secondary/80 [:hover,[data-pressed]]:bg-secondary/90",
         "warning-outline":
@@ -96,8 +92,7 @@ function Button({ className, variant, size, render, ...props }: ButtonProps) {
 
   const defaultProps = {
     className: cn(buttonVariants({ className, size, variant })),
-    // Lets a keycap inside the marigold button take marigold's ink.
-    "data-lamp":
+    "data-primary-action":
       variant === undefined || variant === "default" || variant === "press" ? "" : undefined,
     "data-slot": "button",
     type: typeValue,

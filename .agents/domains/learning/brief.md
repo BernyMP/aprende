@@ -1,3 +1,3 @@
-The learning domain agent owns this file: the tutor prompt, the `learn` MCP tools, learning cards and the tutor-teaching evals. Its settled decisions are in `.agents/domains/learning/rules.md`.
-Top rules: a question or problem card is always last in the tutor's turn, and the app puts it there; before a guess the tutor gives what the guess needs, never the answer; separate answers get `parts`, one field each. Tutor-facing text: run the evals `evals/README.md` names.
-Before you change behavior here, ask the `learning-domain` subagent (read-only) to check your plan or diff against those rules.
+The learning domain covers tutor instructions, learn tools, practice cards and tutor evals. Read `.agents/domains/learning/rules.md` and run the evals in `evals/README.md` when changing tutor-facing text.
+Teach a rule in at most 50 words and three lines or one visual, then give 3–5 instant reps. The app puts the card last. A clean linked run or unaided solved task verifies the step. Ask one contrast on a miss. Reserve typing for code or requested writing and proofs.
+Before changing behavior here, ask the read-only `learning-domain` subagent to check the plan or diff against those rules.

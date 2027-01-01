@@ -4,6 +4,12 @@ import { IsoDateTime, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseS
 import { ChatImageAttachment } from "./chatAttachment.ts";
 
 export const LEARNING_MAX_OPTIONS = 6;
+export const LEARNING_MAX_PROMPT_WORDS = 35;
+export const LEARNING_MAX_OPTION_WORDS = 12;
+export const LEARNING_MAX_TUTOR_WORDS = 50;
+export const LEARNING_MAX_TUTOR_LINES = 3;
+export const LearningWrittenTask = Schema.Literals(["writing", "proof"]);
+export type LearningWrittenTask = typeof LearningWrittenTask.Type;
 
 /** The tutor's MCP tools, which clients render as learning cards instead of tool rows. */
 export const LEARNING_TOOL_NAMES = [
@@ -11,7 +17,6 @@ export const LEARNING_TOOL_NAMES = [
   "pose_problem",
   "conclude_problem",
   "run_sequence",
-  "finish_measuring",
   "set_plan",
   "set_map",
   "graph_search",
@@ -23,6 +28,7 @@ export const LEARNING_TOOL_NAMES = [
 
 /** Tools earlier tutors called. Sessions that called them still render their cards. */
 export const RETIRED_LEARNING_TOOL_NAMES = [
+  "finish_measuring",
   "publish_field_guide",
   "propose_outline",
   "mark_topic_learned",
@@ -43,11 +49,7 @@ const LEARNING_MAX_TEXT_CHARS = 8_000;
 
 const BoundedText = TrimmedNonEmptyString.check(Schema.isMaxLength(LEARNING_MAX_TEXT_CHARS));
 
-/**
- * Why the tutor asks. `goal` is ungraded (what the learner wants, how they want to learn).
- * `measure` probes prerequisites before teaching. `predict` asks for a guess before a step is
- * taught. `check` tests a step after it is taught.
- */
+/** New questions are checks. Older sessions can have intake, measurement and prediction cards. */
 export const LearningQuestionPurpose = Schema.Literals(["goal", "measure", "predict", "check"]);
 export type LearningQuestionPurpose = typeof LearningQuestionPurpose.Type;
 
@@ -93,11 +95,10 @@ export const LearningQuestionView = Schema.Struct({
 });
 export type LearningQuestionView = typeof LearningQuestionView.Type;
 
-/** How a plan node is taught: `worked` from worked examples, `problem` from a problem first. */
+/** Older plans may record a preferred approach. It never gates practice. */
 export const LearningPlanApproach = Schema.Literals(["worked", "problem"]);
 export type LearningPlanApproach = typeof LearningPlanApproach.Type;
 
-/** Plans saved before nodes had an approach carry none. */
 export const LearningPlanNode = Schema.Struct({
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
   title: BoundedText,
@@ -132,10 +133,6 @@ export type LearningPlan = typeof LearningPlan.Type;
  */
 export const LearningStrandLevel = Schema.Literals(["solid", "partial", "new"]);
 export type LearningStrandLevel = typeof LearningStrandLevel.Type;
-
-/** A strand phrase is one line the learner reads, so longer text is refused. */
-export const LEARNING_STRAND_PHRASE_MAX_CHARS = 140;
-export const LEARNING_ASSESSMENT_SUMMARY_MAX_CHARS = 320;
 
 /** Assessments saved before strands had a level carry `startFrom` and no `level`. */
 export const LearningStrand = Schema.Struct({
@@ -177,8 +174,8 @@ export const LearningProblemMode = Schema.Literals(["recall", "discriminate", "c
 export type LearningProblemMode = typeof LearningProblemMode.Type;
 
 /**
- * `submitted` waits for the tutor's verdict; a match problem skips it, since the app concludes it
- * on submit. `skipped` was replaced before the learner submitted.
+ * `submitted` waits for a tutor verdict. The app concludes match, critique and tap blanks on
+ * submit. `skipped` was replaced before the learner submitted.
  */
 export const LearningProblemStatus = Schema.Literals([
   "open",
@@ -391,6 +388,8 @@ export const LearningFadedStep = Schema.Union([
       TrimmedNonEmptyString.check(Schema.isMaxLength(LEARNING_MAX_FADED_LABEL_CHARS)),
     ),
     prompt: BoundedText,
+    /** Older saved blanks without options still take a typed answer. */
+    options: Schema.optional(Schema.Array(BoundedText)),
     expected: Schema.optional(BoundedText),
   }),
 ]);
@@ -407,6 +406,7 @@ export const LearningFadedStepView = Schema.Union([
     kind: Schema.Literal("blank"),
     label: Schema.optional(Schema.String),
     prompt: Schema.String,
+    options: Schema.optional(Schema.Array(Schema.String)),
     /** Stays null until the problem is concluded. */
     expected: Schema.NullOr(Schema.String),
   }),
@@ -513,10 +513,7 @@ export const LearningProblemView = Schema.Struct({
 });
 export type LearningProblemView = typeof LearningProblemView.Type;
 
-/**
- * A prediction starts a step. Checks and guided work can reach answered. Only independent
- * application verifies it, and a later miss makes it shaky again.
- */
+/** One check is evidence. A clean application or sequence verifies the step until a miss. */
 export const LearningPlanNodeMastery = Schema.Literals([
   "ahead",
   "started",
@@ -534,29 +531,71 @@ type MasteryQuestion = Pick<
 };
 type MasteryProblem = Pick<
   LearningProblemView,
-  "planNodeId" | "status" | "mode" | "hintsUsed" | "match" | "faded"
+  "planNodeId" | "status" | "mode" | "hintsUsed" | "match" | "faded" | "lab" | "critique"
 > & {
   readonly attempt: Pick<LearningProblemAttempt, "gaveUp" | "critiqueCorrect" | "text"> | null;
   readonly conclusion: Pick<LearningProblemConclusion, "outcome" | "concludedAt"> | null;
 };
 
-/** The tutor judges whether the new situation calls for the idea. The record shows how it was solved. */
 export function isIndependentApplication(problem: MasteryProblem): boolean {
   return (
-    problem.mode === "compose" &&
     problem.status === "concluded" &&
     problem.conclusion?.outcome === "solved" &&
     problem.attempt?.gaveUp === false &&
-    (problem.attempt.critiqueCorrect === undefined ||
-      (problem.attempt.critiqueCorrect && !!problem.attempt.text?.trim())) &&
     problem.hintsUsed === 0 &&
-    problem.match === null &&
-    problem.faded == null
+    problem.attempt.critiqueCorrect !== false &&
+    (problem.critique == null || problem.attempt.critiqueCorrect === true) &&
+    (problem.mode === "compose" ||
+      (problem.planNodeId !== null &&
+        (problem.match !== null ||
+          problem.faded != null ||
+          problem.lab != null ||
+          problem.attempt.critiqueCorrect === true)))
+  );
+}
+
+type MasterySequence = Pick<
+  LearningSequenceView,
+  "planNodeId" | "status" | "completedAt" | "pausedAtBeat" | "results"
+> & { readonly beats: ReadonlyArray<Pick<LearningSequenceBeatView, "kind">> };
+
+/** Queue promotion, lesson progress and spaced review agree on a clean run. */
+export function cleanSequenceResults(
+  results: ReadonlyArray<LearningSequenceBeatResult>,
+  beatCount: number,
+): boolean {
+  return (
+    beatCount >= LEARNING_MIN_SEQUENCE_BEATS &&
+    results.length === beatCount &&
+    new Set(results.map((result) => result.beatIndex)).size === beatCount &&
+    results.every(
+      (result) =>
+        Number.isInteger(result.beatIndex) &&
+        result.beatIndex >= 0 &&
+        result.beatIndex < beatCount &&
+        result.passed &&
+        !result.skipped &&
+        result.attempts === 1,
+    )
+  );
+}
+
+/** Saved prediction beats can be self-marked and short reviews need no plan. */
+export function isVerifiedSequence(run: MasterySequence): boolean {
+  return (
+    run.planNodeId !== null &&
+    run.status === "completed" &&
+    run.completedAt !== null &&
+    run.pausedAtBeat === null &&
+    run.results !== null &&
+    run.beats.length >= LEARNING_MIN_PRACTICE_BEATS &&
+    run.beats.every((beat) => beat.kind !== "predict" && beat.kind !== "faded_blank") &&
+    cleanSequenceResults(run.results, run.beats.length)
   );
 }
 
 /** The plan nodes with an answered predict, "I don't know" included; a skipped one does not count. */
-export function predictedPlanNodes(
+function predictedPlanNodes(
   questions: ReadonlyArray<MasteryQuestion>,
   since?: string,
 ): ReadonlySet<string> {
@@ -578,6 +617,7 @@ export function planNodeMastery(
   questions: ReadonlyArray<MasteryQuestion>,
   problems: ReadonlyArray<MasteryProblem>,
   since?: string,
+  sequences: ReadonlyArray<MasterySequence> = [],
 ): ReadonlyMap<string, LearningPlanNodeMastery> {
   type Result = "applied" | "pass" | "fail" | "recall" | "recallUnknown";
   const results = new Map<string, Array<{ readonly at: string; readonly result: Result }>>();
@@ -610,6 +650,15 @@ export function planNodeMastery(
           ? "pass"
           : "fail",
     );
+  }
+
+  for (const sequence of sequences) {
+    const { planNodeId, status, completedAt, results } = sequence;
+    if (!planNodeId || !completedAt || !results || (status !== "completed" && status !== "paused"))
+      continue;
+    if (isVerifiedSequence(sequence)) add(planNodeId, completedAt, "applied");
+    else if (results.some((result) => !result.passed || result.skipped || result.attempts > 1))
+      add(planNodeId, completedAt, "fail");
   }
 
   const mastery = new Map<string, LearningPlanNodeMastery>();
@@ -836,15 +885,17 @@ export type LearningTopicReview = typeof LearningTopicReview.Type;
 
 /** Caps for compiled 0ms interactive sequences. */
 export const LEARNING_MIN_SEQUENCE_BEATS = 2;
+/** Existing drafts and submissions can contain up to eight beats. */
 export const LEARNING_MAX_SEQUENCE_BEATS = 8;
+export const LEARNING_MIN_PRACTICE_BEATS = 3;
+export const LEARNING_MAX_PRACTICE_BEATS = 5;
 export const LEARNING_MAX_ORDER_ITEMS = 7;
 export const LEARNING_MAX_SPOT_FLAW_STEPS = 8;
-export const LEARNING_MAX_FADED_GIVEN = 5;
 
 /** One instant local beat inside a compiled learning sequence. */
 export const LearningSequenceBeat = Schema.Union([
   Schema.Struct({
-    kind: Schema.Literal("choice"),
+    kind: Schema.Literals(["choice", "cloze"]),
     prompt: BoundedText,
     options: Schema.Array(BoundedText),
     correct: Schema.Int,
@@ -868,37 +919,16 @@ export const LearningSequenceBeat = Schema.Union([
     explanation: BoundedText,
     target: Schema.optional(TrimmedNonEmptyString),
   }),
-  Schema.Struct({
-    kind: Schema.Literal("faded_blank"),
-    prompt: BoundedText,
-    /** Worked steps above a blank. Without steps, compile the question as a prediction. */
-    given: Schema.optional(Schema.Array(BoundedText)),
-    blankPrompt: BoundedText,
-    /** Optional accepted short answers checked locally (case/whitespace insensitive). */
-    accepted: Schema.optional(Schema.Array(BoundedText)),
-    modelAnswer: BoundedText,
-    explanation: BoundedText,
-    target: Schema.optional(TrimmedNonEmptyString),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("predict"),
-    prompt: BoundedText,
-    /** Optional accepted short answers checked locally (case/whitespace insensitive). */
-    accepted: Schema.optional(Schema.Array(BoundedText)),
-    modelAnswer: BoundedText,
-    explanation: BoundedText,
-    target: Schema.optional(TrimmedNonEmptyString),
-  }),
 ]);
 export type LearningSequenceBeat = typeof LearningSequenceBeat.Type;
 
 /**
  * Beat as rendered on the client for 0ms local execution. Choice options and order items arrive
- * already shuffled by the server.
+ * already shuffled by the server. Typed beats are read only from saved lessons.
  */
 export const LearningSequenceBeatView = Schema.Union([
   Schema.Struct({
-    kind: Schema.Literal("choice"),
+    kind: Schema.Literals(["choice", "cloze"]),
     prompt: Schema.String,
     options: Schema.Array(Schema.String),
     correct: Schema.Int,
@@ -1087,10 +1117,7 @@ export const LearningSetOpeningContextInput = Schema.Struct({
 });
 export type LearningSetOpeningContextInput = typeof LearningSetOpeningContextInput.Type;
 
-/**
- * Derived: no assessment yet is `measure`, an assessment without a plan is `plan`, then `teach`.
- * A drill or teach-back never measures or plans, so it is `teach` throughout.
- */
+/** New lessons teach immediately. Old sessions can resume on a measurement or saved assessment. */
 export const LearningPhase = Schema.Literals(["measure", "plan", "teach"]);
 export type LearningPhase = typeof LearningPhase.Type;
 
@@ -1108,11 +1135,12 @@ export const LearningThreadState = Schema.Struct({
   /** A lesson was started with a briefing but has yet to produce an exercise. */
   awaitingFirstExercise: Schema.optional(Schema.Boolean),
   phase: LearningPhase,
+  mode: Schema.optional(LearningSessionMode),
   questions: Schema.Array(LearningQuestionView),
   problems: Schema.Array(LearningProblemView),
   assessment: Schema.NullOr(LearningAssessment),
   plan: Schema.NullOr(LearningPlan),
-  /** The plan node of the most recent question that named one. */
+  /** The active exercise’s step, or the last step the learner attempted. */
   currentNodeId: Schema.NullOr(Schema.String),
   /** The notebook topic this lesson teaches. */
   topic: Schema.NullOr(LearningOutlineTopic),
@@ -1557,9 +1585,9 @@ export const learningSequenceMessageId = (text: string): string | null =>
 
 /** The two explicit follow-ups from the lesson, also recognized when an interrupted turn resumes. */
 export const LEARNING_GUIDED_TRY =
-  "Walk me through that example, then let me predict what changes when you change one thing.";
+  "Show me the rule briefly, then give me a few quick taps to practice it.";
 export const LEARNING_NEW_SITUATION =
-  "Give me a fresh situation where I can use this idea on my own.";
+  "Give me a fresh situation to practice this idea in a short tap-only sequence.";
 
 const SESSION_START_HEADER = "[Session start]";
 

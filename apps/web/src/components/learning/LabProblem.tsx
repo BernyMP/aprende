@@ -71,7 +71,7 @@ export function LabProblem(props: {
   readonly threadRef: ScopedThreadRef;
   readonly locked: boolean;
   readonly liveState: LearningLabSubmission | null;
-  readonly onLabState?: ((state: LearningLabSubmission) => void) | undefined;
+  readonly onLabState?: ((state: LearningLabSubmission | null) => void) | undefined;
 }) {
   const { lab } = props;
   const [resetNonce, setResetNonce] = useState(0);
@@ -88,7 +88,7 @@ export function LabProblem(props: {
           </span>
         </div>
       ) : null}
-      <div className="overflow-hidden rounded-2xl border border-border bg-background">
+      <div className="overflow-hidden rounded-lg border border-border bg-background">
         <HtmlRenderFrame
           environmentId={props.environmentId}
           htmlRender={{
@@ -122,7 +122,10 @@ export function LabProblem(props: {
             type="button"
             size="xs"
             variant="outline"
-            onClick={() => setResetNonce((value) => value + 1)}
+            onClick={() => {
+              props.onLabState?.(null);
+              setResetNonce((value) => value + 1);
+            }}
           >
             <RotateCcwIcon />
             Reset lab

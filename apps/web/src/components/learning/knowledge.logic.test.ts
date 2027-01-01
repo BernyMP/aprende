@@ -47,10 +47,9 @@ describe("buildPracticeMessage", () => {
       [{ id: "p-1", name: "Quarter", statement: "Divide the whole by four." }],
       "repair",
     );
-    expect(text).toContain("short worked example");
-    expect(text).toContain("ask_question with purpose predict");
-    expect(text).toContain("Wait for my answer");
-    expect(text).toContain("compose mode");
+    expect(text).toContain("Teach the first rule directly");
+    expect(text).toContain("run_sequence targeting its id");
+    expect(text).not.toMatch(/predict|compose/);
     expect(text).not.toContain("due for review");
   });
   it("asks for a new decision on the recalled idea, with a hidden solution", () => {
@@ -59,8 +58,8 @@ describe("buildPracticeMessage", () => {
       "apply",
     );
     expect(message).toContain("new situation");
-    expect(message).toContain("pose_problem in compose mode");
-    expect(message).toContain("Wait for my work");
+    expect(message).toContain("run_sequence");
+    expect(message).toContain("until I tap");
     expect(message).toContain("- p-1: Base: Choose the whole.");
   });
   it("lists each proposition on one line by id, name and statement", () => {

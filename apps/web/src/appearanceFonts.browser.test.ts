@@ -77,7 +77,7 @@ describe("applyAppearanceFontVariables", () => {
     };
     try {
       applyAppearanceFontVariables(root, { ...preferences, sans: "" });
-      expect(proseFont()).toMatch(/^"?Literata Variable/);
+      expect(proseFont()).toMatch(/^"?Geist Variable/);
 
       applyAppearanceFontVariables(root, { ...preferences, sans: "OpenDyslexic" });
       expect(proseFont()).toMatch(/^"?OpenDyslexic/);

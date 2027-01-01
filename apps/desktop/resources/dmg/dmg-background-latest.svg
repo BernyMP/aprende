@@ -1,27 +1,18 @@
 <?xml version="1.0"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="864" viewBox="0 0 640 432">
   <defs>
-    <linearGradient id="veil" x1="0" y1="0" x2="0" y2="1">
-      <stop stop-color="#B7B7B7" stop-opacity="0"/>
-      <stop offset=".55" stop-color="#A5A5A5" stop-opacity=".24"/>
-      <stop offset="1" stop-color="#D1D1D1" stop-opacity=".4"/>
-    </linearGradient>
-    <linearGradient id="silk" x1="0" y1="0" x2="1" y2="0">
-      <stop stop-color="#C8C8C8"/>
-      <stop offset=".5" stop-color="#DBDBDB"/>
-      <stop offset="1" stop-color="#B5B5B5"/>
-    </linearGradient>
+    <pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r=".75" fill="#687789" opacity=".26"/>
+    </pattern>
   </defs>
-  <rect width="640" height="432" fill="#E9E9EB"/>
-  <path d="M-60 293C95 220 214 304 362 256S559 191 707 257" stroke="url(#veil)" stroke-width="146" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M-60 306C113 252 223 298 367 272S553 242 707 280" stroke="url(#silk)" stroke-width="86" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M-60 266C113 212 223 258 367 232S553 202 707 240" stroke="#F5F5F5" stroke-width="0.8" fill="none" opacity="0.42" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- aprende's mark, from apps/web/src/components/AppMark.tsx. -->
-  <svg x="32" y="23" width="18" height="18" viewBox="272 272 480 480">
-    <path fill="#303034" d="M716 752V464A192 192 0 0 0 332 464H452A72 72 0 0 1 596 464V752Z"/>
-    <circle fill="#FFB01F" cx="440" cy="620" r="132"/>
+  <rect width="640" height="432" fill="#F5F7FA"/>
+  <rect width="640" height="432" fill="url(#grid)"/>
+  <svg x="30" y="21" width="24" height="24" viewBox="0 1 30 30">
+    <path fill="#161D26" d="M1 28 13.5 4H21L8.5 28ZM19.9 10.5 29 28H21.5L16.15 17.7Z"/>
+    <circle fill="#0071A8" cx="15" cy="24.5" r="3.35"/>
   </svg>
-  <text x="320" y="104" fill="#303034" font-family="Helvetica" font-size="23" font-weight="700" text-anchor="middle">Drag aprende into Applications.</text>
-  <path d="M270 204Q320 179 370 204M358 190L370 204L351 209" stroke="#505057" stroke-width="2.2" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="320" y="367" fill="#626269" font-family="Helvetica" font-size="12" font-weight="400" text-anchor="middle">Once copied, open it from Applications.</text>
+  <text x="320" y="104" fill="#131A24" font-family="Helvetica" font-size="23" font-weight="700" text-anchor="middle">Drag aprende into Applications.</text>
+  <path d="M270 204H370M357 191L370 204L357 217" stroke="#0071A8" stroke-width="2.5" fill="none"/>
+  <circle cx="270" cy="204" r="3.5" fill="#0071A8"/>
+  <text x="320" y="367" fill="#455468" font-family="Helvetica" font-size="13" text-anchor="middle">Once copied, open it from Applications.</text>
 </svg>

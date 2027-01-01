@@ -6,6 +6,7 @@ import {
   MessageId,
   RunId,
   learningAnswerMessageHeader,
+  learningSequenceMessageHeader,
   learningSessionStartMessage,
   learningSolutionMessageHeader,
   type LearningPlan,
@@ -203,10 +204,10 @@ function message(
 ): TimelineEntry {
   return {
     kind: "message",
-    id: text,
+    id: text || "empty-reply",
     createdAt: at,
     message: {
-      id: MessageId.make(text),
+      id: MessageId.make(text || "empty-reply"),
       role,
       text,
       createdAt: at,
@@ -325,6 +326,47 @@ it("waits for the producing run, then starts the framed question at the top with
   await expect.element(screen.getByRole("radio").first()).toHaveAttribute("aria-checked", "false");
 });
 
+it("keeps History and the next tap within the phone viewport as feedback arrives", async () => {
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(375, 700);
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+  const run = {
+    ...openSequence,
+    id: "bus-times",
+    title: "Read a bus departure in PM time",
+    beats: [15, 16, 17].map((hour) => ({
+      kind: "choice" as const,
+      prompt: `The bus leaves at ${hour}:00. What time is that?`,
+      options: [`${hour - 12}:00 PM`, `${hour - 10}:00 PM`],
+      correct: 0,
+      explanation: `${hour} minus 12 is ${hour - 12}. The bus leaves at ${hour - 12}:00 PM.`,
+    })),
+  };
+  setup([[threadRefA, makeThreadState(threadRefA.threadId, { sequences: [run] })]]);
+  const entries = [
+    message("Subtract 12 from hours 13 through 23.\nKeep the minutes.\nThe noon hour stays 12."),
+    { ...card, tool: "run_sequence", recordId: run.id } as const,
+  ];
+  await using screen = await render(workspace(threadRefA, entries));
+  await document.fonts.ready;
+  const panel = screen.container.querySelector<HTMLElement>("[data-lesson-studio-panel]")!;
+  const history = screen.getByRole("button", { name: "History" }).element();
+  await expect.element(screen.getByRole("button", { name: "Jump to your work" })).toBeVisible();
+  expect(history.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+  await userEvent.click(screen.getByRole("radio").first());
+  const next = screen.getByRole("button", { name: "Next question" });
+  await expect.element(next).toBeVisible();
+  expect(next.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    panel.getBoundingClientRect().bottom,
+  );
+  await userEvent.click(next);
+  const prompt = screen.getByText("The bus leaves at 16:00. What time is that?");
+  await expect.element(prompt).toBeVisible();
+  expect(prompt.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    panel.getBoundingClientRect().top,
+  );
+});
+
 it("keeps Answer and I don't know above the composer without hiding the selected choice", async () => {
   const { innerWidth, innerHeight } = window;
   await page.viewport(390, 844);
@@ -332,6 +374,7 @@ it("keeps Answer and I don't know above the composer without hiding the selected
   const question = {
     ...openQuestion,
     id: "long-choices",
+    allowMultiple: true,
     prompt: "How would you test the change?",
     options: [
       "Compare people who subscribed to the newsletter and those who did not.",
@@ -365,7 +408,7 @@ it("keeps Answer and I don't know above the composer without hiding the selected
     screen.container.querySelector("[data-waiting-card]"),
   );
   expect(canPress(skip)).toBe(true);
-  const last = screen.getByRole("radio").last();
+  const last = screen.getByRole("checkbox").last();
   last.element().scrollIntoView({ block: "end" });
   const before = last.element().getBoundingClientRect().height;
   await userEvent.click(last);
@@ -379,7 +422,7 @@ it("keeps Answer and I don't know above the composer without hiding the selected
     expect(canPress(skip)).toBe(true);
   });
   await userEvent.keyboard("1");
-  const first = screen.getByRole("radio").first();
+  const first = screen.getByRole("checkbox").first();
   await expect.element(first).toHaveFocus();
   await vi.waitFor(() => expect(canPress(first.element())).toBe(true));
   const onSubmit = vi.fn((event: SubmitEvent) => {
@@ -415,7 +458,10 @@ it("opens a session on its waiting card: Current step, the card brought up and f
     .toHaveAttribute("aria-pressed", "true");
   await expect.element(screen.getByRole("radio").first()).toHaveFocus();
   const step = screen.container.querySelector<HTMLElement>('[data-lesson-studio-panel="active"]')!;
-  expect(step.scrollTop).toBeGreaterThan(0);
+  const firstPick = screen.getByRole("radio").first().element().getBoundingClientRect();
+  expect(firstPick.top).toBeGreaterThanOrEqual(step.getBoundingClientRect().top);
+  expect(firstPick.bottom).toBeLessThanOrEqual(step.getBoundingClientRect().bottom);
+  expect(step.textContent?.match(/Read this paragraph/g)).toHaveLength(3);
   // A prediction's step title is its answer in a line.
   expect(step.textContent).toContain("Step 2");
   expect(step.textContent).not.toContain("Linear combinations");
@@ -663,6 +709,62 @@ it("keeps the submitted work and its verdict together even when the answer prece
   expect(screen.container.querySelectorAll("[data-problem]")).toHaveLength(1);
 });
 
+it("closes a clean linked run with an optional retry and its saved review, without a follow-up task", async () => {
+  const beats = ["line", "ray", "plane"].map((shape) => ({
+    kind: "choice" as const,
+    prompt: `Does a line span a ${shape}?`,
+    options: ["Yes", "No"],
+    correct: shape === "line" ? 0 : 1,
+    explanation: `Check every point on the ${shape}.`,
+  }));
+  const sequence: LearningSequenceView = {
+    ...openSequence,
+    beats,
+    status: "completed",
+    completedAt: at,
+    results: beats.map((beat, beatIndex) => ({
+      beatIndex,
+      passed: true,
+      response: beat.options[beat.correct]!,
+      attempts: 1,
+      durationMs: 120,
+    })),
+  };
+  setup([
+    [
+      threadRefA,
+      makeThreadState(threadRefA.threadId, {
+        sequences: [sequence],
+        plan: samplePlan,
+        currentNodeId: "n2",
+      }),
+    ],
+  ]);
+  const grade = RunId.make("sequence-grade");
+  const entries = [
+    { ...card, tool: "run_sequence", recordId: sequence.id } as const,
+    message(learningSequenceMessageHeader(sequence.id), grade, "user"),
+    message("Check which directions are reachable.", grade),
+    message("", grade),
+  ];
+  const send = vi.fn().mockResolvedValue(undefined);
+  await using screen = await render(workspace(threadRefA, entries, { onSendAppMessage: send }));
+  const applied = screen.getByRole("region", { name: "Applied independently" });
+  await expect.element(applied.getByText("Step verified")).toBeVisible();
+  await expect.element(applied.getByRole("heading", { name: "Linear combinations" })).toBeVisible();
+  await expect.element(applied.getByText("3 of 3 right")).toBeVisible();
+  await expect.element(applied.getByText("Check which directions are reachable.")).toBeVisible();
+  await expect
+    .element(applied.getByRole("link", { name: "Back home" }))
+    .toHaveAttribute("href", "/");
+  await expect.element(screen.getByText("Try using it")).not.toBeInTheDocument();
+  await userEvent.click(applied.getByRole("button", { name: "Review questions (3)" }));
+  await expect.element(applied.getByText("Does a line span a plane?")).toBeVisible();
+  expect(send).not.toHaveBeenCalled();
+  await userEvent.click(applied.getByRole("button", { name: "Try another" }));
+  expect(send).toHaveBeenCalledOnce();
+});
+
 it("gives sequence shortcuts only to the visible step and keeps its place across views", async () => {
   const twoBeats: LearningSequenceView = {
     ...openSequence,
@@ -729,13 +831,33 @@ it("keeps one opening while the tutor streams, then shows one exercise", async (
       runningRunId: runId,
     }),
   );
-  await expect.element(screen.getByText("Preparing your first try…")).toBeVisible();
+  await expect.element(screen.getByText("A direction matters more than the length.")).toBeVisible();
+  await expect.element(screen.getByText("Preparing practice…")).toBeVisible();
   expect(screen.container.textContent).not.toContain("[Session start]");
   setup([[threadRefA, makeThreadState(threadRefA.threadId, { questions: [openQuestion] })]]);
   await screen.rerender(workspace(threadRefA, [start, lead, card]));
   await expect.element(screen.getByRole("radiogroup")).toBeVisible();
-  expect(screen.container.textContent).not.toContain("Preparing your first try");
-  expect(screen.container.querySelector('[aria-current="step"]')?.textContent).toBe("Understand");
+  expect(screen.container.textContent).not.toContain("Preparing practice");
+  expect(screen.container.querySelector('[aria-current="step"]')?.textContent).toBe("Practice");
+});
+
+it("limits a split reply to three lines and keeps the full transcript accessible", async () => {
+  setup([[threadRefA, makeThreadState(threadRefA.threadId, { questions: [openQuestion] })]]);
+  const start = message(learningSessionStartMessage("Vectors"), runId, "user");
+  const first = message("A vector has direction.\nIts length can change.");
+  const last = {
+    ...message("Scale by the same factor.\nExtra explanation.", runId),
+    id: "second-intro",
+  };
+  await using screen = await render(
+    workspace(threadRefA, [start, first, last, message("Extra explanation. And more."), card]),
+  );
+  expect(screen.container.textContent).toContain("Scale by the same factor.");
+  expect(screen.container.textContent).not.toContain("Extra explanation.");
+  await userEvent.click(screen.getByRole("button", { name: "Full reply in History" }));
+  await expect
+    .element(screen.getByRole("button", { name: "Return to current step" }))
+    .toBeVisible();
 });
 
 it("offers the original opening again only after sign-in, with an explicit click", async () => {
@@ -779,12 +901,14 @@ it("rescues a review that ended without an exercise, keeping one copy of its int
   expect(send).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "History" }));
   await userEvent.click(screen.getByRole("button", { name: "Back to lesson" }));
-  const tryIt = screen.getByRole("button", { name: "Try a question" });
+  const tryIt = screen.getByRole("button", { name: "Start practice" });
   await userEvent.click(tryIt);
   await expect.element(screen.getByRole("alert")).toBeVisible();
   await userEvent.click(tryIt);
   expect(send).toHaveBeenCalledTimes(2);
-  expect(send).toHaveBeenLastCalledWith("Give me one short question I can try now.");
+  expect(send).toHaveBeenLastCalledWith(
+    "Teach the rule briefly and give me three quick taps to practice it.",
+  );
 });
 it("keeps the handoff from review about a fresh application, without showing tutor instructions", async () => {
   setup([[threadRefA, makeThreadState(threadRefA.threadId)]]);
@@ -800,7 +924,7 @@ it("keeps the handoff from review about a fresh application, without showing tut
   expect(screen.container.textContent).not.toMatch(/first try|idea-42|pose_problem/);
 });
 
-it("shows a readable worked example while a missed review is waiting for its prediction", async () => {
+it("shows the rule while a missed review is preparing practice", async () => {
   const text = buildPracticeMessage(
     [{ id: "idea-42", name: "Quarters", statement: "Divide by four" }],
     "repair",
@@ -810,9 +934,9 @@ it("shows a readable worked example while a missed review is waiting for its pre
   setup([[threadRefA, makeThreadState(threadRefA.threadId, { awaitingFirstExercise: true })]]);
   const working = { isWorking: true, runningRunId: runId };
   await using screen = await render(workspace(threadRefA, [start], working));
-  await expect.element(screen.getByText("Preparing a worked example…")).toBeVisible();
+  await expect.element(screen.getByText("Preparing a quick explanation…")).toBeVisible();
   await screen.rerender(workspace(threadRefA, [start, example], working));
-  await expect.element(screen.getByText("Preparing your question…")).toBeVisible();
+  await expect.element(screen.getByText("Preparing practice…")).toBeVisible();
   await expect.element(screen.getByText("25% is one quarter. $80 ÷ 4 = $20 saved.")).toBeVisible();
   expect(screen.container.textContent).not.toMatch(/\\div|ask_question|idea-42/);
   setup([
@@ -825,7 +949,7 @@ it("shows a readable worked example while a missed review is waiting for its pre
   ]);
   await screen.rerender(workspace(threadRefA, [start, example, card]));
   await expect.element(screen.getByRole("radio").first()).toBeVisible();
-  expect(screen.container.textContent).not.toContain("Preparing your question");
+  expect(screen.container.textContent).not.toContain("Preparing practice");
   expect(screen.container.textContent?.match(/25% is one quarter/g)).toHaveLength(1);
 });
 
@@ -884,7 +1008,7 @@ it("keeps a guided try in reach when a phone lesson stops at an explanation afte
   expect(send).not.toHaveBeenCalled();
   await userEvent.click(help);
   expect(send).toHaveBeenCalledOnce();
-  expect(send).toHaveBeenCalledWith(expect.stringContaining("predict"));
+  expect(send).toHaveBeenCalledWith(expect.stringContaining("quick taps"));
   const next = RunId.make("show-example");
   await screen.rerender(
     workspace(threadRefA, [...entries, message(send.mock.calls[0]![0], next, "user")], {
@@ -893,7 +1017,7 @@ it("keeps a guided try in reach when a phone lesson stops at an explanation afte
       onSendAppMessage: send,
     }),
   );
-  await expect.element(screen.getByText("Preparing a worked example…")).toBeVisible();
+  await expect.element(screen.getByText("Preparing a quick explanation…")).toBeVisible();
   await expect.element(help).not.toBeInTheDocument();
   // Even another text-only turn can be longer than the available phone screen.
   await screen.rerender(
@@ -968,7 +1092,7 @@ it("restores the correction after a restart and keeps it available when a new si
     ]),
   );
   await expect.element(active.getByText(openProblem.statement)).toBeVisible();
-  expect(screen.container.querySelector('[aria-current="step"]')?.textContent).toBe("Apply");
+  expect(screen.container.querySelector('[aria-current="step"]')?.textContent).toBe("Practice");
   await userEvent.click(active.getByText("Review your answer"));
   await expect.element(active.getByText("Both coordinates must be zero.")).toBeVisible();
   expect(screen.container.querySelectorAll("[data-waiting-card]")).toHaveLength(1);
